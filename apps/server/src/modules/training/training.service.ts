@@ -881,9 +881,6 @@ export class TrainingService {
     grade?: string | null,
     semester?: string | null,
   ): Promise<{ options: PaperPositionOption[]; option: PaperPositionOption | null }> {
-    if (subjectId !== SUBJECT_MATH) {
-      throw new BadRequestException('试卷题号仅支持数学');
-    }
     if ((grade == null) !== (semester == null)) {
       throw new BadRequestException('grade 与 semester 必须同时出现');
     }

@@ -602,10 +602,35 @@ describe('TrainingService.listPaperPositions', () => {
     expect(r.positions[2]).toEqual({ questionNo: 3, total: 0, wrongCount: 0, untriedCount: 0 });
   });
 
-  it('非数学 400；grade/semester 只给一个 400；组合不存在 400', async () => {
+  it('非数学不再 400：无卷时返回空选项', async () => {
+    const deps = mk({ questionsRepo: { listPaperPositionOptions: vi.fn().mockResolvedValue([]) } as never });
+    const r = await mkSvc(deps).listPaperPositions(7, 2);
+    expect(r).toEqual({
+      options: [], grade: null, semester: null, typicalQuestionCount: null, positions: [],
+    });
+  });
+
+  it('语文有卷时正常返回选项与题号清单', async () => {
+    const deps = mk({
+      questionsRepo: {
+        listPaperPositionOptions: vi.fn().mockResolvedValue([
+          { grade: '初三', semester: 'first', question_count: 28, papers: 33 },
+        ]),
+        countPaperPositionQuestions: vi.fn().mockResolvedValue([
+          { question_no: 12, total: 18, wrong_count: 2, untried_count: 16 },
+        ]),
+      } as never,
+    });
+    const r = await mkSvc(deps).listPaperPositions(7, 2, '初三', 'first');
+    expect(r.options).toEqual([
+      { grade: '初三', semester: 'first', paperCount: 33, typicalQuestionCount: 28 },
+    ]);
+    expect(r.positions[11]).toEqual({ questionNo: 12, total: 18, wrongCount: 2, untriedCount: 16 });
+  });
+
+  it('grade/semester 只给一个 400；组合不存在 400', async () => {
     const deps = mk({ questionsRepo: { listPaperPositionOptions: vi.fn().mockResolvedValue(optionsRows) } as never });
     const svc = mkSvc(deps);
-    await expect(svc.listPaperPositions(7, 2)).rejects.toThrow('试卷题号仅支持数学');
     await expect(svc.listPaperPositions(7, 1, '初三', null)).rejects.toThrow('grade 与 semester 必须同时出现');
     await expect(svc.listPaperPositions(7, 1, '初二', 'first')).rejects.toThrow('该年级学期暂无试卷');
   });
@@ -872,6 +897,32 @@ describe('TrainingService.startTargetedPractice', () => {
     });
     expect(r.questions.map((q) => q.questionId)).toEqual([21]);
     expect(deps.questionsRepo.countPaperPositionQuestions).not.toHaveBeenCalled();
+  });
+
+  it('语文 paper 模式：会话 task_code=cn_targeted、ref_type=paper_position', async () => {
+    const deps = mk({
+      questionsRepo: {
+        listPaperPositionOptions: vi.fn().mockResolvedValue([
+          { grade: '初三', semester: 'first', question_count: 28, papers: 33 },
+        ]),
+        countPaperPositionQuestions: vi.fn().mockResolvedValue([]),
+        findPaperPositionUntriedQuestions: vi.fn().mockResolvedValue([
+          { ...questionRow, id: 501, subject_id: 2, question_no: 12 },
+        ]),
+        findPaperPositionWrongQuestions: vi.fn().mockResolvedValue([]),
+        findPaperPositionAnsweredQuestions: vi.fn().mockResolvedValue([]),
+      } as never,
+    });
+    const r = await mkSvc(deps).startTargetedPractice({
+      studentId: 7, subjectId: 2,
+      paperPosition: { grade: '初三', semester: 'first', questionNo: 12 },
+      type: null, count: 1,
+    });
+    expect(r.questions.map((q) => q.questionId)).toEqual([501]);
+    expect(deps.trainingSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      student_id: 7, subject_id: 2, task_code: 'cn_targeted',
+      tier_key: '1', ref_type: 'paper_position', ref_id: 12,
+    }));
   });
 });
 

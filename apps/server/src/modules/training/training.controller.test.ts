@@ -93,6 +93,7 @@ describe('TrainingController.startTargetedPractice — 试卷题号校验', () =
     return {
       controller: new TrainingController(service as never, {} as never, {} as never, pointRulesService as never),
       service,
+      pointRulesService,
     };
   }
 
@@ -103,7 +104,7 @@ describe('TrainingController.startTargetedPractice — 试卷题号校验', () =
     }, USER)).rejects.toThrow('三选一');
   });
 
-  it('缺 grade/semester 400；type 非 null 400；非数学 400', async () => {
+  it('缺 grade/semester 400；type 非 null 400；semester 非法 400', async () => {
     const { controller } = makeController();
     await expect(controller.startTargetedPractice({
       subjectId: 1, grade: '初三', paperQuestionNo: 24, type: null, count: 2,
@@ -114,12 +115,22 @@ describe('TrainingController.startTargetedPractice — 试卷题号校验', () =
     }, USER)).rejects.toThrow('试卷题号不支持题型筛选');
 
     await expect(controller.startTargetedPractice({
-      subjectId: 4, grade: '初三', semester: 'first', paperQuestionNo: 24, type: null, count: 2,
-    }, USER)).rejects.toThrow('试卷题号仅支持数学');
-
-    await expect(controller.startTargetedPractice({
       subjectId: 1, grade: '初三', semester: 'third', paperQuestionNo: 24, type: null, count: 2,
     }, USER)).rejects.toThrow('semester 仅允许 first | second');
+  });
+
+  it('非数学试卷题号不再 400：按该学科任务码校验档位并透传 paperPosition', async () => {
+    const { controller, service, pointRulesService } = makeController();
+    await controller.startTargetedPractice({
+      subjectId: 4, grade: '初三', semester: 'first', paperQuestionNo: 24, type: null, count: 2,
+    }, USER);
+    expect(pointRulesService.listTierKeys).toHaveBeenCalledWith(7, 'physics_targeted');
+    expect(service.startTargetedPractice).toHaveBeenCalledWith(expect.objectContaining({
+      subjectId: 4,
+      paperPosition: { grade: '初三', semester: 'first', questionNo: 24 },
+      type: null,
+      count: 2,
+    }));
   });
 
   it('合法请求透传 paperPosition、type 归一为 null', async () => {

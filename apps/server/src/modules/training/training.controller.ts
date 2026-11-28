@@ -202,8 +202,9 @@ export class TrainingController {
    *  **模型微专题（2026-11-15）**：`{category, model}`、`kpId` 与试卷题号三选一。模型模式只支持数学、
    *  不筛题型、题量受家长档位约束（不超过可练数，档位未开则 400）。
    *
-   *  **试卷题号（2026-11-18）**：`{grade, semester, paperQuestionNo}` 与 kpId / 模型三选一。
-   *  只支持数学、不筛题型；服务层信任控制器已校验，因此互斥与非数学判断必须留在这里。 */
+   *  **试卷题号（2026-11-18，2026-11-28 开放其它学科）**：`{grade, semester, paperQuestionNo}`
+   *  与 kpId / 模型三选一。支持学科 1/2/3/4/5/9、不筛题型；无卷由数据层返回空，
+   *  服务层信任控制器已校验，因此互斥与参数完整性判断必须留在这里。 */
   @Post('targeted/start')
   async startTargetedPractice(
     @Body() dto: {
@@ -238,9 +239,6 @@ export class TrainingController {
       if (!hasPaperNo || !hasGrade || !hasSemester) {
         throw new BadRequestException('paperQuestionNo、grade、semester 必须同时出现');
       }
-      if (dto.subjectId !== SUBJECT_MATH) {
-        throw new BadRequestException('试卷题号仅支持数学');
-      }
       if (dto.semester !== 'first' && dto.semester !== 'second') {
         throw new BadRequestException('semester 仅允许 first | second');
       }
@@ -266,7 +264,7 @@ export class TrainingController {
     const taskCode = targetedTaskCode(dto.subjectId);
     const allowed = await this.pointRulesService.listTierKeys(user.sub, taskCode);
     if (!hasKp && allowed.length === 0) {
-      throw new BadRequestException('家长未开启数学专项档位');
+      throw new BadRequestException('家长未开启本学科专项档位');
     }
     if (!allowed.includes(String(count))) {
       throw new BadRequestException(`题量仅允许 ${allowed.join(' | ')}`);
