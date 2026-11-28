@@ -6464,7 +6464,7 @@ paths:
       tags: [Training]
       summary: 试卷题号选项与题号清单
       description: >-
-        student JWT。subjectId 仅支持 1（数学），否则 400。grade 与 semester 必须同时出现；
+        student JWT。subjectId 支持 1/2/3/4/5/9（数学/语文/英语/物理/化学/道法），某学科无卷时返回空选项。grade 与 semester 必须同时出现；
         semester 仅 first/second。typicalQuestionCount 是该年级学期卷面题数的众数（并列取较大），
         positions 固定为 1..该值，无题题号三个数都为 0。
       operationId: listPaperPositions
@@ -6473,7 +6473,7 @@ paths:
         - in: query
           name: subjectId
           required: true
-          schema: { type: integer, enum: [1] }
+          schema: { type: integer, enum: [1, 2, 3, 4, 5, 9] }
         - in: query
           name: grade
           required: false
@@ -6495,7 +6495,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/PaperPositionsResult'
         '400':
-          description: 非数学 / grade 与 semester 只给一个 / semester 非法值（`semester 仅允许 first | second`） / 组合不存在
+          description: grade 与 semester 只给一个 / semester 非法值（`semester 仅允许 first | second`） / 组合不存在
 
   /training/targeted/start:
     post:
@@ -6514,9 +6514,9 @@ paths:
         模型微专题模式（传 category+model 代替 kpId）：仅 subjectId=1，type 必须 null，
         count 必须是家长已开启档位且不超过可练数（可练数不足时对应档位不可选），
         题单按 q.id ASC，会话 ref_type='model'。
-        试卷题号模式（传 paperQuestionNo+grade+semester 代替 kpId）：仅 subjectId=1，
-        type 必须 null，题号 1..typicalQuestionCount；未清错题同题号优先（level 降序、
-        同级别最近入本在前），不足用从未做过的同题号题补足，仍不足 400；
+        试卷题号模式（传 paperQuestionNo+grade+semester 代替 kpId）：支持 subjectId=1/2/3/4/5/9，
+        type 必须 null，题号 1..typicalQuestionCount；先取从未做过的同题号题，不足再取
+        未清错题（level 降序、同级别最近入本在前），仍不足取做过里最久没碰的，仍不足 400；
         会话 ref_type='paper_position'、ref_id=题号。
       operationId: startTargetedPractice
       security: [{ bearerAuth: [] }]
