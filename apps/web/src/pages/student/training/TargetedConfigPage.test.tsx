@@ -702,11 +702,54 @@ describe('试卷题号模式', () => {
     });
   });
 
-  it('非数学不显示试卷题号入口', async () => {
+  it('非数学显示知识点/试卷题号，不显示中考模型', async () => {
     getKpsMock.mockResolvedValue(KPS);
     getRulesMock.mockResolvedValue(rulesOf(MATH_TIERS));
     await renderPage('/?subjectId=2');
-    expect(screen.queryByRole('button', { name: '试卷题号' })).toBeNull();
+    expect(screen.getByRole('button', { name: '知识点' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '试卷题号' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '中考模型' })).toBeNull();
+  });
+
+  it('语文按试卷题号开练：请求与载荷都带 subjectId=2', async () => {
+    getKpsMock.mockResolvedValue(KPS);
+    getRulesMock.mockResolvedValue({
+      tasks: [{
+        taskCode: 'cn_targeted',
+        taskName: '语文专项',
+        tiers: [tier({ tierKey: '1', tierLabel: '1 题', points: 2 })],
+      }],
+    });
+    const OPTIONS = [
+      { grade: '初三', semester: 'first' as const, paperCount: 33, typicalQuestionCount: 28 },
+    ];
+    getPaperPositionsMock.mockImplementation(async (_s, grade) => grade
+      ? {
+          options: OPTIONS, grade: '初三', semester: 'first', typicalQuestionCount: 28,
+          positions: [{ questionNo: 12, total: 1, wrongCount: 0, untriedCount: 1 }],
+        }
+      : {
+          options: OPTIONS, grade: null, semester: null, typicalQuestionCount: null, positions: [],
+        });
+
+    await renderPage('/?subjectId=2');
+    fireEvent.click(screen.getByRole('button', { name: '试卷题号' }));
+    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(2, '初三', 'first'));
+
+    fireEvent.click(await screen.findByRole('button', { name: '第12题，可练1题' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^1 题/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '开始练习' }));
+    });
+
+    expect(startMock).toHaveBeenCalledWith({
+      subjectId: 2,
+      grade: '初三',
+      semester: 'first',
+      paperQuestionNo: 12,
+      type: null,
+      count: 1,
+    });
   });
 });
 

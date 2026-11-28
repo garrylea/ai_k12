@@ -26,6 +26,7 @@ import {
   subjectName,
   SUBJECT_MATH,
 } from '@/constants';
+import type { TargetedMode } from '@/subjectConfig';
 
 const selectClassName =
   'h-10 px-3 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] ' +
@@ -58,6 +59,12 @@ function KpChip({
     </button>
   );
 }
+
+const MODE_LABELS: Record<TargetedMode, string> = {
+  kp: '知识点',
+  model: '中考模型',
+  paper: '试卷题号',
+};
 
 /** 二级知识点列表项（单选）。count=0 的考点没有可抽题，置灰不可选。 */
 function KpListItem({
@@ -108,6 +115,7 @@ export default function TargetedConfigPage() {
   const subjectId = parseSubjectId(searchParams.get('subjectId'));
   const subject = getTrainingSubject(subjectId);
   const typeOptions = subject?.typeOptions ?? MATH_TYPE_OPTIONS;
+  const targetedModes = subject?.targetedModes ?? ['kp'];
   const extras = subject?.targetedExtras ?? [];
   const subjectQuery = `?subjectId=${subjectId}`;
 
@@ -522,12 +530,17 @@ export default function TargetedConfigPage() {
             </Button>
           </div>
 
-          {/* 专项类型：知识点 / 中考模型 / 试卷题号（仅数学） */}
-          {subjectId === SUBJECT_MATH && (
+          {/* 专项类型：由学科能力位驱动（数学三项，其它学科两项） */}
+          {targetedModes.length > 1 && (
             <div className="mt-6 flex flex-wrap gap-2" role="group" aria-label="专项类型">
-              <KpChip label="知识点" active={mode === 'kp'} onClick={() => selectMode('kp')} />
-              <KpChip label="中考模型" active={mode === 'model'} onClick={() => selectMode('model')} />
-              <KpChip label="试卷题号" active={mode === 'paper'} onClick={() => selectMode('paper')} />
+              {targetedModes.map((m) => (
+                <KpChip
+                  key={m}
+                  label={MODE_LABELS[m]}
+                  active={mode === m}
+                  onClick={() => selectMode(m)}
+                />
+              ))}
             </div>
           )}
 
