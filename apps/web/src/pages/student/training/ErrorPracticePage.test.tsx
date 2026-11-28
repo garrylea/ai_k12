@@ -357,11 +357,15 @@ describe('ErrorPracticePage 推荐精选题按钮（2026-11-28）', () => {
   const FREEFORM = { ...BASE, errorBookId: 3, questionId: 13, source: 'freeform' };
   const NO_ANSWER = { ...BASE, errorBookId: 4, questionId: 14, answerable: false };
 
-  it('普通错题：渲染可用「推荐这套题」按钮', async () => {
+  it('普通错题：渲染为共享图标入口，不再显示大按钮文案', async () => {
     getTrainingErrorBook.mockResolvedValue([NORMAL]);
     renderAt('/student/training/errors');
 
-    expect(await screen.findByRole('button', { name: '推荐这套题' })).toBeEnabled();
+    const btn = await screen.findByRole('button', { name: '推荐这套题' });
+    expect(btn).toBeEnabled();
+    expect(btn.textContent).toBe('');
+    expect(btn).toHaveAttribute('title', '推荐给教研员');
+    expect(btn.querySelector('svg')).not.toBeNull();
   });
 
   it('孤儿题（questionId=null）：按钮禁用，文案「该题暂不支持推荐」', async () => {

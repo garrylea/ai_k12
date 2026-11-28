@@ -93,3 +93,29 @@ describe('RecommendFeaturedSetButton 禁用态', () => {
     expect(toastMock).not.toHaveBeenCalled();
   });
 });
+
+describe('RecommendFeaturedSetButton 图标模式', () => {
+  it('只渲染共享图标，可访问名称与悬浮说明表达动作', () => {
+    render(<RecommendFeaturedSetButton questionIds={[1]} iconOnly />);
+
+    const btn = screen.getByRole('button', { name: '推荐这套题' });
+    expect(btn.textContent).toBe('');
+    expect(btn).toHaveAttribute('title', '推荐给教研员');
+    expect(btn.querySelector('svg')).not.toBeNull();
+  });
+
+  it('禁用原因同时作为可访问名称与悬浮说明，且不显示文字', () => {
+    render(
+      <RecommendFeaturedSetButton
+        questionIds={[]}
+        disabledReason="该题暂不支持推荐"
+        iconOnly
+      />,
+    );
+
+    const btn = screen.getByRole('button', { name: '该题暂不支持推荐' });
+    expect(btn.textContent).toBe('');
+    expect(btn).toHaveAttribute('title', '该题暂不支持推荐');
+    expect(btn).toBeDisabled();
+  });
+});

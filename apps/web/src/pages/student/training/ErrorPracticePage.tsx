@@ -393,9 +393,25 @@ export default function ErrorPracticePage() {
                               L{entry.level}
                             </span>
                           )}
-                          <span className="ml-auto text-xs text-[var(--learn-text-tertiary)]">
-                            {formatDate(entry.createdAt)}
-                          </span>
+                          <div className="ml-auto flex shrink-0 items-center gap-1">
+                            <span className="text-xs text-[var(--learn-text-tertiary)]">
+                              {formatDate(entry.createdAt)}
+                            </span>
+                            {/* 推荐为精选题单：行内只留共享图标，具体结果由 toast 反馈 */}
+                            <RecommendFeaturedSetButton
+                              questionIds={entry.questionId == null ? [] : [entry.questionId]}
+                              disabledReason={
+                                entry.questionId == null
+                                  ? '该题暂不支持推荐'
+                                  : entry.source === 'freeform'
+                                    ? '做题题暂不支持推荐'
+                                    : !entry.answerable
+                                      ? '暂无标准答案'
+                                      : undefined
+                              }
+                              iconOnly
+                            />
+                          </div>
                         </div>
                         {/* 题面 Markdown + LaTeX 渲染：line-clamp 截两行，<p> 内联化以兼容 -webkit-line-clamp */}
                         <div className="text-sm text-[var(--learn-text-primary)] line-clamp-2 [&_p]:inline [&_p]:m-0 [&_img]:inline-block [&_img]:h-[24px] [&_img]:align-middle">
@@ -467,21 +483,6 @@ export default function ErrorPracticePage() {
                             {varCount} 道变式待练
                           </button>
                         )}
-                        {/* 推荐为精选题单（2026-11-28）：做题题/孤儿题/无标准答案按原因禁用；按钮内部 stopPropagation */}
-                        <div className="flex justify-end">
-                          <RecommendFeaturedSetButton
-                            questionIds={entry.questionId == null ? [] : [entry.questionId]}
-                            disabledReason={
-                              entry.questionId == null
-                                ? '该题暂不支持推荐'
-                                : entry.source === 'freeform'
-                                  ? '做题题暂不支持推荐'
-                                  : !entry.answerable
-                                    ? '暂无标准答案'
-                                    : undefined
-                            }
-                          />
-                        </div>
                       </div>
                     </div>
                   </Card>
