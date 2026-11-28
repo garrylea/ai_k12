@@ -445,7 +445,7 @@ def edit_article_slot(state: CardState) -> None:
         state.draft.clear_materials()
         return
     kind, article = read_slot(
-        c, label="共享材料", current=state.view.article,
+        c, label="共享材料", hint="", current=state.view.article,
         paper_md_dir=state.paper_dir, allow_clear=False,
         allow_line_edit=False, first_line=text,
     )

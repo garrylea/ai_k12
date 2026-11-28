@@ -113,6 +113,40 @@ def test_review_skip_with_s(tmp_path, monkeypatch):
     assert '"status": "pending"' in issues_file.read_text(encoding="utf-8")
 
 
+def test_edit_article_slot_opens_editor_for_shared_material(tmp_path, monkeypatch):
+    """共享材料输入 :e 时必须能进入编辑器并记录返回正文。"""
+    from review_content import Snapshot
+    from review_queue import ReviewItem
+    from review_records import ReviewDraft
+
+    item = ReviewItem(
+        source="物理-卷A-试卷",
+        rel_path="物理/初中/first/2024/卷A",
+        group_order=12,
+        flags=[{"source": "物理-卷A-试卷", "group_order": 12, "kind": "missing"}],
+    )
+    snap = Snapshot(content="题干", article=None)
+    state = manual_fix.CardState(
+        item=item,
+        target=item.targets()[0],
+        snap=snap,
+        draft=ReviewDraft(snap),
+        paper_dir=tmp_path,
+    )
+    monkeypatch.setattr(manual_fix, "_published_material_urls", lambda issue: [])
+    monkeypatch.setattr(manual_fix, "_ask_share_with", lambda issue: [12])
+    monkeypatch.setattr(manual_fix, "read_prompt", lambda c, prompt: ":e")
+    monkeypatch.setattr(
+        review_editor,
+        "_file_edit",
+        lambda text, label: ("编辑器改后的材料", tmp_path / "shared-material.md"),
+    )
+
+    manual_fix.edit_article_slot(state)
+
+    assert state.draft.patch.material.article == "编辑器改后的材料"
+
+
 # ---------- 输入解析的边界 ----------
 
 import pytest
