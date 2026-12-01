@@ -233,3 +233,44 @@ describe('AnswerResultList 导出入口', () => {
     expect(screen.queryByRole('button', { name: '导出 PDF' })).toBeNull();
   });
 });
+
+describe('AnswerResultList 客观题正确答案', () => {
+  it('客观题答错：直接显示正确答案（不依赖解析）', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '下列说法正确的是' }]}
+        answers={{ '1': { isCorrect: false, method: 'exact', studentAnswer: 'B', referenceAnswer: 'C' } }}
+        onClose={() => {}}
+      />,
+    );
+    const box = screen.getByTestId('result-correct-answer-1');
+    expect(box.textContent).toContain('正确答案：');
+    expect(box.textContent).toContain('C');
+  });
+
+  it('客观题答对：不重复显示正确答案', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '下列说法正确的是' }]}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'C', referenceAnswer: 'C' } }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('result-correct-answer-1')).toBeNull();
+  });
+
+  it('判定失败 / 无参考答案：不显示正确答案', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '题一' }, { n: '2', text: '题二' }]}
+        answers={{
+          '1': { isCorrect: false, method: 'ai', studentAnswer: 'x', failed: true, referenceAnswer: 'C' },
+          '2': { isCorrect: false, method: 'unanswered', studentAnswer: '', unscored: true, referenceAnswer: 'D' },
+        }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('result-correct-answer-1')).toBeNull();
+    expect(screen.queryByTestId('result-correct-answer-2')).toBeNull();
+  });
+});

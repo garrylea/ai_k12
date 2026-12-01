@@ -407,7 +407,7 @@ export class JudgeCoreService {
       if (!isCorrect) {
         this.explanationCache.ensureExplanation(q);
       }
-      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score };
+      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
@@ -419,7 +419,7 @@ export class JudgeCoreService {
       if (!isCorrect) {
         this.explanationCache.ensureExplanation(q);
       }
-      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score };
+      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
@@ -454,7 +454,10 @@ export class JudgeCoreService {
       }
     }
 
-    const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId, pointsAwarded, awardReason, score };
+    // referenceAnswer 对所有题型都下发（2026-12-01）：结果页要给客观错题直接显示
+    // 「正确答案：C」。原先只有 self_assess 分支带它，客观题结果页只剩对错，
+    // 而库里 88% 的客观题没有解析可展开 —— 学生永远看不到正确答案。
+    const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId, pointsAwarded, awardReason, score, referenceAnswer: q.answer };
     this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
     return this.finishJudge(input.studentId, out);
   }

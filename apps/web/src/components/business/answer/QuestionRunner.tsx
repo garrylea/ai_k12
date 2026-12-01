@@ -349,6 +349,8 @@ export function QuestionRunner({
           method: res.method,
           errorType: res.errorType ?? null,
           studentAnswer: submittedAnswer,
+          // 客观题也带标准答案：结果页要直接显示「正确答案：C」（2026-12-01）
+          referenceAnswer: res.referenceAnswer ?? null,
         };
         advance(thisIdx);
       } catch (e: unknown) {
@@ -378,6 +380,7 @@ export function QuestionRunner({
           method: res.method,
           errorType: res.errorType ?? null,
           studentAnswer: submittedAnswer,
+          referenceAnswer: res.referenceAnswer ?? null,
         };
         return res;
       })

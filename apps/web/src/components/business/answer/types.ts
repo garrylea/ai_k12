@@ -30,6 +30,8 @@ export interface RunnerAnswerRecord {
   method: string;
   errorType?: string | null;
   studentAnswer: string;
+  /** 题目标答（客观题是选项字母，主观题是参考答案）：结果页展示「正确答案」用 */
+  referenceAnswer?: string | null;
   /** 判题请求失败（网络/服务端错误），区别于答错 */
   failed?: boolean;
 }

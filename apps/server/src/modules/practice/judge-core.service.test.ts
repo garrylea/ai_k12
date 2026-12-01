@@ -52,6 +52,8 @@ describe('JudgeCoreService.judgeQuestion', () => {
     const r = await svc.judgeQuestion({ studentId: 1, subjectId: 1, questionId: 10, studentAnswer: 'B', source: 'targeted' });
     expect(r.isCorrect).toBe(false);
     expect(r.method).toBe('exact');
+    // 客观题也要带标准答案：结果页给错题直接显示「正确答案：A」（2026-12-01）
+    expect(r.referenceAnswer).toBe('A');
     // 答错不发分：pointsAwarded=0，无 awardReason，award 根本不被调用（Task 10 契约）
     expect(r.pointsAwarded).toBe(0);
     expect(r.awardReason).toBeUndefined();

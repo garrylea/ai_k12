@@ -202,12 +202,19 @@ export default function ExamResultPage() {
         needsSelfAssess: boolean;
         selfAssessment: 'correct' | 'incorrect' | null;
         unscored: boolean;
+        referenceAnswer: string | null;
       }
     > = {};
     for (const it of items ?? []) {
-      map[paperQuestionKey(it.questionNo, it.subNo)] = {
+      const key = paperQuestionKey(it.questionNo, it.subNo);
+      // 客观题（选择/多选/判断）判完就是 exact 判定，结果页据此给错题显示「正确答案」；
+      // 主观题保持 ''（自评/跳题都靠 needsSelfAssess / unscored 分流）。
+      const objectiveType = it.type === 'choice' || it.type === 'multi_choice' || it.type === 'true_false';
+      map[key] = {
         isCorrect: it.isCorrect === 1,
-        method: it.method === 'no_standard_answer' ? 'no_standard_answer' : (it.isCorrect === null ? 'self_assess' : ''),
+        method: it.method === 'no_standard_answer'
+          ? 'no_standard_answer'
+          : (it.isCorrect === null ? 'self_assess' : (objectiveType ? 'exact' : '')),
         studentAnswer: it.answerText ?? '',
         failed: false,
         // 后端 needsSelfAssessment 只看 method，重进结果页会把已自评题再当待自评；
@@ -217,6 +224,7 @@ export default function ExamResultPage() {
           (it.needsSelfAssessment === true || (it.isCorrect === null && it.method !== 'no_standard_answer')),
         selfAssessment: it.selfAssessment ?? null,
         unscored: it.method === 'no_standard_answer',
+        referenceAnswer: it.answer ?? null,
       };
     }
     return map;

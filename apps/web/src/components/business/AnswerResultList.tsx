@@ -20,6 +20,8 @@ interface AnswerRecord {
   analysis?: string | null;
   errorType?: string | null;
   studentAnswer: string;
+  /** 题目标答（客观题=选项字母，主观题=参考答案）；结果页「正确答案」用 */
+  referenceAnswer?: string | null;
   /** 判定失败（超时/服务异常）的前端标记 */
   failed?: boolean;
   /** 主观题待自评（考试结果页）：渲染自评按钮 */
@@ -185,6 +187,11 @@ export function AnswerResultList({
               const subjective = !unscored && (!!rec?.needsSelfAssess || rec?.method === 'self_assess');
               const noAnswer = !unscored && rec?.method === 'unanswered';
               const objectiveWrong = !correct && !noAnswer && !unscored;
+              // 客观题（method='exact'）答错时直接给正确答案：结果页是唯一反馈点
+              // （作答时 fire-and-forget 直接切下一题，且 88% 的客观题没有解析可展开）。
+              const correctAnswerText = objectiveWrong && !failed && rec?.method === 'exact'
+                ? (rec?.referenceAnswer ?? referenceAnswers?.[q.n] ?? '').trim()
+                : '';
               const showExplanationButton = !failed && !!explanation && (subjective || objectiveWrong);
               const showReferenceButton = !failed && subjective && !explanation && !!referenceAnswers?.[q.n];
               const slots = materialSlots(q);
@@ -251,6 +258,13 @@ export function AnswerResultList({
                           <span className="text-[13px] text-[var(--text-tertiary)]">（未作答）</span>
                         )}
                       </div>
+                      {/* 客观错题：直接给正确答案（不依赖解析是否已生成） */}
+                      {correctAnswerText && (
+                        <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg" data-testid={`result-correct-answer-${q.n}`}>
+                          <span className="text-xs text-[var(--text-tertiary)]">正确答案：</span>
+                          <span className="text-[13px] font-semibold text-[var(--success)]">{correctAnswerText}</span>
+                        </div>
+                      )}
                       {/* 主观题：无对错状态；自评按钮独立于解析是否存在 */}
                       {subjective && !failed && (
                         <div className="mt-2.5 flex flex-col gap-2">

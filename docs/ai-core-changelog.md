@@ -4604,3 +4604,20 @@ MDM 描述文件（`com.apple.applicationaccess` 的 `allowAssistant=false`，ma
 - `question_labeler`：新增 `apply_answer_slot_exemption`（题干里的 `____`/`\_\_\_\_` 是作答空位、「……的问题是：」是开放问法，都不算内容缺失），并让 `_figure_missing_but_images_present` 在「图片引用夹在两个汉字之间」（绕排图被 MinerU 线性化进句子，`…竖直上下运 ![](x.jpg) 动…`）时不再按结构缺陷挡回。
 
 **验证**：重导该卷后 26 题答案全部就位（16–26 逐题比对 md 答案表），第 24 题带完整科普材料，题库 26 题 0 空答案、0 下架；`tests/test_answer_table.py` / `test_answer_blocks.py` / `test_material_split.py` / `test_question_labeler.py` / `test_recognition_scan.py` 补了 8 个回归用例，data-refinery 全量 2396 通过。
+
+---
+
+## 2026-12-01 · 结果页给客观错题显示正确答案
+
+**现象**：专项练习做完进结果页，客观题只显示「你的答案：B」和一个红叉，看不到正确答案；只有答错且题库里**已有解析**时才能点「查看解析」间接看到。
+
+**根因**：判题响应里 `referenceAnswer` 只由 `self_assess` 分支填（主观题当场对照），客观题走 exact 分支时完全不返回。前端 `AnswerResultList` 也没有「正确答案」这一行——2026-09-08 的裁决是「判题只判对错，正确答案与解法在解析里展开才有」。但链路有两个缺口：① 作答是 fire-and-forget（提交后直接切下一题），结果页是**唯一**反馈点；② 库里 88% 的客观题没有解析（choice 1470 题里 1299 题 `explanation` 为空），这些题连「查看解析」按钮都不渲染 —— 学生永远看不到正确答案。
+
+**改动**：
+
+- `judge-core.service.ts`：最终 `JudgeOutput`（含 remediation / variation 两条早退分支）都带 `referenceAnswer: q.answer`，客观题也下发标答。只在**判题后**返回，不存在提前泄题；仍不下发 `analysis`（判题仍只判对错）。
+- `AnswerResultList.tsx`：新增「正确答案」块，条件为 objectiveWrong（`method==='exact'` 且判错）且不是 failed / noAnswer / unscored —— 答对不重复显示，答错必看得到；数据取判题随附的 `referenceAnswer`，缺省再回落到 `referenceAnswers` prop（考试结果页一直有这个 map）。
+- `QuestionRunner.tsx` + `answer/types.ts`：`RunnerAnswerRecord` 增 `referenceAnswer`，两条记录分支都透传。
+- `ExamResultPage.tsx`：客观题（choice/multi_choice/true_false）判完的 method 从 `''` 改回 `'exact'`（原先一律写空串，结果页无法区分客观题），并补 `referenceAnswer: it.answer`；主观题与跳题（method='unanswered'）口径不变。
+
+**验证**：server `judge-core` 76 用例、web 全量 2090 用例通过；`AnswerResultList.test.tsx` 补 3 条（错题显示 / 答对不显示 / failed 与无答案不显示），`judge-core.service.test.ts` 钉住客观题 `referenceAnswer`。API 文档与 openapi 的 `JudgeResult.referenceAnswer` 已同步。

@@ -11828,7 +11828,10 @@ components:
         referenceAnswer:
           type: string
           nullable: true
-          description: 主观题 self_assess 分支随判题下发的参考答案，供学生当场对照自评（2026-11-26 补记）
+          description: >-
+            题目标答。2026-11-26 起主观题 self_assess 分支随判题下发，供学生当场对照自评；
+            2026-12-01 起**所有题型**都下发（客观题=选项字母），结果页据此给答错的客观题
+            显示「正确答案：C」（作答是 fire-and-forget 直接切下一题，结果页是唯一反馈点）
         errorType:
           type: string
           nullable: true
