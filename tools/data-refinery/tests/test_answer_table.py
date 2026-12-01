@@ -333,3 +333,111 @@ def test_scored_label_rows_keep_continuation_rows_and_skip_section_rows():
         24: "(1)吸收(2)压缩",
         25: "解:(1) $U=6V$",
     }
+
+
+def test_vertical_scored_table_reads_free_text_answers():
+    """石景山 2025 物理：实验/科普/计算题是「题号 | 答案 | 得分」三列纵向表。
+
+    第二列是自由文本（公式、长句），第三列是「1分1分2分」。旧纵向分支写死
+    「恰好两格且只认 A-D」，16 题以后整卷答案全空。
+    """
+    line = (
+        "<table>"
+        "<tr><td>题号</td><td colspan=\"7\">答案</td><td>得分</td></tr>"
+        "<tr><td>16</td><td colspan=\"7\">(1)同种 (2)S (3)2025.1</td><td>6分</td></tr>"
+        "<tr><td>17</td><td colspan=\"7\">水果电池两端的电压与水果个数有关吗?</td><td>2分</td></tr>"
+        "<tr><td>18</td><td colspan=\"7\">(1) $R=\\frac{U}{I}$ (2)C</td><td>1分1分2分</td></tr>"
+        "</table>"
+    )
+    assert parse_answer_table(line) == {
+        16: "(1)同种 (2)S (3)2025.1",
+        17: "水果电池两端的电压与水果个数有关吗?",
+        18: "(1) $R=\\frac{U}{I}$ (2)C",
+    }
+
+
+def test_vertical_scored_table_without_header_keeps_continuation_rows():
+    """同一版式的表可能没有表头（第二张表首行全空），续行要归上一题。
+
+    石景山 2025 物理第 23 题有两个示例答案，第二行首格没有题号。
+    """
+    line = (
+        "<table>"
+        "<tr><td></td><td></td><td></td></tr>"
+        "<tr><td>21</td><td>(1)使电压表示数仍为2V(2)2Ω~25Ω</td><td>1分1分</td></tr>"
+        "<tr><td>22</td><td>(1)对调N、S极(2)B</td><td>2分1分</td></tr>"
+        "<tr><td rowspan=\"2\">23</td><td>答案1:更换阻值更大的定值电阻</td><td>1分1分1分</td></tr>"
+        "<tr><td>答案2:减小电源电压</td><td>1分1分1分</td></tr>"
+        "</table>"
+    )
+    assert parse_answer_table(line) == {
+        21: "(1)使电压表示数仍为2V(2)2Ω~25Ω",
+        22: "(1)对调N、S极(2)B",
+        23: "答案1:更换阻值更大的定值电阻\n答案2:减小电源电压",
+    }
+
+
+def test_vertical_scored_table_keeps_embedded_answer_images():
+    """答案格里的电路图是答案本体，不能剥掉（题 25 的 (1) 就是画电路图）。"""
+    line = (
+        "<table>"
+        "<tr><td>题号</td><td>答案</td><td>得分</td></tr>"
+        '<tr><td>25</td><td>(1)<img src="images/circuit.jpg"/>(2)$P=1.6W$</td><td>1分1分</td></tr>'
+        "<tr><td>26</td><td>(1)3、4</td><td>2分</td></tr>"
+        "</table>"
+    )
+    got = parse_answer_table(line)
+    assert got[25] == "(1)![](images/circuit.jpg)(2)$P=1.6W$"
+    assert got[26] == "(1)3、4"
+
+
+def test_three_column_numeric_data_table_is_not_an_answer_key():
+    """没有「得分」表头、也没有分值格的普通三列表，不能当答案表。"""
+    line = (
+        "<table>"
+        "<tr><td>1</td><td>2</td><td>3</td></tr>"
+        "<tr><td>4</td><td>5</td><td>6</td></tr>"
+        "</table>"
+    )
+    assert parse_answer_table(line) == {}
+
+
+def test_four_column_table_uses_header_roles_not_position():
+    """4 列「题号 | 答案 | 得分 | 备注」：只取答案列，备注不能拼进答案。"""
+    line = (
+        "<table>"
+        "<tr><td>题号</td><td>答案</td><td>得分</td><td>备注</td></tr>"
+        "<tr><td>25</td><td>(1)画电路图(2)$P=1.6W$</td><td>1分1分</td><td>评分细则见下</td></tr>"
+        "<tr><td>26</td><td>(1)3、4(2)2200W</td><td>2分2分</td><td>其它方法正确均得分</td></tr>"
+        "</table>"
+    )
+    assert parse_answer_table(line) == {
+        25: "(1)画电路图(2)$P=1.6W$",
+        26: "(1)3、4(2)2200W",
+    }
+
+
+def test_four_column_table_joins_multiple_answer_columns():
+    """4 列里有两列都叫「答案」时（小问分列），两列都要收。"""
+    line = (
+        "<table>"
+        "<tr><td>题号</td><td>答案1</td><td>答案2</td><td>得分</td></tr>"
+        "<tr><td>16</td><td>(1)同种</td><td>(2)S</td><td>1分1分</td></tr>"
+        "<tr><td>17</td><td>(1)水果个数</td><td>(2)电压</td><td>1分1分</td></tr>"
+        "</table>"
+    )
+    assert parse_answer_table(line) == {
+        16: "(1)同种(2)S",
+        17: "(1)水果个数(2)电压",
+    }
+
+
+def test_headerless_four_column_table_is_not_guessed():
+    """没有表头、又超过三列：分不清中间列是什么，宁空不猜。"""
+    line = (
+        "<table>"
+        "<tr><td>1</td><td>A</td><td>2分</td><td>备注</td></tr>"
+        "<tr><td>2</td><td>B</td><td>2分</td><td>备注</td></tr>"
+        "</table>"
+    )
+    assert parse_answer_table(line) == {}

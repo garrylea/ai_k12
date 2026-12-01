@@ -759,6 +759,116 @@ def _parse_vertical(rows: list[list[str]]) -> dict[int, str]:
     return result if pairs >= 2 else {}
 
 
+# 「1分」「1分1分2分」这类纯分值格；纵向三列表的第三列。
+_SCORE_CELL_RE = re.compile(
+    r"^\s*\d+(?:\.\d+)?\s*分(?:\s*\d+(?:\.\d+)?\s*分)*\s*$"
+)
+
+
+def _is_score_label(cell: str) -> bool:
+    return re.sub(r"[\s:：]+", "", cell or "") in ("得分", "分值")
+
+
+def _is_number_label(cell: str) -> bool:
+    return re.sub(r"[\s:：]+", "", cell or "") in ("题号", "序号")
+
+
+def _header_roles(rows: list[list[str]]) -> tuple[int | None, list[str] | None]:
+    """找到「题号 | 答案 | 得分…」表头，返回行号与逐列角色。
+
+    只认同时含题号标签和答案标签的行。角色按表头文字取，不按位置猜：
+    多出来的「备注」「评分标准」列归 other，不会被拼进答案。
+    """
+    for index, row in enumerate(rows):
+        texts = [cell.strip() for cell in row]
+        if len(texts) < 2:
+            continue
+        if not any(_is_number_label(text) for text in texts):
+            continue
+        if not any(_is_answer_label(text) for text in texts):
+            continue
+        roles = []
+        for text in texts:
+            if _is_number_label(text):
+                roles.append("number")
+            elif _is_score_label(text):
+                roles.append("score")
+            elif _is_answer_label(text):
+                roles.append("answer")
+            else:
+                roles.append("other")
+        return index, roles
+    return None, None
+
+
+def _parse_vertical_scored(rows: list[list[str]]) -> dict[int, str]:
+    """纵向逐行答案表：一行一题，题号在首格，答案在中间，得分是版面信息。
+
+    石景山 2025 物理：实验/科普/计算题的答案表是「题号 | 答案 | 得分」，
+    第二列是自由文本（含公式、电路图），第三列写「1分1分2分」。旧
+    `_parse_vertical` 写死「恰好两格且只认 A-D」，整卷 16 题以后答案全空。
+
+    有表头时按**表头角色**取答案列（支持 4 列及以上的「答案1 | 答案2 |
+    得分 | 备注」）；没有表头时退回「首格题号、末格分值、中间都是答案」，
+    且超过 3 格不猜（防止把「得分 | 备注」拼进答案）。
+
+    续行（rowspan 合并后第二行起只剩 `I_1/A`、`答案2:…`）归上一题；表头行
+    和空行跳过。
+    """
+    header_index, roles = _header_roles(rows)
+    result: dict[int, str] = {}
+    current: int | None = None
+    scored_rows = 0
+
+    def _answer_of(body: list[str]) -> str:
+        # 只按「最后一格本身是分值」丢，不能因为有「得分」表头就无条件丢：
+        # rowspan 续行（`I_1/A`）行尾的空格被裁掉后，唯一剩下的那格就是答案。
+        if body and _SCORE_CELL_RE.match(body[-1]):
+            body = body[:-1]
+        return "".join(cell for cell in body if cell).strip()
+
+    for index, row in enumerate(rows):
+        if index == header_index:
+            continue
+        cells = _compact_choice_cells([cell.strip() for cell in row])
+        while cells and not cells[-1]:
+            cells.pop()
+        if not cells:
+            continue
+        if _is_score_label(cells[0]):
+            continue
+
+        if _CELL_DIGITS_RE.match(cells[0]):
+            if _SCORE_CELL_RE.match(cells[-1]):
+                scored_rows += 1
+            if roles is not None and len(cells) == len(roles):
+                answer = "".join(
+                    cell for cell, role in zip(cells, roles) if role == "answer"
+                ).strip()
+            else:
+                # 表头对不上、又没有表头时，超过三格说明有不认识的列，不猜。
+                if len(cells) > 3:
+                    continue
+                answer = _answer_of(cells[1:])
+            current = int(cells[0]) if answer else None
+            if answer:
+                result[current] = answer
+            continue
+
+        # 续行：只接在已切出的题后面，且只收非分值格（`答案2:…`、`I_1/A`）。
+        if current is None or _SECTION_LABEL_RE.match(cells[0]):
+            continue
+        extra = _answer_of(cells)
+        if extra:
+            result[current] = f"{result[current]}\n{extra}"
+
+    if header_index is None:
+        # 没有表头时必须至少两行带分值才认，避免把普通三列表当答案。
+        if scored_rows < 2:
+            return {}
+    return result
+
+
 _NUMBERED_ANSWER_CELL_RE = re.compile(
     r"^\s*(\d{1,2})\s*[.．]\s*(.+?)\s*$"
 )
@@ -848,8 +958,13 @@ def parse_answer_table(line: str) -> dict[int, str]:
     rows = [[cell.text for cell in row] for row in cell_rows]
     if len(rows) < 2:
         return {}
+    media_rows = [
+        [cell.text for cell in row]
+        for row in _table_cell_rows(line, keep_media=True)
+    ]
     return (
         _parse_horizontal(rows, cell_rows)
+        or _parse_vertical_scored(media_rows)
         or _parse_vertical(rows)
         or _parse_cell_numbered(cell_rows)
     )
