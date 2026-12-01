@@ -996,3 +996,79 @@ def test_labeled_question_from_raw_keeps_approach():
     )
     labeled = LabeledQuestion.from_raw(raw)
     assert labeled.approach == "先判断函数类型。"
+
+
+def _slot_labeled(content, issues):
+    return LabeledQuestion.from_raw(RawQuestion(
+        group_order=1, group_id="三", content=content))
+
+
+def test_answer_slot_exemption_for_stem_blank():
+    """题干里的 `____` 是学生要填的空，不是「内容缺失」（丰台 2026 物理题 21）。"""
+    from question_labeler import apply_answer_slot_exemption
+
+    lab = _slot_labeled(
+        "(1)以下是他的部分实验步骤，请你帮他补充完整：\n"
+        "①调节电阻箱的阻值为 $R$ ，……记录在表格中。\n"
+        "②\\_\\_\\_\\_，读取电流表示数 $I$ ，将 $R 、 I$ 的数值记录在表格中。",
+        ["题干中实验步骤②处存在未填充的填空标记（____），属于题目内容缺失"],
+    )
+    lab.is_complete = False
+    lab.completeness_issues = ["题干中实验步骤②处存在未填充的填空标记（____），属于题目内容缺失"]
+    assert apply_answer_slot_exemption([lab]) == 1
+    assert lab.is_complete is True and lab.completeness_issues == []
+
+
+def test_answer_slot_exemption_for_open_prompt_tail():
+    """`……该实验探究的问题是:` 是开放问法，不是被截断（丰台 2026 物理题 17）。"""
+    from question_labeler import apply_answer_slot_exemption
+
+    lab = _slot_labeled(
+        "(1) ……水形成了一个长长的“液桥”, 此现象说明分子间存在____。\n"
+        "(2) 某同学在冷水、热水中同时轻轻地滴入一滴墨水, 一段时间后观察到是扩散现象,"
+        "该实验探究的问题是:",
+        ["第(2)问题干缺失：关键提问部分被截断，导致题目不完整"],
+    )
+    lab.is_complete = False
+    lab.completeness_issues = ["第(2)问题干缺失：关键提问部分被截断，导致题目不完整"]
+    assert apply_answer_slot_exemption([lab]) == 1
+    assert lab.is_complete is True
+
+
+def test_answer_slot_exemption_leaves_real_truncation_alone():
+    """停在下标点/缺材料/缺图的题仍算不完整，不能借空位放行。"""
+    from question_labeler import apply_answer_slot_exemption
+
+    truncated = _slot_labeled("（2）请根据图乙中的实验数据，", ["题干截断"])
+    truncated.is_complete = False
+    truncated.completeness_issues = ["题干截断"]
+    assert apply_answer_slot_exemption([truncated]) == 0
+    assert truncated.is_complete is False
+
+    missing_figure = _slot_labeled(
+        "(1) 如图甲所示，____。(2) 请说明理由。", ["题干引用的图甲在原文中缺失"])
+    missing_figure.is_complete = False
+    missing_figure.completeness_issues = ["题干引用的图甲在原文中缺失"]
+    assert apply_answer_slot_exemption([missing_figure]) == 0
+    assert missing_figure.is_complete is False
+
+
+def test_image_splitting_a_word_is_layout_not_content_loss():
+    """图片引用夹在两个汉字之间（绕排图被线性化）不算内容缺失。
+
+    丰台 2026 物理题 19：`…竖直上下运\\n![](images/x.jpg)\\n\\n动…`，LLM 判
+    「排版截断/错位、语句不连贯」→ is_active=0 → 整题消失。
+    """
+    from question_labeler import _figure_missing_but_images_present
+
+    content = (
+        "(2) 闭合开关 S, 线圈底边 $A B$ 在磁场中竖直上下运\n"
+        "![](images/e9aa67e5481b3d4c814b91c9dbe68193da7fe7b4f86b43ae92f99b889c3f921a.jpg)\n"
+        "\n动，电路中____产生感应电流。（选填“能”或“不能”）"
+    )
+    issues = ["题干中第(2)小问文字存在排版截断/错位，图片引用插在句子中间，导致语句不连贯"]
+    assert _figure_missing_but_images_present(content, issues) is True
+
+    # 同一个抱怨，但图没有插在字中间（真结构缺陷）时不能放行
+    plain = "(2) 如图甲所示，线圈底边\n![](images/x.jpg)\n(1) 实验中____。"
+    assert _figure_missing_but_images_present(plain, issues) is False

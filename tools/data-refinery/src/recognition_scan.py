@@ -282,6 +282,18 @@ def _body_owners(norm_md: str, index: list[int], md_stems: list[tuple[int, int]]
     return owners
 
 
+def _md_stem_positions(text: str) -> list[tuple[int, int]]:
+    """md 里所有题号的位置（行首题号 + 粘连在句末的题号），按位置排序。
+
+    粘连形态（`…能量守恒定律。24. 请根据上述材料…`，丰台 2026 物理）不在行首，
+    只认行首会让第 24 题在 md 侧「不存在」：既报 md_has_no_such_stem，又把
+    它的正文判给上一题（body_belongs_to_stem_23，误报「前后题被合并」）。
+    """
+    found = {(m.start(), int(m.group(1))) for m in _STEM_ANY_RE.finditer(text)}
+    found |= {(m.start(1), int(m.group(1))) for m in _INLINE_STEM_RE.finditer(text)}
+    return sorted(found)
+
+
 def _md_stem_bodies(text: str) -> dict[int, list[str]]:
     """题号 -> 该题号后面那段正文的开头（归一化后前 12 字），用于验证「正文里真有 N 题」。"""
     out: dict[int, list[str]] = {}
@@ -378,8 +390,7 @@ def scan_paper(source: str, rel_path: Path, md_path: Path, rows: list[dict],
 
     md_text = md_path.read_text(encoding="utf-8", errors="ignore") if md_path.exists() else ""
     md_stem_counts: dict[int, int] = {}
-    for m in _STEM_ANY_RE.finditer(md_text):
-        no = int(m.group(1))
+    for _pos, no in _md_stem_positions(md_text):
         md_stem_counts[no] = md_stem_counts.get(no, 0) + 1
 
     issues: list[dict] = []
@@ -492,7 +503,7 @@ def scan_paper(source: str, rel_path: Path, md_path: Path, rows: list[dict],
         if rec.get("source") == source
     }
     norm_md, norm_index = _normalized_md(md_text)
-    md_stems = [(m.start(), int(m.group(1))) for m in _STEM_ANY_RE.finditer(md_text)]
+    md_stems = _md_stem_positions(md_text)
     stem_bodies = _md_stem_bodies(md_text)
     max_no = max(nums)
     report_llm_flag = subject_code_for_path(rel_path, default="") not in _UNREPAIRED_OK_SUBJECTS

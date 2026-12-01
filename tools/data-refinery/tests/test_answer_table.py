@@ -288,3 +288,48 @@ def test_vertical_fill_blank_table_keeps_formula_answers():
         "</table>"
     )
     assert parse_answer_table(line) == {9: "$\\frac{1}{9}$", 10: "8"}
+
+
+def test_scored_label_rows_keep_question_number_and_answer_cell():
+    """丰台 2026 物理：答案表是「16(4分) | 答案正文」逐行一对。
+
+    旧解析只认「题号是纯数字」的纵向表，`16(4分)` 里的题号带分值，
+    `_CELL_DIGITS_RE` 不匹配 → 17–26 题答案全部为空。分值只是版面信息，
+    必须剥掉后按题号取值；答案正文里的图也要保留（题 20 的两小问是图）。
+    """
+    line = (
+        "<table>"
+        '<tr><td>题号</td><td colspan="7">答案</td></tr>'
+        '<tr><td>16(4分)</td><td colspan="7">(1)20 (2)2510.8</td></tr>'
+        '<tr><td>17(2分)</td><td colspan="7">(1)引力(2)分子运动快慢与温度是否有关</td></tr>'
+        '<tr><td>20(4分)</td><td colspan="7">(1)<img src="images/a.jpg"/>(2)</td></tr>'
+        '<tr><td>21（4分）</td><td colspan="7">(1)5~20Ω</td></tr>'
+        "</table>"
+    )
+    assert parse_answer_table(line) == {
+        16: "(1)20 (2)2510.8",
+        17: "(1)引力(2)分子运动快慢与温度是否有关",
+        20: "(1)![](images/a.jpg)(2)",
+        21: "(1)5~20Ω",
+    }
+
+
+def test_scored_label_rows_keep_continuation_rows_and_skip_section_rows():
+    """同表里的「四、科普阅读题(共4分)」标题行不能当答案；带标签行之后的
+    数据记录表行归上一题（题 20 的 (2) 就是那张表的行标题）。"""
+    line = (
+        "<table>"
+        "<tr><td>四、科普阅读题(共4分)</td></tr>"
+        '<tr><td>20(4分)</td><td colspan="6">(1)(2)</td></tr>'
+        "<tr><td>U1/V</td><td></td><td></td><td></td><td></td><td></td></tr>"
+        "<tr><td>U/V</td><td></td><td></td><td></td><td></td><td></td></tr>"
+        "<tr><td>(其它解法正确的,均可相应得分)</td></tr>"
+        '<tr><td>24(4分)</td><td>(1)吸收(2)压缩</td></tr>'
+        '<tr><td>25(4分)</td><td>解:(1) $U=6V$</td></tr>'
+        "</table>"
+    )
+    assert parse_answer_table(line) == {
+        20: "(1)(2)\nU1/V\nU/V\n(其它解法正确的,均可相应得分)",
+        24: "(1)吸收(2)压缩",
+        25: "解:(1) $U=6V$",
+    }

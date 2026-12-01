@@ -4581,3 +4581,26 @@ MDM 描述文件（`com.apple.applicationaccess` 的 `allowAssistant=false`，ma
 - 迁移采用普通 active key 而非 generated column：当前 MySQL 不允许该表 generated column 与现有三条外键共存（实测 1215），普通列由发布/撤回事务原子维护。
 
 **验证**：迁移连续执行两次成功；`schema_reconcile.py` 86 张表结构差异 0（仅存在历史 `_bak_35_*` 备份表提示）。server 225 文件 / 3056 用例通过，`npm run build` 通过；web 199 文件 / 2077 用例通过，`npm run build` 通过。`npm run lint` 仍有 4 个与本批无关的存量 error（`tracker.test.ts`、`markdown.tsx` ×2、`MobilePointsPage.test.tsx`），31 个存量 warning；本批修改文件无新增 lint error。
+
+---
+
+## 2026-12-01 · 物理丰台 2026 期末：答案表新版式 + 题号粘在材料段末
+
+**现象**：`物理-初三(上)-202607-丰台-期末-试卷` 从第 17 题起答案全空（题库 17–23、26 为空，16/25 是「20、21题各4分…」这种分值说明），第 24 题整题不存在（扫描报「题号缺失 / 下一题以 (1) 开头却没有题干」）。
+
+**根因**三条，都在同一条链路上：
+
+1. **答案表新版式没认**。这份卷的答案区是 `题号(分值) | 答案正文` 逐行一对（`16(4分) | (1)20 (2)2510.8`），题号带分值。`parse_answer_table` 的三条分支（横向题号行+答案行 / 纵向纯数字题号 / 每格自带「N. 答案」）都要求题号是纯数字，整张表被判成「非答案表」。
+2. **大题标题里的分值分配被当成答案**。`三、实验探究题（共28分，16、20、21题各4分…）` 的括号里有「16、」，`_split_group_header_with_tail` 把它当行内首题，整段分值说明写成第 16 题答案；`五、计算题（共8分，25、26题各4分）` 同病写成 25 题。这两条假答案还**抢先占位**，让后面真正的表被判成重复忽略。
+3. **题号粘在科普材料段落末尾**：`…因此它工作时依旧遵循能量守恒定律。24. 请根据上述材料…`。行内粘连分支要求 `current is not None`，但材料段还没出题、`current` 为空 → 第 24 题不建；材料侧 `_stem_line_index` 只认行首题号，即使切出来也挂不上材料。
+
+**改动**：
+
+- `answer_blocks._parse_scored_rows`：新增「`N(分)` 标签格 + 右侧答案格」版式，`colspan` 不展开；标签行之后的续行（答案格里的数据记录表 `U1/V`、评分说明）归上一题 —— 第 20 题 (2) 的答案就是那张表的行标题。该分支先于 `len(rows) < 2` 判空（科普阅读题的小表只有一行 `24(4分)`）。只有这个分支保留 `<img src>`（→ `![](…)`），选择题格子仍走纯文本，避免图被当成非选项内容把整组跳过。
+- `answer_blocks._split_group_header_with_tail`：括号区间内的题号不算答案起点；`tail` 命中「题各N分 / 题N分 / 每题N分」一律丢弃。括号外的行内答案（`一、选择题(共8小题) 1.B 2.D`）不受影响。
+- `question_splitter._split_glued_next_stem` 分支放开 `current is None`（`last_stem_no > 0` 时）：题号粘在材料段末时按 `last_stem_no + 1` 拆出题目，并补 `last_stem_no` / `seen_stems`（原来这条分支不登记，后面会误报题号跳跃、重复题号也拦不住）。
+- `material_split._stem_position` / `pre_material_for`：题号除行首外也认「句末粘连」，并把该行题号之前的部分并入材料（否则最后一段整段丢失）；材料块止于本题题号行，不吞本题小问。
+- `recognition_scan._md_stem_positions`：md 侧题号同样认粘连形态，否则第 24 题既报 `md_has_no_such_stem`，又被判成「正文属于第 23 题」（`body_belongs_to_stem_23`，误报前后题合并）。
+- `question_labeler`：新增 `apply_answer_slot_exemption`（题干里的 `____`/`\_\_\_\_` 是作答空位、「……的问题是：」是开放问法，都不算内容缺失），并让 `_figure_missing_but_images_present` 在「图片引用夹在两个汉字之间」（绕排图被 MinerU 线性化进句子，`…竖直上下运 ![](x.jpg) 动…`）时不再按结构缺陷挡回。
+
+**验证**：重导该卷后 26 题答案全部就位（16–26 逐题比对 md 答案表），第 24 题带完整科普材料，题库 26 题 0 空答案、0 下架；`tests/test_answer_table.py` / `test_answer_blocks.py` / `test_material_split.py` / `test_question_labeler.py` / `test_recognition_scan.py` 补了 8 个回归用例，data-refinery 全量 2396 通过。

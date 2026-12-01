@@ -1085,22 +1085,35 @@ def _split_questions_only(text: str, md_path: Path,
         # 题干区行内粘连（MinerU 把选项行与下一题合并成一行）：
         # '…6层以下楼房。16.根据材料三…'。不拆的话整段被吞进上一题的选项 D，
         # 题16 直接消失（大兴 2024 实测）。只在题号 == 上一题+1 时生效。
-        if not ok and current is not None and (
+        # `current is None` 也要拆：科普材料还没结束、题号粘在材料段落末尾
+        # （`…能量守恒定律。24. 请根据上述材料…`，丰台 2026 物理题 24 整题消失）。
+        if not ok and (current is not None or last_stem_no > 0) and (
             (forced is not None and forced[1] == "inline_glued")
             or (forced_stem_map is None and i not in consumed)
         ):
-            expected = forced[0] if forced is not None else current.group_order + 1
+            if current is not None:
+                expected = (
+                    forced[0] if forced is not None else current.group_order + 1
+                )
+            else:
+                expected = forced[0] if forced is not None else last_stem_no + 1
             glued = _split_glued_next_stem(line, expected)
             if glued is not None:
                 head, tail_no, tail = glued
                 body, inline_gid = split_inline_group_header(head)
                 if body:
-                    current.content += "\n" + body
+                    if current is not None:
+                        current.content += "\n" + body
+                    elif policy.attach:
+                        # 题号前的材料：前半段仍属材料，别丢（物理/化学走
+                        # attach_pre_material，直接保留原文，无需在这里挂）
+                        scope_pending.append(body)
                 if inline_gid:
                     current_group_id = inline_gid
                     current_unified_score = None
                     current_score_map = None
-                questions.append(current)
+                if current is not None:
+                    questions.append(current)
                 if current_score_map is not None:
                     q_score = current_score_map.get(tail_no)
                 elif current_unified_score is not None:
@@ -1115,6 +1128,8 @@ def _split_questions_only(text: str, md_path: Path,
                     multi_choice=current_multi,
                     material_text=_material_for_new_stem() if policy.attach else None,
                 )
+                last_stem_no = max(last_stem_no, tail_no)
+                seen_stems.add(tail_no)
                 continue
 
         if ok:

@@ -78,17 +78,53 @@ def is_answer_structure_line(line: str) -> bool:
     return is_page_marker_line(line) or bool(_SECTION_HEADER_RE.match(line))
 
 
+def _paren_spans(text: str) -> list[tuple[int, int]]:
+    """成对括号（含全角、嵌套）的区间列表；未闭合的算到行尾。"""
+    spans: list[tuple[int, int]] = []
+    depth = 0
+    start = 0
+    for index, char in enumerate(text):
+        if char in "（(":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char in "）)" and depth:
+            depth -= 1
+            if depth == 0:
+                spans.append((start, index + 1))
+    if depth:
+        spans.append((start, len(text)))
+    return spans
+
+
+# 大题标题括号里的分值说明：`16、20、21题各4分` / `第17题5分`。
+_SCORE_ALLOCATION_RE = re.compile(r"题各\s*\d+|题\s*\d+\s*分|每题\s*\d+\s*分")
+
+
 def _split_group_header_with_tail(line: str) -> tuple[str | None, str]:
     match = _GROUP_HEADER_RE.match(line)
     if match is None:
         return None, line.strip()
     body = match.group(2).strip()
-    inline = _INLINE_NUMBER_RE.search(body)
+    # `三、实验探究题（共28分，16、20、21题各4分…）`：括号里的分值说明里也有
+    # 「16、」，旧逻辑把它当行内首题，整段分值写成第 16 题答案、还抢占了真正
+    # 的答案表（丰台 2026 物理）。括号内的题号一律不算答案起点。
+    spans = _paren_spans(body)
+    inline = next(
+        (
+            candidate
+            for candidate in _INLINE_NUMBER_RE.finditer(body)
+            if not any(start <= candidate.start() < end for start, end in spans)
+        ),
+        None,
+    )
     if inline:
         tail = body[inline.start():].strip()
     else:
         compact = _COMPACT_CHOICE_TAIL_RE.search(body)
         tail = compact.group("answers").strip() if compact else ""
+    if tail and _SCORE_ALLOCATION_RE.search(tail):
+        tail = ""
     return match.group(1), tail
 
 
@@ -517,7 +553,26 @@ class _TableCell:
     colspan: int = 1
 
 
-def _table_cell_rows(line: str) -> list[list[_TableCell]]:
+_IMG_TAG_RE = re.compile(
+    r"<img\b[^>]*\bsrc\s*=\s*[\"']([^\"']+)[\"'][^>]*>", re.IGNORECASE
+)
+
+
+def _cell_text(body: str, keep_media: bool = False) -> str:
+    """单元格 HTML → 文本。keep_media 时把 `<img src>` 还原成 Markdown 图片。
+
+    答案格里嵌图（丰台 2026 物理 20/26 题的小问就是电路图）时，整格剥标签
+    会把答案变成空串；只有「逐行题号+答案」版式需要保留图，选择题格子保持
+    纯文本（否则图会被当成非选项内容，整组被跳过）。
+    """
+    if keep_media:
+        body = _IMG_TAG_RE.sub(lambda m: f"![]({m.group(1)})", body)
+    return html.unescape(re.sub(r"<[^>]+>", "", body)).strip()
+
+
+def _table_cell_rows(
+    line: str, *, keep_media: bool = False
+) -> list[list[_TableCell]]:
     """HTML 表格 → 行×单元格（保留题号/答案格的 colspan）。"""
     rows = re.findall(r"<tr[^>]*>(.*?)</tr>", line, re.DOTALL)
     result: list[list[_TableCell]] = []
@@ -531,7 +586,7 @@ def _table_cell_rows(line: str) -> list[list[_TableCell]]:
             )
             colspan = int(span_match.group(1)) if span_match else 1
             cells.append(_TableCell(
-                text=html.unescape(re.sub(r"<[^>]+>", "", body)).strip(),
+                text=_cell_text(body, keep_media=keep_media),
                 colspan=max(1, colspan),
             ))
         result.append(cells)
@@ -707,6 +762,12 @@ def _parse_vertical(rows: list[list[str]]) -> dict[int, str]:
 _NUMBERED_ANSWER_CELL_RE = re.compile(
     r"^\s*(\d{1,2})\s*[.．]\s*(.+?)\s*$"
 )
+# 「题号(分值)」标签格：`16(4分)` / `21（4分）`。分值只是版面信息。
+_SCORED_LABEL_RE = re.compile(
+    r"^\s*(\d{1,2})\s*[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]\s*$"
+)
+# 大题标题行（`四、科普阅读题(共4分)`）：同表里的分区标题，不是上一题的续行。
+_SECTION_LABEL_RE = re.compile(r"^\s*[一二三四五六七八九十]+\s*、")
 
 
 def _parse_cell_numbered(
@@ -737,8 +798,52 @@ def answer_table_numbers(line: str) -> set[int]:
     return {int(n) for row in _table_rows(line) for n in _number_cells(row)}
 
 
+def _parse_scored_rows(cell_rows: list[list[_TableCell]]) -> dict[int, str]:
+    """逐行「题号(分值) | 答案正文」版式（丰台 2026 物理答案表）。
+
+    题号带分值（`17(2分)`），答案在右侧一格（常带 colspan）。旧的三条分支都
+    要求题号是纯数字，整张表被判成非答案表 → 17–26 题答案全空。
+
+    只认首格形如 `N(分)` 的行：分值汇总表（`题号|16|17` + `分值|4|4`）与
+    实验数据行（`U1/V`）都不匹配，所以一行也当答案，不要求成组出现
+    （科普阅读题的小表只有一行 `24(4分)`）。
+
+    带标签行之后的续行（答案格里的数据记录表 `U1/V`、评分说明）归上一题：
+    「(2) 画出实验数据记录表格」的答案就是那张表的行标题，丢掉只剩「(2)」。
+    大题标题（`四、科普阅读题(共4分)`）不是续行，跳过。
+    """
+    result: dict[int, str] = {}
+    current: int | None = None
+    for row in cell_rows:
+        cells = [cell.text for cell in row]
+        while cells and not cells[-1]:
+            cells.pop()
+        if not cells:
+            continue
+        match = _SCORED_LABEL_RE.match(cells[0])
+        if match is not None:
+            # 同一题的答案可能被拆成多格（`(1)…` + 图 + `(2)…`）；不插分隔符，
+            # 保持原卷的连续写法。
+            answer = "".join(cell for cell in cells[1:] if cell).strip()
+            current = int(match.group(1)) if answer else None
+            if answer:
+                result[current] = answer
+            continue
+        if current is None or _SECTION_LABEL_RE.match(cells[0]):
+            continue
+        extra = " | ".join(cell for cell in cells if cell).strip()
+        if extra:
+            result[current] = f"{result[current]}\n{extra}"
+    return result
+
+
 def parse_answer_table(line: str) -> dict[int, str]:
     """解析 HTML 答案表（题号→答案），按版式分派而非按位置猜。"""
+    # 「N(分) | 答案」逐行版式先判：它的标签格天生带分值，别的分支不会认；
+    # 单行小表（科普阅读题只有 24 一题）也要能读，故不套 len(rows) < 2。
+    scored = _parse_scored_rows(_table_cell_rows(line, keep_media=True))
+    if scored:
+        return scored
     cell_rows = _table_cell_rows(line)
     rows = [[cell.text for cell in row] for row in cell_rows]
     if len(rows) < 2:

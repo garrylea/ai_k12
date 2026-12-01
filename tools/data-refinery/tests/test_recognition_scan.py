@@ -761,3 +761,30 @@ def test_related_merged_issue_reopens_when_suspect_content_changes():
     }
     assert R.reopen_changed([old], [fresh]) == 1
     assert old["status"] == "pending"
+
+
+def test_inline_stem_is_visible_to_md_side(tmp_path):
+    """粘连在句末的题号也要算进 md 题号（丰台 2026 物理题 24）。
+
+    只认行首时：md_stem_counts 里没有 24 → 误报 md_has_no_such_stem；
+    md_stems 里没有 24 → 第 24 题正文被判给第 23 题（误报前后题被合并）。
+    """
+    md = _md(
+        tmp_path,
+        "23. 如图所示, 是某气敏电阻型酒精测试仪的电路图。\n\n"
+        "四、科普阅读题（共4分）\n\n"
+        "请阅读《空气能热水器》并回答 24 题。\n\n"
+        "空气能热水器是通过从外部环境搬运能量的方式，因此它工作时依旧遵循"
+        "能量守恒定律。24. 请根据上述材料，回答下列问题：\n\n"
+        "(1) 冷媒汽化时____热量。\n"
+    )
+    positions = R._md_stem_positions(md.read_text(encoding="utf-8"))
+    assert [no for _pos, no in positions] == [23, 24]
+
+    rows = _rows(
+        (23, "如图所示, 是某气敏电阻型酒精测试仪的电路图。"),
+        (24, "请根据上述材料，回答下列问题：\n(1) 冷媒汽化时____热量。"),
+    )
+    issues = R.scan_paper("卷A", Path("物理/x/卷A"), md, rows, None, [])
+    assert [i for i in issues if i.get("group_order") == 24 and
+            i.get("kind") == "merged_content"] == []

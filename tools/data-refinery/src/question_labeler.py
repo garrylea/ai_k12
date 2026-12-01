@@ -38,6 +38,50 @@ def _true_false_stem_is_self_contained(content: str) -> bool:
     return not text.endswith(_CUT_TAIL)
 
 
+# 题干里的作答空位（`____` / `＿＿`）与「……的问题是：」这类开放提问。
+# LLM 按「有没有把话说完」判完整性，会把二者都当成「内容缺失」。
+_BLANK_TOKEN_RE = re.compile(r"(?:\\?[_＿]){2,}")
+_BLANK_CLAIM_RE = re.compile(r"填空|横线|空格|下划线|填充")
+_TRUNCATION_CLAIM_RE = re.compile(r"缺失|截断|不完整|缺少|丢失")
+_OPEN_PROMPT_TAIL_RE = re.compile(
+    r"(?:问题|回答|说明|写出|分析|判断|结论)[^。；！？]{0,12}[:：]\s*$"
+)
+_SUBQ_MARK_RE = re.compile(r"(?m)^[ \t]*[（(]\d+[）)]")
+
+
+def apply_answer_slot_exemption(labeled) -> int:
+    """题干里的填空位 / 开放提问收尾不是「内容缺失」；返回清掉的题数。
+
+    两类可核对的误判（2026-12-01 丰台 2026 物理重抽实测，题 17/21 因此下架）：
+    - 题 21：`②____，读取电流表示数…` 是学生要填的步骤，LLM 判「填空标记未填充」；
+    - 题 17：`(2) … 该实验探究的问题是:` 是开放问法，LLM 判「关键提问被截断」。
+
+    判据是结构：**issue 必须是在说填空/截断**，且题干里确实有 `____`（或确实
+    以「……的问题是：」收尾并已含小问）。缺图/缺材料/整段被吞的题不受影响。
+    """
+    cleared = 0
+    for lab in labeled:
+        if lab.is_complete:
+            continue
+        issues = " ".join(str(i) for i in (lab.completeness_issues or []))
+        if not issues:
+            continue
+        content = lab.content or ""
+        blank_slot = bool(
+            _BLANK_CLAIM_RE.search(issues) and _BLANK_TOKEN_RE.search(content)
+        )
+        open_prompt = bool(
+            _TRUNCATION_CLAIM_RE.search(issues)
+            and _OPEN_PROMPT_TAIL_RE.search(content.rstrip())
+            and _SUBQ_MARK_RE.search(content)
+        )
+        if blank_slot or open_prompt:
+            lab.is_complete = True
+            lab.completeness_issues = []
+            cleared += 1
+    return cleared
+
+
 def apply_true_false_exemption(labeled) -> int:
     """把判断题「缺设问」的误判清掉（题干是陈述句不算缺陷）；返回清掉的题数。
 
@@ -290,6 +334,17 @@ _PURE_IMAGE_RE = re.compile(r'^!\[[^\]]*\]\([^)]*\)$')
 _STRUCTURAL_DEFECT_HINTS = ("截断", "选项", "缺号", "重复", "错位", "题干为空", "空题干")
 
 
+def _image_splits_sentence(content: str) -> bool:
+    """图片引用夹在**两个汉字之间**：MinerU 把绕排的图线性化进句子中间。
+
+    例：`…竖直上下运\\n![](images/x.jpg)\\n\\n动，电路中…`（丰台 2026 物理题 19）。
+    这是图文混排的版面还原问题，字一个没少，不是内容缺失。
+    """
+    return bool(re.search(
+        r"[\u4e00-\u9fff]\s*!\[[^\]]*\]\([^)]*\)\s*[\u4e00-\u9fff]", content or ""
+    ))
+
+
 def _figure_missing_but_images_present(content: str, issues: list) -> bool:
     """缺陷提到图、但题干/材料里其实有图片引用 → LLM 看不到图的误判。
 
@@ -299,13 +354,17 @@ def _figure_missing_but_images_present(content: str, issues: list) -> bool:
     题8/18/20/21/25 → 题4/15/24）。所以改成宽判据：**提到「图」+ 确实有图**即判完整。
 
     唯一例外是文本结构缺陷（截断/选项冲突/缺号），那是真问题，不能被这张网吞掉。
+    但「图片插在句子中间」本身就是这类抱怨的来源（图把一句话切开，LLM 说
+    「语句不连贯/错位」），字没少 —— 只要图确实夹在两个汉字之间就放行
+    （2026-12-01 丰台 2026 物理题 19 因此下架）。
 
     保守边界：content+material 一张图都没有时返回 False（真缺图，保持不完整）。
     """
     if '![' not in (content or ''):
         return False
     text = " ".join(str(x) for x in (issues or []))
-    if any(h in text for h in _STRUCTURAL_DEFECT_HINTS):
+    if any(h in text for h in _STRUCTURAL_DEFECT_HINTS) \
+            and not _image_splits_sentence(content):
         return False
     return "图" in text
 
@@ -681,6 +740,8 @@ class QuestionLabeler:
         # 判断题同理：陈述句没有「设问」是题型本身决定的，不是缺陷。
         # 只有题干为空或明显截断才保留缺陷（2026-11-06 海淀道法 8/10 误判）。
         apply_true_false_exemption([labeled])
+        # 题干里的 `____` 是作答空位、「……的问题是：」是开放问法，都不算内容缺失
+        apply_answer_slot_exemption([labeled])
         apply_english_cloze_exemption([labeled], self._subject)
         # 材料题「只切到第(1)问」的断言可用 Python 直接核对（题 26 误判）
         apply_material_subq_exemption([labeled])

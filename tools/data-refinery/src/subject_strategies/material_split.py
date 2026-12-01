@@ -129,12 +129,24 @@ MIN_PRE_MATERIAL_LEN = 30
 PRE_ANCHOR_WINDOW = 150
 
 
-def _stem_line_index(lines: list[str], n: int, start: int) -> int | None:
-    """从 start 起找题号 N 的行（`32.` / `32．` / `32、`，容忍加粗）。"""
+# 题号粘在材料段落末尾：`…能量守恒定律。24. 请根据上述材料…`（丰台 2026 物理）。
+_INLINE_STEM_RE = re.compile(r"[。；！？]\s*(?P<number>\d{1,3})\s*[.．、]\s*(?=\S)")
+
+
+def _stem_position(lines: list[str], n: int, start: int) -> tuple[int, int] | None:
+    """题号所在 (行号, 题号起始列)；行首题号列为 0，粘连在段末时列 > 0。
+
+    行首匹配优先（`32.` / `32．` / `32、`，容忍加粗），同一行内再认粘连在
+    句末的题号 —— 后者是「材料最后一段和题号被 MinerU 合成一行」的形态，
+    只按行首找会让整道题消失（丰台 2026 物理题 24）。
+    """
     pat = re.compile(rf"^\s*(?:\*\*)?{n}\s*[.．、]")
     for i in range(start, len(lines)):
         if pat.match(lines[i]):
-            return i
+            return i, 0
+        for match in _INLINE_STEM_RE.finditer(lines[i]):
+            if int(match.group("number")) == n:
+                return i, match.start("number")
     return None
 
 
@@ -146,18 +158,31 @@ def needs_pre_material(content: str) -> bool:
     return bool(_PRE_HINT.match((content or "").lstrip()))
 
 
-def pre_material_for(lines: list[str], stem_idx: int) -> str | None:
+def pre_material_for(
+    lines: list[str], stem_idx: int, inline_col: int = 0
+) -> str | None:
     """取 `stem_idx` 之前最近一个材料引导语起的材料块（不含题号行）。
 
-    材料块止于锚点后的**第一个题号行**：共享材料（「根据上述材料回答第 32、33 题」）
+    材料块止于**本题题号行**：共享材料（「根据上述材料回答第 32、33 题」）
     时，两道题拿到的是同一份，不会把上一题正文算进材料。
+
+    `inline_col > 0` 表示题号粘连在该行段末（材料最后一段与题号同一行），
+    这时该行题号之前的部分仍是材料，必须并进来，否则最后一段整段丢失。
     回填脚本按行号定位时直接用它（切题阶段用 `attach_pre_material`）。
     """
     for j in range(stem_idx - 1, max(-1, stem_idx - PRE_ANCHOR_WINDOW), -1):
         if not _PRE_ANCHOR.search(lines[j]):
             continue
-        end = next((k for k in range(j + 1, len(lines)) if _ANY_STEM_RE.match(lines[k])), stem_idx)
-        block = "\n".join(lines[j:end]).strip()
+        end = next(
+            (k for k in range(j + 1, len(lines)) if _ANY_STEM_RE.match(lines[k])),
+            stem_idx,
+        )
+        block_lines = lines[j:min(end, stem_idx)]
+        if inline_col:
+            head = lines[stem_idx][:inline_col].rstrip()
+            if head:
+                block_lines = [*block_lines, head]
+        block = "\n".join(block_lines).strip()
         return block if len(block) >= MIN_PRE_MATERIAL_LEN else None
     return None
 
@@ -182,26 +207,27 @@ def attach_pre_material(questions, lines: list[str]) -> int:
     if not lines or not questions:
         return 0
 
-    # 题号 → 行号（按题目顺序向后推进，避免命中答案区的同名题号）
-    stems: list[tuple[int, object]] = []
+    # 题号 → (行号, 行内列)（按题目顺序向后推进，避免命中答案区的同名题号）
+    stems: list[tuple[int, int, object]] = []
     cursor = 0
     for q in questions:
-        idx = _stem_line_index(lines, q.group_order, cursor)
-        if idx is None:
+        pos = _stem_position(lines, q.group_order, cursor)
+        if pos is None:
             continue
-        stems.append((idx, q))
+        idx, col = pos
+        stems.append((idx, col, q))
         cursor = idx + 1
     if not stems:
         return 0
 
-    # 每个锚点的材料 = 锚点行 → 其后的第一个题号行（不含）
+    # 每个锚点的材料 = 锚点行 → 本题题号行之前（不含）；粘连在段末时补该行前半段
     hits = 0
-    for idx, q in stems:
+    for idx, col, q in stems:
         if q.material_text and q.material_text.strip():
             continue
         if not _PRE_HINT.match((q.content or "").lstrip()):
             continue
-        block = pre_material_for(lines, idx)
+        block = pre_material_for(lines, idx, inline_col=col)
         if not block:
             continue
         q.material_text = block

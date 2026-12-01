@@ -204,3 +204,45 @@ def test_attach_pre_material_skips_when_already_has_material():
 
     lines = ["请阅读《X》并回答第 1 题。", "", "1. 请根据上述材料，回答下列问题："]
     assert attach_pre_material([Q()], lines) == 0
+
+
+_INLINE_STEM_PAPER = """23. 小京用电阻丝做了如图所示的实验，请分析并判断阻值大小关系。
+
+## 四、科普阅读题（共4分）
+
+请阅读《空气能热水器》并回答 24 题。
+
+## 空气能热水器
+
+空气能热水器也称热泵热水器，由于它具有高效、节能、环保、安全等优点，已成为继燃气热水器、电热水器、太阳能热水器之后的新一代热水器。
+
+空气能热水器是通过从外部环境中“搬运”能量的方式，使冷水增加的内能多于压缩机消耗的电能，并非是在工作中创生了能量，因此它工作时依旧遵循能量守恒定律。24. 请根据上述材料，回答下列问题：
+
+(1) 冷媒通过膨胀阀进入蒸发器发生汽化, 从周围空气中____热量。
+
+(2) 压缩机将冷媒变成高温高压气体的过程中, 其能量转化相当于四冲程汽油机的____冲程。
+"""
+
+
+def test_stem_glued_to_material_paragraph_is_split_out_with_material():
+    """题号粘在科普材料段落末尾（`…能量守恒定律。24. 请根据上述材料…`）。
+
+    丰台 2026 物理第 24 题整题消失（题号跳跃 23→25），因为材料还没结束、
+    `current` 为空时行内粘连分支不触发；而题号前的材料又只能按行首题号定位，
+    所以即使切出题也挂不上材料。
+    """
+    from pathlib import Path
+    from question_splitter import split_page
+    from subject_strategies import get_strategy
+
+    qs = split_page(_INLINE_STEM_PAPER, Path("fake.md"), get_strategy("physics"))
+    assert [q.group_order for q in qs] == [23, 24]
+
+    q24 = next(q for q in qs if q.group_order == 24)
+    # 题干从「请根据上述材料」开始，段落正文不重复进题干
+    assert q24.content.startswith("请根据上述材料")
+    assert "能量守恒定律" not in q24.content
+    # 材料含段落正文（含与题号同一行的前半段），但不吞掉本题小问
+    assert q24.material_text and "热泵热水器" in q24.material_text
+    assert "能量守恒定律" in q24.material_text
+    assert "冷媒通过膨胀阀" not in q24.material_text

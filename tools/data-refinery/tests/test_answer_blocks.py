@@ -462,3 +462,44 @@ def test_answer_region_skips_multiquestion_contamination():
     )
     assert not any(fragment.question_no == 1 for fragment in result.fragments)
     assert any(issue.code == "answer_sections_ambiguous" for issue in result.issues)
+
+
+def test_group_header_score_allocation_is_not_an_answer():
+    """大题标题里的分值说明不是答案（丰台 2026 物理第 16/25 题被写成标题）。
+
+    `三、实验探究题（共28分，16、20、21题各4分…）` 旧逻辑把 `16、` 当成行内
+    首题、整段分值说明写成第 16 题答案，并抢先占位、让后面真正的答案表被当
+    重复忽略；`五、计算题（共8分，25、26题各4分）` 同病。
+    """
+    lines = [
+        "三、实验探究题（共28分，16、20、21题各4分，17题2分，18、22、23题各3分，19题5分）",
+        "<table><tr><td>16(4分)</td><td>(1)20 (2)2510.8</td></tr>"
+        "<tr><td>17(2分)</td><td>(1)引力</td></tr></table>",
+        "",
+        "五、计算题（共8分，25、26题各4分）",
+        "<table><tr><td>25(4分)</td><td>解:(1) $U=6V$</td></tr>"
+        "<tr><td>26(4分)</td><td>解:(1) $I=4A$</td></tr></table>",
+    ]
+    questions = [AnswerQuestion(no=n, group_id=None) for n in (16, 17, 25, 26)]
+    result = parse_answer_region(
+        [AnswerLine(line_no=i + 1, text=t) for i, t in enumerate(lines)],
+        questions,
+        first_line_no=1,
+    )
+    got = {f.question_no: f.text for f in result.fragments}
+    assert got == {16: "(1)20 (2)2510.8", 17: "(1)引力", 25: "解:(1) $U=6V$",
+                   26: "解:(1) $I=4A$"}
+    assert not [i for i in result.issues if i.code == "answer_duplicate_ignored"]
+
+
+def test_group_header_keeps_inline_answers_after_its_parenthetical():
+    """括号里的题量/分值说明要剥掉，括号后的行内答案照旧解析。"""
+    lines = ["一、选择题(共8道小题，每小题2分，共16分) 1.B 2.D 3.A"]
+    questions = [AnswerQuestion(no=n, group_id="一") for n in (1, 2, 3)]
+    result = parse_answer_region(
+        [AnswerLine(line_no=1, text=lines[0])],
+        questions,
+        first_line_no=1,
+    )
+    got = {f.question_no: f.text for f in result.fragments}
+    assert got == {1: "B", 2: "D", 3: "A"}
