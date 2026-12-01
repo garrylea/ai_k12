@@ -18,6 +18,16 @@ describe('TRAINING_SUBJECTS', () => {
     expect(values(SUBJECT_CHEMISTRY)).not.toContain('calculation');
     expect(values(SUBJECT_POLITICS)).not.toContain('calculation');
   });
+
+  it('专项模式能力位：数学三项，其余五科知识点+试卷题号', () => {
+    const modes = (id: number) => getTrainingSubject(id)?.targetedModes;
+    expect(modes(SUBJECT_MATH)).toEqual(['kp', 'model', 'paper']);
+    expect([
+      SUBJECT_CHINESE, SUBJECT_ENGLISH, SUBJECT_PHYSICS, SUBJECT_CHEMISTRY, SUBJECT_POLITICS,
+    ].map(modes)).toEqual([
+      ['kp', 'paper'], ['kp', 'paper'], ['kp', 'paper'], ['kp', 'paper'], ['kp', 'paper'],
+    ]);
+  });
 });
 
 describe('学科辅助函数', () => {

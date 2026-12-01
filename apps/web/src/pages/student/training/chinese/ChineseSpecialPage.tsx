@@ -77,7 +77,7 @@ const CARDS: TrainingCard[] = [
   { key: 'interpretation', title: '古诗文解释', subtitle: '重点字词 · 逐句翻译', ariaLabel: '进入古诗文解释', path: '/student/training/chinese/interpretation', icon: AnnotateIcon, tone: 'blue' },
   { key: 'meaning', title: '古诗含义', subtitle: '深层含义 · 作者情感', ariaLabel: '进入古诗含义', path: '/student/training/chinese/meaning', icon: MeaningIcon, tone: 'brand' },
   { key: 'exam', title: '真题考试', subtitle: '限时整卷 · 交卷看得分', ariaLabel: '进入语文真题考试', path: '/student/training/exam?subjectId=2', icon: ExamIcon, tone: 'blue' },
-  { key: 'targeted', title: '专项练习', subtitle: '按知识点 · 自选题量', ariaLabel: '进入语文专项练习', path: '/student/training/targeted?subjectId=2', icon: TargetIcon, tone: 'brand' },
+  { key: 'targeted', title: '专项练习', subtitle: '按知识点或题号 · 自选题量', ariaLabel: '进入语文专项练习', path: '/student/training/targeted?subjectId=2', icon: TargetIcon, tone: 'brand' },
   { key: 'errors', title: '错题练习', subtitle: '语文错题 · 答对清零', ariaLabel: '进入语文错题练习', path: '/student/training/errors?subjectId=2', icon: ErrorIcon, tone: 'blue' },
 ];
 

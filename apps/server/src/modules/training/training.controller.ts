@@ -203,7 +203,8 @@ export class TrainingController {
    *  不筛题型、题量受家长档位约束（不超过可练数，档位未开则 400）。
    *
    *  **试卷题号（2026-11-18，2026-11-28 开放其它学科）**：`{grade, semester, paperQuestionNo}`
-   *  与 kpId / 模型三选一。支持学科 1/2/3/4/5/9、不筛题型；无卷由数据层返回空，
+   *  与 kpId / 模型三选一。支持学科 1/2/3/4/5/9、不筛题型；列表接口无卷返回空选项，
+   *  开练时无卷由服务层 400。
    *  服务层信任控制器已校验，因此互斥与参数完整性判断必须留在这里。 */
   @Post('targeted/start')
   async startTargetedPractice(

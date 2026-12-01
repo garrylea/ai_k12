@@ -322,7 +322,7 @@ describe('TargetedConfigPage 语文（subjectId=2）', () => {
     await renderPage(['/?subjectId=2']);
 
     expect(screen.getByText('语文 · 专项')).toBeTruthy();
-    // 模式切换只给数学（语文没有模型微专题）
+    // 中考模型只给数学；其它学科有知识点/试卷题号两个入口
     expect(screen.queryByRole('button', { name: '中考模型' })).toBeNull();
     // 只有 cn_targeted 组（数学/英语组不显示）
     expect(screen.getByRole('button', { name: /^3 题/ })).toBeTruthy();

@@ -37,7 +37,7 @@ export interface SubjectTypeOption {
   label: string;
 }
 
-/** 专项配置页的选题方式；数组顺序 = Chip 显示顺序，首个为默认。 */
+/** 专项配置页的选题方式；数组顺序 = Chip 显示顺序。默认模式由配置页状态决定（当前为知识点）。 */
 export type TargetedMode = 'kp' | 'model' | 'paper';
 
 export interface TrainingSubjectConfig {

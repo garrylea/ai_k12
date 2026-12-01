@@ -919,6 +919,8 @@ describe('TrainingService.startTargetedPractice', () => {
       type: null, count: 1,
     });
     expect(r.questions.map((q) => q.questionId)).toEqual([501]);
+    expect(deps.questionsRepo.findPaperPositionUntriedQuestions)
+      .toHaveBeenCalledWith(7, 2, '初三', 'first', 12, 1);
     expect(deps.trainingSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       student_id: 7, subject_id: 2, task_code: 'cn_targeted',
       tier_key: '1', ref_type: 'paper_position', ref_id: 12,
