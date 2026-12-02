@@ -550,7 +550,7 @@
 | POST | `/api/training/paper-practice/start` | 请求 `{paperId,batchSize}`；`batchSize` 仅 1/2/3。有未完成会话则复用并更新题量，否则创建新尝试。返回 `{sessionId}`。试卷不存在 404，非数学/物理 400。 | MVP |
 | GET | `/api/training/paper-practice/sessions/{id}` | 读取本人会话与下一组：`{sessionId,sessionUid,paperId,paperTitle,subjectId,status,batchSize,completedQuestionCount,totalQuestionCount,questions,needsCompletion,summary?}`。`questions` 只含下一组未完成原卷题号组的小问行，不含答案/解析；全部答完但未结算时 `needsCompletion=true`；已完成时返回 `summary`。非本人/不存在 404。 | MVP |
 | PATCH | `/api/training/paper-practice/sessions/{id}` | 请求 `{batchSize:1\|2\|3}`，只影响后续未下发题组；返回更新后的会话。状态迁移类请求显式 200。 | MVP |
-| POST | `/api/training/paper-practice/sessions/{id}/complete` | 显式 200。校验全部题组完成（含主观题已确认自评）；未完成 409/1001。所有题组完成后置 `completed_at`，按学科 `math_paper/physics_paper` 发一次分，幂等键 `paper-practice:<studentId>:<paperId>`。返回 `{completed:true,summary,points?}`；重复调用本次 `pointsAwarded=0`，发分失败可重试。 | MVP |
+| POST | `/api/training/paper-practice/sessions/{id}/complete` | 显式 200。校验全部题组完成（含主观题已确认自评）；未完成 409/1001。所有题组完成后置 `completed_at`，按学科 `math_paper/physics_paper` 发一次分，幂等键 `paper-practice:<studentId>:<paperId>`。返回 `{completed:true,summary,points?,pointsAwardFailed?}`；重复调用本次 `pointsAwarded=0`；发分故障时完成状态保留并带 `pointsAwardFailed:true`，再次调用可补发。 | MVP |
 
 `paper_practice` 是新增错题来源，归家长端训练轨；判题与自评的 source 扩展同样见 §4.18。
 

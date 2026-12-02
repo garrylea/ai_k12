@@ -1,6 +1,6 @@
 # 数学 / 物理试卷分段练习 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 为数学、物理真题卷增加不限时、按原卷题号分组、可跨次恢复的 1/2/3 题分段练习。
 
@@ -35,7 +35,7 @@
 - Produces: session rows expose `paper_id: number | null`, `paper_batch_size: number | null`.
 - Produces: `CreatePaperPracticeSessionInput` and `PaperPracticeSessionRow`.
 
-- [ ] **Step 1: Write the failing repository/type test**
+- [x] **Step 1: Write the failing repository/type test**
 
 ```ts
 it('creates a paper-practice session with paper id and batch size', async () => {
@@ -60,12 +60,12 @@ it('creates a paper-practice session with paper id and batch size', async () => 
 });
 ```
 
-- [ ] **Step 2: Run it and verify RED**
+- [x] **Step 2: Run it and verify RED**
 
 Run: `cd apps/server && npm test -- src/database/repositories/special-practice-sessions.repo.test.ts`
 Expected: FAIL because `createPaperPracticeSession` does not exist.
 
-- [ ] **Step 3: Add the idempotent migration**
+- [x] **Step 3: Add the idempotent migration**
 
 ```sql
 SET @has_paper_id := (
@@ -105,7 +105,7 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 ```
 
-- [ ] **Step 4: Add repository method and types**
+- [x] **Step 4: Add repository method and types**
 
 ```ts
 export interface CreatePaperPracticeSessionInput {
@@ -123,12 +123,12 @@ export interface CreatePaperPracticeSessionInput {
 Implement `createPaperPracticeSession` with `INSERT IGNORE`; when the UID already
 exists, load and validate the owned row exactly like `upsertSession`.
 
-- [ ] **Step 5: Run test and build**
+- [x] **Step 5: Run test and build**
 
 Run: `cd apps/server && npm test -- src/database/repositories/special-practice-sessions.repo.test.ts`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add tools/db/migrations/2026-12-02_paper_segmented_practice.sql \
@@ -151,7 +151,7 @@ git commit -m "feat(db): 增加试卷分段练习会话字段"
 - `PaperPracticeQuestionRow` includes `questionId`, `questionNo`, `subNo`, `text`, `type`, `options`, `materialText`, `materialUrl`, `materialPosition`, `subjectId`, `hasAnswer`.
 - `answered` is `Map<number, { judgedAt: Date | null; method: string | null; selfAssessState: string | null }>` keyed by `questionId`.
 
-- [ ] **Step 1: Write failing grouping tests**
+- [x] **Step 1: Write failing grouping tests**
 
 ```ts
 it('groups sub-questions under one original question number', () => {
@@ -186,12 +186,12 @@ it('selects the first N incomplete original-question groups', () => {
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.logic.test.ts`
 Expected: FAIL because the module does not exist.
 
-- [ ] **Step 3: Implement the pure functions**
+- [x] **Step 3: Implement the pure functions**
 
 Completion rule:
 
@@ -210,12 +210,12 @@ A group is complete only when every question row is complete.
 `selectNextPaperPracticeGroup` filters incomplete groups, preserves order, and takes
 at most `batchSize` groups.
 
-- [ ] **Step 4: Run test and verify GREEN**
+- [x] **Step 4: Run test and verify GREEN**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.logic.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/server/src/modules/training/paper-practice.logic.ts \
@@ -235,7 +235,7 @@ git commit -m "feat(training): 增加试卷题组切分逻辑"
 - Produces: `PaperPracticeRepository.findPaperPaperQuestions(paperId)`, `findLatestSession(studentId, paperId)`, `findSessionOwned(sessionId, studentId)`, `findAnswers(sessionId)`, `listStatusRows(studentId, subjectIds)`, `markCompleted(sessionId, studentId)`.
 - Produces: `updateBatchSize(sessionId, studentId, batchSize)`, `countSessions(studentId, paperId)`, `findQuestionBelongsToPaper(paperId, questionId)`.
 
-- [ ] **Step 1: Write failing SQL-shape tests**
+- [x] **Step 1: Write failing SQL-shape tests**
 
 ```ts
 it('loads active in-exam questions using original paper numbers', async () => {
@@ -255,28 +255,28 @@ it('validates that a question belongs to a paper', async () => {
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/server && npm test -- src/database/repositories/paper-practice.repo.test.ts`
 Expected: FAIL because the repo does not exist.
 
-- [ ] **Step 3: Implement repository methods**
+- [x] **Step 3: Implement repository methods**
 
 Use `INJECT DATABASE_POOL`, parameterized SQL, and the same question serialization
 columns as `ExamPapersRepository.findQuestionsByPaperId`.
 
 `listStatusRows` may return joined session/paper rows; service computes per-paper status.
 
-- [ ] **Step 4: Export repo and types**
+- [x] **Step 4: Export repo and types**
 
 Add `PaperPracticeRepository` and its row types to `repositories/index.ts`.
 
-- [ ] **Step 5: Run tests**
+- [x] **Step 5: Run tests**
 
 Run: `cd apps/server && npm test -- src/database/repositories/paper-practice.repo.test.ts`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/server/src/database/repositories/paper-practice.repo.ts \
@@ -297,7 +297,7 @@ git commit -m "feat(training): 增加分段练习仓储"
 - Consumes: Task 1-3 repos and pure functions.
 - Produces: `start(studentId, { paperId, batchSize })`, `getSession(studentId, sessionId)`, `updateBatchSize(studentId, sessionId, batchSize)`, `statuses(studentId, subjectId)`, `complete(studentId, sessionId)`.
 
-- [ ] **Step 1: Write failing service tests**
+- [x] **Step 1: Write failing service tests**
 
 ```ts
 it('creates a new session and returns the first batch', async () => {
@@ -321,12 +321,12 @@ it('rejects a paper from another subject', async () => {
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.service.test.ts`
 Expected: FAIL because the service does not exist.
 
-- [ ] **Step 3: Implement DTO and service**
+- [x] **Step 3: Implement DTO and service**
 
 DTO shapes:
 
@@ -355,11 +355,11 @@ Service must:
 - return `needsCompletion=true` when no incomplete groups remain;
 - reject nonexistent/inactive papers and incompatible subject.
 
-- [ ] **Step 4: Register dependencies**
+- [x] **Step 4: Register dependencies**
 
 Add `PaperPracticeRepository` and `PaperPracticeService` to `TrainingModule.providers`.
 
-- [ ] **Step 5: Run test and server build**
+- [x] **Step 5: Run test and server build**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.service.test.ts`
 Expected: PASS.
@@ -367,7 +367,7 @@ Expected: PASS.
 Run: `cd apps/server && npm run build`
 Expected: exit 0.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/server/src/modules/training/dto/paper-practice.dto.ts \
@@ -389,7 +389,7 @@ git commit -m "feat(training): 实现分段练习会话服务"
 - Consumes: `PaperPracticeService` from Task 4.
 - Produces: 5 endpoints listed in spec §8.
 
-- [ ] **Step 1: Write failing controller validation tests**
+- [x] **Step 1: Write failing controller validation tests**
 
 ```ts
 it('rejects unsupported subjects before calling the service', async () => {
@@ -405,12 +405,12 @@ it('rejects batch sizes outside 1, 2, 3', async () => {
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.controller.test.ts`
 Expected: FAIL because controller does not exist.
 
-- [ ] **Step 3: Implement routes**
+- [x] **Step 3: Implement routes**
 
 ```text
 GET   /api/training/paper-practice/status
@@ -423,12 +423,12 @@ POST  /api/training/paper-practice/sessions/:id/complete
 Use `JwtAuthGuard`, `RolesGuard`, `@Roles('student')`, `@CurrentUser().sub`.
 `complete` uses `@HttpCode(200)`.
 
-- [ ] **Step 4: Register controller and run tests**
+- [x] **Step 4: Register controller and run tests**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.controller.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/server/src/modules/training/paper-practice.controller.ts \
@@ -455,7 +455,7 @@ git commit -m "feat(training): 增加分段练习接口"
 - Produces: source union includes `paper_practice`.
 - Produces: server-derived `sessionModule`, `title`, `questionCount`, and `sourceRefId`.
 
-- [ ] **Step 1: Write failing security test**
+- [x] **Step 1: Write failing security test**
 
 ```ts
 it('rejects a question outside the paper-practice session paper', async () => {
@@ -470,12 +470,12 @@ it('rejects a question outside the paper-practice session paper', async () => {
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.judge.test.ts`
 Expected: FAIL because `paper_practice` is rejected by the current whitelist.
 
-- [ ] **Step 3: Extend source types and whitelist**
+- [x] **Step 3: Extend source types and whitelist**
 
 Update all source unions and controller checks to:
 
@@ -485,7 +485,7 @@ Update all source unions and controller checks to:
 
 In `JudgeCoreService.SOURCE_MODULE`, map `paper_practice` to `training_targeted`.
 
-- [ ] **Step 4: Validate ownership and paper membership**
+- [x] **Step 4: Validate ownership and paper membership**
 
 Before judging `paper_practice`, load the session by UID and verify:
 
@@ -497,19 +497,19 @@ Before judging `paper_practice`, load the session by UID and verify:
 
 Use the session's `paper_id`, title, and question count rather than client values.
 
-- [ ] **Step 5: Preserve paper-practice module in answer history**
+- [x] **Step 5: Preserve paper-practice module in answer history**
 
 Add an optional `sessionModule` input to `TrainingService.judgeTraining` and
 `SelfAssessmentSettlementService.submitDefaultIncorrect`; use
 `math_paper_practice` / `physics_paper_practice` for this source.
 Set `sourceRefId=sessionId` on the error-book write.
 
-- [ ] **Step 6: Run focused tests**
+- [x] **Step 6: Run focused tests**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.judge.test.ts src/modules/training/training.service.test.ts src/modules/practice/judge-core.service.test.ts`
 Expected: PASS.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add apps/server/src/modules/training/dto/judge-training.dto.ts \
@@ -535,7 +535,7 @@ git commit -m "feat(training): 接入分段练习判题与自评"
 - Consumes: `PointsService.award`, existing `paperTaskCode(subjectId)`.
 - Produces: idempotent completion response with summary and optional points.
 
-- [ ] **Step 1: Write failing completion tests**
+- [x] **Step 1: Write failing completion tests**
 
 ```ts
 it('refuses completion while a self-assessment is unconfirmed', async () => {
@@ -553,12 +553,12 @@ it('awards the paper task once when all groups are complete', async () => {
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.completion.test.ts`
 Expected: FAIL because completion is not implemented.
 
-- [ ] **Step 3: Implement completion**
+- [x] **Step 3: Implement completion**
 
 Completion must:
 
@@ -570,16 +570,16 @@ Completion must:
 - allow a later complete call to retry a previously failed award;
 - return summary counts from `special_answer_records`.
 
-- [ ] **Step 4: Add parent track mapping**
+- [x] **Step 4: Add parent track mapping**
 
 Add `paper_practice` to `TRACK_SOURCES.training` and update its partition test.
 
-- [ ] **Step 5: Run focused tests**
+- [x] **Step 5: Run focused tests**
 
 Run: `cd apps/server && npm test -- src/modules/training/paper-practice.completion.test.ts src/database/repositories/parent-insights.repo.test.ts`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/server/src/modules/training/paper-practice.service.ts \
@@ -605,7 +605,7 @@ git commit -m "feat(training): 完成分段练习结算"
 - Produces: `completePaperPractice(sessionId)`.
 - Produces: config flag `supportsPaperPractice`.
 
-- [ ] **Step 1: Write failing list tests**
+- [x] **Step 1: Write failing list tests**
 
 ```tsx
 it('shows segmented-practice mode for math and opens batch selection', async () => {
@@ -623,21 +623,21 @@ it('does not show segmented-practice mode for Chinese', async () => {
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/web && npm test -- src/pages/student/training/ExamListPage.test.tsx`
 Expected: FAIL because segmented-practice UI does not exist.
 
-- [ ] **Step 3: Add frontend API types and functions**
+- [x] **Step 3: Add frontend API types and functions**
 
 Use the exact response shapes from spec §8. Use `fetchApi`.
 
-- [ ] **Step 4: Add subject config flag**
+- [x] **Step 4: Add subject config flag**
 
 Add `supportsPaperPractice?: boolean` to `TrainingSubjectConfig`; set it only for
 math and physics.
 
-- [ ] **Step 5: Implement list modal**
+- [x] **Step 5: Implement list modal**
 
 Flow:
 
@@ -650,7 +650,7 @@ paper card click
 
 Fetch bulk statuses alongside papers and render only user-relevant progress text.
 
-- [ ] **Step 6: Run tests and lint**
+- [x] **Step 6: Run tests and lint**
 
 Run: `cd apps/web && npm test -- src/pages/student/training/ExamListPage.test.tsx`
 Expected: PASS.
@@ -658,7 +658,7 @@ Expected: PASS.
 Run: `cd apps/web && npm run lint`
 Expected: exit 0.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add apps/web/src/services/api.ts \
@@ -679,7 +679,7 @@ git commit -m "feat(web): 增加分段练习入口"
 - Consumes: Task 8 API functions and `PaperPracticeSession`.
 - Produces: route `/student/training/paper-practice/run/:sessionId`.
 
-- [ ] **Step 1: Write failing page tests**
+- [x] **Step 1: Write failing page tests**
 
 ```tsx
 it('renders original question numbers and advances to the next batch', async () => {
@@ -699,12 +699,12 @@ it('restores from the returned next unanswered questions after refresh', async (
 });
 ```
 
-- [ ] **Step 2: Run and verify RED**
+- [x] **Step 2: Run and verify RED**
 
 Run: `cd apps/web && npm test -- src/pages/student/training/PaperPracticeRunPage.test.tsx`
 Expected: FAIL because the page does not exist.
 
-- [ ] **Step 3: Implement page**
+- [x] **Step 3: Implement page**
 
 Use `QuestionRunner` with:
 
@@ -723,16 +723,16 @@ and points feedback without duplicate celebration.
 
 Allow batch-size adjustment through the PATCH API and then refetch the next batch.
 
-- [ ] **Step 4: Add route**
+- [x] **Step 4: Add route**
 
 Wrap with `RequireRole role="student"`.
 
-- [ ] **Step 5: Run tests**
+- [x] **Step 5: Run tests**
 
 Run: `cd apps/web && npm test -- src/pages/student/training/PaperPracticeRunPage.test.tsx`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/web/src/pages/student/training/PaperPracticeRunPage.tsx \
@@ -753,7 +753,7 @@ git commit -m "feat(web): 实现分段练习答题页"
 **Interfaces:**
 - No runtime interfaces; docs must match Task 1-9 exactly.
 
-- [ ] **Step 1: Update PRD**
+- [x] **Step 1: Update PRD**
 
 Add segmented practice under §6.3 with:
 
@@ -765,11 +765,11 @@ Add segmented practice under §6.3 with:
 - one paper award per student/paper;
 - exam remains unchanged.
 
-- [ ] **Step 2: Update API docs and OpenAPI**
+- [x] **Step 2: Update API docs and OpenAPI**
 
 Record the 5 endpoints, DTOs, `source` extension, idempotency and errors in both files.
 
-- [ ] **Step 3: Add constraint file**
+- [x] **Step 3: Add constraint file**
 
 Create `docs/constraints/试卷分段练习.md` with:
 
@@ -782,7 +782,7 @@ Create `docs/constraints/试卷分段练习.md` with:
 
 Add it to root `AGENTS.md` authoritative-doc index.
 
-- [ ] **Step 4: Verify endpoint lists match**
+- [x] **Step 4: Verify endpoint lists match**
 
 Run:
 
@@ -792,7 +792,7 @@ rg -n "paper-practice" docs/API接口与数据流设计文档.md docs/api/openap
 
 Expected: the same 5 paths appear in both.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add docs/K12智学系统-产品需求文档.md \
@@ -808,22 +808,22 @@ git commit -m "docs: 同步试卷分段练习设计"
 **Files:**
 - No new files.
 
-- [ ] **Step 1: Run server tests**
+- [x] **Step 1: Run server tests**
 
 Run: `cd apps/server && npm test`
 Expected: 0 failures.
 
-- [ ] **Step 2: Run server build**
+- [x] **Step 2: Run server build**
 
 Run: `cd apps/server && npm run build`
 Expected: exit 0.
 
-- [ ] **Step 3: Run frontend tests**
+- [x] **Step 3: Run frontend tests**
 
 Run: `cd apps/web && npm test`
 Expected: 0 failures.
 
-- [ ] **Step 4: Run frontend lint and build**
+- [x] **Step 4: Run frontend lint and build**
 
 Run: `cd apps/web && npm run lint`
 Expected: exit 0.
@@ -831,7 +831,7 @@ Expected: exit 0.
 Run: `cd apps/web && npm run build`
 Expected: exit 0.
 
-- [ ] **Step 5: Verify DB DDL**
+- [x] **Step 5: Verify DB DDL**
 
 Run:
 
@@ -842,7 +842,7 @@ rg -n "paper_id|paper_batch_size|idx_sps_student_paper" \
 
 Expected: every new schema element appears in both files.
 
-- [ ] **Step 6: Manual acceptance**
+- [x] **Step 6: Manual acceptance**
 
 1. 数学 40+ 题卷每次 1 题，退出后从下一题恢复。
 2. 切到每次 3 题，下一组按原卷顺序。
@@ -852,7 +852,7 @@ Expected: every new schema element appears in both files.
 6. 整卷完成只发一次积分，重练不重复发。
 7. 原整卷模拟倒计时、交卷、结果页无回归。
 
-- [ ] **Step 7: Final commit if verification produced fixes**
+- [x] **Step 7: Final commit if verification produced fixes**
 
 ```bash
 git add \

@@ -12416,6 +12416,10 @@ components:
                 to: { type: string }
               required: [from, to]
           required: [pointsAwarded, balance, totalEarned, levelUp]
+        pointsAwardFailed:
+          type: boolean
+          enum: [true]
+          description: 整卷已完成但积分发送故障；再次调用完成端点可重试补发
       required: [completed, summary]
 
     TrainingHintRequest:
