@@ -1,0 +1,192 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PaperPracticeService } from './paper-practice.service.js';
+import type { PaperPracticeQuestionRow } from './paper-practice.logic.js';
+
+function question(overrides: Partial<PaperPracticeQuestionRow> = {}): PaperPracticeQuestionRow {
+  return {
+    questionId: 1,
+    questionNo: 1,
+    subNo: 0,
+    text: '题干',
+    type: 'choice',
+    options: null,
+    materialText: null,
+    materialUrl: null,
+    subjectId: 1,
+    hasAnswer: 1,
+    ...overrides,
+  };
+}
+
+function makeService() {
+  const repo = {
+    findPaper: vi.fn().mockResolvedValue({ id: 12, subject_id: 1, title: '2025 海淀一模' }),
+    findPaperQuestions: vi.fn().mockResolvedValue([
+      question({ questionId: 1, questionNo: 1 }),
+      question({ questionId: 2, questionNo: 2 }),
+      question({ questionId: 3, questionNo: 3 }),
+    ]),
+    findLatestSession: vi.fn().mockResolvedValue(null),
+    findSessionByIdOwned: vi.fn(),
+    findSessionByUidOwned: vi.fn(),
+    countSessions: vi.fn().mockResolvedValue(0),
+    findAnswers: vi.fn().mockResolvedValue([]),
+    updateBatchSize: vi.fn().mockResolvedValue(1),
+    markCompleted: vi.fn().mockResolvedValue(1),
+    questionBelongsToPaper: vi.fn().mockResolvedValue(true),
+    listPapers: vi.fn().mockResolvedValue([]),
+    listPaperPracticeSessions: vi.fn().mockResolvedValue([]),
+  };
+  const sessions = {
+    createPaperPracticeSession: vi.fn().mockResolvedValue(88),
+  };
+  return {
+    service: new PaperPracticeService(repo as any, sessions as any),
+    repo,
+    sessions,
+  };
+}
+
+describe('PaperPracticeService', () => {
+  it('creates a new session and returns the first original-question batch', async () => {
+    const { service, repo, sessions } = makeService();
+
+    const started = await service.start(7, { paperId: 12, batchSize: 2 });
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 88,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    const state = await service.getSession(7, started.sessionId);
+
+    expect(sessions.createPaperPracticeSession).toHaveBeenCalledWith(expect.objectContaining({
+      sessionUid: 'paper-practice:7:12:1',
+      paperId: 12,
+      batchSize: 2,
+      questionCount: 3,
+    }));
+    expect(state.questions.map((q) => q.questionNo)).toEqual([1, 2]);
+    expect(state.completedQuestionCount).toBe(0);
+    expect(state.totalQuestionCount).toBe(3);
+  });
+
+  it('resumes an unfinished session instead of creating another', async () => {
+    const { service, repo, sessions } = makeService();
+    repo.findLatestSession.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 1,
+      started_at: new Date(),
+      completed_at: null,
+    });
+
+    await expect(service.start(7, { paperId: 12, batchSize: 2 })).resolves.toEqual({ sessionId: 77 });
+    expect(repo.updateBatchSize).toHaveBeenCalledWith(77, 7, 2);
+    expect(sessions.createPaperPracticeSession).not.toHaveBeenCalled();
+  });
+
+  it('rejects a paper whose subject is outside math and physics', async () => {
+    const { service, repo } = makeService();
+    repo.findPaper.mockResolvedValue({ id: 55, subject_id: 2, title: '语文卷' });
+
+    await expect(service.start(7, { paperId: 55, batchSize: 2 }))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('returns the first incomplete group after completed questions', async () => {
+    const { service, repo } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), method: 'exact', self_assess_state: null },
+    ]);
+
+    const state = await service.getSession(7, 77);
+
+    expect(state.completedQuestionCount).toBe(1);
+    expect(state.questions.map((q) => q.questionNo)).toEqual([2, 3]);
+    expect(state.needsCompletion).toBe(false);
+  });
+
+  it('builds list statuses from the latest attempt and marks untouched papers not started', async () => {
+    const { service, repo } = makeService();
+    repo.listPapers.mockResolvedValue([
+      { id: 12, subject_id: 1, title: 'A 卷' },
+      { id: 13, subject_id: 1, title: 'B 卷' },
+    ]);
+    repo.listPaperPracticeSessions.mockResolvedValue([
+      {
+        id: 77,
+        session_uid: 'paper-practice:7:12:1',
+        student_id: 7,
+        subject_id: 1,
+        module: 'math_paper_practice',
+        title: '分段练习：A 卷',
+        question_count: 3,
+        paper_id: 12,
+        paper_batch_size: 2,
+        started_at: new Date(),
+        completed_at: null,
+      },
+    ]);
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：A 卷',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), method: 'exact', self_assess_state: null },
+    ]);
+
+    await expect(service.statuses(7, 1)).resolves.toEqual({
+      items: [
+        {
+          paperId: 12,
+          status: 'in_progress',
+          sessionId: 77,
+          completedQuestionCount: 1,
+          totalQuestionCount: 3,
+        },
+        {
+          paperId: 13,
+          status: 'not_started',
+          completedQuestionCount: 0,
+          totalQuestionCount: 0,
+        },
+      ],
+    });
+  });
+});

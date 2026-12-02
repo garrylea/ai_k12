@@ -41,6 +41,17 @@ export class PaperPracticeRepository {
     return (rows[0] as PaperPracticePaperRow | undefined) ?? null;
   }
 
+  async listPapers(subjectId: number): Promise<PaperPracticePaperRow[]> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id, subject_id, title
+         FROM exam_papers
+        WHERE subject_id = ?
+        ORDER BY year DESC, id DESC`,
+      [subjectId],
+    );
+    return rows as unknown as PaperPracticePaperRow[];
+  }
+
   async findPaperQuestions(paperId: number): Promise<PaperPracticeQuestionRow[]> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT q.id AS questionId, pq.question_no AS questionNo, q.content AS text, q.type,
@@ -68,6 +79,20 @@ export class PaperPracticeRepository {
       [studentId, paperId],
     );
     return (rows[0] as PaperPracticeSessionRow | undefined) ?? null;
+  }
+
+  async listPaperPracticeSessions(studentId: number, subjectId: number): Promise<PaperPracticeSessionRow[]> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT *
+         FROM special_practice_sessions
+        WHERE student_id = ?
+          AND subject_id = ?
+          AND paper_id IS NOT NULL
+          AND module IN ('math_paper_practice', 'physics_paper_practice')
+        ORDER BY started_at DESC, id DESC`,
+      [studentId, subjectId],
+    );
+    return rows as unknown as PaperPracticeSessionRow[];
   }
 
   async findSessionByIdOwned(sessionId: number, studentId: number): Promise<PaperPracticeSessionRow | null> {

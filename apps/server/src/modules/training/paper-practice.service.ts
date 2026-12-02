@@ -1,0 +1,203 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { PaperPracticeRepository } from '../../database/repositories/paper-practice.repo.js';
+import type {
+  PaperPracticeAnswerRow,
+  PaperPracticeSessionRow,
+} from '../../database/repositories/paper-practice.repo.js';
+import { SpecialPracticeSessionsRepository } from '../../database/repositories/special-practice-sessions.repo.js';
+import { materialPositionFor, SUBJECT_MATH, SUBJECT_PHYSICS } from '../../common/subject-config.js';
+import { parseOptions } from '../../common/utils/parse-options.util.js';
+import {
+  calculatePaperPracticeProgress,
+  groupPaperQuestions,
+  selectNextPaperPracticeGroups,
+  type PaperPracticeAnswerState,
+  type PaperQuestionGroup,
+} from './paper-practice.logic.js';
+import type {
+  PaperPracticeBatchSize,
+  PaperPracticeQuestionDto,
+  PaperPracticeSessionDto,
+  PaperPracticeStatusesDto,
+} from './dto/paper-practice.dto.js';
+
+const PAPER_PRACTICE_SUBJECTS = new Set([SUBJECT_MATH, SUBJECT_PHYSICS]);
+
+function isBatchSize(value: unknown): value is PaperPracticeBatchSize {
+  return value === 1 || value === 2 || value === 3;
+}
+
+function normalizeBatchSize(value: number | null | undefined): PaperPracticeBatchSize {
+  return isBatchSize(value) ? value : 2;
+}
+
+function moduleForSubject(subjectId: number): 'math_paper_practice' | 'physics_paper_practice' {
+  return subjectId === SUBJECT_PHYSICS ? 'physics_paper_practice' : 'math_paper_practice';
+}
+
+function practiceTitle(title: string): string {
+  return `分段练习：${title}`.slice(0, 120);
+}
+
+function answerMap(rows: PaperPracticeAnswerRow[]): Map<number, PaperPracticeAnswerState> {
+  return new Map(rows.map((row) => [
+    Number(row.question_id),
+    {
+      judgedAt: row.judged_at ? new Date(row.judged_at) : null,
+      method: row.method,
+      selfAssessState: row.self_assess_state,
+    },
+  ]));
+}
+
+function questionDto(groupQuestions: PaperQuestionGroup['questions']): PaperPracticeQuestionDto[] {
+  return groupQuestions.map((q) => ({
+    questionId: Number(q.questionId),
+    questionNo: Number(q.questionNo),
+    subNo: Number(q.subNo),
+    text: q.text,
+    type: q.type,
+    options: parseOptions(q.options),
+    materialText: q.materialText,
+    materialUrl: q.materialUrl,
+    materialPosition: materialPositionFor(q.subjectId),
+  }));
+}
+
+@Injectable()
+export class PaperPracticeService {
+  constructor(
+    private readonly repo: PaperPracticeRepository,
+    private readonly sessionsRepo: SpecialPracticeSessionsRepository,
+  ) {}
+
+  private assertSubject(subjectId: number): void {
+    if (!PAPER_PRACTICE_SUBJECTS.has(Number(subjectId))) {
+      throw new BadRequestException('分段练习仅支持数学和物理');
+    }
+  }
+
+  async start(studentId: number, input: { paperId: number; batchSize: number }): Promise<{ sessionId: number }> {
+    const paper = await this.repo.findPaper(input.paperId);
+    if (!paper) throw new NotFoundException(`试卷不存在：${input.paperId}`);
+    this.assertSubject(Number(paper.subject_id));
+    if (!isBatchSize(input.batchSize)) {
+      throw new BadRequestException('batchSize 仅允许 1 / 2 / 3');
+    }
+
+    const existing = await this.repo.findLatestSession(studentId, input.paperId);
+    if (existing && !existing.completed_at) {
+      await this.repo.updateBatchSize(Number(existing.id), studentId, input.batchSize);
+      return { sessionId: Number(existing.id) };
+    }
+
+    const questions = await this.repo.findPaperQuestions(input.paperId);
+    const groups = groupPaperQuestions(questions);
+    if (groups.length === 0) {
+      throw new BadRequestException('该试卷暂无可练习题目');
+    }
+    const attemptNo = (await this.repo.countSessions(studentId, input.paperId)) + 1;
+    const sessionId = await this.sessionsRepo.createPaperPracticeSession({
+      sessionUid: `paper-practice:${studentId}:${input.paperId}:${attemptNo}`,
+      studentId,
+      subjectId: Number(paper.subject_id),
+      module: moduleForSubject(Number(paper.subject_id)),
+      title: practiceTitle(paper.title),
+      questionCount: groups.length,
+      paperId: input.paperId,
+      batchSize: input.batchSize,
+    });
+    return { sessionId };
+  }
+
+  async getSession(studentId: number, sessionId: number): Promise<PaperPracticeSessionDto> {
+    const session = await this.repo.findSessionByIdOwned(sessionId, studentId);
+    if (!session) throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
+    return this.toSessionDto(session);
+  }
+
+  async updateBatchSize(
+    studentId: number,
+    sessionId: number,
+    batchSize: number,
+  ): Promise<PaperPracticeSessionDto> {
+    if (!isBatchSize(batchSize)) {
+      throw new BadRequestException('batchSize 仅允许 1 / 2 / 3');
+    }
+    const affected = await this.repo.updateBatchSize(sessionId, studentId, batchSize);
+    if (affected === 0) throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
+    return this.getSession(studentId, sessionId);
+  }
+
+  async statuses(studentId: number, subjectId: number): Promise<PaperPracticeStatusesDto> {
+    this.assertSubject(subjectId);
+    const papers = await this.repo.listPapers(subjectId);
+    const sessions = await this.repo.listPaperPracticeSessions(studentId, subjectId);
+    const latestByPaper = new Map<number, PaperPracticeSessionRow>();
+    for (const session of sessions) {
+      const paperId = Number(session.paper_id);
+      const current = latestByPaper.get(paperId);
+      if (!current || (current.completed_at != null && session.completed_at == null)) {
+        latestByPaper.set(paperId, session);
+      }
+    }
+
+    const items = [];
+    for (const paper of papers) {
+      const session = latestByPaper.get(Number(paper.id));
+      if (!session) {
+        items.push({
+          paperId: Number(paper.id),
+          status: 'not_started' as const,
+          completedQuestionCount: 0,
+          totalQuestionCount: 0,
+        });
+        continue;
+      }
+      const state = await this.toSessionDto(session);
+      items.push({
+        paperId: Number(paper.id),
+        status: session.completed_at ? 'completed' as const : 'in_progress' as const,
+        sessionId: Number(session.id),
+        completedQuestionCount: state.completedQuestionCount,
+        totalQuestionCount: state.totalQuestionCount,
+      });
+    }
+    return { items };
+  }
+
+  private async toSessionDto(session: PaperPracticeSessionRow): Promise<PaperPracticeSessionDto> {
+    const [paper, rows, answers] = await Promise.all([
+      this.repo.findPaper(Number(session.paper_id)),
+      this.repo.findPaperQuestions(Number(session.paper_id)),
+      this.repo.findAnswers(Number(session.id)),
+    ]);
+    if (rows.length === 0) {
+      throw new BadRequestException('试卷暂无可练习题目');
+    }
+    const groups = groupPaperQuestions(rows);
+    const answerStates = answerMap(answers);
+    const progress = calculatePaperPracticeProgress(groups, answerStates);
+    const completed = session.completed_at != null;
+    const nextGroups = completed
+      ? []
+      : selectNextPaperPracticeGroups(
+          groups,
+          answerStates,
+          normalizeBatchSize(session.paper_batch_size),
+        );
+    const needsCompletion = !completed && nextGroups.length === 0;
+    return {
+      sessionId: Number(session.id),
+      paperId: Number(session.paper_id),
+      paperTitle: paper?.title ?? session.title ?? '',
+      subjectId: Number(session.subject_id),
+      status: completed ? 'completed' : 'in_progress',
+      batchSize: normalizeBatchSize(session.paper_batch_size),
+      completedQuestionCount: progress.completedQuestionCount,
+      totalQuestionCount: progress.totalQuestionCount,
+      questions: nextGroups.flatMap((group) => questionDto(group.questions)),
+      needsCompletion,
+    };
+  }
+}

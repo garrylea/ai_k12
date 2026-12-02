@@ -75,4 +75,31 @@ describe('PaperPracticeRepository', () => {
     expect(String(sql)).toContain('WHERE id = ? AND student_id = ? AND completed_at IS NULL');
     expect(params).toEqual([88, 7]);
   });
+
+  it('lists papers for one subject in stable list order', async () => {
+    const pool = mockPool();
+    pool.execute.mockResolvedValueOnce([[]]);
+    const repo = new PaperPracticeRepository(pool);
+
+    await repo.listPapers(4);
+
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(String(sql)).toContain('FROM exam_papers');
+    expect(String(sql)).toContain('WHERE subject_id = ?');
+    expect(String(sql)).toContain('ORDER BY year DESC, id DESC');
+    expect(params).toEqual([4]);
+  });
+
+  it('lists all paper-practice attempts for status reduction', async () => {
+    const pool = mockPool();
+    pool.execute.mockResolvedValueOnce([[]]);
+    const repo = new PaperPracticeRepository(pool);
+
+    await repo.listPaperPracticeSessions(7, 1);
+
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(String(sql)).toContain("module IN ('math_paper_practice', 'physics_paper_practice')");
+    expect(String(sql)).toContain('ORDER BY started_at DESC, id DESC');
+    expect(params).toEqual([7, 1]);
+  });
 });
