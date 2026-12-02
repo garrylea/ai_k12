@@ -203,4 +203,36 @@ describe('SpecialPracticeSessionsRepository', () => {
 
     await expect(repo.isFeaturedSession('u-1', 7)).rejects.toBe(err);
   });
+
+  it('createPaperPracticeSession 写入 paper_id 与 paper_batch_size', async () => {
+    const pool = mockPool();
+    pool.execute.mockResolvedValueOnce([{ insertId: 88, affectedRows: 1 } as any]);
+    const repo = new SpecialPracticeSessionsRepository(pool as any);
+
+    const id = await repo.createPaperPracticeSession({
+      sessionUid: 'paper-practice:7:12:1',
+      studentId: 7,
+      subjectId: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      questionCount: 43,
+      paperId: 12,
+      batchSize: 2,
+    });
+
+    expect(id).toBe(88);
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('paper_id');
+    expect(sql).toContain('paper_batch_size');
+    expect(params).toEqual([
+      'paper-practice:7:12:1',
+      7,
+      1,
+      'math_paper_practice',
+      '分段练习：2025 海淀一模',
+      43,
+      12,
+      2,
+    ]);
+  });
 });

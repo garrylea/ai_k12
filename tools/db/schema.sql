@@ -1696,7 +1696,7 @@ CREATE TABLE IF NOT EXISTS featured_question_set_reads (
 -- ============================================================
 -- 17.5 专项练习作答历史（2026-11-01，专项作答历史一期）
 -- ============================================================
--- 与 exam_sessions / exam_answers 对称，但专项不限时、无 paper_id。
+-- 与 exam_sessions / exam_answers 对称，但专项不限时；试卷分段练习会写 paper_id。
 -- special_practice_sessions = 一次专项练习会话；special_answer_records = 逐题作答（含答案原文）。
 -- 语文三专项/英语背词：question_id 为 NULL（靠 ref_type+ref_id+sentence_index 定位）；
 -- 数学/物理/化学薄弱点：question_id 非空，挂 questions 外键。
@@ -1704,12 +1704,14 @@ CREATE TABLE IF NOT EXISTS featured_question_set_reads (
 
 CREATE TABLE IF NOT EXISTS special_practice_sessions (
   id             BIGINT AUTO_INCREMENT PRIMARY KEY,
-  session_uid    CHAR(36)     NOT NULL,
+  session_uid    VARCHAR(64)  NOT NULL,
   student_id     BIGINT       NOT NULL,
   subject_id     BIGINT       NOT NULL,
-  module         VARCHAR(32)  NOT NULL COMMENT 'chinese_dictation|chinese_interpretation|chinese_meaning|en_vocabulary|math_targeted|cn_targeted|en_targeted|physics_targeted|chemistry_targeted|politics_targeted',
+  module         VARCHAR(32)  NOT NULL COMMENT 'chinese_dictation|chinese_interpretation|chinese_meaning|en_vocabulary|math_targeted|cn_targeted|en_targeted|physics_targeted|chemistry_targeted|politics_targeted|math_paper_practice|physics_paper_practice',
   title          VARCHAR(120) DEFAULT NULL,
   question_count SMALLINT     NOT NULL DEFAULT 0,
+  paper_id       BIGINT       DEFAULT NULL COMMENT '分段练习对应 exam_papers.id；普通专项为 NULL（有意不建外键）',
+  paper_batch_size TINYINT    DEFAULT NULL COMMENT '分段练习每次原卷题号组数；仅允许 1/2/3',
   started_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   completed_at   DATETIME(3)  DEFAULT NULL,
   created_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -1717,6 +1719,7 @@ CREATE TABLE IF NOT EXISTS special_practice_sessions (
   featured_publication_id BIGINT DEFAULT NULL,
   UNIQUE KEY uniq_sps_uid (session_uid),
   KEY idx_sps_student_time (student_id, started_at),
+  KEY idx_sps_student_paper (student_id, paper_id, started_at),
   KEY idx_sps_featured_publication (featured_publication_id),
   CONSTRAINT fk_sps_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE,
   CONSTRAINT fk_sps_featured_publication

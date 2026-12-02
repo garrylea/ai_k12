@@ -12,7 +12,19 @@ function isMissingFeaturedColumnError(err: unknown): boolean {
 export type SpecialSessionModule =
   | 'chinese_dictation' | 'chinese_interpretation' | 'chinese_meaning'
   | 'en_vocabulary' | 'cn_targeted' | 'en_targeted'
-  | 'math_targeted' | 'physics_targeted' | 'chemistry_targeted' | 'politics_targeted';
+  | 'math_targeted' | 'physics_targeted' | 'chemistry_targeted' | 'politics_targeted'
+  | 'math_paper_practice' | 'physics_paper_practice';
+
+export interface CreatePaperPracticeSessionInput {
+  sessionUid: string;
+  studentId: number;
+  subjectId: number;
+  module: 'math_paper_practice' | 'physics_paper_practice';
+  title: string;
+  questionCount: number;
+  paperId: number;
+  batchSize: 1 | 2 | 3;
+}
 
 export interface UpsertSessionInput {
   sessionUid: string;
@@ -33,6 +45,8 @@ export interface SessionListRow {
   module: SpecialSessionModule;
   title: string | null;
   question_count: number;
+  paper_id: number | null;
+  paper_batch_size: number | null;
   started_at: Date;
   completed_at: Date | null;
 }
@@ -72,6 +86,53 @@ export class SpecialPracticeSessionsRepository {
     if (
       !row || Number(row.student_id) !== input.studentId ||
       Number(row.subject_id) !== input.subjectId || row.module !== input.module
+    ) {
+      throw new HttpException({ code: 1002, message: '会话标识冲突' }, 409);
+    }
+    return row.id;
+  }
+
+  /**
+   * 创建一次试卷分段练习。UID 由服务端稳定拼接；并发开始请求撞唯一键时
+   * 回读并校验归属，最终收敛到同一会话。
+   */
+  async createPaperPracticeSession(input: CreatePaperPracticeSessionInput): Promise<number> {
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `INSERT IGNORE INTO special_practice_sessions
+       (session_uid, student_id, subject_id, module, title, question_count, paper_id, paper_batch_size)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.sessionUid,
+        input.studentId,
+        input.subjectId,
+        input.module,
+        input.title,
+        input.questionCount,
+        input.paperId,
+        input.batchSize,
+      ],
+    );
+    if (result.insertId > 0) return result.insertId;
+
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id, student_id, subject_id, module, paper_id
+         FROM special_practice_sessions
+        WHERE session_uid = ?`,
+      [input.sessionUid],
+    );
+    const row = rows[0] as {
+      id: number;
+      student_id: number;
+      subject_id: number;
+      module: string;
+      paper_id: number | null;
+    } | undefined;
+    if (
+      !row
+      || Number(row.student_id) !== input.studentId
+      || Number(row.subject_id) !== input.subjectId
+      || row.module !== input.module
+      || Number(row.paper_id) !== input.paperId
     ) {
       throw new HttpException({ code: 1002, message: '会话标识冲突' }, 409);
     }
