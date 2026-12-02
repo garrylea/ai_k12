@@ -158,11 +158,13 @@ def split_answer_sections(text: str) -> AnswerSections:
         issues.append("multiple_answer_sections")
 
     explanation = _join(explanation_parts)
+    approach = _join(approach_parts)
     answer = _join(answer_parts)
     if not answer:
-        # 解析型题解（只有【分析】【解答】，无【答案】）从【解答】抽答案，
-        # 抽得到就不算缺失；抽不到才退回原文并报 issue（由上层丢弃）。
-        derived = _derive_answer(explanation)
+        # 解析型题解（只有【分析】【解答】，无【答案】）从【解答】/【解析】
+        # 正文抽答案（选择题常把 `故选：C` 写在【解析】里），抽得到就不算缺失；
+        # 抽不到才退回原文并报 issue（由上层丢弃）。
+        derived = _derive_answer(explanation) or _derive_answer(approach)
         if derived:
             answer = derived
         else:
@@ -171,7 +173,7 @@ def split_answer_sections(text: str) -> AnswerSections:
 
     return AnswerSections(
         answer=answer,
-        approach=_join(approach_parts),
+        approach=approach,
         explanation=explanation,
         recognized=True,
         issues=tuple(issues),

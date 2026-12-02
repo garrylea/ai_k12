@@ -184,6 +184,12 @@ def _write_stem_chain_issues(
 
 def _split_paper_questions(text, md_path, strategy, llm, allow_local_llm):
     """切题前串起全局题干链：能力关闭走旧裸题号兜底，能力开启走链选择。"""
+    # 汇编/题集：原卷题号反复出现，题号链会把它当成「8→9/16→17 断链」，
+    # 生成一整批假 gap（2026-12-02 综合题汇编实测）。这类卷直接走重编号切分。
+    from compilation_split import looks_like_compilation
+    if looks_like_compilation(text.split("\n"), strategy):
+        return split_page_result(text, md_path, strategy=strategy), []
+
     if not supports_global_stem_chain(strategy):
         suspects: list[dict] = []
         questions = split_page(text, md_path, strategy=strategy, suspects_out=suspects)
@@ -598,6 +604,7 @@ def _write_exam_questions_jsonl(labeled: list, source, extracted_dir: Path,
                 "subject_id": subject_code,
                 "group_id": q.group_id,
                 "group_order": q.group_order,
+                "original_no": getattr(q, "original_no", None),
                 "sub_no": q.sub_no,
                 # 大题标题写明「多项选择题」时以卷面为准（labeler 只会给 choice）
                 "type": "multi_choice" if getattr(q, "multi_choice", False) else q.type,

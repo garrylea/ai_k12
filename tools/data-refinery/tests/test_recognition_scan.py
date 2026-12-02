@@ -260,6 +260,17 @@ def test_same_opening_under_two_numbers_is_not_reported(tmp_path):
     assert [i for i in issues if i["kind"] == "merged_content"] == []
 
 
+def test_renumbered_compilation_uses_original_no_for_body_owner(tmp_path):
+    """汇编重编号后：第 1 题正文属于原第 8 题，不能报「装错内容」。"""
+    md = _md(tmp_path, "8. 抛物线对称轴是直线\n16. 二次函数顶点在第一象限\n")
+    rows = [
+        {"group_order": 1, "original_no": 8, "content": "抛物线对称轴是直线x=-1", "type": "choice"},
+        {"group_order": 2, "original_no": 16, "content": "二次函数顶点在第一象限", "type": "choice"},
+    ]
+    issues = R.scan_paper("卷A", Path("数学/x/卷A"), md, rows, None, [])
+    assert [i for i in issues if i["kind"] == "merged_content"] == []
+
+
 def test_number_like_quantity_is_not_treated_as_stem(tmp_path):
     """「盐水 1、盐水 2」不能被当成题号 1 的合并线索。"""
     md = _md(tmp_path, "1. 在国际单位制中电流的单位是\n")
@@ -392,6 +403,18 @@ def test_type_mismatch_skips_mixed_group(tmp_path):
         r["type"] = "short_answer"
 
     issues = R.scan_paper("卷A", Path("物理/x/卷A"), md, rows, None, [])
+    assert [i for i in issues if i["kind"] == "type_mismatch"] == []
+
+
+def test_type_mismatch_skips_short_answer_dominant_group(tmp_path):
+    """简答题为主的大题里偶尔一道 calculation/proof 是正常差异，不报。"""
+    md = _md(tmp_path, "1. 甲\n")
+    rows = _group_rows(10)
+    for r in rows:
+        r["type"] = "short_answer"
+    rows[2]["type"] = "calculation"
+
+    issues = R.scan_paper("卷A", Path("数学/x/卷A"), md, rows, None, [])
     assert [i for i in issues if i["kind"] == "type_mismatch"] == []
 
 

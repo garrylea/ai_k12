@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from answer_blocks import (
+    AnswerFragment,
+    AnswerIssue,
     AnswerLine,
     AnswerParseResult,
     AnswerQuestion,
@@ -17,6 +19,7 @@ from answer_blocks import (
     is_answer_structure_line,
     parse_answer_table,
 )
+from answer_sections import split_answer_sections
 
 # 主题号（行首）：1-2 位数字 + . + 非数字字符（不要求空格，兼容 9.xxx / 9. xxx / 9.$...$），
 # 或 + 4 位年份+中文（'6.2025年...'，. 后是年份数字仍算题号），或 + :（'21: 在...' 冒号格式）。
@@ -927,6 +930,7 @@ class RawQuestion:
     explanation: str | None = None  # 解析（答案对齐阶段填入）
     score: int | None = None        # 每题满分（分组标题解析），无则为 None
     sub_no: int = 0
+    original_no: int | None = None  # 汇编/题集重编号前的原题号（仅元数据）
     material_text: str | None = None  # 同节共享材料（策略的 material_policy 开启时填）
     multi_choice: bool = False      # 所在大题标题写的是「多项选择题」→ 题型应为 multi_choice
     # 题后材料（题号之后的独立材料块）：标注时看合并视图，写 JSONL 时拆回两列
@@ -1486,6 +1490,222 @@ def _find_answer_boundary(lines: list[str]) -> int | None:
     return None
 
 
+# 「一题一解析」汇编（如 2026 北京九上期中几综解析版）：题干后面紧跟
+# 【解析】/【分析】/【解答】/【答案】，没有卷末统一答案区。旧逻辑找不到答案
+# 边界，会把整段解析当题干正文，答案字段全空。这里只在「全卷无统一答案区」
+# 时启用，按题号把解析块从题干切出，再复用 answer_sections 拆字段。
+_INLINE_SOLUTION_LABELS = (
+    "正确答案", "参考答案", "解题思路", "解析", "分析", "思路",
+    "详解", "解答", "点评", "点睛", "答案",
+)
+_INLINE_SOLUTION_HEADING_RE = re.compile(
+    r"[【\[]\s*(?P<label>"
+    + "|".join(sorted(_INLINE_SOLUTION_LABELS, key=len, reverse=True))
+    + r")\s*[】\]]"
+)
+
+
+@dataclass(frozen=True)
+class _InlineSolution:
+    question_no: int
+    text: str
+    line_start: int
+    line_end: int
+
+
+def _stem_segments(lines: list[str], strategy) -> list[tuple[int, int, int | None]]:
+    """按主题号定位分段：返回 [(start, end, 题号), ...]。
+
+    只认「页首/空行后、题号连续或 # 标题」的行，避免把解析正文里的
+    `1.` 枚举当成下一题。`#` 开头的汇编分节标题（`# 2.新题（难度不大）`）
+    也作为边界，防止上一题的解析把它吞掉。
+    """
+    starts: list[tuple[int, int | None]] = []
+    prev_no = 0
+    for index, line in enumerate(lines):
+        ok, number = strategy.is_stem(line)
+        if not ok:
+            continue
+        headed = line.lstrip().startswith("#")
+        if headed:
+            starts.append((index, number))
+            prev_no = max(prev_no, number)
+            continue
+        blank_before = index == 0 or not lines[index - 1].strip()
+        if not blank_before and number != prev_no + 1:
+            continue
+        if number != prev_no + 1 and number != 1:
+            continue
+        starts.append((index, number))
+        prev_no = number
+    if not starts or starts[0][0] != 0:
+        starts.insert(0, (0, None))
+    # 去重（`## 1.新题` 与 `## 1. 2026…` 可能相邻）
+    unique: list[tuple[int, int | None]] = []
+    for item in starts:
+        if unique and unique[-1][0] == item[0]:
+            continue
+        unique.append(item)
+    ranges: list[tuple[int, int, int | None]] = []
+    for i, (start, number) in enumerate(unique):
+        end = unique[i + 1][0] if i + 1 < len(unique) else len(lines)
+        ranges.append((start, end, number))
+    return ranges
+
+
+def _strip_dangling_markdown_line(text: str) -> str:
+    """去掉解析标题前只剩 Markdown 标记的行（`## 【解析】` 的 `##`）。"""
+    parts = text.rstrip().split("\n")
+    if parts and re.fullmatch(r"[ \t]*#{1,6}[ \t]*", parts[-1]):
+        parts.pop()
+    return "\n".join(parts).strip()
+
+
+def _is_chrome_header(line: str) -> bool:
+    return is_group_header(line)[0] or is_part_header(line)[0]
+
+
+def _split_inline_solutions(
+    text: str, strategy,
+) -> tuple[str, list[_InlineSolution]]:
+    """把「每题紧跟一段解析」的文本拆成 题干文本 + 解析块。
+
+    返回 (question_text, blocks)。没有解析标题时原样返回，不改变既有行为。
+    """
+    lines = text.split("\n")
+    question_parts: list[str] = []
+    blocks: list[_InlineSolution] = []
+    for start, end, number in _stem_segments(lines, strategy):
+        segment = "\n".join(lines[start:end])
+        match = _INLINE_SOLUTION_HEADING_RE.search(segment)
+        if match is None or number is None:
+            if segment.strip():
+                question_parts.append(segment.rstrip())
+            continue
+        prefix = _strip_dangling_markdown_line(segment[:match.start()])
+        if prefix:
+            question_parts.append(prefix)
+        solution_lines = segment[match.start():].strip().split("\n")
+        # 解析块尾部的「二、代综」等分节标题属于**下一题**的分组边界；
+        # 留在解析里会把下一题的 group_id 带错（2026-12-02 汇编实测）。
+        chrome = [line for line in solution_lines if _is_chrome_header(line)]
+        if chrome:
+            solution_lines = [
+                line for line in solution_lines if not _is_chrome_header(line)
+            ]
+            question_parts.extend(chrome)
+        solution = "\n".join(solution_lines).strip()
+        if solution:
+            prefix_lines = segment[:match.start()].count("\n")
+            blocks.append(_InlineSolution(
+                question_no=number,
+                text=solution,
+                line_start=start + prefix_lines + 1,
+                line_end=end,
+            ))
+    if not blocks:
+        return text, []
+    return "\n\n".join(question_parts), blocks
+
+
+def _merge_text(old: str, new: str, *, sep: str) -> str:
+    old = (old or "").strip()
+    new = (new or "").strip()
+    if not new:
+        return old
+    if not old:
+        return new
+    return f"{old}{sep}{new}"
+
+
+def _apply_inline_solutions(
+    questions: list[RawQuestion],
+    blocks: list[_InlineSolution],
+) -> AnswerParseResult:
+    """把解析块按题号挂回题目，产出与统一答案区同形的 AnswerParseResult。"""
+    by_number = {question.group_order: question for question in questions}
+    fragments: list[AnswerFragment] = []
+    issues: list[AnswerIssue] = []
+    covered: set[int] = set()
+
+    for block in blocks:
+        question = by_number.get(block.question_no)
+        if question is None:
+            issues.append(AnswerIssue(
+                code="answer_block_unparsed",
+                severity="error",
+                message=f"第 {block.question_no} 题的解析块找不到对应题目",
+                question_no=block.question_no,
+                line_start=block.line_start,
+                line_end=block.line_end,
+                excerpt=block.text[:200],
+            ))
+            continue
+        sections = split_answer_sections(block.text)
+        if "unclosed_code_fence" in sections.issues:
+            issues.append(AnswerIssue(
+                code="answer_sections_ambiguous",
+                severity="error",
+                message=(
+                    f"第 {block.question_no} 题的解析块含未闭合代码围栏，"
+                    "未写入答案"
+                ),
+                question_no=block.question_no,
+                line_start=block.line_start,
+                line_end=block.line_end,
+                excerpt=block.text[:200],
+            ))
+            continue
+        answer = sections.answer
+        if "answer_body_missing" in sections.issues:
+            # 解析型（只有【解析】/【解答】）：正文已归 approach/explanation，
+            # 不把整段解析重复塞进 answer；answer 交给补答案流程。
+            answer = ""
+        if not (answer or sections.approach or sections.explanation):
+            issues.append(AnswerIssue(
+                code="answer_block_unparsed",
+                severity="error",
+                message=f"第 {block.question_no} 题的解析块没有可用正文",
+                question_no=block.question_no,
+                line_start=block.line_start,
+                line_end=block.line_end,
+                excerpt=block.text[:200],
+            ))
+            continue
+        question.answer = _merge_text(question.answer, answer, sep="\n")
+        question.approach = _merge_text(
+            question.approach, sections.approach, sep="\n\n",
+        )
+        question.explanation = _merge_text(
+            question.explanation or "", sections.explanation, sep="\n\n",
+        ) or None
+        covered.add(block.question_no)
+        fragments.append(AnswerFragment(
+            question_no=block.question_no,
+            text=answer,
+            block_kind="inline_solution",
+            line_start=block.line_start,
+            line_end=block.line_end,
+            approach=sections.approach,
+            explanation=sections.explanation,
+        ))
+
+    for question in questions:
+        if question.group_order in covered:
+            continue
+        issues.append(AnswerIssue(
+            code="answer_missing",
+            severity="error",
+            message=f"第 {question.group_order} 题没有解析出答案",
+            question_no=question.group_order,
+            line_start=None,
+            line_end=None,
+            excerpt="",
+        ))
+    return AnswerParseResult(fragments=fragments, blocks=[], issues=issues)
+
+
+
 def _apply_strategy_finalizers(
     questions: list[RawQuestion],
     lines: list[str],
@@ -1523,8 +1743,17 @@ def split_page_result(
 
     lines = text.split("\n")
     answer_index = _find_answer_boundary(lines)
+    inline_blocks: list[_InlineSolution] = []
+    compilation_numbers: list[int] = []
     if answer_index is None:
-        question_text = text
+        # 汇编/题集：原卷题号反复出现（8/16/26/27/28），不是 OCR 重复。
+        # 按出现顺序重编号 1..N，原题号仅写进 group_id 作元数据。
+        if not forced_stem_lines and not forced_stem_map:
+            from compilation_split import build_compilation_text, looks_like_compilation
+            if looks_like_compilation(lines, strategy):
+                text, compilation_numbers = build_compilation_text(text, strategy)
+                lines = text.split("\n")
+        question_text, inline_blocks = _split_inline_solutions(text, strategy)
         answer_lines: list[AnswerLine] = []
         first_line_no = 1
     else:
@@ -1546,7 +1775,9 @@ def split_page_result(
         suspects_out=suspects_out,
     )
     answer_result = None
-    if answer_lines:
+    if inline_blocks:
+        answer_result = _apply_inline_solutions(questions, inline_blocks)
+    elif answer_lines:
         answer_questions = [
             AnswerQuestion(no=question.group_order, group_id=question.group_id)
             for question in questions
@@ -1577,6 +1808,16 @@ def split_page_result(
             )
 
     questions = _apply_strategy_finalizers(questions, lines, md_path, strategy)
+    if compilation_numbers:
+        if len(compilation_numbers) == len(questions):
+            for question, original_no in zip(questions, compilation_numbers):
+                question.original_no = original_no
+        else:
+            print(
+                f"[WARN] {md_path.stem}: 汇编重编号结果 {len(compilation_numbers)} 题"
+                f" 与切题结果 {len(questions)} 题不一致，原题号未写入 metadata",
+                flush=True,
+            )
     return SplitPageResult(
         questions=questions,
         answer_result=answer_result,

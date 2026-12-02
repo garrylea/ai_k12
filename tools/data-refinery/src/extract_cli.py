@@ -209,7 +209,9 @@ def _print_split_preview(source: MarkdownSource, *, detailed: bool) -> None:
         print("  （逐题明细需 --file 指定单卷；整批 dry-run 只打印题数）", flush=True)
         return
 
-    if not any((q.answer or "").strip() for q in questions):
+    if not any((q.answer or "").strip() for q in questions) and not any(
+        (q.approach or q.explanation or "").strip() for q in questions
+    ):
         print("  [提示] 切题阶段没有对齐到答案：该卷可能靠第 6 步答案回填"
               "（配对答案 md / --answers）补，预览里统一显示「答：—」", flush=True)
 
@@ -220,6 +222,12 @@ def _print_split_preview(source: MarkdownSource, *, detailed: bool) -> None:
             opts = []
         opts = opts or []
         answer = _preview_text(q.answer or "", head=24)
+        if (q.approach or q.explanation or "").strip():
+            solution_mark = "解析✓"
+        elif (q.answer or "").strip():
+            solution_mark = "解析—"
+        else:
+            solution_mark = "解析✗"
         material_mark = "材料✓" if (q.material_text or "").strip() else "材料✗"
         body = _preview_text(q.content or "", head=40, tail=10)
         if q.sub_no:
@@ -228,7 +236,23 @@ def _print_split_preview(source: MarkdownSource, *, detailed: bool) -> None:
             no = f"{q.group_order:>3}" if q.group_order is not None else "  ?"
         score = f"{q.score}分" if q.score else ""
         print(f"    {no}  {score:<4}选{len(opts)}  答：{answer or '—'}  "
-              f"{material_mark}  │ {body}", flush=True)
+              f"{solution_mark}  {material_mark}  │ {body}", flush=True)
+
+    answer_count = sum(1 for q in questions if (q.answer or "").strip())
+    solution_count = sum(
+        1 for q in questions if (q.approach or q.explanation or "").strip()
+    )
+    empty_count = sum(
+        1
+        for q in questions
+        if not (q.answer or "").strip()
+        and not (q.approach or q.explanation or "").strip()
+    )
+    print(
+        f"  [答案] 有答案 {answer_count} 题，有解析 {solution_count} 题，"
+        f"两者都无 {empty_count} 题",
+        flush=True,
+    )
 
 
 def _last_lesson_id(jsonl_path: Path) -> str | None:

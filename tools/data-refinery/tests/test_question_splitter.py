@@ -5,6 +5,7 @@ from question_splitter import (
     is_sub_stem, is_answer_keyword, split_inline_stems, bare_stem_candidate,
 )
 from question_splitter import split_page, RawQuestion
+from question_splitter import split_page_result
 from question_splitter import _strip_main_stem_prefix
 from subject_strategies import get_strategy
 
@@ -2407,3 +2408,77 @@ def test_split_options_does_not_turn_sentence_dot_into_option():
     content = "题干A．甲甲甲甲B．乙乙乙乙C．丙丙丙丙．短"
     _, opts = split_options(content)
     assert opts is None
+
+
+# ---- 一题一解析（汇编解析版）----
+
+def test_inline_solution_split_from_stem_and_bound_by_number():
+    text = """## 1. 2026 海淀 几综
+如图，在三角形中。
+(1) 求证：AB=AC。
+【解析】(1) 证明：因为 AB=AC。
+延长 BO 交 AC 于点 D。
+【方法一】构造全等
+因为 …… 所以 ……
+## 2. 2026 西城 几综
+如图，在正方形中。
+(1) 求证：AE=CF。
+【解析】证明：因为 AE=CF。
+"""
+    result = split_page_result(text, Path("x.md"), strategy=get_strategy("math"))
+    assert [q.group_order for q in result.questions] == [1, 2]
+    q1, q2 = result.questions
+
+    assert "【解析】" not in q1.content
+    assert "延长 BO" not in q1.content
+    assert "延长 BO" in q1.approach
+    assert "【方法一】" in q1.approach
+    assert q1.answer == ""
+
+    assert "【解析】" not in q2.content
+    assert "AE=CF" in q2.approach
+    assert result.answer_result is not None
+    assert len(result.answer_result.fragments) == 2
+
+
+def test_inline_solution_heading_glued_to_question_line():
+    text = """1. 在三角形中，(2) 直接写出 α 的取值范围【解析】(1) 证明：略。
+2. 下一题。
+"""
+    result = split_page_result(text, Path("x.md"), strategy=get_strategy("math"))
+    q1, q2 = result.questions
+    assert q1.content.endswith("直接写出 α 的取值范围")
+    assert "【解析】" not in q1.content
+    assert q1.approach.startswith("(1) 证明")
+    assert q2.content.startswith("下一题")
+
+
+def test_inline_solution_missing_question_reports_answer_missing():
+    text = """1. 第一题
+【解析】第一题解析
+2. 第二题没有解析
+"""
+    result = split_page_result(text, Path("x.md"), strategy=get_strategy("math"))
+    assert result.questions[0].approach == "第一题解析"
+    assert result.questions[1].approach == ""
+    missing = [
+        issue.question_no
+        for issue in result.answer_result.issues
+        if issue.code == "answer_missing"
+    ]
+    assert missing == [2]
+
+
+def test_inline_solution_stops_at_assembly_section_header():
+    text = """1. 第一题
+【解析】第一题解析
+# 2.新题（难度不大）
+
+3. 第三题
+【解析】第三题解析
+"""
+    result = split_page_result(text, Path("x.md"), strategy=get_strategy("math"))
+    by_no = {q.group_order: q for q in result.questions}
+    assert "新题" not in (by_no[1].approach or "")
+    assert "第三题" not in (by_no[1].approach or "")
+    assert by_no[3].approach == "第三题解析"

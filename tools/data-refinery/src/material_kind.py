@@ -43,8 +43,15 @@ class MaterialKindUnknown(RuntimeError):
 
 
 def classify_name(name: str) -> str | None:
-    """按文件名判：仍是零 I/O 的第一道闸，保持与旧行为一致（先「试卷」后「答案」）。"""
+    """按文件名判：仍是零 I/O 的第一道闸，保持与旧行为一致（先「试卷」后「答案」）。
+
+    「有答案版/含答案/答案版」是**带答案的试卷**，不是纯答案文件
+    （2026-12-02 综合题汇编实测：名字带「有答案版」被误判成 answer，
+    extract 直接跳过整卷）。
+    """
     if "试卷" in name:
+        return PAPER
+    if any(marker in name for marker in ("有答案", "含答案", "答案版")):
         return PAPER
     if "答案" in name:
         return ANSWER

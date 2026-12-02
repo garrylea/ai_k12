@@ -61,6 +61,13 @@ def test_missing_answer_body_falls_back_with_issue():
     assert "answer_body_missing" in got.issues
 
 
+def test_derives_choice_answer_from_approach():
+    """解析型题解把 `故选：C` 写在【解析】里，应能抽成 answer。"""
+    got = split_answer_sections("【解析】由题意可得……故选：C")
+    assert got.answer == "C"
+    assert "answer_body_missing" not in got.issues
+
+
 def test_multiple_answer_sections_are_ambiguous():
     got = split_answer_sections("答案：A\n解析：第一题\n答案：B")
     assert "multiple_answer_sections" in got.issues

@@ -493,6 +493,7 @@ class LabeledQuestion:
     content: str                        # RawQuestion 原文（完整，含选项/材料）
     answer: str                         # Python 对齐的答案
     explanation: str | None             # Python 对齐的解析
+    original_no: int | None = None       # 汇编/题集重编号前的原题号（仅元数据）
     approach: str = ""                  # Python 对齐的解题思路
     score: int | None = None            # 每题满分
     sub_no: int = 0
@@ -517,6 +518,7 @@ class LabeledQuestion:
         return cls(
             group_order=q.group_order,
             group_id=q.group_id,
+            original_no=getattr(q, "original_no", None),
             content=q.content,
             answer=q.answer,
             approach=q.approach,

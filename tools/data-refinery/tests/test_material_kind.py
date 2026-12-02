@@ -35,6 +35,13 @@ def test_classify_name():
     assert classify_name("2026北京北京中学初三（上）期中数学.pdf") is None
 
 
+def test_classify_name_paper_with_answers_is_paper():
+    """「有答案版」是带答案的试卷，不是纯答案文件。"""
+    assert classify_name("综合题汇编(有答案版).pdf") == PAPER
+    assert classify_name("2026期中数学含答案.pdf") == PAPER
+    assert classify_name("2026期中数学答案版.pdf") == PAPER
+
+
 # === 内容 ===
 
 def test_classify_text_paper_by_full_score_header():

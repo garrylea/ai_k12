@@ -517,6 +517,12 @@ def scan_paper(source: str, rel_path: Path, md_path: Path, rows: list[dict],
         # 因为这里按 applied 跳过，扫不出来，也永远不会重开。
         body = r.get("content") or ""
         material = r.get("material_text") or ""
+        # 汇编模式重编号后，原题号存在 original_no；正文归属要同时认这两个号，
+        # 否则每道题都会被误报「正文属于原第 8/16/26 题」（2026-12-02 实测）。
+        original_no = r.get("original_no")
+        own_numbers = {no}
+        if isinstance(original_no, int):
+            own_numbers.add(original_no)
         # 人工复核看的是整题（题干 + 材料）：只贴 content 会让审阅者以为题缺内容，
         # 实际另一半在图/材料里（2026-11-03 题18：content 只有小问、图乙在 material）。
         full_text = body + (f"\n\n[材料]\n{material}" if material.strip() else "")
@@ -543,7 +549,7 @@ def scan_paper(source: str, rel_path: Path, md_path: Path, rows: list[dict],
         # （只认题号不够：「盐水 1、盐水 2」「图 18」这类数字会被误伤）
         for m in _INLINE_STEM_RE.finditer(body):
             other = int(m.group(1))
-            if other == no or not 1 <= other <= max_no:
+            if other in own_numbers or not 1 <= other <= max_no:
                 continue
             tail = _norm_text(body[m.end(): m.end() + 60])[:8]
             if len(tail) < 5:
@@ -556,9 +562,9 @@ def scan_paper(source: str, rel_path: Path, md_path: Path, rows: list[dict],
 
         # 前后题合并②：本题正文开头在 md 里只出现在另一个题号下面 —— 装错了内容
         owners = _body_owners(norm_md, norm_index, md_stems, body)
-        if len(owners) == 1 and no not in owners:
+        if len(owners) == 1:
             owner = next(iter(owners))
-            if 1 <= owner <= max_no:
+            if owner not in own_numbers and 1 <= owner <= max_no:
                 reasons.append(f"body_belongs_to_stem_{owner}")
                 suspect = suspect or owner
 
@@ -581,6 +587,10 @@ def scan_paper(source: str, rel_path: Path, md_path: Path, rows: list[dict],
             continue
         counts = Counter(str(r.get("type") or "") for r in items)
         top, n = counts.most_common(1)[0]
+        # 只处理「选择题区里冒出简答题」这一种：简答题区里偶尔一道 calculation/proof
+        # 是正常题型差异，不该报（2026-12-02 综合题汇编 Q26/Q41 实测误报）。
+        if top not in ("choice", "multi_choice"):
+            continue
         if not top or n / len(items) < 0.8:
             continue                # 实验题这类本来混排的大题不动
         for r in items:
