@@ -1,0 +1,79 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { JwtAuthGuard, type JwtUser } from '../../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../../common/guards/roles.guard.js';
+import { Roles } from '../../common/decorators/roles.js';
+import { CurrentUser } from '../../common/decorators/current-user.js';
+import { SUBJECT_MATH, SUBJECT_PHYSICS } from '../../common/subject-config.js';
+import { PaperPracticeService } from './paper-practice.service.js';
+import type {
+  PaperPracticeStartDto,
+  PaperPracticeUpdateBatchSizeDto,
+} from './dto/paper-practice.dto.js';
+
+const SUPPORTED_SUBJECTS = new Set([SUBJECT_MATH, SUBJECT_PHYSICS]);
+
+function assertSubject(subjectId: number): void {
+  if (!SUPPORTED_SUBJECTS.has(Number(subjectId))) {
+    throw new BadRequestException('分段练习仅支持数学和物理');
+  }
+}
+
+function assertBatchSize(batchSize: unknown): asserts batchSize is 1 | 2 | 3 {
+  if (batchSize !== 1 && batchSize !== 2 && batchSize !== 3) {
+    throw new BadRequestException('batchSize 仅允许 1 / 2 / 3');
+  }
+}
+
+@Controller('api/training/paper-practice')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('student')
+export class PaperPracticeController {
+  constructor(private readonly service: PaperPracticeService) {}
+
+  @Get('status')
+  async statuses(
+    @Query('subjectId', ParseIntPipe) subjectId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    assertSubject(subjectId);
+    return this.service.statuses(user.sub, subjectId);
+  }
+
+  @Post('start')
+  async start(@Body() dto: PaperPracticeStartDto, @CurrentUser() user: JwtUser) {
+    if (!Number.isInteger(dto.paperId) || dto.paperId < 1) {
+      throw new BadRequestException('paperId 须为正整数');
+    }
+    assertBatchSize(dto.batchSize);
+    return this.service.start(user.sub, dto);
+  }
+
+  @Get('sessions/:id')
+  async getSession(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.getSession(user.sub, id);
+  }
+
+  @Patch('sessions/:id')
+  async updateBatchSize(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: PaperPracticeUpdateBatchSizeDto,
+    @CurrentUser() user: JwtUser,
+  ) {
+    assertBatchSize(dto.batchSize);
+    return this.service.updateBatchSize(user.sub, id, dto.batchSize);
+  }
+}

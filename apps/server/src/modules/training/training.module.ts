@@ -27,6 +27,7 @@ import { ExamSessionsRepository } from '../../database/repositories/exam-session
 import { HistoryPracticeService } from './history-practice.service.js';
 import { SelfAssessmentSettlementService } from './self-assessment-settlement.service.js';
 import { PaperPracticeService } from './paper-practice.service.js';
+import { PaperPracticeController } from './paper-practice.controller.js';
 
 /**
  * 错题训练模块（Task 1 骨架 + Task 2 判题 + Task 3 提示缓存 + Task 8 专项练习 + Task 7 解析拉取）。
@@ -62,7 +63,7 @@ import { PaperPracticeService } from './paper-practice.service.js';
 @Module({
   // imports AnalyticsModule（埋点 Phase 2）：TrainingController 注入其导出的 EventsService（hint_requested）
   imports: [PracticeModule, PointsModule, AnalyticsModule],
-  controllers: [TrainingController, VocabularyController, MeaningController, RemediationController, VariationController],
+  controllers: [TrainingController, VocabularyController, MeaningController, RemediationController, VariationController, PaperPracticeController],
   providers: [TrainingService, VocabularyService, MeaningService, PaperPracticeService, MainErrorBooksRepository, QuestionsRepository, QuestionHintsRepository, KnowledgePointsRepository, StudentHiddenQuestionsRepository, AdminNotificationsRepository, HintCapability, ChinesePassagesRepository, DictationFeedbackCapability, InterpretationJudgeCapability, EnglishWordsRepository, StudentWordProgressRepository, EnglishWordJudgeCapability, ChineseMeaningJudgeCapability, TrainingSessionsRepository, SpecialPracticeLogsRepository, SpecialPracticeSessionsRepository, SpecialAnswerRecordsRepository, RemediationService, RemediationGeneratorService, RemediationRepository, ExamSessionsRepository, VariationCapability, VariationService, VariationGeneratorService, VariationQuestionsRepository, HistoryPracticeService, SelfAssessmentSettlementService, QuestionSelfAssessmentsRepository, StudentKnowledgeMasteryRepository, PaperPracticeRepository],
   // HistoryPracticeService 供 PracticeHistoryModule 的「单题重做 / 同类型练习」复用（2026-11-06）
   exports: [HistoryPracticeService],

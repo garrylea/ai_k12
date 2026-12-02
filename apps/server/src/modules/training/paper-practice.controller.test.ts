@@ -1,0 +1,43 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PaperPracticeController } from './paper-practice.controller.js';
+
+const user = { sub: 7, role: 'student' } as any;
+
+function makeController() {
+  const service = {
+    statuses: vi.fn().mockResolvedValue({ items: [] }),
+    start: vi.fn().mockResolvedValue({ sessionId: 88 }),
+    getSession: vi.fn().mockResolvedValue({ sessionId: 88 }),
+    updateBatchSize: vi.fn().mockResolvedValue({ sessionId: 88 }),
+    complete: vi.fn().mockResolvedValue({ completed: true }),
+  };
+  return { controller: new PaperPracticeController(service as any), service };
+}
+
+describe('PaperPracticeController', () => {
+  it('rejects unsupported subjects before calling the service', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.statuses(2, user)).rejects.toMatchObject({ status: 400 });
+
+    expect(service.statuses).not.toHaveBeenCalled();
+  });
+
+  it('rejects batch sizes outside 1, 2, 3', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.start({ paperId: 12, batchSize: 4 } as any, user))
+      .rejects.toMatchObject({ status: 400 });
+
+    expect(service.start).not.toHaveBeenCalled();
+  });
+
+  it('passes the authenticated student id to the service', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.start({ paperId: 12, batchSize: 2 }, user))
+      .resolves.toEqual({ sessionId: 88 });
+
+    expect(service.start).toHaveBeenCalledWith(7, { paperId: 12, batchSize: 2 });
+  });
+});
