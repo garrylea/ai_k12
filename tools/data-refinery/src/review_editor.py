@@ -787,9 +787,10 @@ def read_images(c, current, paper_md_dir: Path) -> tuple[str, list[Path]]:
         c.write(f"  图（当前 {len(current)} 张：{shown}）")
     else:
         c.write("  图（当前 0 张）")
-    c.legend([("1", "追加图片"), ("2", "替换全部"), ("3", "清空"), ("回车", "不改")])
+    c.legend([("1", "追加图片"), ("2", "替换全部"), ("3", "清空"),
+              ("回车", "收剪贴板图")])
     while True:
-        raw = read_prompt(c, "选择 1/2/3（回车=不改）› ")
+        raw = read_prompt(c, "选择 1/2/3（回车=收剪贴板）› ")
         if raw is None:
             return "unchanged", []
         s = raw.strip()

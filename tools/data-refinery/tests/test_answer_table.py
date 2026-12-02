@@ -441,3 +441,23 @@ def test_headerless_four_column_table_is_not_guessed():
         "</table>"
     )
     assert parse_answer_table(line) == {}
+
+
+def test_number_cell_with_stray_dot_does_not_drop_whole_row():
+    """石景山 2024 物理：题号行里 OCR 写成了「9.」，整行仍要解析。
+
+    旧正则 ``^\\d{1,2}$`` 不接受点号 → 这一行不算数字行，1–12 题答案
+    整组丢失（13 题以后的表题号干净，所以只有前 12 题空）。
+    """
+    line = (
+        "<table>"
+        "<tr><td>题号</td><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td>"
+        "<td>6</td><td>7</td><td>8</td><td>9.</td><td>10</td><td>11</td><td>12</td></tr>"
+        "<tr><td>答案</td><td>C</td><td>B</td><td>A</td><td>B</td><td>D</td>"
+        "<td>C</td><td>A</td><td>C</td><td>B</td><td>C</td><td>D</td><td>C</td></tr>"
+        "</table>"
+    )
+    assert parse_answer_table(line) == {
+        1: "C", 2: "B", 3: "A", 4: "B", 5: "D", 6: "C",
+        7: "A", 8: "C", 9: "B", 10: "C", 11: "D", 12: "C",
+    }

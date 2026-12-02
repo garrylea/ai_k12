@@ -2,6 +2,40 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-02 共享材料/题内材料支持 `[图N]` 引用图片槽截图
+
+**问题**：人工校对菜单 `5 图` 已能从剪贴板连续收截图，但 `[图1]` 占位符只在题干替换（`_apply_images_to_record` 只改 `rec["content"]`）。用户想在共享材料/题内材料里写 `[图1]` 引用自己截的图，目前会原样保留。
+
+**修法**：
+1. `review_content._substitute_image_placeholders`：把「替换 + 记录用到的下标」拆出来；`_apply_image_placeholders` 继续保留「未用图追加末尾」的旧行为。
+2. `review_records._apply_images_to_record`：`append/replace` 时依次替换 `content`、`material_text`（共享文章或非语文题内素材）、`material_inline_text`；三处都没引用的图只追加到题干一次，避免材料重复。
+3. `manual_fix` 的共享材料/题内材料槽在检测到 `[图N]` 时提示「按 5 配图（不配会原样保留）」。
+4. 配图槽文案纠错：`5 图` 的「回车」实际是**收剪贴板图片**，旧 legend 写「不改」与代码不符，已改为「回车=收剪贴板」。
+5. 入库链路不用改：`rewrite_fields` 本来就物化 `material_text`，`write_material_doc` 也会重写外置文章里的图。
+
+**验证**：新增 4 条 `test_review_records`（共享材料占位、题内材料占位、题干/文章各用一张、无占位时图仍追加题干）；data-refinery 全量 **2434 passed / 10 skipped**。使用手册 §人工校对「图片」条已同步。
+
+## 2026-12-02 选项全角句点与 OCR 丢标签补回
+
+**问题**：用户反馈 MinerU md 里很多选项用全角句点 `．`，担心 `split_options` 不认。核查：`_BARE_INLINE_RE` / `_BARE_LINE_RE` 一直含 `．`（U+FF0E），`A．甲 B．乙 C．丙 D．丁` 本来就能拆；全库真正漏拆的是 OCR **把选项字母也丢了**，只剩 `．`：
+- 石景山 2024 物理 Q13：`A．… B．… ．通过导体的电流… D．…`（C 字母丢失）
+- 海淀 2024 物理 Q9：`A．… B．… C．… ．磁针石周围…`（D 字母丢失）
+- 海淀 2024 物理 Q17：`A．… B．… C．… ．闭合回路…`（D 字母丢失）
+
+**修法**：`_find_option_marks` 增加 `_repair_missing_option_labels`：显式标签形成 A→B→?→D 或 A→B→C→? 的连续序列时，在缺口里找**唯一一个**符合「中文/右括号 + ． + 中文/公式」边界的全角句点，补回缺失字母；多个缺口、多个候选、两侧片段 <4 字一律不猜。只处理 generic 的 A–D 四选项；语文 `split_options` 的「缺标签不拆」策略不动（它面向 2–6 项、甲乙丙丁/①②③，补错代价更高）。
+
+**验证**：石景山 2024 物理 Q13、海淀 2024 物理 Q9/Q17 三个真实题干现在都能拆出 A–D；新增 5 条回归（全角句点正常拆、中缺 C、尾缺 D、两个候选不猜、尾段太短不补）；data-refinery 全量 **2430 passed / 10 skipped**。
+
+## 2026-12-02 答案表题号格 OCR 点号 + 本地 LLM 缺口裁决
+
+**问题**：石景山 2024 物理期末（`exam_papers.id=1566`）1–12 题答案全空，13–25 题正常。源 md 第 258 行的选择题答案表把题号 9 识别成 `9.`，`_CELL_DIGITS_RE` 只认纯数字 → 整行不算题号行 → 这组答案被整体跳过；13–15 题那张表题号干净，所以只有前 12 题空。与昌平 2025 的「解析型答案无【答案】标签」不是同一个根因。
+
+**修法**：
+1. `answer_blocks.py` 题号格允许尾部点号/全角点号，新增 `_cell_number()` 统一转 int（否则 `int("9.")` 抛错）；`_span_aligned_answers`、横向/纵向/三列表、`answer_table_numbers` 全部改走它。新增 1 条回归（`tests/test_answer_table.py`）。
+2. 新增 `src/answer_gap_arbiter.py`：规则抽完仍有「答案区存在但该题空着」时，调**本地** LLM（`LLM_PROVIDER=local`）做一次缺口抽取，接入 `answer_extract_cli`（`--no-llm` 可关）与 `answer_backfill`（导入第 5 步）。只补空、不覆盖；每条答案必须带 evidence，且 evidence 须是答案区原文、含本题号、answer 是其子串；非 local、超时、JSON 非法都只告警不阻塞；补齐后摘掉对应的 `answer_missing` / `table_incomplete` / 零命中哨兵。新增 14 条单测 + 本地 Qwen3.8-27B 端到端冒烟（伪造 `1题` 脏表头，2/2 补齐、0 issue）。
+
+**验证**：石景山 2024 物理 `answer_extract_cli --dry-run` 从 25 题/13 有答案恢复为 **25 题/25 有答案、0 issue**；data-refinery 全量 **2425 passed / 10 skipped**。
+
 ## 2026-12-01 清理 35 中道法卷重导前的备份表（_bak_35_*）
 
 **背景**：2026-11-23「道法大题按小问拆题」重导 862 卷（2026 北京市第三十五中学 初三 期中，28 → 33 题）前，手工建了 `_bak_35_q/_bak_35_pq/_bak_35_ea` 三张快照表（questions / paper_questions / exam_answers 各 28 行）。重建后三表与线上数据 **id 交集全为 0**（对应 session 也已删除），全仓无任何代码/脚本引用，`schema_reconcile.py` 长期把它们报成「线上有、schema.sql 没有」。

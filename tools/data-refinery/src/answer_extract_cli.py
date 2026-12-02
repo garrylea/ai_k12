@@ -18,6 +18,7 @@ import json
 import sys
 from pathlib import Path
 
+from answer_gap_arbiter import refine_answers_with_local_llm
 from config import RefineryConfig
 from page_markers import strip_page_markers
 from paper_meta import parse_paper_meta
@@ -39,6 +40,8 @@ def parse_args(argv=None):
     p.add_argument("--input-dir", help="md 输入根目录（默认 output/md）")
     p.add_argument("--output-dir", help="输出根目录（默认 output）")
     p.add_argument("--dry-run", action="store_true", help="只打印统计与预览，不写文件")
+    p.add_argument("--no-llm", action="store_true",
+                   help="规则抽不到答案时，不调用本地 LLM 兜底")
     return p.parse_args(argv)
 
 
@@ -167,6 +170,16 @@ def main(argv=None) -> int:
         print(f"[WARN] [page-marker] {rel_md}: 未处理 {len(manual)} 处"
               f"（表格/标签/围栏内）", flush=True)
     answers = strategy.extract_answers(text, md_path)
+    title = paper_title(rel_md, text)
+    # 规则抽不到答案、但答案区确实存在时，让本地 LLM 做最后一次缺口抽取。
+    # 只补空、证据必须来自原文；失败/非本地模型时原样返回。
+    answers, _ = refine_answers_with_local_llm(
+        answers, text,
+        paper_title=title,
+        cfg=config,
+        allow_llm=not args.no_llm,
+        label=str(rel_md),
+    )
 
     with_answer = [a for a in answers if (a.answer or "").strip()]
     issue_count = sum(len(a.issues) for a in answers)
@@ -180,7 +193,7 @@ def main(argv=None) -> int:
         print("[ERROR] 答案区存在但未解析出任何答案，未写答案文档", file=sys.stderr)
         return 2
 
-    doc = render_answer_doc(paper_title(rel_md, text), answers)
+    doc = render_answer_doc(title, answers)
     if args.dry_run:
         print("\n--- dry-run 预览（前 30 行）---")
         print("\n".join(doc.splitlines()[:30]))

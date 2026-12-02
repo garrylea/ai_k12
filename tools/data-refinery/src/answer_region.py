@@ -59,6 +59,14 @@ def _parse_block(
         return parse_compact_choice(block, expected)
 
     if block.kind == "numbered":
+        # 块首题号是本题答案的起点，绝不回头去匹配更小的题号：否则本块解析
+        # 失败（如解析型题解 answer_body_missing 被丢弃）时，后面的块会拿未
+        # 分配的 1/2/6 去正文里找，把 `1h`/`2.5V` 误当题号，切出别的题答案
+        # 挂错人（昌平 2025 物理实测）。
+        first = re.match(r"\s*(\d{1,2})\s*[.．、]", block.lines[0].text)
+        if first:
+            floor = int(first.group(1))
+            expected = [number for number in expected if number >= floor]
         fragments, issues = parse_numbered_block(block, expected)
         for number in sorted(assigned_numbers):
             if re.search(rf"(?m)^\s*{number}\s*[.．、]", text):

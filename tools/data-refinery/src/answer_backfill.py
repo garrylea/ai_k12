@@ -20,6 +20,7 @@ from answer_extract_cli import (
     render_answer_doc,
     write_issues,
 )
+from answer_gap_arbiter import refine_answers_with_local_llm
 from answer_importer_cli import main as importer_main
 from db_loader_cli import _kind
 from page_markers import strip_page_markers
@@ -108,6 +109,15 @@ def backfill(cfg, scope: Scope, *, dry_run: bool = False, overwrite: bool = Fals
                 print(f"[WARN] [page-marker] {rel}: 未处理 {len(manual)} 处"
                       f"（表格/标签/围栏内）", flush=True)
             answers = strategy.extract_answers(text, md_path)
+            # 规则抽不到、但答案区存在的缺口交给本地 LLM；只补空、证据校验。
+            answers, llm_stats = refine_answers_with_local_llm(
+                answers, text,
+                paper_title=paper_title(rel_md, text),
+                cfg=cfg,
+                label=str(rel_md),
+            )
+            if llm_stats.resolved:
+                stats["llm_resolved"] = stats.get("llm_resolved", 0) + llm_stats.resolved
             write_issues(
                 cfg.output_dir / "answer_issues.jsonl",
                 str(rel_md),
@@ -159,7 +169,8 @@ def backfill(cfg, scope: Scope, *, dry_run: bool = False, overwrite: bool = Fals
     print(
         f"[answers] 共 {stats['total']} 卷：回填 {stats['filled']}，"
         f"无答案段 {stats['no_answer']}，无 md {stats['no_md']}，"
-        f"跳过 {stats['skipped']}，失败 {stats['failed']}",
+        f"跳过 {stats['skipped']}，失败 {stats['failed']}，"
+        f"本地 LLM 补 {stats.get('llm_resolved', 0)} 题",
         flush=True,
     )
     return stats

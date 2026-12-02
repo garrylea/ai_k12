@@ -305,19 +305,28 @@ def _append_missing_images(text: str, refs: list[str]) -> str:
     return text.rstrip() + "\n\n" + "\n".join(f"![]({r})" for r in missing)
 
 
-def _apply_image_placeholders(text: str, refs: list[str]) -> str:
-    """把正文里的 `[图1]`/`[图2]` 换成图片引用；没用到的追加到末尾。"""
-    used = [False] * len(refs)
+def _substitute_image_placeholders(text: str, refs: list[str]) -> tuple[str, set[int]]:
+    """只替换正文里的 `[图1]`/`[图2]`，返回 (新文本, 用到的下标)。
+
+    下标从 0 开始；越界的占位符原样保留。调用方用返回值决定哪些图片已被
+    引用——未被任何字段引用的图再统一追加到题干，避免在材料里重复追加。
+    """
+    used: set[int] = set()
 
     def repl(m: re.Match) -> str:
         idx = int(m.group(1)) - 1
         if 0 <= idx < len(refs):
-            used[idx] = True
+            used.add(idx)
             return f"![]({refs[idx]})"
         return m.group(0)
 
-    text = _IMG_PLACEHOLDER_RE.sub(repl, text)
-    rest = [r for i, r in enumerate(refs) if not used[i] and r not in text]
+    return _IMG_PLACEHOLDER_RE.sub(repl, text or ""), used
+
+
+def _apply_image_placeholders(text: str, refs: list[str]) -> str:
+    """把正文里的 `[图1]`/`[图2]` 换成图片引用；没用到的追加到末尾。"""
+    text, used = _substitute_image_placeholders(text, refs)
+    rest = [r for i, r in enumerate(refs) if i not in used and r not in text]
     if rest:
         text = text.rstrip() + "\n\n" + "\n".join(f"![]({r})" for r in rest)
     return text

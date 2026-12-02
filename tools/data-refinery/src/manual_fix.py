@@ -452,6 +452,8 @@ def edit_article_slot(state: CardState) -> None:
     if kind != "value":
         return
     state.draft.set_article(article)
+    if _IMG_PLACEHOLDER_RE.search(article):
+        c.warn("共享材料里还有 [图N]，按 5 配图（不配会原样保留）")
     if not state.view.article_url and not state.view.article:
         state.draft.set_share_with(_ask_share_with(issue))
 
@@ -471,6 +473,8 @@ def edit_inline_slot(state: CardState) -> None:
         state.draft.clear_inline()
     else:
         state.draft.set_inline(text)
+        if _IMG_PLACEHOLDER_RE.search(text):
+            console().warn("题内材料里还有 [图N]，按 5 配图（不配会原样保留）")
 
 
 def edit_answer_slot(state: CardState) -> None:

@@ -61,6 +61,7 @@ DB 一次性初始化：`tools/db/install_mysql.sh`（建库 + ai_k12 用户 + s
 - **同节材料归属**（2026-10-28，策略 `material_policy().attach`，仅语文启用）：语文阅读材料写在题号**之前**（材料一/二/三、两封信、文章原文），切分器按「大题标题 / （一）（二）子标题 / markdown 小标题 / 材料N」分段，把本节材料挂到**本节每道题**的 `material_text`（含图片引用）。不归属时材料被吞进上一题题干、题面缺材料只能靠 LLM 重写（实测 19/27 题触发）。
 - **行内粘连标题**（2026-10-28）：OCR 会把下一节标题并在上一题题干末尾（`…（100 字左右）四、现代文阅读（共 23分）`）。切分器拆出标题、本题留在原分组、后续题归新分组，并关闭本题（否则后续材料被吞）。
 - **选择题选项边界**（2026-10-28）：语文卷选项紧贴标点无空格（`…的一项是(2分)A.呼之欲出 B.…`）。裸字母标记的前导边界从「空白」放宽为「非英文/数字」，能拆 4 个选项的题确定性校正为 `choice`（LLM 偶发误标 short_answer）。
+- **全角句点与 OCR 丢选项字母**（2026-12-02）：裸字母选项分隔符一直包含 `.` / `．` / `、` / `，`（`_BARE_INLINE_RE`），所以「`A．` 不认」不是分隔符问题。实测真正的漏拆是 MinerU 把 C/D 字母丢了、只剩 `．`（石景山 2024 物理 Q13 的 C、海淀 2024 物理 Q17 的 D）。`_find_option_marks` 现在只在「显式 A→B→?→D 或 A→B→C→? + 缺口内唯一一个正文边界 `．` + 两侧正文够长」时补回缺失字母；多个缺口、多个候选、片段过短一律不猜，保留原文。
 - **标注失败不丢题**（2026-10-28）：LLM 网关抖动会随机挂 1 题；失败时用确定性兜底（题型按选项判定、难度 2、知识点空、不做修复），日志记 `label_failed_fallback`，不再整题跳过（曾导致重载后试卷少题）。
 - **Python 已拆出完整选项时的冲突处理**（2026-10-28 首版，2026-10-29 修订）：LLM 要**重写** options 且与 Python 拆分不一致 → 拒绝（防丢内容/编造），第 3 次走「只标注」：强制 `is_complete=true`、丢弃 `regenerated`，只取 type/difficulty/知识点。LLM **只判 false、不重写** 时按缺陷类型分流（`_defect_kind`）：提到材料/画线/图片/题干截断等 → 接受 false（真缺陷，标待复核）；只提选项或说不出缺陷 → 视为误判，以 Python 为准。此前一律当作冲突，会把真实的材料缺失用「只标注」抹成完整题。LLM 调用失败日志带 HTTP 状态与 message。
 - **标注提示词按学科拆**（2026-10-29）：`prompts/question_labeler/` = `_common.txt`（JSON 契约/字段/知识点约束，唯一真源）+ `chinese/math/english/physics/chemistry/politics.txt`，未配置学科回退 `_generic.txt`。九科共用一份提示词时，模型只能按数学标准处理语文：语文 3 选项被判「不足 4 个」、画线句/链接材料丢失被判「可修复」后编造。学科文件负责「什么叫完整、哪些缺陷可修复、题型映射、难度分层」。
@@ -85,6 +86,8 @@ DB 一次性初始化：`tools/db/install_mysql.sh`（建库 + ai_k12 用户 + s
 分派结构（`src/subject_strategies/`，2026-10-30 起）：`chinese.py` 独立实现，`math/physics/chemistry/politics` 继承 `generic.py` 的默认答案提取（复用 `split_page`，与主管线一致），`english.py` 直接用同一份 generic 实现。新增学科时在策略文件里实现 `extract_answers` 并 `register()`；未登记学科（生物/历史/地理）抛 `UnknownStrategyError`，不静默回退 generic。
 
 语文答案提取五步：答案段分离 → 标点归一（仅解析，1:1 映射，不回写文本）→ 题号对齐（递增守卫）→ 评分说明拆到「解析」列（纯分值 `（2 分）` 只剥末尾；`（共 2分。…给分）` 全文剥）→ 校验（空答案留空 + issue）。
+
+**规则抽不到答案时（2026-12-02 起）**：`answer_extract_cli` / `answer_backfill` 在「答案区存在、且该题答案为空」时调用**本地** LLM 做最后一次缺口抽取（`src/answer_gap_arbiter.py`）。安全口径：只补空、不覆盖已有答案；每个答案必须带 `evidence`，且校验 evidence 是答案区原文的连续片段、含本题号、answer 是其子串，任何一条不满足就丢弃；非 `local` provider、超时、输出不合法都只告警，不阻塞管线。`answer_extract_cli --no-llm` 可关闭。补齐记录写 `answer_issues.jsonl` 的 `answer_llm_resolved`（severity=info）供抽检；入库沿用 `answer_importer` 既有口径（`answer_verified=1` 表示答案已回填，不等于逐题人工核验）。
 
 ⚠️ 归一化不要映射「、」：它是中文大题序号分隔符（`三、名著阅读`），归一后 `is_group_header` 失效，大题标题会混进上一题答案。
 

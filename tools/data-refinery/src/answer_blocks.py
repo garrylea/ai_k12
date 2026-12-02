@@ -184,13 +184,42 @@ def _line_starts_question(text: str, numbers) -> bool:
     return _line_start_question_no(text, numbers) is not None
 
 
+_HEADING_SEPARATOR_ONLY_RE = re.compile(r"^[ \t]*[.．、][ \t]*(?=【)")
+_LEADING_NUMBER_ONLY_RE = re.compile(r"^[ \t]*(\d{1,2})[ \t]*[.．、]")
+
+
+def _repair_missing_leading_number(
+    lines: list[AnswerLine], expected: set[int]
+) -> list[AnswerLine]:
+    """补回 OCR 丢掉的题号：`．【分析】…` 夹在 8 与 10 之间就是第 9 题。
+
+    只在「行首只剩分隔符、紧跟【标签】、且上一题号 +1 确实是待解析题目」时补；
+    其余情况原样保留，不猜。
+    """
+    repaired: list[AnswerLine] = []
+    last_no = 0
+    for line in lines:
+        leading = _LEADING_NUMBER_ONLY_RE.match(line.text)
+        if leading:
+            last_no = int(leading.group(1))
+            repaired.append(line)
+            continue
+        if _HEADING_SEPARATOR_ONLY_RE.match(line.text) and last_no + 1 in expected:
+            last_no += 1
+            rest = re.sub(r"^[ \t]*[.．、][ \t]*", "", line.text)
+            repaired.append(AnswerLine(line_no=line.line_no, text=f"{last_no}．{rest}"))
+            continue
+        repaired.append(line)
+    return repaired
+
+
 def split_answer_blocks(
     lines: list[AnswerLine],
     questions: list[AnswerQuestion],
 ) -> list[AnswerBlock]:
     """把答案区切成互不重叠的版式块。"""
     expected = {question.no for question in questions}
-    working_lines = list(lines)
+    working_lines = _repair_missing_leading_number(list(lines), expected)
     blocks: list[AnswerBlock] = []
     group_id: str | None = None
     last_no = 0          # 已切出的最后一个题号：答案按题号递增，小数字不另起块
@@ -535,10 +564,17 @@ def parse_compact_choice(
     ], []
 
 
-_CELL_DIGITS_RE = re.compile(r"^\d{1,2}$")
+# OCR 常把题号行里的某一格识别成「9.」（石景山 2024 物理实测）：多出来的点
+# 不能只让那一题失效，否则整行都不是数字行、这组答案全丢。
+_CELL_DIGITS_RE = re.compile(r"^\d{1,2}[.．]?$")
 _CELL_CHOICE_RE = re.compile(r"^[A-D]{1,4}$")
 _CELL_SPACED_CHOICE_RE = re.compile(r"^[A-D](?:\s+[A-D]){0,3}$")
 _ANSWER_LABEL_RE = re.compile(r"答案|选项|解答|answer|key", re.IGNORECASE)
+
+
+def _cell_number(text: str) -> int:
+    """题号格转 int：去掉 OCR 多贴的点号。"""
+    return int(re.sub(r"[.．]$", "", text.strip()))
 
 
 def _compact_choice_cells(cells: list[str]) -> list[str]:
@@ -706,7 +742,7 @@ def _span_aligned_answers(
         offset += cell.colspan
         merged = "；".join(value for value in values if value)
         if merged:
-            result[int(cell.text)] = merged
+            result[_cell_number(cell.text)] = merged
     return result
 
 
@@ -735,7 +771,7 @@ def _parse_horizontal(
             continue
         for n, a in zip(nums, answers):
             if a:
-                result[int(n)] = a
+                result[_cell_number(n)] = a
     return result
 
 
@@ -755,7 +791,7 @@ def _parse_vertical(rows: list[list[str]]) -> dict[int, str]:
         if not (_CELL_CHOICE_RE.match(body[1]) or has_answer_header):
             continue
         pairs += 1
-        result[int(body[0])] = body[1]
+        result[_cell_number(body[0])] = body[1]
     return result if pairs >= 2 else {}
 
 
@@ -850,7 +886,7 @@ def _parse_vertical_scored(rows: list[list[str]]) -> dict[int, str]:
                 if len(cells) > 3:
                     continue
                 answer = _answer_of(cells[1:])
-            current = int(cells[0]) if answer else None
+            current = _cell_number(cells[0]) if answer else None
             if answer:
                 result[current] = answer
             continue
@@ -905,7 +941,7 @@ def _parse_cell_numbered(
 
 def answer_table_numbers(line: str) -> set[int]:
     """这张表里声明了有答案的题号集合。"""
-    return {int(n) for row in _table_rows(line) for n in _number_cells(row)}
+    return {_cell_number(n) for row in _table_rows(line) for n in _number_cells(row)}
 
 
 def _parse_scored_rows(cell_rows: list[list[_TableCell]]) -> dict[int, str]:

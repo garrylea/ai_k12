@@ -20,7 +20,7 @@ from pathlib import Path
 
 from review_content import (
     _append_missing_images,
-    _apply_image_placeholders,
+    _substitute_image_placeholders,
     _current_question,
     _image_refs,
     _option_image_refs,
@@ -165,6 +165,20 @@ def _strip_image_refs(text: str, refs: list[str]) -> str:
     return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 
+def _material_image_fields(rec: dict) -> list[str]:
+    """材料里允许写 `[图N]` 的字段（按 material_target 判定归属）。"""
+    target = rec.get("material_target")
+    if target in ("article", "both"):
+        fields = ["material_text"]
+        if "material_inline_text" in rec:
+            fields.append("material_inline_text")
+    elif target == "inline":
+        fields = ["material_text"]
+    else:
+        fields = []
+    return [field for field in fields if field in rec]
+
+
 def _apply_images_to_record(rec: dict, patch: Patch, snap) -> None:
     mode = patch.images_mode
     if mode in ("clear", "replace"):
@@ -179,7 +193,29 @@ def _apply_images_to_record(rec: dict, patch: Patch, snap) -> None:
         if "material_inline_text" in rec:
             rec["material_inline_text"] = strip_all_images(rec.get("material_inline_text") or "")
     if mode in ("append", "replace") and patch.images:
-        rec["content"] = _apply_image_placeholders(rec["content"], patch.images)
+        # `[图N]` 不只题干能用：共享文章 / 题内材料里也可以写，按同一个图片槽
+        # 的编号替换。先逐字段替换、记下用到的下标；没有任何字段引用的图最后
+        # 统一补到题干，保证「加了图但没写占位符」的旧行为不变。
+        used: set[int] = set()
+        rec["content"], taken = _substitute_image_placeholders(
+            rec.get("content") or "", patch.images)
+        used |= taken
+        for field in _material_image_fields(rec):
+            rec[field], taken = _substitute_image_placeholders(
+                rec.get(field) or "", patch.images)
+            used |= taken
+        seen_text = "\n".join(
+            [rec.get("content") or ""] + [rec.get(f) or "" for f in _material_image_fields(rec)]
+        )
+        rest = [
+            ref for index, ref in enumerate(patch.images)
+            if index not in used and ref not in seen_text
+        ]
+        if rest:
+            rec["content"] = (
+                (rec.get("content") or "").rstrip() + "\n\n"
+                + "\n".join(f"![]({ref})" for ref in rest)
+            ).strip()
     elif mode == "keep":
         option_refs = _option_image_refs(rec.get("options"))
         rec["content"] = _strip_image_refs(rec["content"], option_refs)

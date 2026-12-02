@@ -18,6 +18,7 @@ class ExtractedAnswer:
     answer: str = ""
     approach: str = ""
     explanation: str = ""
+    content: str = ""          # 题干摘要（LLM 缺口裁决时帮助定位，不写库）
     issues: list[str] = field(default_factory=list)
     issue_details: list[dict] = field(default_factory=list)
 

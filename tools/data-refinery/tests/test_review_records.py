@@ -256,3 +256,46 @@ def test_review_draft_revision_only_changes_on_real_edit():
     assert draft.revision == 2
     draft.use_restore_original("修复前原文")
     assert draft.revision == 3
+
+
+def test_article_placeholder_uses_image_from_image_slot():
+    """共享材料里的 `[图1]` 也能引用 5 号槽加的图，且不会重复塞回题干。"""
+    snap = Snapshot(content="题干", article="阅读材料\n\n[图1]", images=[])
+    draft = rr.ReviewDraft(snap)
+    draft.set_article("阅读材料\n\n[图1]")
+    draft.set_images(["images/new.jpg"], "append")
+    rec = rr.build_record(ITEM, 19, 0, draft.patch, snap)
+    assert rec["material_text"] == "阅读材料\n\n![](images/new.jpg)"
+    assert "![](images/new.jpg)" not in rec["content"]
+
+
+def test_inline_material_placeholder_uses_image_from_image_slot():
+    """题内材料里的 `[图1]` 同样生效（非语文走 material_text=inline）。"""
+    snap = Snapshot(content="题干", inline="实验数据\n\n[图1]", images=[])
+    draft = rr.ReviewDraft(snap)
+    draft.set_inline("实验数据\n\n[图1]")
+    draft.set_images(["images/new.jpg"], "append")
+    rec = rr.build_record(ITEM, 19, 0, draft.patch, snap)
+    assert rec["material_target"] == "inline"
+    assert rec["material_text"] == "实验数据\n\n![](images/new.jpg)"
+    assert "![](images/new.jpg)" not in rec["content"]
+
+
+def test_placeholders_in_content_and_article_use_different_images():
+    snap = Snapshot(content="题干[图1]", article="文章[图2]", images=[])
+    draft = rr.ReviewDraft(snap)
+    draft.set_content("题干[图1]", [])
+    draft.set_article("文章[图2]")
+    draft.set_images(["images/a.jpg", "images/b.jpg"], "append")
+    rec = rr.build_record(ITEM, 19, 0, draft.patch, snap)
+    assert rec["content"] == "题干![](images/a.jpg)"
+    assert rec["material_text"] == "文章![](images/b.jpg)"
+
+
+def test_unreferenced_image_still_appends_to_content():
+    """没写占位符时保持旧行为：图追加到题干，不能丢。"""
+    snap = Snapshot(content="题干", images=[])
+    draft = rr.ReviewDraft(snap)
+    draft.set_images(["images/new.jpg"], "append")
+    rec = rr.build_record(ITEM, 19, 0, draft.patch, snap)
+    assert rec["content"].rstrip().endswith("![](images/new.jpg)")

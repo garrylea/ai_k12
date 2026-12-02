@@ -528,9 +528,72 @@ _BARE_INLINE_RE = re.compile(r'(?<![A-Za-z0-9])([A-D])[.．、，](?=\s*\S)')
 _BARE_INLINE_LOOSE_RE = re.compile(r'([A-D])[.．、，](?=\s*\S)')
 # 裸字母竖排行：行首单独 'A' / 'A.' / 'A、' / 'A，'（选项内容/配图在标记行之间）
 _BARE_LINE_RE = re.compile(r'^\s*([A-D])\s*[.、．，]?\s*$')
+# OCR 丢选项字母、只剩全角句点：`…电流．通过导体的…`（石景山 2024 物理 Q13
+# 的 C、海淀 2024 物理 Q9 的 D 实测）。只认“中文/右括号 + ． + 中文/公式”
+# 这种正文边界，避免把小数/LaTeX 里的点当成选项；且只在一个缺口里唯一命中时补。
+_ORPHAN_OPTION_DOT_RE = re.compile(
+    r'(?<=[\u4e00-\u9fff）)】”’])\s*(．)\s*(?=[\u4e00-\u9fff$（(“‘])'
+)
 # 行首小问起点 (1)/（1）/1）（OCR 常丢左括号）：用来判断 A-D 是否属于某个小问。
 # 与 material_split._SUBQ1 同口径（那边管材料切分，这边管选项归属）。
 _SUBQ1_LINE = re.compile(r'(?m)^[ \t]*[（(]?\s*1\s*[）)][ \t]*\S')
+
+
+def _repair_missing_option_labels(
+    content: str, matches: list
+) -> list[tuple[int, int, str]] | None:
+    """OCR 丢了 A/B/C/D 字母、只剩 ``．`` 时，按序列补回缺失标签。
+
+    只在**唯一缺口**上生效：显式标签形成 A→B→?→D 或 A→B→C→? 的连续序列，
+    且缺口里恰好只有一个符合正文边界的 ``．``。多个缺口/多个候选一律不猜，
+    保持原来的“不拆”行为，避免把句子句点误当选项。
+    """
+    marks: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
+    for m in sorted(matches, key=lambda item: item.start()):
+        label = m.group(1).upper()
+        if label in seen:
+            continue
+        seen.add(label)
+        marks.append((m.start(), m.end(), label))
+    if not marks:
+        return None
+
+    candidates: list[tuple[int, int, str]] = []
+    for left, right in zip(marks, marks[1:]):
+        if ord(right[2]) - ord(left[2]) != 2:
+            continue
+        gap = content[left[1]:right[0]]
+        dots = list(_ORPHAN_OPTION_DOT_RE.finditer(gap))
+        if len(dots) != 1:
+            continue
+        if len(gap[:dots[0].start(1)].strip()) < 4:
+            continue
+        if len(gap[dots[0].end(1):].strip()) < 4:
+            continue
+        candidates.append((
+            left[1] + dots[0].start(1),
+            left[1] + dots[0].end(1),
+            chr(ord(left[2]) + 1),
+        ))
+
+    # 末尾缺 D：A→B→C→?，句点后面必须还有成段的选项正文。
+    if marks[-1][2] == 'C':
+        tail = content[marks[-1][1]:]
+        dots = list(_ORPHAN_OPTION_DOT_RE.finditer(tail))
+        if len(dots) == 1:
+            before = tail[:dots[0].start(1)].strip()
+            after = tail[dots[0].end(1):].strip()
+            if len(before) >= 4 and len(after) >= 4:
+                candidates.append((
+                    marks[-1][1] + dots[0].start(1),
+                    marks[-1][1] + dots[0].end(1),
+                    'D',
+                ))
+
+    if len(candidates) != 1:
+        return None
+    return sorted(marks + candidates, key=lambda item: item[0])
 
 
 def _find_option_marks(content: str) -> list[tuple[int, int, str]] | None:
@@ -541,14 +604,25 @@ def _find_option_marks(content: str) -> list[tuple[int, int, str]] | None:
     - 括号式 (A)(B)(C)(D)：全/半角括号均兼容
     - 裸字母式 'A. x B. y'（行内）或 'A' 单独成行（竖排，配图在标记行间）
     """
+    bare_matches: list = []
     for pattern in (_OPTION_MARK_RE, _BARE_INLINE_RE):
         matches = list(pattern.finditer(content))
+        if pattern is _BARE_INLINE_RE:
+            bare_matches = matches
         for i, m in enumerate(matches):
             if m.group(1).upper() == 'A' and i + 3 < len(matches):
                 seq = [matches[j].group(1).upper() for j in range(i, i + 4)]
                 if seq == ['A', 'B', 'C', 'D']:
                     return [(m.start(), m.end(), m.group(1).upper())
                             for m in matches[i:i + 4]]
+
+    # 显式字母凑不齐时，尝试补回 OCR 丢掉的单个字母（只剩全角句点）。
+    repaired = _repair_missing_option_labels(content, bare_matches)
+    if repaired:
+        for i in range(len(repaired) - 3):
+            if [mark[2] for mark in repaired[i:i + 4]] == ['A', 'B', 'C', 'D']:
+                return repaired[i:i + 4]
+
     # 竖排裸字母：行级匹配（_BARE_INLINE_RE 匹配不到无点或行尾的标记）
     # 标记 span 取整行（判别「纯标记行」用：行内除标记无其他内容）
     line_marks: list[tuple[int, int, str]] = []  # (start_offset, end_offset, label)

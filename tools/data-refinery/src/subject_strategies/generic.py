@@ -48,6 +48,7 @@ def extract_generic_answers(text: str, md_path: Path,
             answer=(question.answer or "").strip(),
             approach=(question.approach or "").strip(),
             explanation=(question.explanation or "").strip(),
+            content=(question.content or "").strip(),
             issues=[detail["message"] for detail in details],
             issue_details=details,
         ))

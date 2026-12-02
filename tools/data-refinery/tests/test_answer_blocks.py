@@ -101,6 +101,21 @@ def test_split_blocks_keeps_blank_lines_inside_numbered_block():
     assert blocks[1].lines[0].text == "18. 证明：结论"
 
 
+def test_split_blocks_repairs_missing_leading_number():
+    """OCR 把「9．」吞成「．」时，按前后题号补回，避免第 9 题并进第 8 题。"""
+    lines = [
+        AnswerLine(1, "8．【分析】第八题【解答】故选：C。"),
+        AnswerLine(2, "．【分析】第九题【解答】故选：B。"),
+        AnswerLine(3, "10．【分析】第十题【解答】故选：D。"),
+    ]
+    blocks = split_answer_blocks(
+        lines,
+        [AnswerQuestion(no=n, group_id="一") for n in (8, 9, 10)],
+    )
+    assert [block.lines[0].text[:3] for block in blocks] == ["8．【", "9．【", "10．"]
+    assert blocks[1].lines[0].text.startswith("9．【分析】第九题")
+
+
 def _block(kind: str, *texts: str, group_id: str | None = "二") -> AnswerBlock:
     return AnswerBlock(
         kind=kind,

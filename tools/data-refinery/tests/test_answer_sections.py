@@ -81,3 +81,53 @@ def test_merges_old_first_and_new_after():
     assert merge_old_then_new(None, "新思路") == "新思路"
     assert merge_old_then_new("旧思路", None) == "旧思路"
     assert merge_old_then_new("旧思路", "旧思路") == "旧思路"
+
+
+def test_inline_bracket_headings_are_split():
+    """教师版题解把【分析】【解答】【点评】挤在同一行，也要逐段拆开。"""
+    got = split_answer_sections(
+        "【分析】先判断导体。\n\n【解答】解：陶瓷是绝缘体，故 C正确。"
+    )
+    assert got.answer == "C"
+    assert got.approach == "先判断导体。"
+    assert got.explanation == "解：陶瓷是绝缘体，故 C正确。"
+    assert got.issues == ()
+
+
+def test_derives_choice_answer_from_selected_option():
+    got = split_answer_sections(
+        "【分析】x【解答】解：A 错；B 错；D 错。故选：C。【点评】无。"
+    )
+    assert got.answer == "C"
+    assert "故选" in got.explanation
+
+
+def test_derives_choice_answer_from_latex_wrapped_letter():
+    """OCR 会把 `故选：C` 包进 LaTeX：`故选： $\\mathrm{ ... C ... }$`。"""
+    got = split_answer_sections(
+        "【分析】x【解答】解：故选： $\\mathrm { ~ \\textit ~ { ~ C ~ } ~ } _ { \\mathrm { ~  ~ } }$【点评】无。"
+    )
+    assert got.answer == "C"
+
+
+def test_derives_fill_answer_from_filled_answer_marker():
+    got = split_answer_sections(
+        "【分析】x【解答】解：用毛皮摩擦的橡胶棒带负电，故答案为：异种。【点评】无。"
+    )
+    assert got.answer == "异种。"
+
+
+def test_derives_calculation_answer_from_da_marker():
+    got = split_answer_sections(
+        "【分析】x\n\n【解答】解：算得 88Ω。\n\n答：（1）电热丝 R1 的阻值为88Ω；\n\n（2）电流为 7.5A。\n\n【点评】无。"
+    )
+    assert got.answer.startswith("（1）电热丝 R1 的阻值为88Ω")
+    assert "7.5A" in got.answer
+
+
+def test_derives_answer_from_correct_option_when_letters_lost():
+    """选项字母被 OCR 吃掉（`故选：` 无字），退回 `故 D正确` 判断。"""
+    got = split_answer_sections(
+        "【分析】x【解答】解：故 A错误；故 B错误；故 C错误；故 D正确。"
+    )
+    assert got.answer == "D"

@@ -2350,3 +2350,60 @@ def test_split_page_result_distributes_answer_sections():
     assert q1.answer == "C"
     assert q1.approach == "先观察图象。"
     assert q1.explanation == "所以选 C。"
+
+
+# ---------- split_options：全角句点分隔 / OCR 丢选项字母 ----------
+
+
+def test_split_options_accepts_fullwidth_period_separator():
+    """MinerU 常见 `A．… B．…`：全角句点（U+FF0E）本来就是合法分隔符。"""
+    content = "下列说法正确的是 A．甲 B．乙 C．丙 D．丁"
+    stem, opts = split_options(content)
+    assert stem == "下列说法正确的是"
+    assert [opt["label"] for opt in opts] == ["A", "B", "C", "D"]
+    assert [opt["text"] for opt in opts] == ["甲", "乙", "丙", "丁"]
+
+
+def test_split_options_repairs_missing_middle_label_from_orphan_dot():
+    """OCR 丢掉 C 字母、只剩 `．`（石景山 2024 物理 Q13 真实格式）。
+
+    显式 A/B/D 之间只有一个正文边界的全角句点 → 补成 C，不能让整题选项丢失。
+    """
+    content = (
+        "下列说法正确的是( )"
+        "A．只有电子定向移动能形成电流"
+        "B．电压使电荷定向移动形成电流"
+        "．通过导体的电流为零时，导体的电阻也为零"
+        "D．金属导体中电流的方向与自由电子定向移动的方向相反"
+    )
+    _, opts = split_options(content)
+    assert [opt["label"] for opt in opts] == ["A", "B", "C", "D"]
+    assert opts[2]["text"].startswith("通过导体的电流为零")
+
+
+def test_split_options_repairs_missing_trailing_label_from_orphan_dot():
+    """OCR 丢掉 D 字母、只剩 `．`（海淀 2024 物理 Q9 真实格式）。"""
+    content = (
+        "关于诗中所说的“磁针石”，下列说法正确的是"
+        "A．磁针石只有一个磁极"
+        "B．磁针石“指南方”，是由于受到地磁场的作用"
+        "C．磁针石静止时，其 S极指向地理北极附近"
+        "．磁针石周围存在无数条磁感线"
+    )
+    _, opts = split_options(content)
+    assert [opt["label"] for opt in opts] == ["A", "B", "C", "D"]
+    assert opts[3]["text"] == "磁针石周围存在无数条磁感线"
+
+
+def test_split_options_does_not_guess_when_orphan_dot_not_unique():
+    """一个缺口里出现两个全角句点 → 无法判断哪个是选项边界，不拆。"""
+    content = "题干A．甲B．乙．丙．丁D．戊"
+    _, opts = split_options(content)
+    assert opts is None
+
+
+def test_split_options_does_not_turn_sentence_dot_into_option():
+    """只有一个短片段 + 尾句点：不足以当第四项，不硬补 D。"""
+    content = "题干A．甲甲甲甲B．乙乙乙乙C．丙丙丙丙．短"
+    _, opts = split_options(content)
+    assert opts is None

@@ -7,26 +7,43 @@ from dataclasses import dataclass
 _LABELS = (
     "答案", "正确答案", "参考答案",
     "解析", "分析", "思路", "解题思路",
-    "详解", "解答", "点睛",
+    "详解", "解答", "点评", "点睛",
 )
 _TARGET = {
     "答案": "answer", "正确答案": "answer", "参考答案": "answer",
     "解析": "approach", "分析": "approach",
     "思路": "approach", "解题思路": "approach",
-    "详解": "explanation", "解答": "explanation", "点睛": "explanation",
+    "详解": "explanation", "解答": "explanation",
+    "点评": "explanation", "点睛": "explanation",
 }
 _LABEL_ALT = "|".join(sorted(_LABELS, key=len, reverse=True))
-_HEADING_RE = re.compile(
-    r"^[ \t]*(?:#{1,6}[ \t]*)?(?:[-*+][ \t]+)?"
-    r"(?:\*\*|__)?[ \t]*"
-    rf"(?:(?:[【\[])[ \t]*(?P<bracket>{_LABEL_ALT})[ \t]*(?:[】\]])"
-    rf"|(?P<plain>{_LABEL_ALT})[ \t]*(?:\*\*|__)?[ \t]*[:：])"
-    r"[ \t]*(?:\*\*|__)?[ \t]*(?P<rest>.*)$",
+
+# 括号标签（【分析】/【解答】）允许出现在行内任意位置：教师版题解常把
+# 「【分析】…【解答】…」挤在同一行。点号标签（`解析：`）仍要求行首，避免把
+# 正文里的「解析：」误当分节。两套匹配合并后按位置切分正文。
+_BRACKET_HEADING_RE = re.compile(
+    rf"[【\[]\s*(?P<bracket>{_LABEL_ALT})\s*[】\]]"
+)
+_PLAIN_HEADING_RE = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]*)?(?:[-*+][ \t]+)?(?:\*\*|__)?[ \t]*"
+    rf"(?P<plain>{_LABEL_ALT})[ \t]*(?:\*\*|__)?[ \t]*[:：]",
     re.MULTILINE,
 )
 _NUMBERED_ANSWER_RE = re.compile(
     r"(?m)^[ \t]*\d{1,2}[ \t]*[.．][ \t]*答案[ \t]*[:：]"
 )
+
+# 「解析型」题解没写【答案】，答案藏在【解答】正文里：
+#   选择题 `故选：C`（OCR 可能把字母包进 LaTeX：`故选： $\mathrm{...C...}$`）
+#   填空题 `故答案为：异种`
+#   计算题 `答：（1）…；（2）…`
+#   选项字母被 OCR 吃掉时退回 `故 D正确`
+_CHOICE_MARK_RE = re.compile(r"故选\s*[:：]?\s*([^\n]*)")
+_CHOICE_LETTER_RE = re.compile(r"(?<![A-Za-z])[A-D](?![A-Za-z])")
+_CORRECT_OPTION_RE = re.compile(r"故\s*([A-D])\s*正确")
+_FILLED_ANSWER_RE = re.compile(r"故答案为\s*[:：]\s*(.+)")
+_CALC_ANSWER_RE = re.compile(r"(?m)^[ \t]*答\s*[:：]\s*")
+_TRAILING_STRAY_LETTER_RE = re.compile(r"\s+[A-D]\s*$")
 
 
 @dataclass(frozen=True)
@@ -48,10 +65,57 @@ def _fence_positions(text: str) -> list[int]:
 
 def _heading_matches(text: str):
     fences = _fence_positions(text)
-    for match in _HEADING_RE.finditer(text):
-        inside = sum(1 for pos in fences if pos < match.start()) % 2 == 1
-        if not inside:
-            yield match
+    found = []
+    for regex in (_BRACKET_HEADING_RE, _PLAIN_HEADING_RE):
+        for match in regex.finditer(text):
+            inside = sum(1 for pos in fences if pos < match.start()) % 2 == 1
+            if not inside:
+                found.append(match)
+    found.sort(key=lambda m: m.start())
+    unique = []
+    for match in found:
+        if unique and match.start() < unique[-1].end():
+            continue
+        unique.append(match)
+    return unique
+
+
+def _clean_body(body: str) -> str:
+    """去掉分节标签周围残留的 Markdown 标记（`## `、`**`）。"""
+    body = body.strip()
+    body = re.sub(r"^#{1,6}[ \t]*", "", body)
+    body = re.sub(r"[ \t]*#{1,6}[ \t]*$", "", body)
+    body = re.sub(r"^(?:\*\*|__)+", "", body.strip())
+    body = re.sub(r"(?:\*\*|__)+$", "", body)
+    return body.strip()
+
+
+def _derive_answer(text: str) -> str:
+    """没有【答案】标题时，从【解答】正文推导答案；推不出返回空串。"""
+    if not text:
+        return ""
+    match = _FILLED_ANSWER_RE.search(text)
+    if match:
+        return _clean_derived(match.group(1))
+    match = _CALC_ANSWER_RE.search(text)
+    if match:
+        tail = re.split(r"【点评】", text[match.end():])[0]
+        return _clean_derived(tail)
+    match = _CHOICE_MARK_RE.search(text)
+    if match:
+        letters = _CHOICE_LETTER_RE.findall(match.group(1))
+        if letters:
+            return letters[0]
+    match = _CORRECT_OPTION_RE.search(text)
+    if match:
+        return match.group(1)
+    return ""
+
+
+def _clean_derived(text: str) -> str:
+    text = text.strip().lstrip("；;。，,").strip()
+    # OCR 常在答案末尾多贴一个孤立的大写字母（`…R_0.$ C`），去掉
+    return _TRAILING_STRAY_LETTER_RE.sub("", text).strip()
 
 
 def split_answer_sections(text: str) -> AnswerSections:
@@ -76,10 +140,11 @@ def split_answer_sections(text: str) -> AnswerSections:
 
     answer_headings = 0
     for index, match in enumerate(matches):
-        label = match.group("bracket") or match.group("plain")
+        groups = match.groupdict()
+        label = groups.get("bracket") or groups.get("plain")
         target = _TARGET[label]
         end = matches[index + 1].start() if index + 1 < len(matches) else len(raw)
-        body = (match.group("rest") + raw[match.end():end]).strip()
+        body = _clean_body(raw[match.end():end])
         if target == "answer":
             answer_headings += 1
             if body:
@@ -92,15 +157,22 @@ def split_answer_sections(text: str) -> AnswerSections:
     if answer_headings > 1:
         issues.append("multiple_answer_sections")
 
+    explanation = _join(explanation_parts)
     answer = _join(answer_parts)
     if not answer:
-        issues.append("answer_body_missing")
-        answer = raw.strip()
+        # 解析型题解（只有【分析】【解答】，无【答案】）从【解答】抽答案，
+        # 抽得到就不算缺失；抽不到才退回原文并报 issue（由上层丢弃）。
+        derived = _derive_answer(explanation)
+        if derived:
+            answer = derived
+        else:
+            issues.append("answer_body_missing")
+            answer = raw.strip()
 
     return AnswerSections(
         answer=answer,
         approach=_join(approach_parts),
-        explanation=_join(explanation_parts),
+        explanation=explanation,
         recognized=True,
         issues=tuple(issues),
     )
