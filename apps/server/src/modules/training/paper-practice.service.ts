@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PaperPracticeRepository } from '../../database/repositories/paper-practice.repo.js';
 import type {
   PaperPracticeAnswerRow,
@@ -127,6 +127,45 @@ export class PaperPracticeService {
     const affected = await this.repo.updateBatchSize(sessionId, studentId, batchSize);
     if (affected === 0) throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
     return this.getSession(studentId, sessionId);
+  }
+
+  async resolveJudgeContext(
+    studentId: number,
+    input: { sessionUid?: string; subjectId: number; questionId: number },
+  ): Promise<{
+    sessionId: number;
+    subjectId: number;
+    module: 'math_paper_practice' | 'physics_paper_practice';
+    title: string;
+    questionCount: number;
+  }> {
+    if (!input.sessionUid) {
+      throw new BadRequestException('分段练习判题必须携带 sessionUid');
+    }
+    const session = await this.repo.findSessionByUidOwned(input.sessionUid, studentId);
+    if (!session) {
+      throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
+    }
+    if (session.completed_at) {
+      throw new ConflictException({ code: 4101, message: '分段练习已完成，不能再作答' });
+    }
+    if (Number(session.subject_id) !== Number(input.subjectId)) {
+      throw new BadRequestException('题目学科与分段练习不一致');
+    }
+    const belongs = await this.repo.questionBelongsToPaper(
+      Number(session.paper_id),
+      Number(input.questionId),
+    );
+    if (!belongs) {
+      throw new BadRequestException('题目不在该分段练习试卷中');
+    }
+    return {
+      sessionId: Number(session.id),
+      subjectId: Number(session.subject_id),
+      module: session.module,
+      title: session.title ?? '',
+      questionCount: Number(session.question_count),
+    };
   }
 
   async statuses(studentId: number, subjectId: number): Promise<PaperPracticeStatusesDto> {

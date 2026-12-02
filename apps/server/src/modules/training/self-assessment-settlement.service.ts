@@ -32,7 +32,8 @@ export interface SubmitDefaultIncorrectInput {
   subjectId: number;
   questionId: number;
   answerText: string;
-  source: 'targeted' | 'error_practice';
+  source: 'targeted' | 'error_practice' | 'paper_practice';
+  sourceRefId?: number | null;
   sessionUid: string;
   session: { module: SpecialSessionModule; title: string | null; questionCount: number };
   questionOrder: number;
@@ -114,7 +115,7 @@ export class SelfAssessmentSettlementService {
         subjectId: input.subjectId,
         questionId: input.questionId,
         source: input.source,
-        sourceRefId: null,
+        sourceRefId: input.sourceRefId ?? null,
       }, conn);
 
       // 掌握度按题挂载的每个 KP 各 error+1（读 KP 无事务 executor，读操作不写库）

@@ -146,3 +146,52 @@ describe('TrainingController.startTargetedPractice — 试卷题号校验', () =
     }));
   });
 });
+
+describe('TrainingController.judge — paper_practice 来源', () => {
+  it('uses the owned paper-practice session as the authoritative context', async () => {
+    const service = {
+      judgeTraining: vi.fn().mockResolvedValue({ isCorrect: true }),
+    };
+    const paperPractice = {
+      resolveJudgeContext: vi.fn().mockResolvedValue({
+        sessionId: 77,
+        subjectId: 1,
+        module: 'math_paper_practice',
+        title: '分段练习：A 卷',
+        questionCount: 43,
+      }),
+    };
+    const controller = new TrainingController(
+      service as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      undefined,
+      paperPractice as never,
+    );
+
+    await controller.judge({
+      questionId: 10,
+      subjectId: 1,
+      studentAnswer: 'A',
+      source: 'paper_practice',
+      sessionUid: 'paper-practice:7:12:1',
+      questionOrder: 26,
+    }, USER);
+
+    expect(paperPractice.resolveJudgeContext).toHaveBeenCalledWith(7, {
+      sessionUid: 'paper-practice:7:12:1',
+      subjectId: 1,
+      questionId: 10,
+    });
+    expect(service.judgeTraining).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'paper_practice',
+      sessionUid: 'paper-practice:7:12:1',
+      sessionModule: 'math_paper_practice',
+      sourceRefId: 77,
+      title: '分段练习：A 卷',
+      questionCount: 43,
+      questionOrder: 26,
+    }));
+  });
+});

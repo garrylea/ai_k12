@@ -189,4 +189,57 @@ describe('PaperPracticeService', () => {
       ],
     });
   });
+
+  it('resolves a paper-practice judge context only for a question in that paper', async () => {
+    const { service, repo } = makeService();
+    repo.findSessionByUidOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+
+    await expect(service.resolveJudgeContext(7, {
+      sessionUid: 'paper-practice:7:12:1',
+      subjectId: 1,
+      questionId: 1,
+    })).resolves.toEqual({
+      sessionId: 77,
+      subjectId: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      questionCount: 3,
+    });
+  });
+
+  it('rejects a question outside the paper-practice paper', async () => {
+    const { service, repo } = makeService();
+    repo.findSessionByUidOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.questionBelongsToPaper.mockResolvedValue(false);
+
+    await expect(service.resolveJudgeContext(7, {
+      sessionUid: 'paper-practice:7:12:1',
+      subjectId: 1,
+      questionId: 999,
+    })).rejects.toMatchObject({ status: 400 });
+  });
 });

@@ -133,7 +133,7 @@ export interface JudgeCoreQuestionInput {
   subjectId: number;
   questionId: number;        // 题中心：必传（训练题必来自题库）
   studentAnswer: string;
-  source: string;            // 'targeted' | 'error_practice' | 'exam' | 'remediation' | 'variation'
+  source: string;            // 'targeted' | 'error_practice' | 'paper_practice' | 'exam' | 'remediation' | 'variation'
   sourceRefId?: number | null; // 考试传 session_id；practice 沿用现结构不经过此变体
   /** 单题重做（历史记录重做 / 快速练习，2026-11-06）：清错误题照做，但不发 `error_fix`。
    *  客户端传入的布尔值，**不是安全边界**——置 true 只会压制调用者自己的订正分，
@@ -213,6 +213,7 @@ export class JudgeCoreService {
   private static readonly SOURCE_MODULE: Record<string, string> = {
     targeted: 'training_targeted',
     error_practice: 'training_error_practice',
+    paper_practice: 'training_targeted',
     remediation: 'training_error_practice',
     variation: 'training_error_practice',
     exam: 'exam',

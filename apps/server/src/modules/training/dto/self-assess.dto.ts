@@ -8,8 +8,8 @@ export interface SelfAssessTrainingDto {
   subjectId: number;
   /** 'correct' = 我做对了（清零未清错题）；'incorrect' = 我做错了（入错题本） */
   assessment: 'correct' | 'incorrect';
-  /** 'targeted' | 'error_practice' | 'exam'（考试结果页自评也走本端点） */
-  source: 'targeted' | 'error_practice' | 'exam';
+  /** 'targeted' | 'error_practice' | 'paper_practice' | 'exam'（考试结果页自评也走本端点） */
+  source: 'targeted' | 'error_practice' | 'paper_practice' | 'exam';
   /** 考试来源传 sessionId */
   sourceRefId?: number;
   /** 专项练习来源传本轮会话 uid（2026-11-26）：自评后据此把作答历史的

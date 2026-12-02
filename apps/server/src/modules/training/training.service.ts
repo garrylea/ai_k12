@@ -213,14 +213,16 @@ export class TrainingService {
    *  历史详情才显示得出「未作答」。 */
   async judgeTraining(input: {
     studentId: number; questionId: number; subjectId: number; studentAnswer: string;
-    source: 'targeted' | 'error_practice';
+    source: 'targeted' | 'error_practice' | 'paper_practice';
     sessionUid?: string; title?: string; questionCount?: number; questionOrder?: number;
     plannedQuestionIds?: number[];
+    sessionModule?: SpecialSessionModule;
+    sourceRefId?: number | null;
     /** 单题重做（2026-11-06）：答对仍清零错题，但不发错题订正分（透传给 JudgeCore）。 */
     suppressErrorFixPoints?: boolean;
   }) {
     // plannedQuestionIds 只是作答记录的入参，不能顺带喂给 JudgeCore（它不认这个字段）。
-    const { plannedQuestionIds, ...judgeInput } = input;
+    const { plannedQuestionIds, sessionModule, sourceRefId, ...judgeInput } = input;
     // 精选题会话（Task 7）：记历史但不发积分。客户端的 suppressErrorFixPoints 不可信，
     // 服务端按 uid + student 查库定夺——命中 featured_publication_id 就强制压制订正分。
     // 普通 targeted/error_practice 不改调用形状（judgeInput 原样透传）。
@@ -230,24 +232,24 @@ export class TrainingService {
     const suppressErrorFixPoints = input.suppressErrorFixPoints === true || featured === true;
     // 默认错（Task 8）：带 uid 的主观题先按错回包，由 settlement 在单连接事务里落
     // 作答行/错题本/掌握度；judge-core 该分支不写掌握度、不记连错，避免重复记账。
-    // judgeTraining 的 source 类型只有 targeted/error_practice（exam 走 exams 模块，不经此处），
-    // 故「非 exam」由类型保证，这里只需判 uid。
+    // exam 走 exams 模块、不经此处；训练轨三种来源只要带 uid 就进入默认错/作答历史链路。
     const useDefaultIncorrect = !!input.sessionUid;
     const result = await this.judgeCore.judgeQuestion({
-      ...judgeInput, sourceRefId: null, defaultIncorrect: useDefaultIncorrect,
+      ...judgeInput, sourceRefId: sourceRefId ?? null, defaultIncorrect: useDefaultIncorrect,
       // 仅在需要压制且入参未带 true 时补写，避免改变普通会话的既有调用形状。
       ...(suppressErrorFixPoints && judgeInput.suppressErrorFixPoints !== true
         ? { suppressErrorFixPoints: true }
         : {}),
     });
     if (result.needsSelfAssessment && useDefaultIncorrect) {
-      const module = targetedSessionModule(input.subjectId) as SpecialSessionModule;
+      const module = sessionModule ?? (targetedSessionModule(input.subjectId) as SpecialSessionModule);
       const settled = await this.settlement!.submitDefaultIncorrect({
         studentId: input.studentId,
         subjectId: input.subjectId,
         questionId: input.questionId,
         answerText: input.studentAnswer,
         source: input.source,
+        ...(input.sourceRefId != null ? { sourceRefId: input.sourceRefId } : {}),
         sessionUid: input.sessionUid!,
         session: { module, title: input.title ?? null, questionCount: input.questionCount ?? 0 },
         questionOrder: input.questionOrder ?? 1,
@@ -257,7 +259,7 @@ export class TrainingService {
     }
     // 旁路写作答记录：判题结果算出后、返回前。sessionUid 缺失 = 旧客户端，不写、不报错。
     if (input.sessionUid && this.specialSessionsRepo && this.specialAnswersRepo) {
-      const module = targetedSessionModule(input.subjectId) as SpecialSessionModule;
+      const module = sessionModule ?? (targetedSessionModule(input.subjectId) as SpecialSessionModule);
       try {
         const sessionId = await this.specialSessionsRepo.upsertSession({
           sessionUid: input.sessionUid,
@@ -769,7 +771,7 @@ export class TrainingService {
   async selfAssess(input: {
     studentId: number; questionId: number; subjectId: number;
     assessment: 'correct' | 'incorrect';
-    source: 'targeted' | 'error_practice' | 'exam';
+    source: 'targeted' | 'error_practice' | 'paper_practice' | 'exam';
     sourceRefId?: number | null;
     sessionUid?: string;
     /** 单题重做（2026-11-06）：自评对仍清零错题，但不发错题订正分（透传给 JudgeCore）。 */

@@ -14,6 +14,7 @@ import type { JudgeTrainingDto } from './dto/judge-training.dto.js';
 import type { SelfAssessTrainingDto } from './dto/self-assess.dto.js';
 import { targetedTaskCode, SUBJECT_MATH } from '../../common/subject-config.js';
 import { findModelSpecial } from './model-specials.js';
+import { PaperPracticeService } from './paper-practice.service.js';
 
 @Controller('api/training')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -28,6 +29,8 @@ export class TrainingController {
     private readonly pointRulesService: PointRulesService,
     /** 埋点（Phase 2）：hint 端点打 hint_requested。@Optional 让既有 4 参测试构造不炸。 */
     @Optional() private readonly events?: EventsService,
+    /** 分段练习归属校验。@Optional 保持既有测试构造兼容；真实模块始终提供。 */
+    @Optional() private readonly paperPractice?: PaperPracticeService,
   ) {}
 
   /** 专项练习允许的题型白名单（null = 不过滤题型）。 */
@@ -59,18 +62,32 @@ export class TrainingController {
    *  `special_answer_records`，缺省不写、向后兼容；写入失败只 warn、不阻断判题。 */
   @Post('judge')
   async judge(@Body() dto: JudgeTrainingDto, @CurrentUser() user: JwtUser) {
-    if (dto.source !== 'targeted' && dto.source !== 'error_practice') {
-      throw new BadRequestException('source 仅允许 targeted | error_practice');
+    if (
+      dto.source !== 'targeted'
+      && dto.source !== 'error_practice'
+      && dto.source !== 'paper_practice'
+    ) {
+      throw new BadRequestException('source 仅允许 targeted | error_practice | paper_practice');
     }
+    const paperContext = dto.source === 'paper_practice'
+      ? await this.paperPractice!.resolveJudgeContext(user.sub, {
+          sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
+          subjectId: dto.subjectId,
+          questionId: dto.questionId,
+        })
+      : null;
     const result = await this.trainingService.judgeTraining({
       studentId: user.sub,
       questionId: dto.questionId,
-      subjectId: dto.subjectId,
+      subjectId: paperContext?.subjectId ?? dto.subjectId,
       studentAnswer: dto.studentAnswer,
       source: dto.source,
       sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
-      title: typeof dto.title === 'string' ? dto.title : undefined,
-      questionCount: typeof dto.questionCount === 'number' ? dto.questionCount : undefined,
+      title: paperContext?.title ?? (typeof dto.title === 'string' ? dto.title : undefined),
+      questionCount: paperContext?.questionCount
+        ?? (typeof dto.questionCount === 'number' ? dto.questionCount : undefined),
+      sessionModule: paperContext?.module,
+      sourceRefId: paperContext?.sessionId,
       questionOrder: typeof dto.questionOrder === 'number' ? dto.questionOrder : undefined,
       // 未作答占位行（2026-11-06）：题单只认正整数，垃圾值不往下传（服务端还会按在架/同学科再筛）。
       plannedQuestionIds: Array.isArray(dto.plannedQuestionIds)
@@ -100,8 +117,13 @@ export class TrainingController {
    *  考试结果页自评 source='exam' + sourceRefId=sessionId。 */
   @Post('self-assess')
   async selfAssess(@Body() dto: SelfAssessTrainingDto, @CurrentUser() user: JwtUser) {
-    if (dto.source !== 'targeted' && dto.source !== 'error_practice' && dto.source !== 'exam') {
-      throw new BadRequestException('source 仅允许 targeted | error_practice | exam');
+    if (
+      dto.source !== 'targeted'
+      && dto.source !== 'error_practice'
+      && dto.source !== 'paper_practice'
+      && dto.source !== 'exam'
+    ) {
+      throw new BadRequestException('source 仅允许 targeted | error_practice | paper_practice | exam');
     }
     if (dto.assessment !== 'correct' && dto.assessment !== 'incorrect') {
       throw new BadRequestException('assessment 仅允许 correct | incorrect');
@@ -109,13 +131,20 @@ export class TrainingController {
     if (!Number.isInteger(dto.questionId) || dto.questionId < 1 || !Number.isInteger(dto.subjectId) || dto.subjectId < 1) {
       throw new BadRequestException('questionId 与 subjectId 须为正整数');
     }
+    const paperContext = dto.source === 'paper_practice'
+      ? await this.paperPractice!.resolveJudgeContext(user.sub, {
+          sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
+          subjectId: dto.subjectId,
+          questionId: dto.questionId,
+        })
+      : null;
     return this.trainingService.selfAssess({
       studentId: user.sub,
       questionId: dto.questionId,
-      subjectId: dto.subjectId,
+      subjectId: paperContext?.subjectId ?? dto.subjectId,
       assessment: dto.assessment,
       source: dto.source,
-      sourceRefId: dto.sourceRefId ?? null,
+      sourceRefId: paperContext?.sessionId ?? dto.sourceRefId ?? null,
       sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
       // 单题重做（2026-11-06）：只接受真正的 true，其它值一律按不压制处理。
       suppressErrorFixPoints: dto.suppressErrorFixPoints === true,
