@@ -123,6 +123,34 @@ describe('图注（图片 + 紧跟的短说明）', () => {
     expect(html).toContain('图1');
   });
 
+  it('图片下一行不超过 20 字的任意短文本作为图注，alt 不进图注', () => {
+    const html = render('![不应显示]()\n图示。');
+    const caption = /<figcaption[^>]*>(.*?)<\/figcaption>/.exec(html)?.[1];
+    expect(caption).toBe('图示。');
+    expect(html.indexOf('<img')).toBeLessThan(html.indexOf('<figcaption'));
+  });
+
+  it('只有 alt、没有下一行文字时不生成图注', () => {
+    const html = render('![不应显示](a.jpg)');
+    expect(html).not.toContain('<figcaption');
+  });
+
+  it('图注最多 20 字，21 字仍按正文渲染', () => {
+    const twenty = '一二三四五六七八九十一二三四五六七八九十';
+    expect(render(`![](${'a.jpg'})\n${twenty}`)).toContain(`<figcaption`);
+
+    const twentyOne = `${twenty}一`;
+    const html = render(`![](${'a.jpg'})\n${twentyOne}`);
+    expect(html).not.toContain('<figcaption');
+    expect(html).toContain(twentyOne);
+  });
+
+  it('与图片同一行的文字不算图注', () => {
+    const html = render('![](a.jpg)不属于图注');
+    expect(html).not.toContain('<figcaption');
+    expect(html).toContain('不属于图注');
+  });
+
   it('正文段落里的「图 1」不会误判成图注', () => {
     const html = render('图 1 所示的电路中，开关 S 闭合后三盏灯并联的是');
     expect(html).not.toContain('<figure');
@@ -476,6 +504,21 @@ describe('材料段落化（preprocessMaterialMarkdown）', () => {
     expect(source).toContain('![](a.jpg)\n资料来源：IDC\n图1');
   });
 
+  it('图片后不超过 20 字的一行始终留在图注段，包括句末标点', () => {
+    const out = preprocessMaterialMarkdown('![](a.jpg)\n图示。\n下一段。');
+    expect(out).toContain('![](a.jpg)\n图示。');
+
+    const html = renderToStaticMarkup(
+      createElement(
+        ReactMarkdown,
+        { remarkPlugins: markdownRemarkPlugins, rehypePlugins: markdownRehypePlugins, components: markdownComponents },
+        out,
+      ),
+    );
+    expect(html).toContain('<figcaption');
+    expect(html).toContain('图示。');
+  });
+
   it('图片后的 ①②③ 段落不能被当成图注（真实语文材料以 ④… 开段）', () => {
     const out = preprocessMaterialMarkdown('③第三段。\n![](a.jpg)\n④第四段。\n⑤第五段。');
     expect(out).toContain('![](a.jpg)\n\n④第四段。');
@@ -486,7 +529,9 @@ describe('材料段落化（preprocessMaterialMarkdown）', () => {
     const section = preprocessMaterialMarkdown('![](a.jpg)\n材料二\n正文。');
     expect(section).toContain('![](a.jpg)\n\n材料二');
 
-    const paragraph = preprocessMaterialMarkdown('![](a.jpg)\n这是一段完整的说明文字，以句号结尾。');
+    const paragraph = preprocessMaterialMarkdown(
+      '![](a.jpg)\n这是一段完整的说明文字，用来验证超过二十字的正文仍然另起一段。',
+    );
     expect(paragraph).toContain('![](a.jpg)\n\n这是一段完整的说明文字');
   });
 

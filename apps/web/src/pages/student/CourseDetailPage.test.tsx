@@ -347,3 +347,20 @@ describe('CourseDetailPage 完成态庆祝', () => {
     expect(usePointsStore.getState().queue).toHaveLength(0);
   });
 });
+
+describe('CourseDetailPage Markdown 图注', () => {
+  it('卡片图片下一行的 20 字内短文本渲染为图注，alt 不参与', async () => {
+    fetchLessonCardsMock.mockResolvedValue({
+      lessonId: 7,
+      lessonName: '有理数',
+      totalCards: 1,
+      cards: [{ ...CARD, content: '![不应显示](a.jpg)\n电路示意。' }],
+    });
+
+    renderCourseDetail();
+
+    const caption = await screen.findByText('电路示意。');
+    expect(caption.tagName).toBe('FIGCAPTION');
+    expect(screen.queryByText('不应显示')).toBeNull();
+  });
+});

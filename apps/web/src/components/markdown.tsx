@@ -234,11 +234,13 @@ const CAPTION_PREFIX_RE =
 const PANEL_MARKER_RE = /^[①②③④⑤⑥⑦⑧⑨⑩]\s*$/;
 /** 「材料二」「【材料三】」「## 材料…」是节标题，不能当图注并进图片段。 */
 const MATERIAL_HEADING_RE = /^(?:#{1,6}\s|[【\[]?材\s*料\s*[一二三四五六七八九十])/;
+/** 图片下一行不超过 20 字时作为图注。 */
+const FIG_CAPTION_MAX_LENGTH = 20;
 
 /**
  * 是否是「图片的注解」：图注、资料来源、分格标签（烧杯/实验1/①）等。
  * 判据：固定前缀，或短行且无句末标点（不是完整句子）。真实材料里图注常超过
- * 10 字（「图1 不同远红外材料含量的面料升温情况」），不能只按长度判断。
+ * 20 字（「图1 不同远红外材料含量的面料升温情况」），不能只按长度判断。
  */
 function isCaptionLike(line: string): boolean {
   const s = line.trim();
@@ -248,6 +250,14 @@ function isCaptionLike(line: string): boolean {
   if (PANEL_MARKER_RE.test(s)) return true;
   if (CAPTION_PREFIX_RE.test(s)) return true;
   return s.length <= 30 && !/[。！？；]/.test(s);
+}
+
+/** 图片后的第一行不超过 20 字时也视为图注；带圈编号后还有正文的是新段落。 */
+function isShortCaptionLine(line: string): boolean {
+  const s = line.trim();
+  if (!s || MATERIAL_HEADING_RE.test(s)) return false;
+  if (/^[①②③④⑤⑥⑦⑧⑨⑩]\S/.test(s)) return false;
+  return s.length <= FIG_CAPTION_MAX_LENGTH;
 }
 
 function shouldSplitMaterialLine(prev: string, cur: string): boolean {
@@ -285,6 +295,7 @@ export const preprocessMaterialMarkdown = (s: string | undefined | null): string
   let inMath = false;
   // 处于「图片的注解块」：图片行之后的连续图注/分格标签（可多行）不再补空行。
   let captionBlock = false;
+  let captionSeen = false;
   for (const line of withNotes.split('\n')) {
     const fence = FENCE_LINE_RE.test(line);
     const mathFence = MATH_FENCE_LINE_RE.test(line);
@@ -297,16 +308,25 @@ export const preprocessMaterialMarkdown = (s: string | undefined | null): string
     } else if (blank) {
       out.push(line);
       captionBlock = false;
+      captionSeen = false;
     } else if (image) {
       out.push(line);
       captionBlock = true;
-    } else if (captionBlock && !fence && !mathFence && isCaptionLike(line)) {
+      captionSeen = false;
+    } else if (
+      captionBlock
+      && !fence
+      && !mathFence
+      && (isCaptionLike(line) || (!captionSeen && isShortCaptionLine(line)))
+    ) {
       out.push(line); // 多行图注（资料来源 → 图1）/ 分格标签（烧杯、胶头滴管）
+      captionSeen = true;
     } else {
       const prev = out.length > 0 ? out[out.length - 1] : '';
       if (!fence && !mathFence && shouldSplitMaterialLine(prev, line)) out.push('');
       out.push(line);
       captionBlock = false;
+      captionSeen = false;
     }
     if (fence) inFence = !inFence;
     if (mathFence) inMath = !inMath;
@@ -632,16 +652,11 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
 }
 
 /**
- * 图注：紧跟在图片后面、独占一行的短说明。
+ * 图注：紧跟在图片后面、下一行不超过 20 字的短说明。
  *
- * 两种写法都算：整体编号「图1 / 图 3 / 图2-1」，以及分格小标「甲 / 乙 / 丙 / 丁」
- * （物理、化学习题里三幅并排图常用甲乙丙，2026-11-01 人大附物理第 27 题实测）。
- *
- * 题面里的写法是 `![](xxx.jpg)\n图1` 或 `![](a.jpg)\n甲\n![](b.jpg)\n乙`（同一段落）。
- * 默认渲染会把说明当成正文另起一行（或与图并排），看起来像多了一段。这里把
- * 「图 + 紧跟的短说明」收成 <figure>，说明放图片下方居中、小字号、浅灰。
+ * 图注只认图片后的下一行文字；`![alt](url)` 的 alt 是图片替代文本，不作为图注。
+ * 图片后与图同行的文字、空行后的文字，以及超过 20 字的文字都仍按正文处理。
  */
-const FIG_CAPTION_RE = /^(?:图\s*[0-9一二三四五六七八九十]+(?:[-－—]\s*[0-9]+)?\s*[甲乙丙丁]?|[甲乙丙丁])$/;
 /** 纯图号（「图5」），后面可能还跟一个分格小标「乙」，要合成「图5乙」。 */
 const FIG_NO_ONLY_RE = /^图\s*[0-9一二三四五六七八九十]+(?:[-－—]\s*[0-9]+)?$/;
 const PANEL_LETTER_RE = /^[甲乙丙丁]$/;
@@ -650,7 +665,7 @@ type ParaBlock =
   | { kind: 'text'; nodes: ReactNode[] }
   | { kind: 'figure'; images: ReactNode[]; caption: string | null };
 
-function MarkdownParagraph({ children, className }: { children?: ReactNode; className?: string }) {
+export function MarkdownParagraph({ children, className }: { children?: ReactNode; className?: string }) {
   const items = Children.toArray(children);
   // 按 **src 属性**认图，而不是按组件身份：题面区把 img 换成了 MarkdownImg 的包装
   // 组件（QuestionRunner 的 questionMarkdownComponents），`c.type === MarkdownImg`
@@ -677,10 +692,27 @@ function MarkdownParagraph({ children, className }: { children?: ReactNode; clas
     }
     // 连续的多张图（中间只有空白/换行）算同一幅
     const images: ReactNode[] = [items[i]];
+    let captionOnNextLine = false;
     let j = i + 1;
     while (j < items.length) {
-      if (isBlank(items[j]) || isBreak(items[j])) { j += 1; continue; }
-      if (isImg(items[j])) { images.push(items[j]); j += 1; continue; }
+      if (isBreak(items[j])) {
+        captionOnNextLine = true;
+        j += 1;
+        continue;
+      }
+      if (isBlank(items[j])) {
+        if (typeof items[j] === 'string' && (items[j] as string).includes('\n')) {
+          captionOnNextLine = true;
+        }
+        j += 1;
+        continue;
+      }
+      if (isImg(items[j])) {
+        images.push(items[j]);
+        captionOnNextLine = false;
+        j += 1;
+        continue;
+      }
       break;
     }
     // 紧跟其后的短说明（可能和前后的软换行粘在同一个文本节点里：
@@ -689,6 +721,13 @@ function MarkdownParagraph({ children, className }: { children?: ReactNode; clas
     while (k < items.length && (isBlank(items[k]) || isBreak(items[k]))) k += 1;
     const tail = k < items.length ? items[k] : null;
     const tailText = typeof tail === 'string' ? tail : '';
+    const firstNonWhitespace = tailText.search(/\S/);
+    if (
+      firstNonWhitespace >= 0
+      && tailText.slice(0, firstNonWhitespace).includes('\n')
+    ) {
+      captionOnNextLine = true;
+    }
     // 软换行会让文本节点以 "\n" 开头（`!\[](...)\n图1` → "\n 图1"），
     // 先跳过空行取第一行有效文本当图注，剩下的还归原段落。
     const lines = tailText.split('\n');
@@ -725,7 +764,9 @@ function MarkdownParagraph({ children, className }: { children?: ReactNode; clas
         }
       }
     }
-    const hasCaption = caption.length > 0 && caption.length <= 10 && FIG_CAPTION_RE.test(caption);
+    const hasCaption = captionOnNextLine
+      && caption.length > 0
+      && caption.length <= FIG_CAPTION_MAX_LENGTH;
     flushText();
     blocks.push({ kind: 'figure', images, caption: hasCaption ? caption : null });
     if (hasCaption) {

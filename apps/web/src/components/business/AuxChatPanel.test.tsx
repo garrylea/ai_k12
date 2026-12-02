@@ -73,6 +73,19 @@ describe('AuxChatPanel：Markdown 用户消息（自由答疑）', () => {
 });
 
 describe('AuxChatPanel：富文本渲染契约', () => {
+  it('AI 回复中图片下一行的 20 字内短文本渲染为图注', () => {
+    useChatStore.setState({
+      messages: [
+        { role: 'assistant', content: '![不应显示](a.jpg)\n图示。' },
+      ],
+      isStreaming: false,
+    });
+
+    render(<AuxChatPanel />);
+
+    expect(screen.getByText('图示。').tagName).toBe('FIGCAPTION');
+  });
+
   it('标准 LaTeX 定界符、内联 SVG、HTML 表格都能渲染', () => {
     const svg =
       '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" stroke="currentColor" fill="none" /></svg>';

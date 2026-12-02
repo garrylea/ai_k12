@@ -7,6 +7,7 @@ import {
   markdownRemarkPlugins,
   markdownRehypePlugins,
   MarkdownImg,
+  MarkdownParagraph,
 } from '@/components/markdown';
 
 interface Props {
@@ -156,7 +157,11 @@ const Markdown = ({ children }: { children: string }) => {
       remarkPlugins={markdownRemarkPlugins}
       rehypePlugins={markdownRehypePlugins}
       components={{
-        p: ({ children }) => <p className="leading-relaxed first:mt-0 last:mb-0 break-words">{children}</p>,
+        p: ({ children }) => (
+          <MarkdownParagraph className="leading-relaxed first:mt-0 last:mb-0 break-words">
+            {children}
+          </MarkdownParagraph>
+        ),
         ul: ({ children }) => <ul className="list-disc pl-5 my-1">{children}</ul>,
         ol: ({ children }) => <ol className="list-decimal pl-5 my-1">{children}</ol>,
         li: ({ children }) => <li className="leading-relaxed my-0.5">{children}</li>,

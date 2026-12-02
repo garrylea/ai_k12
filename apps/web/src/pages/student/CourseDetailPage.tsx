@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef, useCallback, Children } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { getAuthItem } from '@/services/authStorage';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -9,6 +9,7 @@ import {
   markdownComponents,
   preprocessMarkdown,
   MarkdownImg,
+  MarkdownParagraph,
 } from '@/components/markdown';
 import { useThemeStore } from '@/store/themeStore';
 import { fetchLessonCards, getUnclearedErrors, getMyPoints, updateProgress, judgePractice, getPracticeHint, getPracticeResults, resetPracticeCard, resetPracticeLesson, fetchStarMap, type LessonCard, type LessonCardsData, type PracticeGroupMeta, type PreviousErrorDetail } from '@/services/api';
@@ -86,43 +87,6 @@ const CARD_TYPE_LABEL: Record<LessonCard['cardType'], string> = {
   summary: '小结',
   reading: '阅读',
 };
-
-/** 判断一段文本是否为图片标注（以"图"开头，如"图21.1-1"） */
-const FIGURE_CAPTION_RE = /^图[\d\u4e00-\u9fff]/;
-
-/**
- * 检查 ReactMarkdown 的 p 节点 children 是否包含「图片 + 图注」结构。
- * 如果是，返回 { imgEl, caption }；否则返回 null。
- *
- * 注意：因为我们在 components 里提供了自定义的 img 组件，
- * 子元素的 type 是函数而非字符串 'img'，所以用 props.src 来识别图片。
- */
-function extractFigureCaption(children: React.ReactNode): {
-  imgEl: React.ReactNode;
-  caption: string;
-} | null {
-  const kids = Children.toArray(children);
-  const imgKid = kids.find((c) => {
-    if (c === null || typeof c !== 'object' || !('props' in c)) return false;
-    return !!c.props?.src;
-  });
-  if (!imgKid) return null;
-
-  const imgIdx = kids.indexOf(imgKid);
-  const afterText = kids
-    .slice(imgIdx + 1)
-    .map((c) => {
-      if (typeof c === 'string') return c;
-      if (typeof c === 'number') return String(c);
-      return '';
-    })
-    .join('')
-    .trim();
-
-  if (!afterText || !FIGURE_CAPTION_RE.test(afterText)) return null;
-
-  return { imgEl: imgKid, caption: afterText };
-}
 
 /** 递归提取 React 子节点的纯文本（用于判断段落类型） */
 function getNodeText(node: React.ReactNode): string {
@@ -898,27 +862,17 @@ export default function CourseDetailPage() {
                               remarkPlugins={markdownRemarkPlugins}
                               rehypePlugins={markdownRehypePlugins}
                               components={{
-                                p: ({ children, ...props }) => {
-                                  // 1. 图片 + 图注
-                                  const fig = extractFigureCaption(children);
-                                  if (fig) {
-                                    return (
-                                      <div className="figure-caption-wrap">
-                                        {fig.imgEl}
-                                        <span className="figure-caption-text">{fig.caption}</span>
-                                      </div>
-                                    );
-                                  }
-                                  // 2. 练习题子项 (1) (2) ...（仅在练习卡片中生效，避免误伤正文步骤编号）
+                                p: ({ children }) => {
                                   const text = getNodeText(children).trim();
+                                  // 练习题子项 (1) (2) ...（仅在练习卡片中生效，避免误伤正文步骤编号）
                                   if (card.cardType === 'practice' && EXERCISE_ITEM_RE.test(text)) {
-                                    return <p className="exercise-item" {...props}>{children}</p>;
+                                    return <MarkdownParagraph className="exercise-item">{children}</MarkdownParagraph>;
                                   }
-                                  // 3. 题干（以 ：或 : 结尾）
+                                  // 题干（以 ：或 : 结尾）
                                   if (EXERCISE_STEM_RE.test(text)) {
-                                    return <p className="exercise-stem" {...props}>{children}</p>;
+                                    return <MarkdownParagraph className="exercise-stem">{children}</MarkdownParagraph>;
                                   }
-                                  return <p {...props}>{children}</p>;
+                                  return <MarkdownParagraph>{children}</MarkdownParagraph>;
                                 },
                                 img: (props: { src?: string; alt?: string }) => (
                                   <MarkdownImg {...props} className="block mx-auto my-4 max-w-full max-h-[60vh] object-contain rounded-lg" />
