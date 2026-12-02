@@ -48,6 +48,8 @@ export interface PracticeHistoryQuestion {
   /** 标准答案（考试取自 questions.answer；语文含义专项按句回查题库重建）。 */
   questionAnswer: string | null;
   questionAnalysis: string | null;
+  /** 题库解题思路（questions.approach）；与 questionAnalysis 任一存在即可回放。 */
+  questionApproach: string | null;
   /** 题目来源（questions.source，如「北京市西城区九年级模拟测试试卷」）；用于溯源。 */
   questionSource: string | null;
   /** 该题在原试卷中的题号（专项记录用，paper_questions.question_no；无卷关联时退回 questions.group_order）；考试恒 null。 */

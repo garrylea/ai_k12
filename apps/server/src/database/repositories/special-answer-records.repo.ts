@@ -169,6 +169,7 @@ export class SpecialAnswerRecordsRepository {
   /** 按 session 列出作答（含 JOIN questions 题面）。 */
   async listBySession(sessionId: number): Promise<Array<AnswerRow & {
     question_content: string | null; question_answer: string | null; question_analysis: string | null;
+    question_approach: string | null;
     question_source: string | null;
     /** 该题在原试卷中的题号（paper_questions.question_no）；无卷关联时退回 questions.group_order。 */
     question_paper_no: number | null;
@@ -184,7 +185,8 @@ export class SpecialAnswerRecordsRepository {
       // 多卷题优先取 questions.source 对应的那份卷；老批量导入题没有 paper_questions
       // 关联时退回 questions.group_order（入库时的卷面题号）。
       `SELECT sar.*, q.content AS question_content, q.answer AS question_answer,
-              q.explanation AS question_analysis, q.is_active AS question_is_active,
+              q.explanation AS question_analysis, q.approach AS question_approach,
+              q.is_active AS question_is_active,
               q.source AS question_source, q.subject_id AS question_subject_id,
               q.material_text AS question_material_text,
               COALESCE((SELECT pq.question_no FROM paper_questions pq

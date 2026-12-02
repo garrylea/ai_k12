@@ -306,7 +306,53 @@ describe('PracticeHistoryDetailPage', () => {
     expect(screen.getAllByText('思乡')).toHaveLength(2);
   });
 
-  it('解析缺失时显示「解析未生成」', async () => {
+  it('只有解题思路时显示思路，不显示生成状态', async () => {
+    getDetailMock.mockResolvedValue({
+      session: EXAM_SESSION,
+      questions: [{
+        questionId: 100, questionOrder: 1, answerText: 'B', isCorrect: false, score: 0,
+        method: 'exact', analysis: null, judgedAt: null,
+        materialText: null,
+        materialUrl: null,
+        questionContent: '题面', questionAnswer: 'C', questionAnalysis: null,
+        questionApproach: '先找等量关系。',
+        refType: 'question', refId: null, sentenceIndex: null,
+        passageTitle: null, passageSentence: null,
+        canRedo: false, canSimilar: false,
+      }],
+    });
+    renderAt('exam', '1');
+    await waitFor(() => expect(screen.getByText('题面')).toBeInTheDocument());
+    expect(screen.getByText('思路')).toBeInTheDocument();
+    expect(screen.getByText('先找等量关系。')).toBeInTheDocument();
+    expect(screen.queryByText('解析生成中…')).toBeNull();
+  });
+
+  it('思路与解析都有时按「思路 → 解析」合并展示', async () => {
+    getDetailMock.mockResolvedValue({
+      session: EXAM_SESSION,
+      questions: [{
+        questionId: 100, questionOrder: 1, answerText: 'B', isCorrect: false, score: 0,
+        method: 'exact', analysis: null, judgedAt: null,
+        materialText: null,
+        materialUrl: null,
+        questionContent: '题面', questionAnswer: 'C', questionAnalysis: '完整解析。',
+        questionApproach: '先找等量关系。',
+        refType: 'question', refId: null, sentenceIndex: null,
+        passageTitle: null, passageSentence: null,
+        canRedo: false, canSimilar: false,
+      }],
+    });
+    renderAt('exam', '1');
+    await waitFor(() => expect(screen.getByText('题面')).toBeInTheDocument());
+    expect(screen.getByText('先找等量关系。')).toBeInTheDocument();
+    expect(screen.getByText('完整解析。')).toBeInTheDocument();
+    const approachLabel = screen.getByText('思路');
+    const explanationLabel = screen.getByText('解析');
+    expect(approachLabel.compareDocumentPosition(explanationLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('思路与解析都没有时显示解析生成中', async () => {
     getDetailMock.mockResolvedValue({
       session: EXAM_SESSION,
       questions: [{
@@ -315,13 +361,16 @@ describe('PracticeHistoryDetailPage', () => {
         materialText: null,
         materialUrl: null,
         questionContent: '题面', questionAnswer: 'C', questionAnalysis: null,
+        questionApproach: null,
         refType: 'question', refId: null, sentenceIndex: null,
         passageTitle: null, passageSentence: null,
         canRedo: false, canSimilar: false,
       }],
     });
     renderAt('exam', '1');
-    await waitFor(() => expect(screen.getByText('解析未生成')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('解析生成中…')).toBeInTheDocument());
+    expect(screen.queryByText('思路')).toBeNull();
+    expect(screen.queryByText('解析')).toBeNull();
     expect(screen.getByText('未判定')).toBeInTheDocument();
   });
 

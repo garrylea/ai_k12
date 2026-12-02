@@ -187,6 +187,7 @@ export class PracticeHistoryService {
             materialPosition: materialPositionFor(a.subject_id),
             questionAnswer: a.answer,
             questionAnalysis: a.explanation,
+            questionApproach: a.question_approach ?? null,
             questionSource: a.question_source ?? null,
             // 考试题的 question_order 本身就是卷内题号（已在卡片头显示「第 N 题」），这里不重复透传
             questionNo: null,
@@ -277,6 +278,7 @@ export class PracticeHistoryService {
         materialUrl: null,
         questionAnswer: standardAnswer ?? a.question_answer,
         questionAnalysis: a.question_analysis,
+        questionApproach: a.question_approach ?? null,
         questionSource: a.question_source ?? null,
         questionNo: a.question_paper_no ?? null,
         refType: a.ref_type,

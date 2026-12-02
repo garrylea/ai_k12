@@ -262,7 +262,7 @@ export default function TargetedRunPage() {
     setPhase('result');
 
     // 末题判题完成后：收集需要解析的 questionId 后台批量拉取，到达后合并进结果页
-    // （AnswerResultList 只合并非空值；未生成完的题显示「正在生成中 + 刷新」）。
+    // （AnswerResultList 只合并非空值；思路/解析都缺的题显示「解析生成中…」）。
     // 解析为题级公开数据，题单条目必来自题库（questionId 非空）。
     const wrongIds: number[] = [];
     for (const q of questions ?? []) {

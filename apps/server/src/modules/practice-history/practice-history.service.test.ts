@@ -161,7 +161,8 @@ describe('PracticeHistoryService.getDetail', () => {
       {
         question_id: 100, question_order: 1, answer_text: 'B', is_correct: 0, score: '0.00',
         analysis: null, method: 'exact', judged_at: new Date('2026-11-01T06:05:00Z'),
-        text: '第1题题面', type: 'choice', options: '[]', explanation: '解析1', answer: 'C',
+        text: '第1题题面', type: 'choice', options: '[]', explanation: '解析1',
+        question_approach: '先找等量关系', answer: 'C',
         material_text: '阅读下面的材料，完成第1-3题。',
         material_url: 'materials/chinese/abc/content.md',
         is_active: 1,
@@ -172,7 +173,8 @@ describe('PracticeHistoryService.getDetail', () => {
     expect(r!.session).toMatchObject({ totalCount: 2, correctCount: 1, unscoredCount: 0 });
     expect(r!.questions[0]).toMatchObject({
       questionId: 100, answerText: 'B', isCorrect: false, questionContent: '第1题题面',
-      questionAnswer: 'C', method: 'exact', refType: 'question',
+      questionAnswer: 'C', questionAnalysis: '解析1', questionApproach: '先找等量关系',
+      method: 'exact', refType: 'question',
       // 材料随题返回（语文/英语阅读、物化题内材料）—— 2026-11-02
       materialText: '阅读下面的材料，完成第1-3题。',
       materialUrl: 'materials/chinese/abc/content.md',
@@ -361,6 +363,7 @@ describe('PracticeHistoryService.getDetail', () => {
       sentence_index: null, question_order: 1, answer_text: 'A',
       is_correct: 0, score: '0.00', method: 'exact', analysis: null, judged_at: null,
       question_content: '题干', question_answer: 'B', question_analysis: null,
+      question_approach: '先分析受力',
       question_source: '2025 海淀 初三（上）期中',
       question_paper_no: 12,
       question_is_active: 1,
@@ -370,6 +373,7 @@ describe('PracticeHistoryService.getDetail', () => {
     const r = await h.service.getDetail({ studentId: 7, source: 'special', sessionId: 5 });
     expect(r?.questions[0].canRedo).toBe(true);
     expect(r?.questions[0].canSimilar).toBe(true);
+    expect(r?.questions[0].questionApproach).toBe('先分析受力');
     // 来源透传：专项记录页逐题展示，便于溯源
     expect(r?.questions[0].questionSource).toBe('2025 海淀 初三（上）期中');
     // 卷内题号：与来源一起展示（「试卷第 12 题」）

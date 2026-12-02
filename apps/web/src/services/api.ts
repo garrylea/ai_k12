@@ -4141,6 +4141,8 @@ export interface PracticeHistoryQuestion {
   materialPosition?: string | null;
   questionAnswer: string | null;
   questionAnalysis: string | null;
+  /** 题库解题思路（questions.approach）；与 questionAnalysis 任一存在即可回放。 */
+  questionApproach?: string | null;
   /** 题目来源（questions.source）：专项记录页展示，便于溯源。 */
   questionSource?: string | null;
   /** 该题在原试卷中的题号（专项记录）；考试/无卷关联为 null。 */

@@ -63,6 +63,7 @@ export interface ExamResultRow {
   type: string;
   options: string | null;
   explanation: string | null;
+  question_approach: string | null;
   answer: string | null; // 参考答案（主观题 self_assess 模式结果页自评展示）
   material_text: string | null; // 同节共享材料（语文阅读/文段题）
   material_url: string | null; // 整段材料在素材库中的路径
@@ -161,7 +162,8 @@ export class ExamSessionsRepository {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT ea.question_id, ea.question_order, ea.answer_text, ea.is_correct, ea.analysis,
               ea.method, ea.judged_at,
-              q.content AS text, q.type, q.options, q.explanation, q.answer AS answer,
+              q.content AS text, q.type, q.options, q.explanation,
+              q.approach AS question_approach, q.answer AS answer,
               q.material_text, q.material_url, q.sub_no, q.subject_id,
               q.is_active, q.source AS question_source
        FROM exam_answers ea JOIN questions q ON q.id = ea.question_id

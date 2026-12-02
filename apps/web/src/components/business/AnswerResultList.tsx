@@ -180,8 +180,9 @@ export function AnswerResultList({
               const failed = a?.failed;
               const correct = !!a?.isCorrect && !failed;
               const expanded = expandedN === q.n;
-              const explanation = explanations[q.n] ?? null;
-              const approach = approaches[q.n] ?? null;
+              const explanation = explanations[q.n]?.trim() || null;
+              const approach = approaches[q.n]?.trim() || null;
+              const hasSolutionContent = !!approach || !!explanation;
               const rec = a;
               const unscored = rec?.unscored === true;
               const subjective = !unscored && (!!rec?.needsSelfAssess || rec?.method === 'self_assess');
@@ -192,8 +193,9 @@ export function AnswerResultList({
               const correctAnswerText = objectiveWrong && !failed && rec?.method === 'exact'
                 ? (rec?.referenceAnswer ?? referenceAnswers?.[q.n] ?? '').trim()
                 : '';
-              const showExplanationButton = !failed && !!explanation && (subjective || objectiveWrong);
-              const showReferenceButton = !failed && subjective && !explanation && !!referenceAnswers?.[q.n];
+              const showExplanationButton = !failed && hasSolutionContent && (subjective || objectiveWrong);
+              const showReferenceButton = !failed && subjective && !hasSolutionContent && !!referenceAnswers?.[q.n];
+              const showGenerating = !failed && !hasSolutionContent && (subjective || objectiveWrong);
               const slots = materialSlots(q);
               return (
                 <div key={q.n} className="bg-[var(--bg-card)] rounded-xl border border-[var(--bg-subtle)] overflow-hidden">
@@ -312,17 +314,22 @@ export function AnswerResultList({
                           <span className="text-xs text-[var(--text-tertiary)]">AI 判定失败，请稍后重试</span>
                         </div>
                       )}
-                      {/* 解析：只展示题库中已有内容；不等待生成，也不提供刷新。 */}
-                      {(showExplanationButton || showReferenceButton) && (
+                      {/* 思路/解析：只展示题库中已有内容；不等待生成，也不提供刷新。 */}
+                      {(showExplanationButton || showReferenceButton || showGenerating) && (
                         <div className="mt-2.5 flex items-center gap-2">
-                          <button
-                            onClick={() => setExpandedN(expanded ? null : q.n)}
-                            className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
-                          >
-                            {expanded
-                              ? (showExplanationButton ? '收起解析' : '收起参考答案')
-                              : (showExplanationButton ? '查看解析' : '查看参考答案')}
-                          </button>
+                          {showGenerating && (
+                            <span className="text-xs text-[var(--text-tertiary)]">解析生成中…</span>
+                          )}
+                          {(showExplanationButton || showReferenceButton) && (
+                            <button
+                              onClick={() => setExpandedN(expanded ? null : q.n)}
+                              className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
+                            >
+                              {expanded
+                                ? (showExplanationButton ? '收起解析' : '收起参考答案')
+                                : (showExplanationButton ? '查看解析' : '查看参考答案')}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -342,7 +349,7 @@ export function AnswerResultList({
                     </div>
                   )}
                   {/* Expanded explanation */}
-                  {expanded && !failed && (subjective ? !!explanation : (!correct && explanation)) && (
+                  {expanded && !failed && hasSolutionContent && (subjective || !correct) && (
                     <div className="px-4 pb-3.5 pl-[50px]">
                       <div className="p-3.5 bg-[var(--brand-100)] rounded-[10px] border-l-[3px] border-[var(--warning)]">
                         {a.errorType && (
@@ -358,14 +365,16 @@ export function AnswerResultList({
                             </div>
                           </div>
                         )}
-                        <div data-testid={`result-explanation-${q.n}`}>
-                          <div className="text-xs font-semibold text-[var(--warning)] mb-1">详解</div>
-                          <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]">
-                            <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
-                              {preprocessMarkdown(normalizeAnswerMath(explanation))}
-                            </ReactMarkdown>
+                        {explanation && (
+                          <div data-testid={`result-explanation-${q.n}`}>
+                            <div className="text-xs font-semibold text-[var(--warning)] mb-1">解析</div>
+                            <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]">
+                              <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                                {preprocessMarkdown(normalizeAnswerMath(explanation))}
+                              </ReactMarkdown>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     </div>
                   )}

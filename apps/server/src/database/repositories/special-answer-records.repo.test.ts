@@ -128,6 +128,8 @@ describe('SpecialAnswerRecordsRepository', () => {
     expect(sql).not.toContain('q.text AS question_content');
     // 详情判断 canRedo / canSimilar 需要题目的在架标记
     expect(sql).toContain('q.is_active AS question_is_active');
+    // 练习记录需要思路与解析合并回放
+    expect(sql).toContain('q.approach AS question_approach');
     expect(sql).toContain('LEFT JOIN questions q');
     // 老批量导入题没有 paper_questions 关联，题号退回 questions.group_order
     expect(sql).toContain('COALESCE(');

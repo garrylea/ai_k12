@@ -70,7 +70,7 @@ describe('AnswerResultList 题号', () => {
 });
 
 describe('AnswerResultList 解析入口', () => {
-  it('客观错题无解析：不显示查看解析、生成中或刷新', () => {
+  it('客观错题无思路且无解析：显示解析生成中，不显示查看解析', () => {
     render(
       <AnswerResultList
         questions={[{ n: '1', text: '题面' }]}
@@ -80,7 +80,7 @@ describe('AnswerResultList 解析入口', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
-    expect(screen.queryByText('正在生成中…')).toBeNull();
+    expect(screen.getByText('解析生成中…')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '刷新解析' })).toBeNull();
   });
 
@@ -147,6 +147,22 @@ describe('AnswerResultList 解析入口', () => {
     expect(within(approach).getByText('等量关系').tagName).toBe('STRONG');
     expect(within(explanation).getByText('检验').tagName).toBe('STRONG');
     expect(approach.compareDocumentPosition(explanation) & 4).toBe(4);
+  });
+
+  it('只有思路时也能查看解析，且不渲染空的解析段', async () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '题面' }]}
+        answers={{ '1': { isCorrect: false, method: 'exact', studentAnswer: 'B' } }}
+        initialApproaches={{ '1': '先找 **等量关系**。' }}
+        onClose={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    expect(screen.getByTestId('result-approach-1')).toHaveTextContent('先找 等量关系。');
+    expect(screen.queryByTestId('result-explanation-1')).toBeNull();
+    expect(screen.queryByText('解析生成中…')).toBeNull();
   });
 });
 

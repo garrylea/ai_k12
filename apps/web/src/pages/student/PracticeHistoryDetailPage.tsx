@@ -177,6 +177,8 @@ function QuestionCard({
   const structured = parseStructured(q.answerText);
   const isChineseSpecial = q.questionId === null;
   const answered = q.method !== 'unanswered' && q.answerText != null;
+  const approach = q.questionApproach?.trim() || null;
+  const explanation = (q.analysis || q.questionAnalysis)?.trim() || null;
   // 面板/loading 是逐题状态：切记录时卡片 key 可能复用，关掉上一条残留的面板
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -316,18 +318,32 @@ function QuestionCard({
         </div>
       ) : null}
 
-      {/* 解析 */}
-      {q.analysis || q.questionAnalysis ? (
+      {/* 回放：思路与解析任一存在就展示；两者都缺才显示生成状态。 */}
+      {approach || explanation ? (
         <div className="mt-3 border-t border-[var(--bg-subtle)] pt-3">
-          <p className="mb-1 text-xs text-[var(--text-tertiary)]">解析</p>
-          <MarkdownBlock
-            text={normalizeAnswerMath(q.analysis ?? q.questionAnalysis ?? '')}
-            breaks
-            className="text-sm text-[var(--text-secondary)]"
-          />
+          {approach && (
+            <div>
+              <p className="mb-1 text-xs text-[var(--text-tertiary)]">思路</p>
+              <MarkdownBlock
+                text={normalizeAnswerMath(approach)}
+                breaks
+                className="text-sm text-[var(--text-secondary)]"
+              />
+            </div>
+          )}
+          {explanation && (
+            <div className={approach ? 'mt-3' : undefined}>
+              <p className="mb-1 text-xs text-[var(--text-tertiary)]">解析</p>
+              <MarkdownBlock
+                text={normalizeAnswerMath(explanation)}
+                breaks
+                className="text-sm text-[var(--text-secondary)]"
+              />
+            </div>
+          )}
         </div>
       ) : (
-        <p className="mt-2 text-xs text-[var(--text-tertiary)]">解析未生成</p>
+        <p className="mt-2 text-xs text-[var(--text-tertiary)]">解析生成中…</p>
       )}
     </li>
   );

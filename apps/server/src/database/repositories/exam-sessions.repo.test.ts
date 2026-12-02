@@ -36,3 +36,16 @@ describe('ExamSessionsRepository.countAnswersBySession', () => {
     });
   });
 });
+
+describe('ExamSessionsRepository.findAnswersWithQuestions', () => {
+  it('详情查询带出题库解题思路，供练习记录合并展示', async () => {
+    const pool = mockPool([]);
+    const repo = new ExamSessionsRepository(pool as any);
+
+    await repo.findAnswersWithQuestions(9);
+
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('q.approach AS question_approach');
+    expect(params).toEqual([9]);
+  });
+});
