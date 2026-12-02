@@ -38,6 +38,7 @@ import VocabularyRunPage from '@/pages/student/training/english/VocabularyRunPag
 import ExamListPage from '@/pages/student/training/ExamListPage';
 import ExamRunPage from '@/pages/student/training/ExamRunPage';
 import ExamResultPage from '@/pages/student/training/ExamResultPage';
+import PaperPracticeRunPage from '@/pages/student/training/PaperPracticeRunPage';
 import StudentStayLayout from '@/components/layout/StudentStayLayout';
 import ParentLayout from '@/components/layout/ParentLayout';
 import AdminLayout from '@/components/layout/AdminLayout';
@@ -433,6 +434,14 @@ export const routes: RouteObject[] = [
     element: (
       <RequireRole role="student">
         <ExamResultPage />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/student/training/paper-practice/run/:sessionId',
+    element: (
+      <RequireRole role="student">
+        <PaperPracticeRunPage />
       </RequireRole>
     ),
   },

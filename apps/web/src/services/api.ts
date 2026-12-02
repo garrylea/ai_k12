@@ -1379,7 +1379,7 @@ export function judgeTraining(payload: {
   questionId: number;
   subjectId: number;
   studentAnswer: string;
-  source: 'targeted' | 'error_practice';
+  source: 'targeted' | 'error_practice' | 'paper_practice';
   /**
    * 可选：本轮训练会话 id（乙类会话页收尾要拿它发分）。只用于后端累加
    * `training_sessions.judged_count` 审计留痕，不传也能判题。背单词的判题端点
@@ -1449,7 +1449,7 @@ export function selfAssessTraining(payload: {
   questionId: number;
   subjectId: number;
   assessment: 'correct' | 'incorrect';
-  source: 'targeted' | 'error_practice' | 'exam';
+  source: 'targeted' | 'error_practice' | 'paper_practice' | 'exam';
   sourceRefId?: number;
   /** 专项练习本轮会话 uid（2026-11-26）：自评后据此把作答历史的 `is_correct` 从 NULL 补成最终结果。 */
   sessionUid?: string;
@@ -2503,6 +2503,7 @@ export interface PaperPracticeSummary {
 
 export interface PaperPracticeSession {
   sessionId: number;
+  sessionUid: string;
   paperId: number;
   paperTitle: string;
   subjectId: number;

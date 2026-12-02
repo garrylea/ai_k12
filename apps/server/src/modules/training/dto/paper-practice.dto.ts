@@ -47,6 +47,7 @@ export interface PaperPracticeSummaryDto {
 
 export interface PaperPracticeSessionDto {
   sessionId: number;
+  sessionUid: string;
   paperId: number;
   paperTitle: string;
   subjectId: number;

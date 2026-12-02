@@ -18,6 +18,7 @@ import {
   groupPaperQuestions,
   selectNextPaperPracticeGroups,
   type PaperPracticeAnswerState,
+  type PaperPracticeQuestionRow,
   type PaperQuestionGroup,
 } from './paper-practice.logic.js';
 import type {
@@ -230,25 +231,7 @@ export class PaperPracticeService {
       throw new ConflictException({ code: 1001, message: '整卷尚未完成，不能结算' });
     }
 
-    const answerByQuestion = new Map(answers.map((row) => [Number(row.question_id), row]));
-    const selfAssessmentCount = questions.filter(
-      (q) => answerByQuestion.get(Number(q.questionId))?.method === 'self_assess',
-    ).length;
-    const unscoredCount = questions.filter((q) => Number(q.hasAnswer) === 0).length;
-    const objectiveRows = questions.filter((q) => {
-      const method = answerByQuestion.get(Number(q.questionId))?.method;
-      return Number(q.hasAnswer) !== 0 && method !== 'self_assess';
-    });
-    const summary = {
-      completedQuestionCount: progress.completedQuestionCount,
-      totalQuestionCount: progress.totalQuestionCount,
-      objectiveCorrectCount: objectiveRows.filter(
-        (q) => Number(answerByQuestion.get(Number(q.questionId))?.is_correct) === 1,
-      ).length,
-      objectiveTotalCount: objectiveRows.length,
-      selfAssessmentCount,
-      unscoredCount,
-    };
+    const summary = this.buildSummary(questions, answers, progress);
 
     let points;
     try {
@@ -298,6 +281,7 @@ export class PaperPracticeService {
     const needsCompletion = !completed && nextGroups.length === 0;
     return {
       sessionId: Number(session.id),
+      sessionUid: session.session_uid,
       paperId: Number(session.paper_id),
       paperTitle: paper?.title ?? session.title ?? '',
       subjectId: Number(session.subject_id),
@@ -307,6 +291,33 @@ export class PaperPracticeService {
       totalQuestionCount: progress.totalQuestionCount,
       questions: nextGroups.flatMap((group) => questionDto(group.questions)),
       needsCompletion,
+      ...(completed ? { summary: this.buildSummary(rows, answers, progress) } : {}),
+    };
+  }
+
+  private buildSummary(
+    questions: PaperPracticeQuestionRow[],
+    answers: PaperPracticeAnswerRow[],
+    progress: { completedQuestionCount: number; totalQuestionCount: number },
+  ) {
+    const answerByQuestion = new Map(answers.map((row) => [Number(row.question_id), row]));
+    const selfAssessmentCount = questions.filter(
+      (q) => answerByQuestion.get(Number(q.questionId))?.method === 'self_assess',
+    ).length;
+    const unscoredCount = questions.filter((q) => Number(q.hasAnswer) === 0).length;
+    const objectiveRows = questions.filter((q) => {
+      const method = answerByQuestion.get(Number(q.questionId))?.method;
+      return Number(q.hasAnswer) !== 0 && method !== 'self_assess';
+    });
+    return {
+      completedQuestionCount: progress.completedQuestionCount,
+      totalQuestionCount: progress.totalQuestionCount,
+      objectiveCorrectCount: objectiveRows.filter(
+        (q) => Number(answerByQuestion.get(Number(q.questionId))?.is_correct) === 1,
+      ).length,
+      objectiveTotalCount: objectiveRows.length,
+      selfAssessmentCount,
+      unscoredCount,
     };
   }
 }

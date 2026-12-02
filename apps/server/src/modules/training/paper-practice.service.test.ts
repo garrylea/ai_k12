@@ -318,4 +318,36 @@ describe('PaperPracticeService', () => {
       },
     });
   });
+
+  it('returns the completion summary when reopening a completed session', async () => {
+    const { service, repo } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: new Date(),
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+      { question_id: 2, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+      { question_id: 3, judged_at: new Date(), is_correct: 0, method: 'exact', self_assess_state: null },
+    ]);
+
+    const state = await service.getSession(7, 77);
+
+    expect(state.status).toBe('completed');
+    expect(state.questions).toEqual([]);
+    expect(state.summary).toMatchObject({
+      completedQuestionCount: 3,
+      objectiveCorrectCount: 2,
+      objectiveTotalCount: 3,
+    });
+  });
 });
