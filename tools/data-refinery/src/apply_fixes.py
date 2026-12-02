@@ -784,8 +784,8 @@ def apply_record(cur, rec: dict, apply: bool, *, assets_root: Path | None = None
             return (f"恢复原文：paper={paper_id} 第{_no_label(go, sub_no)}题"
                     f"（question_id={qid}）· {len(content)} 字；选项/材料/答案不动")
         cur.execute(
-            "UPDATE questions SET content=%s, content_hash=%s, is_active=1, "
-            "needs_review=0 WHERE id=%s", (content, chash, qid))
+            "UPDATE questions SET content=%s, content_hash=%s, is_active=1 WHERE id=%s",
+            (content, chash, qid))
         _patch_extracted_content(rec, content, out_dir)
         return f"已恢复原文：paper={paper_id} 第{_no_label(go, sub_no)}题（question_id={qid}）"
 

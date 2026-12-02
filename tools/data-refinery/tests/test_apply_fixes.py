@@ -1183,7 +1183,10 @@ def test_content_only_restores_stem_without_touching_options_or_material(tmp_pat
                     if sql.startswith("UPDATE questions SET content=")]
     assert len(stem_updates) == 1
     assert stem_updates[0][0] == "修复前完整原文"
-    assert any("needs_review=0" in sql for sql, _ in cur.sql)
+    assert any("is_active=1" in sql for sql, _ in cur.sql)
+    # questions 表没有 needs_review 列（needs_review 只存在于 JSONL 产物），
+    # 旧 SQL 带上它会让所有 content_only 记录 1054 Unknown column 直接失败。
+    assert not any("needs_review" in sql for sql, _ in cur.sql)
     assert not any(sql.startswith("INSERT INTO questions") for sql, _ in cur.sql)
     assert not any(sql.startswith("UPDATE questions SET answer=") for sql, _ in cur.sql)
 

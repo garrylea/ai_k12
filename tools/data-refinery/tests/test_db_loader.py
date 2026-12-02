@@ -867,8 +867,8 @@ class TestLoadQuestionsPaperGrouping:
         loader.load_questions([q], paper=(_paper_meta(), 9))
         upd = [a for sql, a in queries if sql.startswith("UPDATE questions SET type=")]
         assert len(upd) == 1
-        # 参数尾部依次是 material_text, material_url, answer, id
-        assert upd[0][-4] == "新文段"
+        # 参数尾部依次是 material_text, material_url, answer, approach, explanation, id
+        assert upd[0][-6] == "新文段"
         assert upd[0][-1] == 501
 
     def test_answer_only_change_writes_answer_to_existing_row(self):
@@ -896,7 +896,54 @@ class TestLoadQuestionsPaperGrouping:
                if sql.startswith("UPDATE questions SET type=")]
         assert len(upd) == 1
         assert "answer=%s" in upd[0][0]
-        assert upd[0][1][-2] == "A"  # answer 参数（其后只剩 id）
+        assert upd[0][1][-4] == "A"  # answer 参数（其后还有 approach/explanation/id）
+
+    def test_approach_only_change_writes_approach_to_existing_row(self):
+        """题干/选项/材料/答案都没变、只新抽到 approach，也必须原址写进库。
+
+        2026-12-02 综合题汇编(有答案版) 实测：17 道解答题的完整解答都在
+        published.approach，但题干 hash 与库内一致、answer 本来就为空，
+        部分 UPDATE 不看 approach → 17 题在库里的思路一栏永远是空。
+        """
+        from db_loader import content_hash
+
+        q = {"subject_id": "math", "content": "题干一", "type": "short_answer",
+             "group_id": "一", "group_order": 1, "difficulty": 2,
+             "options": None, "material_text": "同一文段", "answer": "",
+             "approach": "（1）m=2；（2）1/2≤m≤2/3", "needs_review": False}
+        chash = content_hash(q["content"], q["options"], q["material_text"])
+        loader, queries = _make_loader_seq({
+            "FROM subjects WHERE code": [[(1,)]],
+            "FROM paper_questions pq JOIN questions q": [
+                # 列序 9=approach 10=explanation；库里 approach 为空。
+                [(501, chash, 0, "short_answer", 2, 1, "同一文段", "", None, "", None)]
+            ],
+        })
+        loader.load_questions([q], paper=(_paper_meta(), 9))
+        upd = [(sql, a) for sql, a in queries
+               if sql.startswith("UPDATE questions SET type=")]
+        assert len(upd) == 1
+        assert "approach=COALESCE(NULLIF(%s,''), approach)" in upd[0][0]
+        assert upd[0][1][-3] == q["approach"]  # 其后只剩 explanation、id
+
+    def test_empty_published_approach_does_not_clear_existing(self):
+        """published 没给 approach 时，不能把库里已有的思路清空。"""
+        from db_loader import content_hash
+
+        q = {"subject_id": "math", "content": "题干一", "type": "short_answer",
+             "group_id": "一", "group_order": 1, "difficulty": 2,
+             "options": None, "material_text": "同一文段", "answer": "",
+             "approach": "", "needs_review": False}
+        chash = content_hash(q["content"], q["options"], q["material_text"])
+        loader, queries = _make_loader_seq({
+            "FROM subjects WHERE code": [[(1,)]],
+            "FROM paper_questions pq JOIN questions q": [
+                [(501, chash, 0, "short_answer", 2, 1, "同一文段", "", None,
+                  "人工写好的思路", None)]
+            ],
+        })
+        loader.load_questions([q], paper=(_paper_meta(), 9))
+        assert not [sql for sql, _ in queries if sql.startswith("UPDATE questions")]
 
     def test_verified_row_answer_is_not_overwritten(self):
         """answer_verified=1 的行即使答案不同，也绝不写 published 的答案。"""
@@ -1177,10 +1224,11 @@ def test_verified_row_with_changed_hash_still_syncs_metadata():
 
     ups = [a for sql, a in queries if sql.startswith("UPDATE questions SET type=")]
     assert len(ups) == 1
-    # 参数尾部依次是 is_active, sub_no, material_text, material_url, answer, id
-    assert ups[0][-6] == 1            # is_active 跟 needs_review=False 放行
-    assert ups[0][-4] == "新文段"      # 材料同步
-    assert ups[0][-2] == "旧答案"      # 核验过的答案不被 published 的空答案覆盖
+    # 参数尾部依次是 is_active, sub_no, material_text, material_url, answer,
+    # approach, explanation, id
+    assert ups[0][-8] == 1            # is_active 跟 needs_review=False 放行
+    assert ups[0][-6] == "新文段"      # 材料同步
+    assert ups[0][-4] == "旧答案"      # 核验过的答案不被 published 的空答案覆盖
     assert ups[0][-1] == 501
     # 内容/hash 不能被覆盖
     assert not any("UPDATE questions SET subject_id" in sql for sql, _ in queries)

@@ -1390,7 +1390,8 @@ class DbLoader:
                 if go is not None:
                     exist = self._query(
                         "SELECT q.id, q.content_hash, q.answer_verified, q.type, "
-                        "q.difficulty, q.is_active, q.material_text, q.answer, q.source FROM paper_questions pq "
+                        "q.difficulty, q.is_active, q.material_text, q.answer, q.source, "
+                        "q.approach, q.explanation FROM paper_questions pq "
                         "JOIN questions q ON q.id = pq.question_id "
                         "WHERE pq.paper_id=%s AND pq.group_order=%s AND q.sub_no=%s",
                         (paper[1], go, q.get("sub_no") or 0),
@@ -1398,7 +1399,8 @@ class DbLoader:
                 else:
                     exist = self._query(
                         "SELECT q.id, q.content_hash, q.answer_verified, q.type, "
-                        "q.difficulty, q.is_active, q.material_text, q.answer, q.source FROM paper_questions pq "
+                        "q.difficulty, q.is_active, q.material_text, q.answer, q.source, "
+                        "q.approach, q.explanation FROM paper_questions pq "
                         "JOIN questions q ON q.id = pq.question_id "
                         "WHERE pq.paper_id=%s AND pq.question_no=%s AND q.sub_no=%s",
                         (paper[1], i, q.get("sub_no") or 0),
@@ -1407,7 +1409,7 @@ class DbLoader:
                 # 合并）→ 不能原址更新，否则 9 份卷共用一行、材料/答案互相覆盖。
                 # 走 else 另建独立行；末尾按 linked_ids 清掉本卷对旧行的关联。
                 # 列序：0=id 1=hash 2=verified 3=type 4=difficulty 5=is_active
-                # 6=material_text 7=answer 8=source（answer 插在 material 与 source 之间）
+                # 6=material_text 7=answer 8=source 9=approach 10=explanation
                 same_paper = (not exist or len(exist[0]) <= 8 or not exist[0][8]
                               or not q.get("source") or exist[0][8] == q.get("source"))
                 if exist and same_paper:
@@ -1419,6 +1421,8 @@ class DbLoader:
                     old_active = int(exist[0][5] or 0)
                     old_material = exist[0][6]
                     old_answer = exist[0][7] or ""
+                    old_approach = (exist[0][9] or "") if len(exist[0]) > 9 else ""
+                    old_explanation = (exist[0][10] or "") if len(exist[0]) > 10 else ""
                     new_active = 0 if q.get("needs_review") else 1
                     # material_text 不在 content_hash 里：切题逻辑只改材料归属时
                     # hash 不变，旧逻辑会静默保留旧材料（2026-11-07 海淀语文
@@ -1428,6 +1432,12 @@ class DbLoader:
                     # 旧逻辑不会走下面的部分 UPDATE，答案永远写不进库（paper 899
                     # 实测：published 28 行都有 answer，库里只有 5 题有答案）。
                     answer_changed = (q.get("answer") or "") != old_answer
+                    # 同理不含 approach/explanation：汇编卷 17 道解答题第一次抽出
+                    # 完整解答时，题干 hash 与库内一致、answer 仍为空，纯「新抽到
+                    # 思路」也会被整行跳过（2026-12-02 paper 1629 实测）。
+                    # 只在 hash 未变时由本路径补；hash 变了会走下面的整行更新。
+                    approach_changed = (q.get("approach") or "") != old_approach
+                    explanation_changed = (q.get("explanation") or "") != old_explanation
                     # answer_verified=1 保护的是**人工核验过的题干/答案**，不是
                     # is_active / 材料字段。published 的 needs_review=False 才是
                     # 放行信号；即使内容 hash 变了（如补材料导致），这些非内容字段
@@ -1438,6 +1448,10 @@ class DbLoader:
                         or old_active != new_active
                         or material_changed
                         or (answer_changed and not verified)
+                        or (old_hash == chash and approach_changed
+                            and (q.get("approach") or "").strip())
+                        or (old_hash == chash and explanation_changed
+                            and (q.get("explanation") or "").strip())
                     ):
                         # 内容没变、但 type/difficulty/is_active/material_text/answer
                         # 变了（重抽纠正 metadata、needs_review 状态变化如缺图题从兜底
@@ -1449,11 +1463,16 @@ class DbLoader:
                         # 库中旧答案，绝不被 published 的答案覆盖（人工核验保护）。
                         self._exec(
                             "UPDATE questions SET type=%s, difficulty=%s, is_active=%s, "
-                            "sub_no=%s, material_text=%s, material_url=%s, answer=%s WHERE id=%s",
+                            "sub_no=%s, material_text=%s, material_url=%s, answer=%s, "
+                            "approach=COALESCE(NULLIF(%s,''), approach), "
+                            "explanation=COALESCE(NULLIF(%s,''), explanation) WHERE id=%s",
                             (q.get("type"), q.get("difficulty"), new_active,
                              q.get("sub_no") or 0,
                              q.get("material_text"), q.get("material_url"),
-                             old_answer if verified else (q.get("answer") or ""), qid))
+                             old_answer if verified else (q.get("answer") or ""),
+                             (q.get("approach") or "") if old_hash == chash else "",
+                             (q.get("explanation") or "") if old_hash == chash else "",
+                             qid))
                         updated += 1
                     if old_hash != chash:
                         other = self._reusable_question(chash, opts, exclude_id=qid)
