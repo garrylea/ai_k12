@@ -350,4 +350,33 @@ describe('PaperPracticeService', () => {
       objectiveTotalCount: 3,
     });
   });
+
+  it('keeps the paper completed and marks points retry when awarding fails', async () => {
+    const { service, repo, points } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+      { question_id: 2, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+      { question_id: 3, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+    ]);
+    points.award.mockRejectedValueOnce(new Error('ledger down'));
+
+    await expect(service.complete(7, 77)).resolves.toMatchObject({
+      completed: true,
+      pointsAwardFailed: true,
+    });
+    expect(repo.markCompleted).toHaveBeenCalledWith(77, 7);
+  });
 });

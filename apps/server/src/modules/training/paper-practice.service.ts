@@ -234,6 +234,7 @@ export class PaperPracticeService {
     const summary = this.buildSummary(questions, answers, progress);
 
     let points;
+    let pointsAwardFailed = false;
     try {
       const awarded = await this.pointsService.award({
         studentId,
@@ -247,6 +248,7 @@ export class PaperPracticeService {
         pointsAwarded: awarded.reason ? 0 : awarded.pointsAwarded,
       };
     } catch (err) {
+      pointsAwardFailed = true;
       this.logger.warn(
         `paper practice points award failed (student=${studentId}, session=${sessionId}): ${err}`,
       );
@@ -255,7 +257,12 @@ export class PaperPracticeService {
     if (!session.completed_at) {
       await this.repo.markCompleted(sessionId, studentId);
     }
-    return { completed: true, summary, ...(points ? { points } : {}) };
+    return {
+      completed: true,
+      summary,
+      ...(points ? { points } : {}),
+      ...(pointsAwardFailed ? { pointsAwardFailed: true as const } : {}),
+    };
   }
 
   private async toSessionDto(session: PaperPracticeSessionRow): Promise<PaperPracticeSessionDto> {

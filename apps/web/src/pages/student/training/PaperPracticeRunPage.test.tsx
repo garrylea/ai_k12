@@ -143,8 +143,8 @@ describe('PaperPracticeRunPage', () => {
       sessionUid: 'paper-practice:7:12:1',
       questionOrder: 26,
     }));
-    expect(await screen.findByText('回答正确')).toBeInTheDocument();
-    expect(screen.getByText('正确答案：B')).toBeInTheDocument();
+    expect(await screen.findByText(/回答正确/)).toBeInTheDocument();
+    expect(screen.getByText(/正确答案：B/)).toBeInTheDocument();
   });
 
   it('shows the batch summary and loads the next original-question group', async () => {
@@ -198,5 +198,17 @@ describe('PaperPracticeRunPage', () => {
     expect((await screen.findAllByRole('heading', { name: '整卷完成' })).length).toBeGreaterThan(0);
     expect(completeMock).toHaveBeenCalledWith(88);
     expect(screen.getAllByText('3/3').length).toBeGreaterThan(0);
+  });
+
+  it('shows the latest answer result inside the one-question batch summary', async () => {
+    getSessionMock.mockResolvedValue(session());
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await submitCurrentChoice();
+
+    expect(await screen.findByText('本组完成')).toBeInTheDocument();
+    expect(screen.getByText(/回答正确/)).toBeInTheDocument();
+    expect(screen.getByText(/正确答案：B/)).toBeInTheDocument();
   });
 });

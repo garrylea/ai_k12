@@ -64,4 +64,5 @@ export interface PaperPracticeCompletionDto {
   completed: true;
   summary: PaperPracticeSummaryDto;
   points?: AwardResult;
+  pointsAwardFailed?: true;
 }

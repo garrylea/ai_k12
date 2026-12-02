@@ -2525,6 +2525,7 @@ export interface PaperPracticeCompletion {
     totalEarned: number;
     levelUp: { from: string; to: string } | null;
   };
+  pointsAwardFailed?: true;
 }
 
 export function getPaperPracticeStatuses(subjectId: number): Promise<{ items: PaperPracticeStatusItem[] }> {
