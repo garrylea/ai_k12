@@ -6,12 +6,18 @@ import {
   createExamSession,
   getExamPaperDetail,
   getExamPapers,
+  getPaperPracticeStatuses,
+  startPaperPractice,
   type ExamPaper,
+  type PaperPracticeBatchSize,
+  type PaperPracticeStatusItem,
 } from '@/services/api';
 import { getTrainingSubject, parseSubjectId, subjectHomePath } from '@/constants';
 
 /** 时长档（分钟）；推荐时长四舍五入到最近档位。 */
 const DURATION_OPTIONS = [60, 75, 90, 120] as const;
+const PRACTICE_BATCH_OPTIONS = [1, 2, 3] as const;
+type PaperMode = 'choose' | 'exam' | 'practice';
 
 const selectClassName =
   'h-10 px-3 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] ' +
@@ -94,6 +100,7 @@ export default function ExamListPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const subjectId = parseSubjectId(searchParams.get('subjectId'));
+  const supportsPaperPractice = getTrainingSubject(subjectId)?.supportsPaperPractice === true;
 
   // 筛选条件
   const [year, setYear] = useState('');
@@ -103,6 +110,9 @@ export default function ExamListPage() {
   // 列表数据 + 全量数据（筛选项下拉来源，避免筛选后选项收窄）
   const [papers, setPapers] = useState<ExamPaper[]>([]);
   const [allPapers, setAllPapers] = useState<ExamPaper[]>([]);
+  const [practiceStatusByPaper, setPracticeStatusByPaper] = useState<Map<number, PaperPracticeStatusItem>>(
+    () => new Map(),
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,6 +143,24 @@ export default function ExamListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!supportsPaperPractice) {
+      setPracticeStatusByPaper(new Map());
+      return;
+    }
+    let cancelled = false;
+    void getPaperPracticeStatuses(subjectId)
+      .then(({ items }) => {
+        if (!cancelled) setPracticeStatusByPaper(new Map(items.map((item) => [item.paperId, item])));
+      })
+      .catch(() => {
+        if (!cancelled) setPracticeStatusByPaper(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subjectId, supportsPaperPractice]);
+
   // 筛选下拉选项：从全量数据去重（年份倒序，其余按字典序）
   const yearOptions = useMemo(
     () =>
@@ -155,6 +183,8 @@ export default function ExamListPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [selectedPaper, setSelectedPaper] = useState<SelectedPaper | null>(null);
   const [duration, setDuration] = useState<number>(DURATION_OPTIONS[0]);
+  const [paperMode, setPaperMode] = useState<PaperMode>('choose');
+  const [practiceBatchSize, setPracticeBatchSize] = useState<PaperPracticeBatchSize>(2);
 
   // 开考状态
   const [starting, setStarting] = useState(false);
@@ -173,6 +203,7 @@ export default function ExamListPage() {
         durationMinutes: detail.durationMinutes,
       });
       setDuration(nearestDuration(detail.durationMinutes));
+      setPaperMode(supportsPaperPractice ? 'choose' : 'exam');
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : '加载试卷详情失败');
     } finally {
@@ -196,6 +227,19 @@ export default function ExamListPage() {
       navigate(`/student/training/exam/run/${session.sessionId}?subjectId=${subjectId}`);
     } catch (err) {
       setStartError(err instanceof Error ? err.message : '开考失败，请重试');
+      setStarting(false);
+    }
+  };
+
+  const startPractice = async () => {
+    if (!selectedPaper || starting) return;
+    setStarting(true);
+    setStartError(null);
+    try {
+      const { sessionId } = await startPaperPractice(selectedPaper.id, practiceBatchSize);
+      navigate(`/student/training/paper-practice/run/${sessionId}?subjectId=${subjectId}`);
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : '开始分段练习失败，请重试');
       setStarting(false);
     }
   };
@@ -295,41 +339,52 @@ export default function ExamListPage() {
                 <p className="text-[var(--learn-text-secondary)]">暂无试卷</p>
               </div>
             ) : (
-              papers.map((paper) => (
-                <Card
-                  key={paper.id}
-                  className="cursor-pointer hover:shadow-[var(--shadow-elevated)] bg-[var(--learn-card-bg)] border border-[var(--learn-card-border)]"
-                  onClick={() => void openDurationModal(paper)}
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0 space-y-2">
-                      <h2 className="text-base font-medium text-[var(--learn-text-primary)] truncate">
-                        {paper.title}
-                      </h2>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {paper.year != null && (
-                          <Tag variant="neutral" className="!bg-[var(--learn-btn-primary)] !text-white">
-                            {paper.year} 年
-                          </Tag>
+              papers.map((paper) => {
+                const practiceStatus = practiceStatusByPaper.get(paper.id);
+                return (
+                  <Card
+                    key={paper.id}
+                    className="cursor-pointer hover:shadow-[var(--shadow-elevated)] bg-[var(--learn-card-bg)] border border-[var(--learn-card-border)]"
+                    onClick={() => void openDurationModal(paper)}
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0 space-y-2">
+                        <h2 className="text-base font-medium text-[var(--learn-text-primary)] truncate">
+                          {paper.title}
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {paper.year != null && (
+                            <Tag variant="neutral" className="!bg-[var(--learn-btn-primary)] !text-white">
+                              {paper.year} 年
+                            </Tag>
+                          )}
+                          {paper.district != null && (
+                            <Tag variant="source" className="!bg-[var(--learn-btn-primary)] !text-white">
+                              {paper.district}
+                            </Tag>
+                          )}
+                          {paper.examType != null && (
+                            <Tag variant="knowledge" className="!bg-[var(--learn-btn-primary)] !text-white">
+                              {paper.examType}
+                            </Tag>
+                          )}
+                        </div>
+                        {practiceStatus?.status === 'in_progress' && (
+                          <p className="text-xs text-[var(--learn-text-secondary)]">
+                            分段练习 · 已完成 {practiceStatus.completedQuestionCount}/{practiceStatus.totalQuestionCount}
+                          </p>
                         )}
-                        {paper.district != null && (
-                          <Tag variant="source" className="!bg-[var(--learn-btn-primary)] !text-white">
-                            {paper.district}
-                          </Tag>
-                        )}
-                        {paper.examType != null && (
-                          <Tag variant="knowledge" className="!bg-[var(--learn-btn-primary)] !text-white">
-                            {paper.examType}
-                          </Tag>
+                        {practiceStatus?.status === 'completed' && (
+                          <p className="text-xs text-[var(--learn-text-secondary)]">分段练习 · 已完成</p>
                         )}
                       </div>
+                      <span className="shrink-0 text-sm text-[var(--learn-text-secondary)]">
+                        {detailLoadingId === paper.id ? '加载中…' : `${paper.questionCount} 题`}
+                      </span>
                     </div>
-                    <span className="shrink-0 text-sm text-[var(--learn-text-secondary)]">
-                      {detailLoadingId === paper.id ? '加载中…' : `${paper.questionCount} 题`}
-                    </span>
-                  </div>
-                </Card>
-              ))
+                  </Card>
+                );
+              })
             )}
           </div>
         </div>
@@ -348,36 +403,111 @@ export default function ExamListPage() {
             <p className="text-sm text-[var(--learn-text-secondary)]">
               共 {selectedPaper.questionCount} 题 · 推荐时长 {selectedPaper.durationMinutes} 分钟
             </p>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-[var(--learn-text-secondary)]">考试时长</span>
-              <div className="flex flex-wrap gap-2">
-                {DURATION_OPTIONS.map((d) => (
-                  <DurationChip
-                    key={d}
-                    minutes={d}
-                    active={duration === d}
-                    recommended={nearestDuration(selectedPaper.durationMinutes) === d}
-                    onClick={() => setDuration(d)}
-                  />
-                ))}
+
+            {paperMode === 'choose' && (
+              <div className="flex flex-col gap-3">
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={() => {
+                    setStartError(null);
+                    setPaperMode('practice');
+                  }}
+                >
+                  分段练习
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => {
+                    setStartError(null);
+                    setPaperMode('exam');
+                  }}
+                >
+                  整卷模拟
+                </Button>
               </div>
-            </div>
-            {startError && (
-              <p className="text-sm text-[var(--error)]">{startError}</p>
             )}
-            <div className="flex justify-end gap-3">
-              <Button variant="secondary" size="md" disabled={starting} onClick={closeDurationModal}>
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                size="md"
-                loading={starting}
-                onClick={() => void startExam()}
-              >
-                开始考试
-              </Button>
-            </div>
+
+            {paperMode === 'practice' && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-[var(--learn-text-secondary)]">每次题量</span>
+                  <div className="flex flex-wrap gap-2">
+                    {PRACTICE_BATCH_OPTIONS.map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        aria-pressed={practiceBatchSize === size}
+                        onClick={() => setPracticeBatchSize(size)}
+                        className={
+                          'h-10 min-w-16 rounded-full border px-4 text-sm font-medium transition-colors '
+                          + (practiceBatchSize === size
+                            ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
+                            : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] text-[var(--learn-text-secondary)] hover:border-[var(--brand-500)]')
+                        }
+                      >
+                        {size} 题
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {startError && <p className="text-sm text-[var(--error)]">{startError}</p>}
+                <div className="flex justify-end gap-3">
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    disabled={starting}
+                    onClick={() => setPaperMode('choose')}
+                  >
+                    返回
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    loading={starting}
+                    onClick={() => void startPractice()}
+                  >
+                    开始分段练习
+                  </Button>
+                </div>
+              </>
+            )}
+
+            {paperMode === 'exam' && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-[var(--learn-text-secondary)]">考试时长</span>
+                  <div className="flex flex-wrap gap-2">
+                    {DURATION_OPTIONS.map((d) => (
+                      <DurationChip
+                        key={d}
+                        minutes={d}
+                        active={duration === d}
+                        recommended={nearestDuration(selectedPaper.durationMinutes) === d}
+                        onClick={() => setDuration(d)}
+                      />
+                    ))}
+                  </div>
+                </div>
+                {startError && (
+                  <p className="text-sm text-[var(--error)]">{startError}</p>
+                )}
+                <div className="flex justify-end gap-3">
+                  <Button variant="secondary" size="md" disabled={starting} onClick={closeDurationModal}>
+                    取消
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    loading={starting}
+                    onClick={() => void startExam()}
+                  >
+                    开始考试
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </Modal>

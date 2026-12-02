@@ -67,6 +67,8 @@ export interface TrainingSubjectConfig {
   errorPracticeTitle?: string;
   /** 是否显示相似题补偿入口；缺省 false（只有数学 true）。 */
   supportsRemediation?: boolean;
+  /** 是否支持真题卷分段练习；仅数学、物理。 */
+  supportsPaperPractice?: boolean;
 }
 
 const ALL: SubjectTypeOption = { value: '', label: '全部' };
@@ -116,6 +118,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     typeOptions: MATH_TYPE_OPTIONS, targetedTaskCode: 'math_targeted', isMathLike: true,
     targetedModes: ['kp', 'model', 'paper'],
     supportsRemediation: true,
+    supportsPaperPractice: true,
   },
   {
     id: SUBJECT_CHINESE, name: '语文', icon: 'chinese', desc: '真题考试 / 专项练习 / 古诗文专项',
@@ -142,6 +145,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     enabled: true, homePath: '/student/training/home?subjectId=4',
     typeOptions: PHYSICS_TYPE_OPTIONS, targetedTaskCode: 'physics_targeted', isMathLike: true,
     targetedModes: ['kp', 'paper'],
+    supportsPaperPractice: true,
   },
   {
     id: SUBJECT_CHEMISTRY, name: '化学', icon: 'chemistry', desc: '考试 / 专项练习 / 错题练习',

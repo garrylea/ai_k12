@@ -2477,6 +2477,90 @@ export function getExamResults(sessionId: number): Promise<ExamSummary & { items
   return fetchApi<ExamSummary & { items: ExamResultItem[] }>(`/exams/sessions/${sessionId}/results`);
 }
 
+// --- Paper practice（数学 / 物理真题卷分段练习） ---
+
+export type PaperPracticeBatchSize = 1 | 2 | 3;
+export type PaperPracticeStatus = 'not_started' | 'in_progress' | 'completed';
+
+export interface PaperPracticeStatusItem {
+  paperId: number;
+  status: PaperPracticeStatus;
+  sessionId?: number;
+  completedQuestionCount: number;
+  totalQuestionCount: number;
+}
+
+export type PaperPracticeQuestion = ExamQuestion;
+
+export interface PaperPracticeSummary {
+  completedQuestionCount: number;
+  totalQuestionCount: number;
+  objectiveCorrectCount: number;
+  objectiveTotalCount: number;
+  selfAssessmentCount: number;
+  unscoredCount: number;
+}
+
+export interface PaperPracticeSession {
+  sessionId: number;
+  paperId: number;
+  paperTitle: string;
+  subjectId: number;
+  status: 'in_progress' | 'completed';
+  batchSize: PaperPracticeBatchSize;
+  completedQuestionCount: number;
+  totalQuestionCount: number;
+  questions: PaperPracticeQuestion[];
+  needsCompletion: boolean;
+  summary?: PaperPracticeSummary;
+}
+
+export interface PaperPracticeCompletion {
+  completed: true;
+  summary: PaperPracticeSummary;
+  points?: {
+    pointsAwarded: number;
+    balance: number;
+    totalEarned: number;
+    levelUp: { from: string; to: string } | null;
+  };
+}
+
+export function getPaperPracticeStatuses(subjectId: number): Promise<{ items: PaperPracticeStatusItem[] }> {
+  const qs = new URLSearchParams({ subjectId: String(subjectId) });
+  return fetchApi<{ items: PaperPracticeStatusItem[] }>(`/training/paper-practice/status?${qs.toString()}`);
+}
+
+export function startPaperPractice(
+  paperId: number,
+  batchSize: PaperPracticeBatchSize,
+): Promise<{ sessionId: number }> {
+  return fetchApi<{ sessionId: number }>('/training/paper-practice/start', {
+    method: 'POST',
+    body: JSON.stringify({ paperId, batchSize }),
+  });
+}
+
+export function getPaperPracticeSession(sessionId: number): Promise<PaperPracticeSession> {
+  return fetchApi<PaperPracticeSession>(`/training/paper-practice/sessions/${sessionId}`);
+}
+
+export function updatePaperPracticeBatchSize(
+  sessionId: number,
+  batchSize: PaperPracticeBatchSize,
+): Promise<PaperPracticeSession> {
+  return fetchApi<PaperPracticeSession>(`/training/paper-practice/sessions/${sessionId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ batchSize }),
+  });
+}
+
+export function completePaperPractice(sessionId: number): Promise<PaperPracticeCompletion> {
+  return fetchApi<PaperPracticeCompletion>(`/training/paper-practice/sessions/${sessionId}/complete`, {
+    method: 'POST',
+  });
+}
+
 // --- Points（学生端积分：概览 / 流水 / 规则档位 / 奖励册 / 训练会话完成发分） ---
 // 字段与后端 modules/points/dto/points.dto.ts 一一对应（wire 形状，不是 service 内部类型）。
 // 契约见 docs/api/openapi.yaml 的 /points/me*；改一边要同步另一边。
