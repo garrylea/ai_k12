@@ -2736,7 +2736,7 @@ paths:
       description: >-
         `track` 由 `source` 现算、不落库，分档表是服务端
         `apps/server/src/database/repositories/parent-insights.repo.ts` 的 `TRACK_SOURCES`（唯一真源）：
-        `main` = `practice | discuss | exam`；`training` = `targeted | error_practice | auxiliary | freeform`。
+        `main` = `practice | discuss | exam`；`training` = `targeted | error_practice | paper_practice | auxiliary | freeform`。
         孩子**在辅线答疑里问过**的题（`source = 'auxiliary'`）归 `training`——它进训练轨
         「错题练习」池、孩子能在那里做对清零；做题入口的错题（`source = 'freeform'`）同样归
         `training`；2026-11-14 起有标准答案的题也可勾选进错题练习/专项（`answerable=false`
@@ -2761,7 +2761,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [practice, discuss, exam, targeted, error_practice, auxiliary, freeform]
+            enum: [practice, discuss, exam, targeted, error_practice, paper_practice, auxiliary, freeform]
           description: 按错题来源筛选；不传 = 全部。
         - name: track
           in: query
@@ -6197,8 +6197,9 @@ paths:
       tags: [Training]
       summary: 训练判题（题中心变体，JudgeCore 复用）
       description: >-
-        错题练习/专项练习逐题判分（student JWT）。source 枚举 targeted|error_practice
-        （错题练习/专项练习来源，非法值 400，不透传客户端任意值）。三路由镜像
+        专项练习/错题练习/试卷分段练习逐题判分（student JWT）。source 枚举
+        targeted|error_practice|paper_practice（非法值 400，不透传客户端任意值；
+        paper_practice 必须带 sessionUid 并校验试卷归属）。三路由镜像
         /practice/judge：(1) choice/true_false + fill_blank 归一化相等 -> exact 比对；
         (2) fill_blank 不等 / short_answer / proof -> AI JudgmentCapability 判定；
         (3) 答错 -> find-or-create 写 main_error_books（source 落库为训练来源）；
@@ -6265,7 +6266,7 @@ paths:
         主观题学生对照参考答案自评对错（student JWT）。请求体：
         {questionId, subjectId, assessment, source, sourceRefId?, sessionUid?,
         suppressErrorFixPoints?}；assessment 枚举 correct|incorrect；source 枚举
-        targeted|error_practice|exam（非法值 400）；sourceRefId 仅
+        targeted|error_practice|paper_practice|exam（非法值 400）；sourceRefId 仅
         source='exam' 时传 sessionId，其余来源不传。题目不存在 404。
         带 sessionUid 且 source≠'exam'（2026-11-26 默认错结算）：交
         SelfAssessmentSettlementService.confirmSelfAssessment 在同一连接事务内按
@@ -6541,6 +6542,164 @@ paths:
                         $ref: '#/components/schemas/TargetedStartResult'
         '400':
           description: count 越界或 type 非法
+
+  /training/paper-practice/status:
+    get:
+      tags: [Training]
+      summary: 数学 / 物理真题卷分段练习状态
+      description: >-
+        返回该生指定学科各试卷最近一次分段练习状态（student JWT）。
+        仅支持 subjectId=1 数学、4 物理；其他学科 400。
+      operationId: listPaperPracticeStatuses
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: subjectId
+          required: true
+          schema: { type: integer, enum: [1, 4] }
+      responses:
+        '200':
+          description: 各卷最近一次分段练习状态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaperPracticeStatusResult'
+        '400':
+          description: subjectId 不是数学或物理
+
+  /training/paper-practice/start:
+    post:
+      tags: [Training]
+      summary: 开始或续做试卷分段练习
+      description: >-
+        有未完成会话时复用并更新后续题量；否则创建新的分段练习尝试。
+        仅支持数学、物理试卷。
+      operationId: startPaperPractice
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaperPracticeStartRequest'
+      responses:
+        '201':
+          description: 已创建或复用分段练习会话
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          sessionId: { type: integer }
+                        required: [sessionId]
+        '400':
+          description: batchSize 非法、试卷无题或学科不支持
+        '404':
+          description: 试卷不存在
+
+  /training/paper-practice/sessions/{id}:
+    get:
+      tags: [Training]
+      summary: 读取分段练习会话与下一组
+      description: >-
+        返回下一组未完成原卷题号组的小问行；不含答案、解析或对错。
+        全部答完但尚未结算时 needsCompletion=true；已完成时返回 summary。
+      operationId: getPaperPracticeSession
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: 分段练习会话
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaperPracticeSession'
+        '404':
+          description: 会话不存在或不属于当前学生
+    patch:
+      tags: [Training]
+      summary: 调整后续每次题量
+      description: 只影响后续未下发题组；返回更新后的会话。
+      operationId: updatePaperPracticeBatchSize
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaperPracticeUpdateBatchSizeRequest'
+      responses:
+        '200':
+          description: 更新后的分段练习会话
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaperPracticeSession'
+        '400':
+          description: batchSize 非法
+        '404':
+          description: 会话不存在或不属于当前学生
+
+  /training/paper-practice/sessions/{id}/complete:
+    post:
+      tags: [Training]
+      summary: 完成整卷分段练习
+      description: >-
+        校验全部原卷题号组完成（含主观题已确认自评），未完成 409/1001。
+        完成后发一次该学科 paper 积分，幂等键
+        paper-practice:<studentId>:<paperId>；重复调用本次 pointsAwarded=0。
+      operationId: completePaperPractice
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: 整卷完成汇总
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaperPracticeCompletion'
+        '404':
+          description: 会话不存在或不属于当前学生
+        '409':
+          description: 整卷尚未完成（code=1001）
 
   # 语文古诗文默写（2026-09-13）
   /training/dictation/passages:
@@ -10576,7 +10735,7 @@ components:
           description: 错题所属课时 id（冗余字段，用于快速定位上一节课是否有未清零错题）
         source:
           type: string
-          enum: [practice, discuss, exam, targeted, error_practice, auxiliary, freeform]
+          enum: [practice, discuss, exam, targeted, error_practice, paper_practice, auxiliary, freeform]
           description: >-
             错题来源。按 `main_error_books.source` 实际写入值列出（原 enum 的
             homework/unit_test/midterm/final 四个值当前无写入点，已移除）。
@@ -11369,10 +11528,10 @@ components:
         track:
           type: string
           enum: [main, training]
-          description: "`training` = `targeted | error_practice | auxiliary | freeform`，其余 → `main`。"
+          description: "`training` = `targeted | error_practice | paper_practice | auxiliary | freeform`，其余 → `main`。"
         source:
           type: string
-          enum: [practice, discuss, exam, targeted, error_practice, auxiliary, freeform]
+          enum: [practice, discuss, exam, targeted, error_practice, paper_practice, auxiliary, freeform]
         level:
           type: integer
           description: 错题级别 1–5。
@@ -12030,7 +12189,7 @@ components:
           nullable: true
           description: >-
             错题来源（main_error_books.source）：practice / discuss / exam /
-            targeted / error_practice / auxiliary / freeform 等；null = 历史行未记。
+            targeted / error_practice / paper_practice / auxiliary / freeform 等；null = 历史行未记。
             2026-11-14 起 source='freeform' 不再特殊禁选：按 `answerable` 决定能否进
             错题练习/专项；家长端错题列表归 training 档（TRACK_SOURCES.training 含 freeform）。
         answerable:
@@ -12055,8 +12214,8 @@ components:
           description: 学生提交的答案文本
         source:
           type: string
-          enum: [targeted, error_practice]
-          description: 训练来源——targeted=专项练习；error_practice=错题练习（非法值 400）
+          enum: [targeted, error_practice, paper_practice]
+          description: 训练来源——targeted=专项练习；error_practice=错题练习；paper_practice=试卷分段练习（非法值 400）
         sessionId:
           type: integer
           nullable: true
@@ -12115,8 +12274,8 @@ components:
           description: correct=学生自评做对；incorrect=学生自评做错（非法值 400）
         source:
           type: string
-          enum: [targeted, error_practice, exam]
-          description: 自评来源——targeted=专项练习；error_practice=错题练习；exam=考试结果页自评（非法值 400）
+          enum: [targeted, error_practice, paper_practice, exam]
+          description: 自评来源——targeted=专项练习；error_practice=错题练习；paper_practice=试卷分段练习；exam=考试结果页自评（非法值 400）
         sourceRefId:
           type: integer
           nullable: true
@@ -12134,6 +12293,130 @@ components:
           description: >-
             可选（2026-11-06）：仅当 true 生效，语义同 judge——自评对仍清零错题本，
             只是不发错题订正分。客户端发送，不是安全边界
+
+    PaperPracticeStatusItem:
+      type: object
+      properties:
+        paperId: { type: integer }
+        status: { type: string, enum: [not_started, in_progress, completed] }
+        sessionId: { type: integer }
+        completedQuestionCount: { type: integer }
+        totalQuestionCount: { type: integer }
+      required: [paperId, status, completedQuestionCount, totalQuestionCount]
+
+    PaperPracticeStatusResult:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaperPracticeStatusItem'
+      required: [items]
+
+    PaperPracticeStartRequest:
+      type: object
+      properties:
+        paperId: { type: integer }
+        batchSize: { type: integer, enum: [1, 2, 3] }
+      required: [paperId, batchSize]
+
+    PaperPracticeUpdateBatchSizeRequest:
+      type: object
+      properties:
+        batchSize: { type: integer, enum: [1, 2, 3] }
+      required: [batchSize]
+
+    PaperPracticeQuestion:
+      type: object
+      properties:
+        questionId: { type: integer }
+        questionNo: { type: integer }
+        subNo: { type: integer }
+        text: { type: string }
+        type: { type: string }
+        options:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              text: { type: string }
+        materialText: { type: string, nullable: true }
+        materialUrl: { type: string, nullable: true }
+        materialPosition: { type: string, nullable: true }
+      required: [questionId, questionNo, subNo, text, type, options, materialText, materialUrl, materialPosition]
+
+    PaperPracticeSummary:
+      type: object
+      properties:
+        completedQuestionCount: { type: integer }
+        totalQuestionCount: { type: integer }
+        objectiveCorrectCount: { type: integer }
+        objectiveTotalCount: { type: integer }
+        selfAssessmentCount: { type: integer }
+        unscoredCount: { type: integer }
+      required:
+        - completedQuestionCount
+        - totalQuestionCount
+        - objectiveCorrectCount
+        - objectiveTotalCount
+        - selfAssessmentCount
+        - unscoredCount
+
+    PaperPracticeSession:
+      type: object
+      properties:
+        sessionId: { type: integer }
+        sessionUid: { type: string }
+        paperId: { type: integer }
+        paperTitle: { type: string }
+        subjectId: { type: integer, enum: [1, 4] }
+        status: { type: string, enum: [in_progress, completed] }
+        batchSize: { type: integer, enum: [1, 2, 3] }
+        completedQuestionCount: { type: integer }
+        totalQuestionCount: { type: integer }
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaperPracticeQuestion'
+        needsCompletion: { type: boolean }
+        summary:
+          $ref: '#/components/schemas/PaperPracticeSummary'
+      required:
+        - sessionId
+        - sessionUid
+        - paperId
+        - paperTitle
+        - subjectId
+        - status
+        - batchSize
+        - completedQuestionCount
+        - totalQuestionCount
+        - questions
+        - needsCompletion
+
+    PaperPracticeCompletion:
+      type: object
+      properties:
+        completed: { type: boolean, enum: [true] }
+        summary:
+          $ref: '#/components/schemas/PaperPracticeSummary'
+        points:
+          type: object
+          properties:
+            pointsAwarded: { type: integer }
+            balance: { type: integer }
+            totalEarned: { type: integer }
+            levelUp:
+              type: object
+              nullable: true
+              properties:
+                from: { type: string }
+                to: { type: string }
+              required: [from, to]
+          required: [pointsAwarded, balance, totalEarned, levelUp]
+      required: [completed, summary]
 
     TrainingHintRequest:
       type: object
