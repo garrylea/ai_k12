@@ -40,10 +40,19 @@ function makeService() {
   const sessions = {
     createPaperPracticeSession: vi.fn().mockResolvedValue(88),
   };
+  const points = {
+    award: vi.fn().mockResolvedValue({
+      pointsAwarded: 50,
+      balance: 100,
+      totalEarned: 200,
+      levelUp: null,
+    }),
+  };
   return {
-    service: new PaperPracticeService(repo as any, sessions as any),
+    service: new PaperPracticeService(repo as any, sessions as any, points as any),
     repo,
     sessions,
+    points,
   };
 }
 
@@ -241,5 +250,72 @@ describe('PaperPracticeService', () => {
       subjectId: 1,
       questionId: 999,
     })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('refuses completion while an original-question group is unfinished', async () => {
+    const { service, repo, points } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+    ]);
+
+    await expect(service.complete(7, 77)).rejects.toMatchObject({ status: 409 });
+    expect(points.award).not.toHaveBeenCalled();
+  });
+
+  it('awards the paper task once when all original-question groups are complete', async () => {
+    const { service, repo, points } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+      { question_id: 2, judged_at: new Date(), is_correct: 0, method: 'exact', self_assess_state: null },
+      { question_id: 3, judged_at: new Date(), is_correct: 1, method: 'exact', self_assess_state: null },
+    ]);
+
+    const res = await service.complete(7, 77);
+
+    expect(points.award).toHaveBeenCalledWith({
+      studentId: 7,
+      taskCode: 'math_paper',
+      dedupeKey: 'paper-practice:7:12',
+      refType: 'paper_practice',
+      refId: 77,
+    });
+    expect(repo.markCompleted).toHaveBeenCalledWith(77, 7);
+    expect(res).toMatchObject({
+      completed: true,
+      summary: {
+        completedQuestionCount: 3,
+        totalQuestionCount: 3,
+        objectiveCorrectCount: 2,
+        objectiveTotalCount: 3,
+        selfAssessmentCount: 0,
+        unscoredCount: 0,
+      },
+    });
   });
 });

@@ -425,6 +425,12 @@ describe('ParentInsightsRepository：错题列表', () => {
     expect(new Set(partitioned).size).toBe(partitioned.length); // 无重复（一源一档）
   });
 
+  it('paper_practice 错题归入训练轨', () => {
+    expect(ALL_ERROR_SOURCES).toContain('paper_practice');
+    expect(TRACK_SOURCES.training).toContain('paper_practice');
+    expect(trackOfSource('paper_practice')).toBe('training');
+  });
+
   it('cleared=cleared → is_cleared = 1；不传 → 不过滤清零态', async () => {
     const pool = mockPool([]);
     pool.execute.mockResolvedValueOnce([[{ count: 0 }], []]);

@@ -40,4 +40,12 @@ describe('PaperPracticeController', () => {
 
     expect(service.start).toHaveBeenCalledWith(7, { paperId: 12, batchSize: 2 });
   });
+
+  it('completes only the authenticated student session', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.complete(88, user)).resolves.toEqual({ completed: true });
+
+    expect(service.complete).toHaveBeenCalledWith(7, 88);
+  });
 });

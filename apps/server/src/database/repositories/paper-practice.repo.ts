@@ -24,6 +24,7 @@ export interface PaperPracticeSessionRow {
 
 export interface PaperPracticeAnswerRow {
   question_id: number;
+  is_correct: number | null;
   judged_at: Date | null;
   method: string | null;
   self_assess_state: string | null;
@@ -135,7 +136,7 @@ export class PaperPracticeRepository {
 
   async findAnswers(sessionId: number): Promise<PaperPracticeAnswerRow[]> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT question_id, judged_at, method, self_assess_state
+      `SELECT question_id, is_correct, judged_at, method, self_assess_state
          FROM special_answer_records
         WHERE session_id = ? AND question_id IS NOT NULL`,
       [sessionId],

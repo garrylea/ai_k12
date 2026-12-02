@@ -1,12 +1,18 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PaperPracticeRepository } from '../../database/repositories/paper-practice.repo.js';
 import type {
   PaperPracticeAnswerRow,
   PaperPracticeSessionRow,
 } from '../../database/repositories/paper-practice.repo.js';
 import { SpecialPracticeSessionsRepository } from '../../database/repositories/special-practice-sessions.repo.js';
-import { materialPositionFor, SUBJECT_MATH, SUBJECT_PHYSICS } from '../../common/subject-config.js';
+import {
+  materialPositionFor,
+  paperTaskCode,
+  SUBJECT_MATH,
+  SUBJECT_PHYSICS,
+} from '../../common/subject-config.js';
 import { parseOptions } from '../../common/utils/parse-options.util.js';
+import { PointsService } from '../points/points.service.js';
 import {
   calculatePaperPracticeProgress,
   groupPaperQuestions,
@@ -17,6 +23,7 @@ import {
 import type {
   PaperPracticeBatchSize,
   PaperPracticeQuestionDto,
+  PaperPracticeCompletionDto,
   PaperPracticeSessionDto,
   PaperPracticeStatusesDto,
 } from './dto/paper-practice.dto.js';
@@ -66,9 +73,12 @@ function questionDto(groupQuestions: PaperQuestionGroup['questions']): PaperPrac
 
 @Injectable()
 export class PaperPracticeService {
+  private readonly logger = new Logger(PaperPracticeService.name);
+
   constructor(
     private readonly repo: PaperPracticeRepository,
     private readonly sessionsRepo: SpecialPracticeSessionsRepository,
+    private readonly pointsService: PointsService,
   ) {}
 
   private assertSubject(subjectId: number): void {
@@ -203,6 +213,66 @@ export class PaperPracticeService {
       });
     }
     return { items };
+  }
+
+  async complete(studentId: number, sessionId: number): Promise<PaperPracticeCompletionDto> {
+    const session = await this.repo.findSessionByIdOwned(sessionId, studentId);
+    if (!session) throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
+
+    const [questions, answers] = await Promise.all([
+      this.repo.findPaperQuestions(Number(session.paper_id)),
+      this.repo.findAnswers(sessionId),
+    ]);
+    const groups = groupPaperQuestions(questions);
+    const states = answerMap(answers);
+    const progress = calculatePaperPracticeProgress(groups, states);
+    if (groups.length === 0 || progress.completedQuestionCount !== progress.totalQuestionCount) {
+      throw new ConflictException({ code: 1001, message: '整卷尚未完成，不能结算' });
+    }
+
+    const answerByQuestion = new Map(answers.map((row) => [Number(row.question_id), row]));
+    const selfAssessmentCount = questions.filter(
+      (q) => answerByQuestion.get(Number(q.questionId))?.method === 'self_assess',
+    ).length;
+    const unscoredCount = questions.filter((q) => Number(q.hasAnswer) === 0).length;
+    const objectiveRows = questions.filter((q) => {
+      const method = answerByQuestion.get(Number(q.questionId))?.method;
+      return Number(q.hasAnswer) !== 0 && method !== 'self_assess';
+    });
+    const summary = {
+      completedQuestionCount: progress.completedQuestionCount,
+      totalQuestionCount: progress.totalQuestionCount,
+      objectiveCorrectCount: objectiveRows.filter(
+        (q) => Number(answerByQuestion.get(Number(q.questionId))?.is_correct) === 1,
+      ).length,
+      objectiveTotalCount: objectiveRows.length,
+      selfAssessmentCount,
+      unscoredCount,
+    };
+
+    let points;
+    try {
+      const awarded = await this.pointsService.award({
+        studentId,
+        taskCode: paperTaskCode(Number(session.subject_id)),
+        dedupeKey: `paper-practice:${studentId}:${session.paper_id}`,
+        refType: 'paper_practice',
+        refId: sessionId,
+      });
+      points = {
+        ...awarded,
+        pointsAwarded: awarded.reason ? 0 : awarded.pointsAwarded,
+      };
+    } catch (err) {
+      this.logger.warn(
+        `paper practice points award failed (student=${studentId}, session=${sessionId}): ${err}`,
+      );
+    }
+
+    if (!session.completed_at) {
+      await this.repo.markCompleted(sessionId, studentId);
+    }
+    return { completed: true, summary, ...(points ? { points } : {}) };
   }
 
   private async toSessionDto(session: PaperPracticeSessionRow): Promise<PaperPracticeSessionDto> {

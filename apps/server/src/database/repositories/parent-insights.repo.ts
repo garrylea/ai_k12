@@ -109,6 +109,7 @@ export const ALL_ERROR_SOURCES = [
   'error_practice',
   'auxiliary',
   'freeform',
+  'paper_practice',
 ] as const;
 
 /**
@@ -126,7 +127,7 @@ export const TRACK_SOURCES: Record<ParentErrorTrack, readonly string[]> = {
   // 训练：训练轨自身产生的错题 + 辅线答疑里孩子问过的题 + 做题入口的错题
   //（freeform 与 auxiliary 同档：家长可见；auxiliary 可进训练错题练习池，
   //  freeform 由 judgeQuestion 守卫排除）
-  training: ['targeted', 'error_practice', 'auxiliary', 'freeform'],
+  training: ['targeted', 'error_practice', 'auxiliary', 'freeform', 'paper_practice'],
 };
 
 /**

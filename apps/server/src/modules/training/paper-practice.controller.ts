@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseIntPipe,
   Patch,
@@ -75,5 +76,14 @@ export class PaperPracticeController {
   ) {
     assertBatchSize(dto.batchSize);
     return this.service.updateBatchSize(user.sub, id, dto.batchSize);
+  }
+
+  @Post('sessions/:id/complete')
+  @HttpCode(200)
+  async complete(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.complete(user.sub, id);
   }
 }
