@@ -166,31 +166,56 @@ export class SpecialPracticeSessionsRepository {
   /** 列表查询（按学生，可选学科筛选）。 */
   async listByStudent(
     studentId: number,
-    opts: { subjectId?: number; limit?: number; offset?: number },
+    opts: {
+      subjectId?: number;
+      limit?: number;
+      offset?: number;
+      excludePaperPractice?: boolean;
+    },
     executor?: PoolConnection,
   ): Promise<SessionListRow[]> {
     const db = executor ?? this.pool;
     const limit = opts.limit ?? 20;
     const offset = opts.offset ?? 0;
-    const where = opts.subjectId
-      ? `WHERE student_id = ? AND subject_id = ?`
-      : `WHERE student_id = ?`;
-    const params = opts.subjectId ? [studentId, opts.subjectId, limit, offset] : [studentId, limit, offset];
+    const whereParts = ['student_id = ?'];
+    const params: Array<number | string> = [studentId];
+    if (opts.subjectId) {
+      whereParts.push('subject_id = ?');
+      params.push(opts.subjectId);
+    }
+    if (opts.excludePaperPractice) {
+      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice')");
+    }
+    params.push(limit, offset);
     // 走 db.query（客户端转义）：mysql2 对 execute 的 LIMIT ? 占位符会直接报 ER_WRONG_ARGUMENTS。
     const [rows] = await db.query<RowDataPacket[]>(
-      `SELECT * FROM special_practice_sessions ${where} ORDER BY started_at DESC LIMIT ? OFFSET ?`,
+      `SELECT * FROM special_practice_sessions
+        WHERE ${whereParts.join(' AND ')}
+        ORDER BY started_at DESC LIMIT ? OFFSET ?`,
       params,
     );
     return rows as SessionListRow[];
   }
 
   /** 总数（分页用）。 */
-  async countByStudent(studentId: number, subjectId?: number, executor?: PoolConnection): Promise<number> {
+  async countByStudent(
+    studentId: number,
+    opts?: { subjectId?: number; excludePaperPractice?: boolean },
+    executor?: PoolConnection,
+  ): Promise<number> {
     const db = executor ?? this.pool;
-    const where = subjectId ? `WHERE student_id = ? AND subject_id = ?` : `WHERE student_id = ?`;
-    const params = subjectId ? [studentId, subjectId] : [studentId];
+    const whereParts = ['student_id = ?'];
+    const params: Array<number | string> = [studentId];
+    if (opts?.subjectId) {
+      whereParts.push('subject_id = ?');
+      params.push(opts.subjectId);
+    }
+    if (opts?.excludePaperPractice) {
+      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice')");
+    }
     const [rows] = await db.execute<RowDataPacket[]>(
-      `SELECT COUNT(*) AS cnt FROM special_practice_sessions ${where}`,
+      `SELECT COUNT(*) AS cnt FROM special_practice_sessions
+        WHERE ${whereParts.join(' AND ')}`,
       params,
     );
     return Number((rows[0] as { cnt: number | string }).cnt ?? 0);

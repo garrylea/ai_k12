@@ -8,8 +8,8 @@ import { TRAINING_SUBJECTS } from '@/subjectConfig';
 /**
  * 练习记录列表（2026-11-01）——挂在 `StudentStayLayout` 下，写死日间。
  *
- * 把「考试」与「专项练习」合并成一个视角（服务端 UNION）。同一套卷子做多次
- * = 多个 session = 多条记录（session 粒度，spec §2 决策 2）。
+ * 把「考试」「普通专项」与「分段练习批次」合并成一个视角。同一套卷子做多次
+ * = 多条记录；分段练习每批一条。
  * 进行中（completedAt 为空）灰显并标「进行中」，仍可点进去看已答部分。
  */
 
@@ -23,6 +23,11 @@ function formatDate(iso: string): string {
 
 function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown }) {
   const inProgress = item.completedAt === null;
+  const sourceLabel = item.source === 'exam'
+    ? '考试'
+    : item.source === 'paper_practice'
+      ? '分段'
+      : '专项';
   return (
     <li>
       <Link
@@ -61,7 +66,7 @@ function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown
             </span>
           )}
           <span className="rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--text-tertiary)]">
-            {item.source === 'exam' ? '考试' : '专项'}
+            {sourceLabel}
           </span>
         </div>
       </Link>

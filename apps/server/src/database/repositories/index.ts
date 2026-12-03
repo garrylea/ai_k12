@@ -93,6 +93,13 @@ export type {
   PaperPracticeSessionRow,
   PaperPracticeAnswerRow,
 } from './paper-practice.repo.js';
+export {
+  PaperPracticeBatchRecordsRepository,
+} from './paper-practice-batch-records.repo.js';
+export type {
+  CreatePaperPracticeBatchRecordInput,
+  PaperPracticeBatchRecordRow,
+} from './paper-practice-batch-records.repo.js';
 export { FeaturedQuestionSetsRepository } from './featured-question-sets.repo.js';
 export type {
   CreateRecommendationInput,

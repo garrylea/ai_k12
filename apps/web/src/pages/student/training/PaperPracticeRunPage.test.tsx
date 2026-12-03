@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import PaperPracticeRunPage from './PaperPracticeRunPage';
 import {
   completePaperPractice,
   getMyPoints,
   getPaperPracticeSession,
+  getTrainingExplanations,
   judgeTraining,
+  recordPaperPracticeGroup,
+  recommendFeaturedSet,
   selfAssessTraining,
   updatePaperPracticeBatchSize,
   type JudgeResult,
@@ -25,6 +28,9 @@ vi.mock('@/services/api', async (importOriginal) => {
     completePaperPractice: vi.fn(),
     updatePaperPracticeBatchSize: vi.fn(),
     getMyPoints: vi.fn(),
+    getTrainingExplanations: vi.fn(),
+    recordPaperPracticeGroup: vi.fn(),
+    recommendFeaturedSet: vi.fn(),
   };
 });
 
@@ -34,6 +40,9 @@ const selfAssessMock = vi.mocked(selfAssessTraining);
 const completeMock = vi.mocked(completePaperPractice);
 const updateBatchMock = vi.mocked(updatePaperPracticeBatchSize);
 const getMyPointsMock = vi.mocked(getMyPoints);
+const explanationsMock = vi.mocked(getTrainingExplanations);
+const recordGroupMock = vi.mocked(recordPaperPracticeGroup);
+const recommendMock = vi.mocked(recommendFeaturedSet);
 
 function question(overrides: Partial<PaperPracticeQuestion> = {}): PaperPracticeQuestion {
   return {
@@ -103,6 +112,12 @@ beforeEach(() => {
   completeMock.mockReset();
   updateBatchMock.mockReset();
   getMyPointsMock.mockReset();
+  explanationsMock.mockReset();
+  explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+  recordGroupMock.mockReset();
+  recordGroupMock.mockResolvedValue({ recordId: 41, created: true });
+  recommendMock.mockReset();
+  recommendMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
   getSessionMock.mockResolvedValue(session());
   judgeMock.mockResolvedValue(judged());
   selfAssessMock.mockResolvedValue({});
@@ -128,7 +143,6 @@ describe('PaperPracticeRunPage', () => {
     getSessionMock.mockResolvedValue(session({
       questions: [
         question({ questionNo: 26, subNo: 1 }),
-        question({ questionId: 102, questionNo: 27 }),
       ],
     }));
     renderPage();
@@ -143,11 +157,12 @@ describe('PaperPracticeRunPage', () => {
       sessionUid: 'paper-practice:7:12:1',
       questionOrder: 26,
     }));
-    expect(await screen.findByText(/回答正确/)).toBeInTheDocument();
-    expect(screen.getByText(/正确答案：B/)).toBeInTheDocument();
+    expect(recordGroupMock).toHaveBeenCalledWith(88, [101]);
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    expect(screen.getByText(/对\s*1/)).toBeInTheDocument();
   });
 
-  it('shows the batch summary and loads the next original-question group', async () => {
+  it('shows the result list and loads the next original-question group', async () => {
     getSessionMock
       .mockResolvedValueOnce(session())
       .mockResolvedValueOnce(session({
@@ -159,9 +174,94 @@ describe('PaperPracticeRunPage', () => {
     await screen.findByText('第 1 题');
     await submitCurrentChoice();
 
-    expect(await screen.findByText('本组完成')).toBeInTheDocument();
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    const next = screen.getByRole('button', { name: '继续下一组' });
+    expect(next.textContent).toBe('');
+    expect(next).toHaveAttribute('title', '继续下一组');
     fireEvent.click(screen.getByRole('button', { name: '继续下一组' }));
     expect(await screen.findByText('第 2 题')).toBeInTheDocument();
+  });
+
+  it('records all questions from a two-question batch in one record request', async () => {
+    getSessionMock.mockResolvedValue(session({
+      batchSize: 2,
+      questions: [
+        question({ questionId: 101, questionNo: 1 }),
+        question({ questionId: 102, questionNo: 2, text: '2 + 2 = ?' }),
+      ],
+    }));
+    renderPage();
+
+    expect(await screen.findByText('第 1 题')).toBeInTheDocument();
+    await submitCurrentChoice();
+    expect(await screen.findByText('2 + 2 = ?')).toBeInTheDocument();
+    await submitCurrentChoice();
+
+    await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101, 102]));
+  });
+
+  it('shows a batch result list with wrong-answer explanations and recommendations', async () => {
+    getSessionMock.mockResolvedValue(session());
+    judgeMock.mockResolvedValue(judged({ isCorrect: false }));
+    explanationsMock.mockResolvedValue({
+      explanations: { 101: '先把等量关系写出来。' },
+      approaches: { 101: '设未知数为 x。' },
+    });
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await submitCurrentChoice();
+
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    expect(screen.queryByText('本组完成')).toBeNull();
+    await waitFor(() => expect(explanationsMock).toHaveBeenCalledWith([101]));
+    fireEvent.click(await screen.findByRole('button', { name: '查看解析' }));
+    expect(screen.getByText('设未知数为 x。')).toBeInTheDocument();
+    expect(screen.getByText('先把等量关系写出来。')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '推荐这套题' }));
+    await waitFor(() => expect(recommendMock).toHaveBeenCalledWith([101]));
+  });
+
+  it('uses icon-only actions for continuing and stopping today', async () => {
+    getSessionMock.mockResolvedValue(session());
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await submitCurrentChoice();
+
+    const next = await screen.findByRole('button', { name: '继续下一组' });
+    const stop = await screen.findByRole('button', { name: '今天到这里' });
+    const recommend = screen.getByRole('button', { name: '推荐这套题' });
+    expect(next.textContent).toBe('');
+    expect(stop.textContent).toBe('');
+    expect(recommend.textContent).toBe('');
+    expect(next).toHaveAttribute('title', '继续下一组');
+    expect(stop).toHaveAttribute('title', '今天到这里');
+    expect(recommend).toHaveAttribute('title', '推荐给教研员');
+    expect(next.className).toContain('rounded-full');
+    expect(stop.querySelector('svg[data-icon="exit-left"]')).not.toBeNull();
+    expect(
+      stop.compareDocumentPosition(recommend) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('keeps the result usable when the group record save fails and can retry', async () => {
+    getSessionMock.mockResolvedValue(session());
+    recordGroupMock
+      .mockRejectedValueOnce(new Error('record unavailable'))
+      .mockResolvedValueOnce({ recordId: 41, created: true });
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await submitCurrentChoice();
+
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    expect(await screen.findByText('本组记录暂未保存')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存本组记录' }));
+    await waitFor(() => expect(recordGroupMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText('本组记录暂未保存')).toBeNull());
+    expect(screen.getByRole('button', { name: '继续下一组' })).toBeInTheDocument();
   });
 
   it('updates the batch size for subsequent groups without replacing current questions', async () => {
@@ -195,20 +295,10 @@ describe('PaperPracticeRunPage', () => {
     await screen.findByText('第 1 题');
     await submitCurrentChoice();
 
-    expect((await screen.findAllByRole('heading', { name: '整卷完成' })).length).toBeGreaterThan(0);
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    expect((await screen.findAllByText('整卷完成')).length).toBeGreaterThan(0);
     expect(completeMock).toHaveBeenCalledWith(88);
     expect(screen.getAllByText('3/3').length).toBeGreaterThan(0);
-  });
-
-  it('shows the latest answer result inside the one-question batch summary', async () => {
-    getSessionMock.mockResolvedValue(session());
-    renderPage();
-
-    await screen.findByText('第 1 题');
-    await submitCurrentChoice();
-
-    expect(await screen.findByText('本组完成')).toBeInTheDocument();
-    expect(screen.getByText(/回答正确/)).toBeInTheDocument();
-    expect(screen.getByText(/正确答案：B/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '返回试卷列表' })).toBeInTheDocument();
   });
 });

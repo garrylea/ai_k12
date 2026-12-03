@@ -2563,6 +2563,20 @@ export function completePaperPractice(sessionId: number): Promise<PaperPracticeC
   });
 }
 
+/** 每完成一次 1/2/3 题批次，落一条练习记录；同会话 + 同题组幂等。 */
+export function recordPaperPracticeGroup(
+  sessionId: number,
+  questionIds: number[],
+): Promise<{ recordId: number; created: boolean }> {
+  return fetchApi<{ recordId: number; created: boolean }>(
+    `/training/paper-practice/sessions/${sessionId}/groups/complete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ questionIds }),
+    },
+  );
+}
+
 // --- Points（学生端积分：概览 / 流水 / 规则档位 / 奖励册 / 训练会话完成发分） ---
 // 字段与后端 modules/points/dto/points.dto.ts 一一对应（wire 形状，不是 service 内部类型）。
 // 契约见 docs/api/openapi.yaml 的 /points/me*；改一边要同步另一边。
@@ -4194,8 +4208,10 @@ export const getAdminDevices = (w: AdminAnalyticsWindow): Promise<DevicesData> =
 // --- Practice History（学生端练习记录，2026-11-01） ---
 // 契约见 docs/api/openapi.yaml 的 /student/practice-history*；改一边要同步另一边。
 
+export type PracticeHistorySource = 'exam' | 'special' | 'paper_practice';
+
 export interface PracticeHistoryItem {
-  source: 'exam' | 'special';
+  source: PracticeHistorySource;
   sessionId: number;
   subjectId: number;
   title: string | null;
@@ -4268,7 +4284,7 @@ export function getPracticeHistory(params: {
 }
 
 export function getPracticeHistoryDetail(
-  source: 'exam' | 'special', sessionId: number,
+  source: PracticeHistorySource, sessionId: number,
 ): Promise<PracticeHistoryDetail> {
   return fetchApi<PracticeHistoryDetail>(`/student/practice-history/${source}/${sessionId}`);
 }
@@ -4278,7 +4294,7 @@ export function getPracticeHistoryDetail(
  * 返回体是答题页题单 + 结果页标题；`sessionId` 由页面固定写 null。
  */
 export function redoPractice(
-  source: 'exam' | 'special', sessionId: number, questionId: number,
+  source: PracticeHistorySource, sessionId: number, questionId: number,
 ): Promise<{ questions: TargetedPracticeQuestion[]; title: string }> {
   return fetchApi<{ questions: TargetedPracticeQuestion[]; title: string }>(
     `/student/practice-history/${source}/${sessionId}/questions/${questionId}/redo`,
@@ -4292,7 +4308,7 @@ export function redoPractice(
  * `sessionId` 为 null = 本轮不发分（题目不足/建会话降级），答题照走。
  */
 export function startSimilarPractice(
-  source: 'exam' | 'special', sessionId: number, questionId: number, count: number,
+  source: PracticeHistorySource, sessionId: number, questionId: number, count: number,
 ): Promise<{ questions: TargetedPracticeQuestion[]; sessionId: number | null; title: string }> {
   return fetchApi<{ questions: TargetedPracticeQuestion[]; sessionId: number | null; title: string }>(
     `/student/practice-history/${source}/${sessionId}/questions/${questionId}/similar`,

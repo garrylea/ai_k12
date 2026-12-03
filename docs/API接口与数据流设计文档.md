@@ -551,6 +551,7 @@
 | GET | `/api/training/paper-practice/sessions/{id}` | 读取本人会话与下一组：`{sessionId,sessionUid,paperId,paperTitle,subjectId,status,batchSize,completedQuestionCount,totalQuestionCount,questions,needsCompletion,summary?}`。`questions` 只含下一组未完成原卷题号组的小问行，不含答案/解析；全部答完但未结算时 `needsCompletion=true`；已完成时返回 `summary`。非本人/不存在 404。 | MVP |
 | PATCH | `/api/training/paper-practice/sessions/{id}` | 请求 `{batchSize:1\|2\|3}`，只影响后续未下发题组；返回更新后的会话。状态迁移类请求显式 200。 | MVP |
 | POST | `/api/training/paper-practice/sessions/{id}/complete` | 显式 200。校验全部题组完成（含主观题已确认自评）；未完成 409/1001。所有题组完成后置 `completed_at`，按学科 `math_paper/physics_paper` 发一次分，幂等键 `paper-practice:<studentId>:<paperId>`。返回 `{completed:true,summary,points?,pointsAwardFailed?}`；重复调用本次 `pointsAwarded=0`；发分故障时完成状态保留并带 `pointsAwardFailed:true`，再次调用可补发。 | MVP |
+| POST | `/api/training/paper-practice/sessions/{id}/groups/complete` | 显式 200。请求 `{questionIds:number[]}`；自动补齐同原卷题号下的全部小问，校验本批题组均已完成，再写一条 `paper_practice_batch_records`。返回 `{recordId,created}`；同会话同批重复上报幂等。该调用失败不阻断答题，结果页可重试。 | MVP |
 
 `paper_practice` 是新增错题来源，归家长端训练轨；判题与自评的 source 扩展同样见 §4.18。
 
@@ -776,7 +777,7 @@ PC App（Electron 壳）的「单次学习锁定」：**一次学生登录 → �
 
 ### 4.29 PracticeHistory — `/api/student/practice-history`（学生端练习记录，2026-11-01，一期；2026-11-06 加单题重做/同类型练习）
 
-学生端回放「我做过的卷子」（一期只读；2026-11-06 起每题可「重做」「同类型练习」）。把**考试**（`exam_sessions` + `exam_answers`）与**专项练习**（`special_practice_sessions` + `special_answer_records`，2026-11-01 新建）合成一个视角返回；**不改动 `exam_answers` 与考试模块**。spec：`docs/superpowers/specs/2026-11-01-special-practice-answer-history-design.md`（一期）、`docs/superpowers/specs/2026-11-06-practice-history-quick-practice-design.md`（重做/同类型）。
+学生端回放「我做过的卷子」（一期只读；2026-11-06 起每题可「重做」「同类型练习」）。把**考试**（`exam_sessions` + `exam_answers`）、**普通专项**（`special_practice_sessions` + `special_answer_records`）与**分段练习批次**（`paper_practice_batch_records`，详情按父会话 + 批次 questionIds 回查作答）合成一个视角返回；**不改动 `exam_answers` 与考试模块**。spec：`docs/superpowers/specs/2026-11-01-special-practice-answer-history-design.md`（一期）、`docs/superpowers/specs/2026-11-06-practice-history-quick-practice-design.md`（重做/同类型）、`docs/superpowers/specs/2026-12-02-paper-segmented-practice-design.md`（分段批次记录）。
 
 **四条端点（均 `@Roles('student')`，归属一律取 JWT 的 `studentId`，不接受 body 里的 studentId）**：
 
@@ -791,9 +792,9 @@ PC App（Electron 壳）的「单次学习锁定」：**一次学生登录 → �
 
 **口径**：
 
-1. **列表**：考试侧只取 `status='submitted'`；专项侧全部（含进行中）。两侧各取 `offset+pageSize` 条 -> 合并按 `startedAt` 倒序 -> 再 `slice(offset, offset+pageSize)`，**跨表分页不丢不重**。`page` 最小 1，`pageSize` 默认 20 / 上限 50；非法数字静默回默认值（不 400）。`subjectId` 非空时两侧都过滤。`source` = `exam` | `special`。
+1. **列表**：考试侧只取 `status='submitted'`；普通专项侧包含进行中，但**排除分段练习父会话**；分段侧读取 `paper_practice_batch_records`。三侧各取 `offset+pageSize` 条 -> 合并按 `startedAt` 倒序 -> 再 `slice(offset, offset+pageSize)`。`source` = `exam` | `special` | `paper_practice`；分段记录的 `sessionId` 是批次记录 id，详情只回放该批 `questionIds`。
 2. **同一套卷子做多次 = 多个 session = 多条记录**（session 粒度，不做「同卷合并」）。
-3. **详情**：`source` 只允许 `exam`/`special`（否则 404/1002，不泄露端点存在性）；会话不存在或非本人 **一律 404/1002**。考试题面取 `questions.content`；语文三专项 `question_id` 为 NULL，题面改为 `passageTitle`（`chinese_passages.work_title`）+ `passageSentence`（`sentences[sentence_index].text`）。**语文含义专项的 `questionAnswer` 在详情时按句回查题库重建**（`key_terms` 中该句字词释义 + `sentence_meanings` 的深层含义/作者情感，拼成 Markdown），作答记录本身不复制标准答案；其余专项仍为 NULL。
+3. **详情**：`source` 只允许 `exam`/`special`/`paper_practice`（否则 404/1002，不泄露端点存在性）；记录不存在或非本人 **一律 404/1002**。分段批次先校验批次归属，再按父会话 `session_id + question_ids` 过滤作答，绝不混入同卷其它批次。考试题面取 `questions.content`；语文三专项 `question_id` 为 NULL，题面改为 `passageTitle`（`chinese_passages.work_title`）+ `passageSentence`（`sentences[sentence_index].text`）。
 4. **`answerText` 结构**：数学/物理/化学/英语为原文；语文默写为 `{author,dynasty,body}` JSON；语文解释/含义为 `{terms,translation}` / `{terms,meaning,emotion}` JSON。
 5. **`isCorrect` 三态**：`true`/`false`/`null`（null = 在途/未判定；undetermined 落 null，不当 false）。
 6. **详情两个动作开关（2026-11-06；2026-11-08 扩语文）**：`canRedo` = 有 `questionId` 且该题在架（语文专项的篇目/句子、英语背单词的词语无题 id → false；英语专项练习走题库，有题 id）；`canSimilar` = `canRedo` 且（学科是数学/物理且该题有知识点，**或**学科是语文且该题**全部**知识点都属于「积累与运用(C01)/古诗文(C02)」——混入现代文阅读(C03)/写作(C04) 或无法归类一律 false）。**不要求原题有标准答案**。前端只按这两个布尔显示按钮，**不自行推断**；「同类型练习」还要求 `[1,2,3,5] ∩ 家长可用档位` 非空。
@@ -1785,6 +1786,7 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   └─ 无参考答案题提交后 method='unanswered'，不计对错、不入错题本，但算已提交
   ▼
 本组完成 -> 前端显示本组结果
+  ├─ POST /groups/complete {questionIds} -> 写一条 paper_practice_batch_records（幂等）
   ├─ 「继续下一组」-> GET session，取下一条未完成题号组
   └─ 「今天到这里」-> 返回试卷列表；下次仍从第一道未完成题继续
   ▼
@@ -2820,6 +2822,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.44 | 2026-12-03 | **分段练习逐组记录**：新增 `POST /api/training/paper-practice/sessions/{id}/groups/complete`，请求 `{questionIds}`，按原卷题号补齐小问并幂等写 `paper_practice_batch_records`；练习记录列表新增 `source='paper_practice'`，分段父会话从普通专项列表排除，批次详情只回放本批 `questionIds`。结果列表同步增加本组记录失败重试。openapi.yaml 同步。 |
 | v4.43 | 2026-12-02 | **练习记录回放思路/解析合并**：`PracticeHistoryQuestion` 新增 `questionApproach`（`questions.approach`）；考试与专项详情查询都带出思路。练习记录与共享结果页在思路或解析任一存在时展示已有内容（思路在前、解析在后），仅两者都为空时显示“解析生成中…”。openapi.yaml 同步。 |
 | v4.42 | 2026-11-28 | **试卷题号开放到其它学科**：`GET /api/training/paper-positions` 与 `POST /api/training/targeted/start` 的 `subjectId` 由仅 1 扩到 1/2/3/4/5/9；非数学按对应 `*_targeted` 档位校验、会话落对应 `task_code`；不传 grade/semester 时无卷选项返回空。抽题顺序同步为「未做 → 未清错题 → 做过最久」。openapi.yaml 同步。 |
 | v4.41 | 2026-11-28 | **思路/解析展示补全**：批量拉取端点新增 `questions.approach` 映射，结果页展开解析时按“思路 → 详解”展示；教研精选题单详情带出 `approach`，解析与思路统一走共享 Markdown/LaTeX 管线。仅复用既有题目字段，无 schema 变更。openapi.yaml 同步。 |

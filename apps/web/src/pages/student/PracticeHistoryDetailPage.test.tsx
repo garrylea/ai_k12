@@ -193,6 +193,29 @@ describe('PracticeHistoryDetailPage', () => {
     expect(material.className).toContain('md-prose');
   });
 
+  it('分段练习批次详情按 paper_practice 来源加载本组题', async () => {
+    getDetailMock.mockResolvedValue({
+      session: {
+        ...EXAM_SESSION,
+        source: 'paper_practice',
+        sessionId: 41,
+        subjectId: 1,
+        title: '分段练习：2025 海淀一模 · 第 1–2 题',
+        module: 'math_paper_practice',
+      },
+      questions: [UNANSWERED_QUESTION],
+    });
+
+    renderAt('paper_practice', '41');
+
+    await waitFor(() => expect(
+      screen.getByText('分段练习：2025 海淀一模 · 第 1–2 题'),
+    ).toBeInTheDocument());
+    expect(getDetailMock).toHaveBeenCalledWith('paper_practice', 41);
+    expect(screen.getByText('题干')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '推荐这套题' })).toBeInTheDocument();
+  });
+
   it('我的答案是裸 LaTeX 时补 $ 后渲染成公式（不再显示字面 \\frac）', async () => {
     // 2026-11-06 用户报告：exam/63 第 9 题作答存的是裸 \frac{1}{5}，
     // 结果页会自动补 $ 而这里没有，公式退化成文本。

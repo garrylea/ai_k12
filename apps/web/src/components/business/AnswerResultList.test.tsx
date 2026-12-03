@@ -208,6 +208,24 @@ describe('AnswerResultList 无参考答案（method=no_standard_answer）', () =
 });
 
 describe('AnswerResultList 导出入口', () => {
+  it('主操作可用纯图标并保留可访问名', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '题面' }]}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        primaryLabel="继续下一组"
+        primaryIcon={<svg data-testid="next-icon" aria-hidden="true" />}
+        primaryIconOnly
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: '继续下一组' });
+    expect(button).toHaveTextContent('');
+    expect(button).toHaveAttribute('title', '继续下一组');
+    expect(button.querySelector('[data-testid="next-icon"]')).not.toBeNull();
+  });
+
   it('footerExtra 与导出、确认同处底部操作栏', () => {
     render(
       <AnswerResultList

@@ -48,11 +48,15 @@ function makeService() {
       levelUp: null,
     }),
   };
+  const batchRecords = {
+    createOrGet: vi.fn().mockResolvedValue({ id: 41, created: true }),
+  };
   return {
-    service: new PaperPracticeService(repo as any, sessions as any, points as any),
+    service: new PaperPracticeService(repo as any, sessions as any, points as any, batchRecords as any),
     repo,
     sessions,
     points,
+    batchRecords,
   };
 }
 
@@ -226,6 +230,102 @@ describe('PaperPracticeService', () => {
       title: '分段练习：2025 海淀一模',
       questionCount: 3,
     });
+  });
+
+  it('records one completed batch with original-question counts', async () => {
+    const { service, repo, batchRecords } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), method: 'exact', self_assess_state: null, is_correct: 1 },
+      { question_id: 2, judged_at: new Date(), method: 'exact', self_assess_state: null, is_correct: 0 },
+    ]);
+
+    await expect(service.recordCompletedBatch(7, 77, [1, 2])).resolves.toEqual({
+      recordId: 41,
+      created: true,
+    });
+    expect(batchRecords.createOrGet).toHaveBeenCalledWith({
+      sessionId: 77,
+      studentId: 7,
+      subjectId: 1,
+      paperId: 12,
+      batchKey: '1,2',
+      title: '分段练习：2025 海淀一模 · 第 1–2 题',
+      questionIds: [1, 2],
+      totalCount: 2,
+      correctCount: 1,
+      unscoredCount: 0,
+    });
+  });
+
+  it('expands an original question number to all of its sub-questions', async () => {
+    const { service, repo, batchRecords } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 1,
+      paper_id: 12,
+      paper_batch_size: 1,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findPaperQuestions.mockResolvedValue([
+      question({ questionId: 4, questionNo: 26, subNo: 1 }),
+      question({ questionId: 5, questionNo: 26, subNo: 2 }),
+    ]);
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 4, judged_at: new Date(), method: 'exact', self_assess_state: null, is_correct: 1 },
+      { question_id: 5, judged_at: new Date(), method: 'exact', self_assess_state: null, is_correct: 1 },
+    ]);
+
+    await service.recordCompletedBatch(7, 77, [4]);
+
+    expect(batchRecords.createOrGet).toHaveBeenCalledWith(expect.objectContaining({
+      batchKey: '4,5',
+      questionIds: [4, 5],
+      totalCount: 1,
+      correctCount: 1,
+    }));
+  });
+
+  it('rejects a batch while an original-question group is unfinished', async () => {
+    const { service, repo, batchRecords } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 1,
+      paper_id: 12,
+      paper_batch_size: 1,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: null, method: null, self_assess_state: null, is_correct: null },
+    ]);
+
+    await expect(service.recordCompletedBatch(7, 77, [1]))
+      .rejects.toMatchObject({ status: 409 });
+    expect(batchRecords.createOrGet).not.toHaveBeenCalled();
   });
 
   it('rejects a question outside the paper-practice paper', async () => {

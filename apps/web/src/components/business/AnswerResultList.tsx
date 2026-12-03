@@ -36,6 +36,12 @@ interface Props {
   questions: PracticeQuestion[];
   answers: Record<string, AnswerRecord>;
   onClose: () => void;
+  /** 底部主操作文案，默认「确认」；图标模式下同时作为 aria-label / title。 */
+  primaryLabel?: string;
+  /** 底部主操作图标（线性 SVG）；只在宿主明确传入时渲染。 */
+  primaryIcon?: ReactNode;
+  /** 视觉上只显示图标，可访问名仍取 primaryLabel。 */
+  primaryIconOnly?: boolean;
   /** 插入在头部与列表之间的内容（考试结果页的得分卡等）。 */
   headerExtra?: ReactNode;
   /** 底部操作栏左侧扩展动作；考试结果页不传。 */
@@ -63,6 +69,9 @@ export function AnswerResultList({
   questions,
   answers,
   onClose,
+  primaryLabel = '确认',
+  primaryIcon,
+  primaryIconOnly = false,
   headerExtra,
   footerExtra,
   initialExplanations = {},
@@ -402,10 +411,22 @@ export function AnswerResultList({
               </button>
             )}
             <button
+              type="button"
               onClick={onClose}
-              className="px-8 py-2.5 rounded-[10px] bg-[var(--brand-500)] text-white text-sm font-semibold hover:bg-[var(--brand-600)] transition-colors shadow-sm"
+              aria-label={primaryIconOnly ? primaryLabel : undefined}
+              title={primaryIconOnly ? primaryLabel : undefined}
+              className={
+                primaryIconOnly
+                  ? 'inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--brand-500)] text-white hover:bg-[var(--brand-600)] transition-colors shadow-md'
+                  : 'px-8 py-2.5 rounded-[10px] bg-[var(--brand-500)] text-white text-sm font-semibold hover:bg-[var(--brand-600)] transition-colors shadow-sm'
+              }
             >
-              确认
+              {primaryIconOnly ? primaryIcon : (
+                <>
+                  {primaryIcon && <span className="inline-flex">{primaryIcon}</span>}
+                  <span>{primaryLabel}</span>
+                </>
+              )}
             </button>
           </div>
         </div>

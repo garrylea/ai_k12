@@ -63,6 +63,28 @@ describe('PracticeHistoryPage', () => {
     await waitFor(() => expect(screen.getAllByText('北师大物理实验卷')).toHaveLength(2));
   });
 
+  it('分段练习批次显示为独立记录并标注「分段」', async () => {
+    getPracticeHistoryMock.mockResolvedValue({
+      items: [{
+        ...EXAM_ITEM,
+        source: 'paper_practice',
+        sessionId: 41,
+        title: '分段练习：2025 海淀一模 · 第 1–2 题',
+        module: 'math_paper_practice',
+        totalCount: 2,
+        correctCount: 1,
+      }],
+      total: 1, page: 1, pageSize: 20,
+    });
+    render(<MemoryRouter><PracticeHistoryPage /></MemoryRouter>);
+
+    await waitFor(() => expect(
+      screen.getByText('分段练习：2025 海淀一模 · 第 1–2 题'),
+    ).toBeInTheDocument());
+    expect(screen.getByText('分段')).toBeInTheDocument();
+    expect(screen.getByText('共 2 题 · 对 1/2')).toBeInTheDocument();
+  });
+
   it('整卷无参考答案（974 形状）：显示「对 0/0」+「无参考答案 32 题」，不把无答案题算进分母', async () => {
     getPracticeHistoryMock.mockResolvedValue({
       items: [{

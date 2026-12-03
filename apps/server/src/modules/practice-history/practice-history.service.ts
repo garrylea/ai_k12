@@ -2,6 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { ExamSessionsRepository } from '../../database/repositories/exam-sessions.repo.js';
 import { SpecialPracticeSessionsRepository } from '../../database/repositories/special-practice-sessions.repo.js';
 import { SpecialAnswerRecordsRepository } from '../../database/repositories/special-answer-records.repo.js';
+import { PaperPracticeBatchRecordsRepository } from '../../database/repositories/paper-practice-batch-records.repo.js';
 import {
   ChinesePassagesRepository, toSentences, toKeyTerms, toSentenceMeanings,
   type PassageSentence,
@@ -50,6 +51,17 @@ function buildMeaningStandards(
   });
 }
 
+function parseQuestionIds(raw: number[] | string): number[] {
+  try {
+    const parsed = Array.isArray(raw) ? raw : JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is number => Number.isInteger(id) && id > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * 练习记录查询（Task 4，2026-11-01）。
  *
@@ -66,6 +78,7 @@ export class PracticeHistoryService {
     private readonly passagesRepo: ChinesePassagesRepository,
     private readonly questionsRepo: QuestionsRepository,
     private readonly historyPractice: HistoryPracticeService,
+    private readonly paperBatchRecordsRepo: PaperPracticeBatchRecordsRepository,
   ) {}
 
   async list(query: PracticeHistoryQueryDto & { studentId: number }): Promise<PracticeHistoryListResult> {
@@ -75,12 +88,16 @@ export class PracticeHistoryService {
     // 跨两张表分页：两端各取 offset+pageSize 条，合并排序后再 slice，保证第 N 页不丢不重。
     const fetchLimit = offset + pageSize;
 
-    const [exams, specials] = await Promise.all([
+    const [exams, specials, paperBatches] = await Promise.all([
       this.examSessionsRepo.listSubmittedByStudent({
         studentId: query.studentId, subjectId: query.subjectId,
         limit: fetchLimit, offset: 0,
       }),
       this.specialSessionsRepo.listByStudent(query.studentId, {
+        subjectId: query.subjectId, limit: fetchLimit, offset: 0,
+        excludePaperPractice: true,
+      }),
+      this.paperBatchRecordsRepo.listByStudent(query.studentId, {
         subjectId: query.subjectId, limit: fetchLimit, offset: 0,
       }),
     ]);
@@ -115,24 +132,45 @@ export class PracticeHistoryService {
         unscoredCount: 0,
       };
     }));
+    const paperItems: PracticeHistoryItem[] = paperBatches.map((record) => ({
+      source: 'paper_practice',
+      sessionId: Number(record.id),
+      subjectId: Number(record.subject_id),
+      title: record.title,
+      module: Number(record.subject_id) === SUBJECT_PHYSICS
+        ? 'physics_paper_practice'
+        : 'math_paper_practice',
+      startedAt: record.completed_at,
+      completedAt: record.completed_at,
+      totalCount: Number(record.total_count),
+      correctCount: Number(record.correct_count),
+      unscoredCount: Number(record.unscored_count),
+    }));
 
-    const items = [...examItems, ...specialItems]
+    const items = [...examItems, ...specialItems, ...paperItems]
       .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
       .slice(offset, offset + pageSize);
 
-    const [examTotal, specialTotal] = await Promise.all([
+    const [examTotal, specialTotal, paperTotal] = await Promise.all([
       this.examSessionsRepo.countSubmittedByStudent(query.studentId, query.subjectId),
-      this.specialSessionsRepo.countByStudent(query.studentId, query.subjectId),
+      this.specialSessionsRepo.countByStudent(query.studentId, {
+        subjectId: query.subjectId,
+        excludePaperPractice: true,
+      }),
+      this.paperBatchRecordsRepo.countByStudent(query.studentId, query.subjectId),
     ]);
 
-    return { items, total: examTotal + specialTotal, page, pageSize };
+    return { items, total: examTotal + specialTotal + paperTotal, page, pageSize };
   }
 
   async getDetail(input: {
-    studentId: number; source: 'exam' | 'special'; sessionId: number;
+    studentId: number; source: 'exam' | 'special' | 'paper_practice'; sessionId: number;
   }): Promise<PracticeHistoryDetail | null> {
-    if (input.source !== 'exam' && input.source !== 'special') {
-      throw new BadRequestException({ code: 400, message: 'source 仅允许 exam | special' });
+    if (input.source !== 'exam' && input.source !== 'special' && input.source !== 'paper_practice') {
+      throw new BadRequestException({
+        code: 400,
+        message: 'source 仅允许 exam | special | paper_practice',
+      });
     }
     if (!Number.isInteger(input.sessionId) || input.sessionId < 1) {
       throw new BadRequestException({ code: 400, message: 'sessionId 须为正整数' });
@@ -203,12 +241,81 @@ export class PracticeHistoryService {
       };
     }
 
+    if (input.source === 'paper_practice') {
+      const record = await this.paperBatchRecordsRepo.findByIdOwned(
+        input.sessionId,
+        input.studentId,
+      );
+      if (!record) return null;
+      const session = await this.specialSessionsRepo.findByIdOwned(
+        Number(record.session_id),
+        input.studentId,
+      );
+      if (!session) return null;
+      const allAnswers = await this.specialAnswersRepo.listBySession(Number(record.session_id));
+      const batchQuestionIds = new Set(parseQuestionIds(record.question_ids));
+      const answers = allAnswers.filter(
+        (answer) => answer.question_id != null && batchQuestionIds.has(Number(answer.question_id)),
+      );
+      return {
+        session: {
+          source: 'paper_practice',
+          sessionId: Number(record.id),
+          subjectId: Number(record.subject_id),
+          title: record.title,
+          module: session.module,
+          startedAt: record.completed_at,
+          completedAt: record.completed_at,
+          totalCount: Number(record.total_count),
+          correctCount: Number(record.correct_count),
+          unscoredCount: Number(record.unscored_count),
+        },
+        questions: await this.buildSpecialQuestions(session, answers),
+      };
+    }
+
     const session = await this.specialSessionsRepo.findByIdOwned(input.sessionId, input.studentId);
     if (!session) return null;
     const [answers, count] = await Promise.all([
       this.specialAnswersRepo.listBySession(input.sessionId),
       this.specialAnswersRepo.countBySession(input.sessionId),
     ]);
+    return {
+      session: {
+        source: 'special', sessionId: session.id, subjectId: session.subject_id,
+        title: session.title, module: session.module, startedAt: session.started_at,
+        completedAt: session.completed_at, totalCount: count.total, correctCount: count.correct,
+        unscoredCount: 0,
+      },
+      questions: await this.buildSpecialQuestions(session, answers),
+    };
+  }
+
+  private async buildSpecialQuestions(
+    session: { subject_id: number; module: string },
+    answers: Array<{
+      question_id: number | null;
+      question_order: number;
+      answer_text: string | null;
+      is_correct: number | null;
+      score: string | number | null;
+      method: string | null;
+      analysis: string | null;
+      judged_at: Date | null;
+      question_content: string | null;
+      question_material_text: string | null;
+      question_subject_id: number | null;
+      question_answer: string | null;
+      question_analysis: string | null;
+      question_approach: string | null;
+      question_source: string | null;
+      question_paper_no: number | null;
+      question_is_active: number | null;
+      ref_type: string | null;
+      ref_id: number | null;
+      sentence_index: number | null;
+    }>,
+  ): Promise<PracticeHistoryQuestion[]> {
     const questionIds = answers
       .map((a) => a.question_id)
       .filter((id): id is number => id != null);
@@ -219,9 +326,6 @@ export class PracticeHistoryService {
     const kpRefs = isChinese
       ? await this.questionsRepo.findKpRefsByQuestionIds(questionIds)
       : null;
-
-    // 语文三专项的「题」是 passage+sentence：按需批量回放篇名、句原文与**含义标准答案**
-    // （同篇只查一次）。标准答案不写进作答记录，历史记录靠回查题库补齐。
     const isMeaningSession = session.module === 'chinese_meaning';
     const passageCache = new Map<
       number,
@@ -242,7 +346,7 @@ export class PracticeHistoryService {
       return entry;
     };
 
-    const questions = await Promise.all(answers.map(async (a): Promise<PracticeHistoryQuestion> => {
+    return Promise.all(answers.map(async (a): Promise<PracticeHistoryQuestion> => {
       let passageTitle: string | null = null;
       let passageSentence: string | null = null;
       let standardAnswer: string | null = null;
@@ -272,7 +376,6 @@ export class PracticeHistoryService {
         analysis: a.analysis,
         judgedAt: a.judged_at,
         questionContent: a.question_content,
-        // 语文专项的"材料"是篇名+句原文（passageTitle/passageSentence）；其余专项按题目字段
         materialText: a.question_material_text ?? null,
         materialPosition: materialPositionFor(a.question_subject_id),
         materialUrl: null,
@@ -290,16 +393,6 @@ export class PracticeHistoryService {
         canSimilar,
       };
     }));
-
-    return {
-      session: {
-        source: 'special', sessionId: session.id, subjectId: session.subject_id,
-        title: session.title, module: session.module, startedAt: session.started_at,
-        completedAt: session.completed_at, totalCount: count.total, correctCount: count.correct,
-        unscoredCount: 0,
-      },
-      questions,
-    };
   }
 
   /**
@@ -311,7 +404,8 @@ export class PracticeHistoryService {
    * **不建会话、不写作答、不发分**。
    */
   async redo(input: {
-    studentId: number; source: 'exam' | 'special'; sessionId: number; questionId: number;
+    studentId: number; source: 'exam' | 'special' | 'paper_practice';
+    sessionId: number; questionId: number;
   }): Promise<{ questions: HistoryRunQuestion[]; title: string } | null> {
     const found = await this.loadSessionQuestion(input);
     if (!found) return null;
@@ -332,7 +426,8 @@ export class PracticeHistoryService {
    * 通过后把会话学科交给 `HistoryPracticeService` 抽题 + 建训练会话。
    */
   async similar(input: {
-    studentId: number; source: 'exam' | 'special'; sessionId: number; questionId: number; count: number;
+    studentId: number; source: 'exam' | 'special' | 'paper_practice';
+    sessionId: number; questionId: number; count: number;
   }): Promise<SimilarPracticeResult | null> {
     const found = await this.loadSessionQuestion(input);
     if (!found) return null;
@@ -345,7 +440,8 @@ export class PracticeHistoryService {
   }
 
   private async loadSessionQuestion(input: {
-    studentId: number; source: 'exam' | 'special'; sessionId: number; questionId: number;
+    studentId: number; source: 'exam' | 'special' | 'paper_practice';
+    sessionId: number; questionId: number;
   }): Promise<{ subjectId: number; title: string | null; order: number } | null> {
     if (input.source === 'exam') {
       const session = await this.examSessionsRepo.findByIdOwned(input.sessionId, input.studentId);
@@ -355,6 +451,26 @@ export class PracticeHistoryService {
       if (!row) return null;
       return { subjectId: session.subject_id, title: session.title, order: row.question_order };
     }
+
+    if (input.source === 'paper_practice') {
+      const record = await this.paperBatchRecordsRepo.findByIdOwned(
+        input.sessionId,
+        input.studentId,
+      );
+      if (!record) return null;
+      const questionIds = new Set(parseQuestionIds(record.question_ids));
+      if (!questionIds.has(input.questionId)) return null;
+      const session = await this.specialSessionsRepo.findByIdOwned(
+        Number(record.session_id),
+        input.studentId,
+      );
+      if (!session) return null;
+      const rows = await this.specialAnswersRepo.listBySession(Number(record.session_id));
+      const row = rows.find((answer) => answer.question_id === input.questionId);
+      if (!row) return null;
+      return { subjectId: Number(record.subject_id), title: record.title, order: row.question_order };
+    }
+
     const session = await this.specialSessionsRepo.findByIdOwned(input.sessionId, input.studentId);
     if (!session) return null;
     const rows = await this.specialAnswersRepo.listBySession(input.sessionId);

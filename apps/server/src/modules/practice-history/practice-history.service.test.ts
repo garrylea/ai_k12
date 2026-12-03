@@ -17,6 +17,24 @@ const mkSpecialSession = (over: any = {}) => ({
   ...over,
 });
 
+const mkPaperBatchRecord = (over: any = {}) => ({
+  id: 41,
+  session_id: 88,
+  student_id: 7,
+  subject_id: 1,
+  paper_id: 12,
+  batch_key: '100,101',
+  title: '分段练习：2025 海淀一模 · 第 1–2 题',
+  question_ids: JSON.stringify([100, 101]),
+  total_count: 2,
+  correct_count: 1,
+  unscored_count: 0,
+  completed_at: new Date('2026-11-03T08:00:00Z'),
+  created_at: new Date('2026-11-03T08:00:00Z'),
+  updated_at: new Date('2026-11-03T08:00:00Z'),
+  ...over,
+});
+
 function make() {
   const examSessionsRepo = {
     listSubmittedByStudent: vi.fn().mockResolvedValue([]),
@@ -35,6 +53,11 @@ function make() {
     listBySession: vi.fn().mockResolvedValue([]),
     countBySession: vi.fn().mockResolvedValue({ total: 0, correct: 0 }),
   };
+  const paperBatchRecordsRepo = {
+    listByStudent: vi.fn().mockResolvedValue([]),
+    countByStudent: vi.fn().mockResolvedValue(0),
+    findByIdOwned: vi.fn().mockResolvedValue(null),
+  };
   const passagesRepo = { findById: vi.fn().mockResolvedValue(null) };
   const questionsRepo = {
     findKpIdsByQuestionIds: vi.fn().mockResolvedValue(new Map<number, number>()),
@@ -48,8 +71,18 @@ function make() {
     examSessionsRepo as never, specialSessionsRepo as never,
     specialAnswersRepo as never, passagesRepo as never,
     questionsRepo as never, historyPractice as never,
+    paperBatchRecordsRepo as never,
   );
-  return { service, examSessionsRepo, specialSessionsRepo, specialAnswersRepo, passagesRepo, questionsRepo, historyPractice };
+  return {
+    service,
+    examSessionsRepo,
+    specialSessionsRepo,
+    specialAnswersRepo,
+    paperBatchRecordsRepo,
+    passagesRepo,
+    questionsRepo,
+    historyPractice,
+  };
 }
 
 describe('PracticeHistoryService.list', () => {
@@ -95,10 +128,36 @@ describe('PracticeHistoryService.list', () => {
       expect.objectContaining({ subjectId: 4 }),
     );
     expect(h.specialSessionsRepo.listByStudent).toHaveBeenCalledWith(
-      7, expect.objectContaining({ subjectId: 4 }),
+      7, expect.objectContaining({ subjectId: 4, excludePaperPractice: true }),
     );
     expect(h.examSessionsRepo.countSubmittedByStudent).toHaveBeenCalledWith(7, 4);
-    expect(h.specialSessionsRepo.countByStudent).toHaveBeenCalledWith(7, 4);
+    expect(h.specialSessionsRepo.countByStudent).toHaveBeenCalledWith(
+      7, { subjectId: 4, excludePaperPractice: true },
+    );
+  });
+
+  it('merges paper-practice batch records and excludes the parent session from regular specials', async () => {
+    h.paperBatchRecordsRepo.listByStudent.mockResolvedValue([mkPaperBatchRecord()]);
+    h.paperBatchRecordsRepo.countByStudent.mockResolvedValue(1);
+
+    const r = await h.service.list({ studentId: 7 });
+
+    expect(h.specialSessionsRepo.listByStudent).toHaveBeenCalledWith(
+      7, expect.objectContaining({ excludePaperPractice: true }),
+    );
+    expect(h.specialSessionsRepo.countByStudent).toHaveBeenCalledWith(
+      7, { subjectId: undefined, excludePaperPractice: true },
+    );
+    expect(r.items[0]).toMatchObject({
+      source: 'paper_practice',
+      sessionId: 41,
+      subjectId: 1,
+      title: '分段练习：2025 海淀一模 · 第 1–2 题',
+      totalCount: 2,
+      correctCount: 1,
+      unscoredCount: 0,
+    });
+    expect(r.total).toBe(1);
   });
 
   it('pageSize 上限 50、下限 1；page 最小 1', async () => {
@@ -152,6 +211,56 @@ describe('PracticeHistoryService.getDetail', () => {
   it('非本人（repo 返回 null）→ null（controller 转 404）', async () => {
     h.examSessionsRepo.findByIdOwned.mockResolvedValue(null);
     expect(await h.service.getDetail({ studentId: 7, source: 'exam', sessionId: 999 })).toBeNull();
+  });
+
+  it('paper-practice detail returns only the recorded batch questions', async () => {
+    h.paperBatchRecordsRepo.findByIdOwned.mockResolvedValue(mkPaperBatchRecord());
+    h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession({
+      id: 88,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+    }));
+    h.specialAnswersRepo.listBySession.mockResolvedValue([
+      {
+        id: 1, session_id: 88, question_id: 100, ref_type: 'question', ref_id: null,
+        sentence_index: null, question_order: 1, answer_text: 'A', is_correct: 1,
+        score: null, method: 'exact', self_assess_state: null, analysis: null,
+        judged_at: new Date('2026-11-03T07:59:00Z'), question_content: '题一',
+        question_answer: 'A', question_analysis: null, question_approach: null,
+        question_source: '2025 海淀一模', question_paper_no: 1, question_is_active: 1,
+        question_subject_id: 1, question_material_text: null,
+      },
+      {
+        id: 2, session_id: 88, question_id: 101, ref_type: 'question', ref_id: null,
+        sentence_index: null, question_order: 2, answer_text: 'B', is_correct: 0,
+        score: null, method: 'exact', self_assess_state: null, analysis: null,
+        judged_at: new Date('2026-11-03T07:59:30Z'), question_content: '题二',
+        question_answer: 'C', question_analysis: null, question_approach: null,
+        question_source: '2025 海淀一模', question_paper_no: 2, question_is_active: 1,
+        question_subject_id: 1, question_material_text: null,
+      },
+      {
+        id: 3, session_id: 88, question_id: 102, ref_type: 'question', ref_id: null,
+        sentence_index: null, question_order: 3, answer_text: 'A', is_correct: 1,
+        score: null, method: 'exact', self_assess_state: null, analysis: null,
+        judged_at: new Date('2026-11-03T08:01:00Z'), question_content: '题三',
+        question_answer: 'A', question_analysis: null, question_approach: null,
+        question_source: '2025 海淀一模', question_paper_no: 3, question_is_active: 1,
+        question_subject_id: 1, question_material_text: null,
+      },
+    ]);
+
+    const r = await h.service.getDetail({ studentId: 7, source: 'paper_practice', sessionId: 41 });
+
+    expect(r!.session).toMatchObject({
+      source: 'paper_practice',
+      sessionId: 41,
+      title: '分段练习：2025 海淀一模 · 第 1–2 题',
+      totalCount: 2,
+      correctCount: 1,
+    });
+    expect(r!.questions.map((q) => q.questionId)).toEqual([100, 101]);
   });
 
   it('考试详情：逐题作答映射', async () => {
@@ -501,6 +610,31 @@ describe('PracticeHistoryService.redo', () => {
     h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession());
     h.specialAnswersRepo.listBySession.mockResolvedValue([{ question_id: 999, question_order: 1 }]);
     await expect(h.service.redo({ studentId: 7, source: 'special', sessionId: 5, questionId: 100 })).resolves.toBeNull();
+  });
+
+  it('分段批次：只允许重做该批次 question_ids 内的题', async () => {
+    h.paperBatchRecordsRepo.findByIdOwned.mockResolvedValue(mkPaperBatchRecord());
+    h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession({
+      id: 88, subject_id: 1, module: 'math_paper_practice',
+    }));
+    h.specialAnswersRepo.listBySession.mockResolvedValue([{
+      question_id: 100, question_order: 1, answer_text: 'A', is_correct: 1,
+      score: null, method: 'exact', self_assess_state: null, analysis: null,
+      judged_at: null, question_content: '题一', question_answer: 'A',
+      question_analysis: null, question_approach: null, question_source: null,
+      question_paper_no: 1, question_is_active: 1, question_subject_id: 1,
+      question_material_text: null,
+    }]);
+    h.historyPractice.loadRedoQuestion.mockResolvedValue({
+      questionId: 100, text: '题一', type: 'choice', options: null, materialText: null, materialUrl: null,
+    });
+
+    await expect(h.service.redo({
+      studentId: 7, source: 'paper_practice', sessionId: 41, questionId: 100,
+    })).resolves.toMatchObject({ title: '重做：分段练习：2025 海淀一模 · 第 1–2 题 · 第 1 题' });
+    await expect(h.service.redo({
+      studentId: 7, source: 'paper_practice', sessionId: 41, questionId: 999,
+    })).resolves.toBeNull();
   });
 
   it('题目已下架 -> BadRequestException', async () => {

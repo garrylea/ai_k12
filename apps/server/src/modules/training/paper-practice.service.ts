@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PaperPracticeRepository } from '../../database/repositories/paper-practice.repo.js';
+import { PaperPracticeBatchRecordsRepository } from '../../database/repositories/paper-practice-batch-records.repo.js';
 import type {
   PaperPracticeAnswerRow,
   PaperPracticeSessionRow,
@@ -16,6 +17,7 @@ import { PointsService } from '../points/points.service.js';
 import {
   calculatePaperPracticeProgress,
   groupPaperQuestions,
+  isPaperQuestionGroupComplete,
   selectNextPaperPracticeGroups,
   type PaperPracticeAnswerState,
   type PaperPracticeQuestionRow,
@@ -27,6 +29,8 @@ import type {
   PaperPracticeCompletionDto,
   PaperPracticeSessionDto,
   PaperPracticeStatusesDto,
+  PaperPracticeBatchCompleteDto,
+  PaperPracticeBatchCompleteResponseDto,
 } from './dto/paper-practice.dto.js';
 
 const PAPER_PRACTICE_SUBJECTS = new Set([SUBJECT_MATH, SUBJECT_PHYSICS]);
@@ -80,6 +84,7 @@ export class PaperPracticeService {
     private readonly repo: PaperPracticeRepository,
     private readonly sessionsRepo: SpecialPracticeSessionsRepository,
     private readonly pointsService: PointsService,
+    private readonly batchRecordsRepo: PaperPracticeBatchRecordsRepository,
   ) {}
 
   private assertSubject(subjectId: number): void {
@@ -263,6 +268,75 @@ export class PaperPracticeService {
       ...(points ? { points } : {}),
       ...(pointsAwardFailed ? { pointsAwardFailed: true as const } : {}),
     };
+  }
+
+  async recordCompletedBatch(
+    studentId: number,
+    sessionId: number,
+    questionIds: number[],
+  ): Promise<PaperPracticeBatchCompleteResponseDto> {
+    const session = await this.repo.findSessionByIdOwned(sessionId, studentId);
+    if (!session) throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
+
+    const requestedIds = [...new Set(questionIds)];
+    if (requestedIds.length === 0) {
+      throw new BadRequestException('questionIds 不能为空');
+    }
+
+    const [paper, rows, answers] = await Promise.all([
+      this.repo.findPaper(Number(session.paper_id)),
+      this.repo.findPaperQuestions(Number(session.paper_id)),
+      this.repo.findAnswers(sessionId),
+    ]);
+    if (!paper) throw new NotFoundException(`试卷不存在：${session.paper_id}`);
+
+    const requestedSet = new Set(requestedIds);
+    const directlySelected = rows.filter((row) => requestedSet.has(Number(row.questionId)));
+    if (directlySelected.length !== requestedSet.size) {
+      throw new BadRequestException('questionIds 包含不属于该试卷的题目');
+    }
+
+    // 客户端可能只上报同题号的某一个小问；记录必须以“原卷题号组”为单位，
+    // 自动补齐同一 question_no 下的全部小问，避免详情只回放半道题。
+    const selectedQuestionNos = new Set(directlySelected.map((row) => Number(row.questionNo)));
+    const batchGroups = groupPaperQuestions(
+      rows.filter((row) => selectedQuestionNos.has(Number(row.questionNo))),
+    );
+    const states = answerMap(answers);
+    if (batchGroups.some((group) => !isPaperQuestionGroupComplete(group, states))) {
+      throw new ConflictException({ code: 1001, message: '本组尚未完成，不能生成练习记录' });
+    }
+
+    const batchQuestionIds = batchGroups
+      .flatMap((group) => group.questions.map((q) => Number(q.questionId)))
+      .sort((a, b) => a - b);
+    const answerByQuestion = new Map(
+      answers.map((answer) => [Number(answer.question_id), answer]),
+    );
+    const correctCount = batchGroups.filter((group) => group.questions.every(
+      (q) => Number(answerByQuestion.get(Number(q.questionId))?.is_correct) === 1,
+    )).length;
+    const unscoredCount = batchGroups.filter((group) => group.questions.every(
+      (q) => Number(q.hasAnswer) === 0,
+    )).length;
+    const startNo = batchGroups[0]!.questionNo;
+    const endNo = batchGroups[batchGroups.length - 1]!.questionNo;
+    const range = startNo === endNo ? `第 ${startNo} 题` : `第 ${startNo}–${endNo} 题`;
+    const title = `分段练习：${paper.title} · ${range}`.slice(0, 120);
+
+    const recorded = await this.batchRecordsRepo.createOrGet({
+      sessionId,
+      studentId,
+      subjectId: Number(session.subject_id),
+      paperId: Number(session.paper_id),
+      batchKey: batchQuestionIds.join(','),
+      title,
+      questionIds: batchQuestionIds,
+      totalCount: batchGroups.length,
+      correctCount,
+      unscoredCount,
+    });
+    return { recordId: recorded.id, created: recorded.created };
   }
 
   private async toSessionDto(session: PaperPracticeSessionRow): Promise<PaperPracticeSessionDto> {

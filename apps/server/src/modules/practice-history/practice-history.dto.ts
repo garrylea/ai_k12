@@ -13,7 +13,7 @@ export interface PracticeHistoryQueryDto {
 
 /** 列表项 / 详情头（同一形状）。 */
 export interface PracticeHistoryItem {
-  source: 'exam' | 'special';
+  source: 'exam' | 'special' | 'paper_practice';
   sessionId: number;
   subjectId: number;
   title: string | null;

@@ -235,4 +235,21 @@ describe('SpecialPracticeSessionsRepository', () => {
       2,
     ]);
   });
+
+  it('练习记录列表可排除分段练习父会话', async () => {
+    const pool = mockPool();
+    pool.query.mockResolvedValueOnce([[]]);
+    const repo = new SpecialPracticeSessionsRepository(pool as any);
+
+    await repo.listByStudent(7, {
+      subjectId: 1,
+      limit: 20,
+      offset: 0,
+      excludePaperPractice: true,
+    });
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain("module NOT IN ('math_paper_practice', 'physics_paper_practice')");
+    expect(params).toEqual([7, 1, 20, 0]);
+  });
 });

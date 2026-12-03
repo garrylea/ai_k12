@@ -15,6 +15,7 @@ import {
 import { autoWrapMath, normalizeAnswerMath } from '@/components/business/LatexPreview';
 import { MaterialBlock } from '@/components/business/answer/MaterialBlock';
 import { materialSlots } from '@/components/business/answer/materialPlacement';
+import RecommendFeaturedSetButton from '@/components/business/RecommendFeaturedSetButton';
 import { formatPaperQuestionNo, formatQuestionSource } from '@/utils/questionSource';
 import {
   getMyPointRules,
@@ -360,7 +361,7 @@ export default function PracticeHistoryDetailPage() {
   const [similarCounts, setSimilarCounts] = useState<number[]>([]);
 
   useEffect(() => {
-    if (source !== 'exam' && source !== 'special') {
+    if (source !== 'exam' && source !== 'special' && source !== 'paper_practice') {
       setNotFound(true);
       setLoading(false);
       return;
@@ -454,6 +455,9 @@ export default function PracticeHistoryDetailPage() {
 
   const { session, questions } = data;
   const inProgress = session.completedAt === null;
+  const recommendQuestionIds = questions
+    .map((question) => question.questionId)
+    .filter((questionId): questionId is number => questionId != null);
 
   /** 重做：同一道原题再练一遍——交接体 sessionId 固定 null（不建记录、不发分）。 */
   async function handleRedo(q: PracticeHistoryQuestion) {
@@ -514,7 +518,13 @@ export default function PracticeHistoryDetailPage() {
                 {SUBJECT_NAME.get(session.subjectId) ?? '学科'}
               </span>
               <h1 className="text-xl font-black tracking-tight text-[var(--text-primary)]">
-                {session.title ?? (session.source === 'exam' ? '考试' : '专项练习')}
+                {session.title ?? (
+                  session.source === 'exam'
+                    ? '考试'
+                    : session.source === 'paper_practice'
+                      ? '分段练习'
+                      : '专项练习'
+                )}
               </h1>
               {inProgress && (
                 <span className="text-xs text-[var(--text-tertiary)]">进行中</span>
@@ -525,16 +535,25 @@ export default function PracticeHistoryDetailPage() {
               {session.completedAt ? ` — ${formatDateTime(session.completedAt)}` : ''}
             </p>
           </div>
-          <div className="text-right">
-            <p className="text-2xl font-bold tabular-nums text-[var(--text-primary)]">
-              {`${session.correctCount}/${session.totalCount}`}
-            </p>
-            <p className="text-xs text-[var(--text-tertiary)]">答对</p>
-            {session.unscoredCount > 0 && (
-              <p className="mt-1 text-xs text-[var(--text-tertiary)]">
-                {`无参考答案 ${session.unscoredCount} 题 · 不计分`}
+          <div className="flex items-start gap-4">
+            <div data-testid="practice-history-recommend-slot">
+              <RecommendFeaturedSetButton
+                questionIds={recommendQuestionIds}
+                disabledReason={recommendQuestionIds.length === 0 ? '暂无可推荐的题' : undefined}
+                iconOnly
+              />
+            </div>
+            <div className="text-right">
+              <p className="text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+                {`${session.correctCount}/${session.totalCount}`}
               </p>
-            )}
+              <p className="text-xs text-[var(--text-tertiary)]">答对</p>
+              {session.unscoredCount > 0 && (
+                <p className="mt-1 text-xs text-[var(--text-tertiary)]">
+                  {`无参考答案 ${session.unscoredCount} 题 · 不计分`}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </Card>
@@ -550,7 +569,7 @@ export default function PracticeHistoryDetailPage() {
               key={`${q.questionOrder}-${q.refType ?? 'q'}-${q.refId ?? q.questionId}`}
               q={q}
               similarCounts={similarCounts}
-              showSource={session.source === 'special'}
+              showSource={session.source === 'special' || session.source === 'paper_practice'}
               onRedo={handleRedo}
               onSimilar={handleSimilar}
             />

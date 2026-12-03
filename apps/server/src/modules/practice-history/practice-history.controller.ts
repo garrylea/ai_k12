@@ -41,14 +41,14 @@ export class PracticeHistoryController {
     });
   }
 
-  /** 详情。source 仅 exam|special；会话不存在或非本人一律 404（不泄露存在性）。 */
+  /** 详情。source 仅 exam|special|paper_practice；记录不存在或非本人一律 404。 */
   @Get(':source/:sessionId')
   async detail(
     @Param('source') source: string,
     @Param('sessionId', ParseIntPipe) sessionId: number,
     @CurrentUser() user: JwtUser,
   ): Promise<PracticeHistoryDetail> {
-    if (source !== 'exam' && source !== 'special') {
+    if (source !== 'exam' && source !== 'special' && source !== 'paper_practice') {
       throw new NotFoundException({ code: 1002, message: '记录不存在' });
     }
     const detail = await this.service.getDetail({
@@ -73,7 +73,7 @@ export class PracticeHistoryController {
     @Param('questionId', ParseIntPipe) questionId: number,
     @CurrentUser() user: JwtUser,
   ): Promise<{ questions: HistoryRunQuestion[]; title: string }> {
-    if (source !== 'exam' && source !== 'special') {
+    if (source !== 'exam' && source !== 'special' && source !== 'paper_practice') {
       throw new NotFoundException({ code: 1002, message: '记录不存在' });
     }
     const res = await this.service.redo({ studentId: user.sub, source, sessionId, questionId });
@@ -95,7 +95,7 @@ export class PracticeHistoryController {
     @Body() body: { count?: number },
     @CurrentUser() user: JwtUser,
   ): Promise<SimilarPracticeResult> {
-    if (source !== 'exam' && source !== 'special') {
+    if (source !== 'exam' && source !== 'special' && source !== 'paper_practice') {
       throw new NotFoundException({ code: 1002, message: '记录不存在' });
     }
     const res = await this.service.similar({

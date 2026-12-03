@@ -8,6 +8,7 @@ import {
   SpecialAnswerRecordsRepository,
   ChinesePassagesRepository,
   QuestionsRepository,
+  PaperPracticeBatchRecordsRepository,
 } from '../../database/repositories/index.js';
 
 /**
@@ -28,6 +29,7 @@ import {
     SpecialAnswerRecordsRepository,
     ChinesePassagesRepository,
     QuestionsRepository,
+    PaperPracticeBatchRecordsRepository,
   ],
 })
 export class PracticeHistoryModule {}

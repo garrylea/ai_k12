@@ -20,6 +20,7 @@ import { PaperPracticeService } from './paper-practice.service.js';
 import type {
   PaperPracticeStartDto,
   PaperPracticeUpdateBatchSizeDto,
+  PaperPracticeBatchCompleteDto,
 } from './dto/paper-practice.dto.js';
 
 const SUPPORTED_SUBJECTS = new Set([SUBJECT_MATH, SUBJECT_PHYSICS]);
@@ -85,5 +86,21 @@ export class PaperPracticeController {
     @CurrentUser() user: JwtUser,
   ) {
     return this.service.complete(user.sub, id);
+  }
+
+  @Post('sessions/:id/groups/complete')
+  @HttpCode(200)
+  async recordGroup(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: PaperPracticeBatchCompleteDto,
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (
+      !Array.isArray(dto.questionIds)
+      || dto.questionIds.some((questionId) => !Number.isInteger(questionId) || questionId < 1)
+    ) {
+      throw new BadRequestException('questionIds 须为正整数数组');
+    }
+    return this.service.recordCompletedBatch(user.sub, id, dto.questionIds);
   }
 }

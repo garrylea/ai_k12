@@ -24,6 +24,15 @@ export interface PaperPracticeUpdateBatchSizeDto {
   batchSize: PaperPracticeBatchSize;
 }
 
+export interface PaperPracticeBatchCompleteDto {
+  questionIds: number[];
+}
+
+export interface PaperPracticeBatchCompleteResponseDto {
+  recordId: number;
+  created: boolean;
+}
+
 export interface PaperPracticeStatusItemDto {
   paperId: number;
   status: PaperPracticeStatus;

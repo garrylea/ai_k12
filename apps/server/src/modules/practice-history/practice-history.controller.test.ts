@@ -59,6 +59,16 @@ describe('PracticeHistoryController.detail', () => {
     await expect(controller.detail('exam', 1, USER)).resolves.toBe(detail);
     expect(service.getDetail).toHaveBeenCalledWith({ studentId: 7, source: 'exam', sessionId: 1 });
   });
+
+  it('paper_practice 是合法详情来源', async () => {
+    const { controller, service } = make();
+    const detail = { session: { source: 'paper_practice' }, questions: [] };
+    service.getDetail.mockResolvedValue(detail);
+    await expect(controller.detail('paper_practice', 41, USER)).resolves.toBe(detail);
+    expect(service.getDetail).toHaveBeenCalledWith({
+      studentId: 7, source: 'paper_practice', sessionId: 41,
+    });
+  });
 });
 
 describe('PracticeHistoryController.redo', () => {

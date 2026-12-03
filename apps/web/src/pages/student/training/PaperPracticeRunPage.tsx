@@ -1,20 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { AnswerResultList } from '@/components/business/AnswerResultList';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
 import { RunExitGuard } from '@/components/business/answer/RunExitGuard';
 import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
 import { BackButton, Button, Card } from '@/components/base';
 import { CelebrationOverlay } from '@/components/business';
 import { DraftIconButton, DraftPanel } from '@/components/business/DraftPanel';
+import RecommendFeaturedSetButton from '@/components/business/RecommendFeaturedSetButton';
+import type { PracticeQuestion } from '@/components/business/AnswerModal';
 import {
   completePaperPractice,
   getPaperPracticeSession,
   getTrainingHint,
+  getTrainingExplanations,
   judgeTraining,
+  recordPaperPracticeGroup,
   selfAssessTraining,
   updatePaperPracticeBatchSize,
   type PaperPracticeCompletion,
   type PaperPracticeSession,
+  type PaperPracticeSummary,
 } from '@/services/api';
 import { parseSubjectId } from '@/constants';
 import { formatPaperQuestionNo } from '@/utils/questionSource';
@@ -40,6 +46,98 @@ const SPINNER = (
 
 function questionTitle(q: RunnerQuestion): string {
   return formatPaperQuestionNo(q.questionNo, q.subNo)?.replace('试卷', '') ?? `第 ${q.n} 题`;
+}
+
+function NextGroupIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <line x1="5" y1="12" x2="19" y2="12" />
+      <polyline points="12 5 19 12 12 19" />
+    </svg>
+  );
+}
+
+function StopTodayIcon() {
+  return (
+    <svg
+      data-icon="exit-left"
+      aria-hidden="true"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M15 21h4a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4" />
+      <polyline points="8 17 3 12 8 7" />
+      <line x1="3" y1="12" x2="15" y2="12" />
+    </svg>
+  );
+}
+
+function BatchRecordNotice({
+  recording,
+  onRetry,
+}: {
+  recording: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <p className="text-sm text-[var(--warning)]">本组记录暂未保存</p>
+      <Button variant="secondary" size="sm" loading={recording} onClick={onRetry}>
+        保存本组记录
+      </Button>
+    </div>
+  );
+}
+
+function CompletionSummary({
+  summary,
+  paperTitle,
+}: {
+  summary: PaperPracticeSummary;
+  paperTitle: string;
+}) {
+  return (
+    <div className="space-y-4 px-5 py-4">
+      <div>
+        <h2 className="text-xl font-bold text-[var(--text-primary)]">整卷完成</h2>
+        <p className="mt-1 text-sm text-[var(--text-secondary)]">{paperTitle}</p>
+      </div>
+      <div className="grid grid-cols-3 gap-3 text-center">
+        <div className="rounded-xl bg-[var(--bg-base)] p-3">
+          <div className="text-xl font-bold text-[var(--text-primary)]">
+            {summary.completedQuestionCount}/{summary.totalQuestionCount}
+          </div>
+          <div className="mt-1 text-xs text-[var(--text-secondary)]">完成题数</div>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-base)] p-3">
+          <div className="text-xl font-bold text-[var(--text-primary)]">
+            {summary.objectiveCorrectCount}/{summary.objectiveTotalCount}
+          </div>
+          <div className="mt-1 text-xs text-[var(--text-secondary)]">客观题正确</div>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-base)] p-3">
+          <div className="text-xl font-bold text-[var(--text-primary)]">{summary.unscoredCount}</div>
+          <div className="mt-1 text-xs text-[var(--text-secondary)]">无参考答案</div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 interface LastAnswerResult {
@@ -112,6 +210,9 @@ export default function PaperPracticeRunPage() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [session, setSession] = useState<PaperPracticeSession | null>(null);
   const [batchResults, setBatchResults] = useState<Record<string, RunnerAnswerRecord> | null>(null);
+  const [batchQuestions, setBatchQuestions] = useState<RunnerQuestion[]>([]);
+  const [explanations, setExplanations] = useState<Record<string, string | null>>({});
+  const [approaches, setApproaches] = useState<Record<string, string | null>>({});
   const [completion, setCompletion] = useState<PaperPracticeCompletion | null>(null);
   const [lastResult, setLastResult] = useState<LastAnswerResult | null>(null);
   const [hints, setHints] = useState<Record<string, string>>({});
@@ -120,6 +221,8 @@ export default function PaperPracticeRunPage() {
   const [runnerKey, setRunnerKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
+  const [recordingBatch, setRecordingBatch] = useState(false);
+  const [recordError, setRecordError] = useState(false);
   const guardRef = useRef(true);
   const bootRef = useRef(false);
   const { award, celebrationProps } = usePointsFeedback();
@@ -144,6 +247,34 @@ export default function PaperPracticeRunPage() {
     for (const q of session?.questions ?? []) map.set(q.questionId, q);
     return map;
   }, [session]);
+
+  const resultQuestions = useMemo<PracticeQuestion[]>(
+    () => batchQuestions.map((q) => ({
+      n: q.n,
+      text: q.text,
+      material: q.material,
+      materialUrl: q.materialUrl,
+      materialPosition: q.materialPosition ?? null,
+    })),
+    [batchQuestions],
+  );
+
+  const resultAnswers = useMemo<Record<string, RunnerAnswerRecord & { unscored?: boolean }>>(
+    () => Object.fromEntries(
+      Object.entries(batchResults ?? {}).map(([n, record]) => [
+        n,
+        { ...record, unscored: record.method === 'unanswered' },
+      ]),
+    ),
+    [batchResults],
+  );
+
+  const batchQuestionIds = useMemo(
+    () => batchQuestions
+      .map((q) => Number(q.n))
+      .filter((questionId) => Number.isInteger(questionId) && questionId > 0),
+    [batchQuestions],
+  );
 
   const runComplete = useCallback(async () => {
     setCompleting(true);
@@ -250,10 +381,65 @@ export default function PaperPracticeRunPage() {
     });
   }, [questionById, session]);
 
+  const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]) => {
+    const questionIds = batch
+      .map((q) => Number(q.n))
+      .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
+    if (questionIds.length === 0) return;
+    setRecordingBatch(true);
+    setRecordError(false);
+    try {
+      await recordPaperPracticeGroup(sid, questionIds);
+    } catch {
+      setRecordError(true);
+    } finally {
+      setRecordingBatch(false);
+    }
+  }, [sid]);
+
   const handleFinish = useCallback(async (results: Record<string, RunnerAnswerRecord>) => {
     guardRef.current = false;
+    const completedBatch = questions;
+    setBatchQuestions(completedBatch);
     setBatchResults(results);
+    setLastResult(null);
+    setExplanations({});
+    setApproaches({});
+    setError(null);
     setPhase('batch_result');
+    void saveBatchRecord(completedBatch);
+
+    // 结果页先渲染；解析只读库中已有内容，到达后再合并，不能挡住“继续下一组”。
+    const wrongQuestionIds: number[] = [];
+    for (const q of completedBatch) {
+      const record = results[q.n];
+      if (!record || record.failed || record.method === 'unanswered') continue;
+      if (!record.isCorrect || record.method === 'self_assess') {
+        wrongQuestionIds.push(Number(q.n));
+      }
+    }
+    if (wrongQuestionIds.length > 0) {
+      void getTrainingExplanations(wrongQuestionIds)
+        .then(({ explanations: fetchedExplanations, approaches: fetchedApproaches }) => {
+          const explanationByN: Record<string, string | null> = {};
+          const approachByN: Record<string, string | null> = {};
+          for (const q of completedBatch) {
+            const questionId = Number(q.n);
+            if (fetchedExplanations[questionId]) {
+              explanationByN[q.n] = fetchedExplanations[questionId];
+            }
+            if (fetchedApproaches[questionId]) {
+              approachByN[q.n] = fetchedApproaches[questionId];
+            }
+          }
+          setExplanations(explanationByN);
+          setApproaches(approachByN);
+        })
+        .catch(() => {
+          // 解析拉取失败只影响“查看解析”入口，不影响结果列表与继续作答。
+        });
+    }
+
     try {
       const next = await getPaperPracticeSession(sid);
       setSession(next);
@@ -269,13 +455,17 @@ export default function PaperPracticeRunPage() {
       setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
       setPhase('batch_result');
     }
-  }, [runComplete, sid]);
+  }, [questions, runComplete, saveBatchRecord, sid]);
 
   const continueNext = () => {
     guardRef.current = true;
     setBatchResults(null);
+    setBatchQuestions([]);
+    setExplanations({});
+    setApproaches({});
     setLastResult(null);
     setError(null);
+    setRecordError(false);
     setRunnerKey((key) => key + 1);
     setPhase('answering');
   };
@@ -311,6 +501,54 @@ export default function PaperPracticeRunPage() {
 
   if (phase === 'completed') {
     const summary = completion?.summary ?? session?.summary;
+    if (summary && batchQuestions.length > 0) {
+      return (
+        <div className="student-theme-container" data-theme="student-day" data-school="junior">
+          <AnswerResultList
+            questions={resultQuestions}
+            answers={resultAnswers}
+            initialExplanations={explanations}
+            initialApproaches={approaches}
+            headerExtra={(
+              <div>
+                <CompletionSummary summary={summary} paperTitle={session?.paperTitle ?? ''} />
+                {recordError && (
+                  <div className="border-t border-[var(--bg-subtle)] px-5 py-3">
+                    <BatchRecordNotice
+                      recording={recordingBatch}
+                      onRetry={() => void saveBatchRecord(batchQuestions)}
+                    />
+                  </div>
+                )}
+                {completion?.pointsAwardFailed && (
+                  <div className="flex items-center justify-between gap-3 border-t border-[var(--bg-subtle)] px-5 py-3">
+                    <p className="text-sm text-[var(--text-secondary)]">
+                      整卷已完成，积分暂未到账。
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={completing}
+                      onClick={() => void runComplete()}
+                    >
+                      重试发分
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+            footerExtra={(
+              <div data-testid="paper-practice-featured-slot">
+                <RecommendFeaturedSetButton questionIds={batchQuestionIds} iconOnly />
+              </div>
+            )}
+            onClose={exitToList}
+            primaryLabel="返回试卷列表"
+          />
+          <CelebrationOverlay {...celebrationProps} />
+        </div>
+      );
+    }
     return (
       <div className="student-theme-container" data-theme="student-day" data-school="junior">
         <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] px-4">
@@ -361,41 +599,73 @@ export default function PaperPracticeRunPage() {
   }
 
   if (phase === 'batch_result') {
-    const records = Object.values(batchResults ?? {});
-    const correct = records.filter((r) => r.isCorrect === true && !r.failed).length;
-    const failed = records.filter((r) => r.failed).length;
-    return (
-      <div className="student-theme-container" data-theme="student-day" data-school="junior">
-        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] px-4">
-          <Card className="w-full max-w-xl space-y-6">
-            <div>
-              <h1 className="text-2xl font-bold text-[var(--text-primary)]">本组完成</h1>
-              <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                {session?.paperTitle} · 已完成 {session?.completedQuestionCount ?? 0}/{session?.totalQuestionCount ?? 0}
-              </p>
-            </div>
-            <div className="flex gap-3 text-sm">
-              <span className="rounded-full bg-[#E8F5EE] px-3 py-1 text-[var(--success)]">正确 {correct}</span>
-              <span className="rounded-full bg-[#FCE8E6] px-3 py-1 text-[var(--error)]">错误 {records.length - correct - failed}</span>
-              {failed > 0 && <span className="rounded-full bg-[var(--bg-subtle)] px-3 py-1 text-[var(--text-secondary)]">未判定 {failed}</span>}
-            </div>
-            {lastResult && <LastResultNotice result={lastResult} />}
-            {error && <p className="text-sm text-[var(--error)]">{error}</p>}
-            <div className="flex justify-end gap-3">
+    if (batchQuestions.length === 0) {
+      return (
+        <div className="student-theme-container" data-theme="student-day" data-school="junior">
+          <div className="flex h-screen flex-col items-center justify-center gap-4 bg-[var(--bg-page)] px-4">
+            <p className="text-sm text-[var(--error)]">{error ?? '本组结果加载失败，请重试'}</p>
+            <div className="flex gap-3">
               <Button variant="secondary" onClick={exitToList}>今天到这里</Button>
-              <Button
-                variant="primary"
-                loading={completing}
-                onClick={() => {
-                  if (error) void load();
-                  else continueNext();
-                }}
-              >
-                {error ? '重试' : '继续下一组'}
+              <Button variant="primary" loading={completing} onClick={() => void load()}>
+                重试
               </Button>
             </div>
-          </Card>
+          </div>
         </div>
+      );
+    }
+
+    const records = Object.values(batchResults ?? {});
+    const hasFailed = records.some((r) => r.failed);
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <AnswerResultList
+          questions={resultQuestions}
+          answers={resultAnswers}
+          initialExplanations={explanations}
+          initialApproaches={approaches}
+          headerExtra={
+            error || hasFailed || recordError ? (
+              <div className="space-y-2 px-5 py-3 text-sm">
+                {recordError && (
+                  <BatchRecordNotice
+                    recording={recordingBatch}
+                    onRetry={() => void saveBatchRecord(batchQuestions)}
+                  />
+                )}
+                {error && <p className="text-[var(--error)]">{error}</p>}
+                {hasFailed && (
+                  <p className="text-[var(--text-secondary)]">
+                    有题目未完成判定，可稍后从第一道未完成题继续。
+                  </p>
+                )}
+              </div>
+            ) : undefined
+          }
+          footerExtra={(
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="今天到这里"
+                title="今天到这里"
+                onClick={exitToList}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)]"
+              >
+                <StopTodayIcon />
+              </button>
+              <div data-testid="paper-practice-featured-slot">
+                <RecommendFeaturedSetButton questionIds={batchQuestionIds} iconOnly />
+              </div>
+            </div>
+          )}
+          onClose={() => {
+            if (error) void load();
+            else continueNext();
+          }}
+          primaryLabel={error ? '重试加载' : '继续下一组'}
+          primaryIcon={error ? undefined : <NextGroupIcon />}
+          primaryIconOnly={!error}
+        />
       </div>
     );
   }

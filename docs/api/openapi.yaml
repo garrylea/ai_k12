@@ -6701,6 +6701,57 @@ paths:
         '409':
           description: 整卷尚未完成（code=1001）
 
+  /training/paper-practice/sessions/{id}/groups/complete:
+    post:
+      tags: [Training]
+      summary: 保存一个分段练习批次记录
+      description: >-
+        **200**。请求 questionIds 指向当前完成的 1/2/3 题批次；服务端会补齐同
+        question_no 下的全部小问，校验这些原卷题号组均已完成，再写入
+        paper_practice_batch_records。同一 session_id + 批次 questionIds 幂等。
+        该端点失败不阻断答题，结果页可重试。
+      operationId: recordPaperPracticeGroup
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [questionIds]
+              properties:
+                questionIds:
+                  type: array
+                  minItems: 1
+                  items: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: 批次记录 id（created=false 表示幂等命中）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [recordId, created]
+                        properties:
+                          recordId: { type: integer }
+                          created: { type: boolean }
+        '400':
+          description: questionIds 非法或包含不在该卷中的题目
+        '404':
+          description: 会话不存在或不属于当前学生
+        '409':
+          description: 本组尚未完成（code=1001）
+
   # 语文古诗文默写（2026-09-13）
   /training/dictation/passages:
     get:
@@ -8497,12 +8548,13 @@ paths:
   /student/practice-history:
     get:
       tags: [PracticeHistory]
-      summary: 练习记录列表（学生端，考试 + 专项 UNION）
+      summary: 练习记录列表（考试 + 普通专项 + 分段批次）
       description: >-
         学生端只读回放「我做过的卷子」（2026-11-01 一期）。考试
-        （exam_sessions.status='submitted'）与专项练习（special_practice_sessions）
-        合并按 startedAt 倒序；同一套卷子做多次 = 多个 session = 多条记录（session 粒度）。
-        跨表分页：两侧各取 offset+pageSize 再合并 slice，不丢不重。
+        考试（exam_sessions.status='submitted'）、普通专项（special_practice_sessions，
+        排除分段练习父会话）与分段练习批次（paper_practice_batch_records）合并按
+        startedAt 倒序。分段批次每条代表一次完成的下发题组；source=paper_practice 时
+        sessionId 是批次记录 id。三侧各取 offset+pageSize 再合并 slice，不丢不重。
         page 最小 1、pageSize 默认 20 / 上限 50；非法数字静默回默认值（不 400）。
         studentId 只取 JWT，不接受入参（防 IDOR）。
       operationId: getPracticeHistory
@@ -8546,8 +8598,9 @@ paths:
       tags: [PracticeHistory]
       summary: 练习记录详情（逐题作答）
       description: >-
-        source 仅允许 exam | special（否则 404/1002，不泄露端点存在性）；
-        会话不存在或非本人一律 404/1002。考试题面取 questions.content；
+        source 仅允许 exam | special | paper_practice（否则 404/1002，不泄露端点存在性）；
+        记录不存在或非本人一律 404/1002。分段批次按父会话 + 批次 question_ids 过滤；
+        考试题面取 questions.content；
         语文三专项 question_id 为 NULL，题面改为 passageTitle + passageSentence。
         answerText 结构：数学/物理/化学/英语为原文；语文默写 {author,dynasty,body}；
         语文解释/含义 {terms,translation} / {terms,meaning,emotion}。
@@ -8558,7 +8611,7 @@ paths:
         - name: source
           in: path
           required: true
-          schema: { type: string, enum: [exam, special] }
+          schema: { type: string, enum: [exam, special, paper_practice] }
         - name: sessionId
           in: path
           required: true
@@ -8592,7 +8645,7 @@ paths:
       operationId: redoPractice
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: source, in: path, required: true, schema: { type: string, enum: [exam, special] } }
+        - { name: source, in: path, required: true, schema: { type: string, enum: [exam, special, paper_practice] } }
         - { name: sessionId, in: path, required: true, schema: { type: integer, minimum: 1 } }
         - { name: questionId, in: path, required: true, schema: { type: integer, minimum: 1 } }
       responses:
@@ -8622,7 +8675,7 @@ paths:
       operationId: startSimilarPractice
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: source, in: path, required: true, schema: { type: string, enum: [exam, special] } }
+        - { name: source, in: path, required: true, schema: { type: string, enum: [exam, special, paper_practice] } }
         - { name: sessionId, in: path, required: true, schema: { type: integer, minimum: 1 } }
         - { name: questionId, in: path, required: true, schema: { type: integer, minimum: 1 } }
       requestBody:
@@ -9208,7 +9261,7 @@ components:
       properties:
         source:
           type: string
-          enum: [exam, special]
+          enum: [exam, special, paper_practice]
         sessionId:
           type: integer
         subjectId:

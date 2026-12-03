@@ -10,6 +10,7 @@ function makeController() {
     getSession: vi.fn().mockResolvedValue({ sessionId: 88 }),
     updateBatchSize: vi.fn().mockResolvedValue({ sessionId: 88 }),
     complete: vi.fn().mockResolvedValue({ completed: true }),
+    recordCompletedBatch: vi.fn().mockResolvedValue({ recordId: 41, created: true }),
   };
   return { controller: new PaperPracticeController(service as any), service };
 }
@@ -47,5 +48,23 @@ describe('PaperPracticeController', () => {
     await expect(controller.complete(88, user)).resolves.toEqual({ completed: true });
 
     expect(service.complete).toHaveBeenCalledWith(7, 88);
+  });
+
+  it('records a completed group for the authenticated student', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.recordGroup(88, { questionIds: [100, 101] }, user))
+      .resolves.toEqual({ recordId: 41, created: true });
+
+    expect(service.recordCompletedBatch).toHaveBeenCalledWith(7, 88, [100, 101]);
+  });
+
+  it('rejects malformed group question ids before calling the service', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.recordGroup(88, { questionIds: [100, 0] }, user))
+      .rejects.toMatchObject({ status: 400 });
+
+    expect(service.recordCompletedBatch).not.toHaveBeenCalled();
   });
 });
