@@ -6,11 +6,12 @@
  *  50 步的额外内存只是数组槽位。前提是**已进历史的元素对象只读**——
  *  唯一会原地改坐标的「选中移动」「旋转」必须在起手时先克隆（见 DraftWhiteboard.startRotate / selectDown）。 */
 
-import type { Stroke, DraftImage } from './draft-store';
+import type { Stroke, DraftImage, DraftText } from './draft-store';
 
 export interface DraftState {
   strokes: Stroke[];
   images: DraftImage[];
+  texts: DraftText[];
 }
 
 /** 1 个初始态 + 最多 50 步撤销 */
@@ -46,7 +47,11 @@ export function pushState(key: string, state: DraftState): boolean {
     return true;
   }
   const current = entry.states[entry.index];
-  if (sameArray(current.strokes, state.strokes) && sameArray(current.images, state.images)) return false;
+  if (
+    sameArray(current.strokes, state.strokes)
+    && sameArray(current.images, state.images)
+    && sameArray(current.texts, state.texts)
+  ) return false;
 
   entry.states.length = entry.index + 1; // 撤销后做新操作：重做栈作废
   entry.states.push(state);

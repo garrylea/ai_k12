@@ -760,7 +760,7 @@ export function DraftWhiteboard({
 
   /** 记一步：内容与当前态相同（引用全同）时 pushState 返回 false，按钮不会误亮 */
   const pushHistory = useCallback(() => {
-    if (pushState(questionId, { strokes: strokesRef.current, images: imagesRef.current })) {
+    if (pushState(questionId, { strokes: strokesRef.current, images: imagesRef.current, texts: [] })) {
       bumpHistory((v) => v + 1);
     }
   }, [questionId]);
@@ -1612,7 +1612,7 @@ export function DraftWhiteboard({
     strokeClipboardRef.current = null;
     pasteGenerationRef.current = 0;
     // 历史登记初始态：必须在任何 pushState 之前，否则第一笔会被当成初始态、撤销不到空板
-    initHistory(questionId, { strokes: strokesRef.current, images: imagesRef.current });
+    initHistory(questionId, { strokes: strokesRef.current, images: imagesRef.current, texts: [] });
     bumpHistory((v) => v + 1);
     redraw();
   }, [questionId, persist, redraw]);

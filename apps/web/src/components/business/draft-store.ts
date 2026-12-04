@@ -35,6 +35,7 @@ export function setDraft(key: string, strokes: Stroke[]): void {
 export function clearDraft(key: string): void {
   store.delete(key);
   imageStore.delete(key);
+  textStore.delete(key);
   // 提交答案/换题时草稿与撤销栈必须一起清：否则同一题重做时，撤销会复活上一轮已提交的草稿
   clearHistory(key);
 }
@@ -59,4 +60,23 @@ export function getDraftImages(key: string): DraftImage[] {
 
 export function setDraftImages(key: string, images: DraftImage[]): void {
   imageStore.set(key, images);
+}
+
+/** 草稿文本：source 存用户原始输入（Markdown/LaTeX/HTML/SVG），渲染时再走 markdown 管线。
+ *  不存宽高：宽度由 CSS 约束（max-width: 280px），高度自适应，命中/快照时读已挂载 DOM 的尺寸。 */
+export interface DraftText {
+  id: string;
+  x: number;
+  y: number;
+  source: string;
+}
+
+const textStore = new Map<string, DraftText[]>();
+
+export function getDraftTexts(key: string): DraftText[] {
+  return textStore.get(key) ?? [];
+}
+
+export function setDraftTexts(key: string, texts: DraftText[]): void {
+  textStore.set(key, texts);
 }

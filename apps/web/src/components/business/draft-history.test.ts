@@ -6,7 +6,7 @@ import type { Stroke } from './draft-store';
 import { setDraft, getDraft, clearDraft } from './draft-store';
 
 const stroke = (x: number): Stroke => ({ points: [{ x, y: 0, pressure: 0.5 }], size: 2 });
-const st = (n: number) => ({ strokes: [stroke(n)], images: [] });
+const st = (n: number) => ({ strokes: [stroke(n)], images: [], texts: [] });
 
 beforeEach(() => { clearHistory('k'); });
 
@@ -30,7 +30,7 @@ describe('draft-history', () => {
   it('内容没变（数组元素引用全同）时不入栈', () => {
     const a = st(0);
     initHistory('k', a);
-    expect(pushState('k', { strokes: [...a.strokes], images: [...a.images] })).toBe(false);
+    expect(pushState('k', { strokes: [...a.strokes], images: [...a.images], texts: [] })).toBe(false);
     expect(canUndo('k')).toBe(false);
   });
 
