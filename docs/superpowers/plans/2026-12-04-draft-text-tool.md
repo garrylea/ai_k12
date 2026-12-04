@@ -1577,15 +1577,14 @@ useEffect(() => {
 }, [tool, gestureBusy, persist, questionId, setSelection, pushHistory, updateTexts, scrollMode]);
 ```
 
-图片粘贴 effect 的内部剪贴板守卫改为（只在「选中/文本」工具下让内部内容优先；其它工具粘贴截图仍应插图片）：
+图片粘贴 effect 的内部剪贴板守卫改为（只有内部图形复制优先于旧图片；内部文本不与图片争用，图片文件先粘）：
 
 ```ts
-const draftInternalPaste = (tool === 'select' || tool === 'text')
-  && ((strokeClipboardRef.current?.length ?? 0) > 0 || textClipboardRef.current !== null);
-if (draftInternalPaste) return;
+const draftShapePaste = tool === 'select' && (strokeClipboardRef.current?.length ?? 0) > 0;
+if (draftShapePaste) return;
 ```
 
-并移除旧的 `draftShapePaste` 变量；该 effect 依赖数组已含 `tool`，无需新增。
+该 effect 依赖数组已含 `tool`，无需新增。
 
 切题 effect 增加：
 

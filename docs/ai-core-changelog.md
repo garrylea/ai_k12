@@ -2,6 +2,30 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-04 草稿白板新增文本工具（Markdown + LaTeX + HTML + SVG）
+
+**需求**：学生要在演算草稿上写带格式的说明，而不是只能手写。工具栏新增「文本」：点画布原位弹输入框，Enter 确认、Shift+Enter 换行、Esc 取消；选中工具下双击（触屏 350ms 内双击轻点）已有文本可再编辑。
+
+**实现**：
+1. 数据与历史：`DraftText { id, x, y, source }` + `draft-store` 第三个 Map；`DraftState` 扩为 `{ strokes, images, texts }`，创建/编辑/移动/粘贴/删除/清空都随快照撤销重做。所有修改产生新数组 + 新对象（沿用写时复制）。
+2. 渲染：新增 `DraftTextLayer`（贴图之上、canvas 之下，`pointer-events:none`）+ `DraftTextEditor`（原位 textarea、IME 回车不提交、自动高度）；复用 `markdown.tsx` 的 `markdownRemarkPluginsWithBreaks` + `draftMarkdownRehypePlugins`，新增 `rehypeSanitizeDraftText` 在 `rehypeRaw` 后、KaTeX 前清洗 `script/iframe/style`、`on*`、`javascript:` 与 `position:fixed` 内联样式。文本宽度上限 280px、高度自适应、颜色跟随主题。
+3. 手势：`Tool` 增加 `text`；文本参与点选/Shift 加选/框选/拖动/Delete，命中顺序为笔迹 → 文本 → 贴图；选中集合含文本时抑制旋转手柄与其命中区。移动按「起点快照 + 总位移」绝对定位，逐帧落 store、抬手记一步。
+4. 复制粘贴：选中文本 `Ctrl/Cmd+C` 把源码写系统剪贴板（Clipboard API 不可用时 `execCommand` 兜底）并记内部剪贴板；`Ctrl/Cmd+V` 右键偏移 20px 生成副本，连续粘贴递增。系统纯文本也可直接粘成文本元素。优先级：输入框原生 → 内部图形（既有行为）→ 图片文件 → 内部文本 → 系统纯文本。
+5. 判题快照：`renderDraftSnapshot` 增加 `texts`，按「贴图 → 文本 → 笔迹」绘制；文本取已挂载 DOM 的 `innerText`（回退源码去标签），14px 黑字、22px 行高、按块宽逐字换行，超出画板高度裁掉。只有文本也算有内容，不再返回 null。
+
+**验证**：新增 9 个测试文件 / 110 条草稿相关测试全过（数据、清洗、文本层、输入框、白板创建/双击编辑/移动/删除/清空/撤销、复制粘贴、快照）；`npx tsc -b` 通过。快照文本是**纯文本近似**（KaTeX 可见文本可能与页面布局不完全一致），这是明确口径，不是 bug。
+
+## 2026-12-03 大题缺口改为逐题按特征定型，不再整段压 short_answer
+
+**问题**：`paper-practice/run/1397`（试卷 1629，综合题汇编）第 1 题明明有 A–D 四个选项，页面却按简答渲染。DB 里 `questions.type='short_answer'`：源 md 保留的是**原卷题号**（8/16/26…，切题后重编号 1–47），`section_analyzer` 仍按题号区间推题型 → 把缺口 1–7 当成「没标题的大题」，整段 `_infer_type` 判成 `short_answer`，把前面「4 个选项 → choice」的确定性校正推翻。同类受害还有广渠门 1132、顺义 1158、密云 1179 共 17 题。
+
+**修法**：
+1. `section_analyzer` 删除整段推断（`_infer_type` / `_option_ratio`）。缺口内改为按题号锚点逐题回看题面：用**入库同一个** `split_options`（学科策略）判「拆不拆得出完整选项组」，拆得出才写 `choice`；拆不出的题不进 mapping、保留 labeler 结果。**绝不把缺口压成 `short_answer`**（选项可能在图片/表格里；汇编题号对不上时更会整段误伤）。
+2. 显式大题标题仍整段覆盖（物理实验题 A/B/C/D 保护不变）；标题写明「共 X 分 / 每小题 Y 分」的溢出尾巴同样逐题判。
+3. `question_extract` 的「完整选项 → choice」校正改看**最终入库的 options**（含 LLM 修复路径），否则原文 D 项被 OCR 截断时修好的选择题仍会标短答。
+
+**验证**：`test_section_analyzer` 改为逐题语义并新增两条钉子（缺口无选项不降级、汇编跳号不凭空造题型）；data-refinery 全量 **2453 passed / 10 skipped**。对 5 张涉事卷重跑 `analyze_sections`，`short_answer` 覆盖清零（1629 的 mapping 直接为空）；存量 17 条 `type` 已改 `choice`（options/answer/is_active 未动），`subject_id=1` 下「4 选项 + short_answer」剩余 **0**。
+
 ## 2026-12-02 共享材料/题内材料支持 `[图N]` 引用图片槽截图
 
 **问题**：人工校对菜单 `5 图` 已能从剪贴板连续收截图，但 `[图1]` 占位符只在题干替换（`_apply_images_to_record` 只改 `rec["content"]`）。用户想在共享材料/题内材料里写 `[图1]` 引用自己截的图，目前会原样保留。

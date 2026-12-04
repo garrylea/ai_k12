@@ -206,14 +206,14 @@ const textPasteGenerationRef = useRef(0);
 
 统一到一个 `document.paste` 监听（替换现有「选中图形粘贴」effect，并让图片粘贴监听感知内部文本剪贴板）：
 
-1. `isEditableTarget(e.target)` → 放行（输入框/textarea 内原生粘贴）。
-2. `gestureBusy()` → 忽略。
-3. 剪贴板含图片文件 → 放行给现有图片粘贴监听（图片监听在内部文本/图形剪贴板存在时也会跳过，避免同时插入）。
-4. 内部文本剪贴板非空：
+1. `gestureBusy()` → 忽略。
+2. 内部图形剪贴板非空且 `tool === 'select'` → 现有图形粘贴逻辑（**优先于图片**：既有行为/回归测试要求，即使焦点在输入框、系统剪贴板仍是旧图片也先粘图形）。
+3. `isEditableTarget(e.target)` → 放行（输入框/textarea 内原生粘贴）。
+4. 剪贴板含图片文件 → 放行给现有图片粘贴监听（图片监听只在内部图形剪贴板存在时跳过；内部文本不与图片争用）。
+5. 内部文本剪贴板非空：
    - `preventDefault()`；`textPasteGenerationRef += 1`；
    - 新文本位置 `x + 20 * gen`、`y + 20 * gen`；连续粘贴形成 20/40/60px 台阶；
    - 追加、落 store、`pushHistory` 一次、选中新文本。
-5. 内部图形剪贴板非空且 `tool === 'select'` → 现有图形粘贴逻辑。
 6. 系统剪贴板 `text/plain` 非空：
    - `preventDefault()`；
    - 在「最后指针位置」创建文本元素；没有指针位置时取当前视口中央（scroll-y 用 `wrap.scrollTop + wrap.clientHeight / 2`）；
