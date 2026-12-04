@@ -990,9 +990,9 @@ export function DraftWhiteboard({
   // 焦点在输入框时放行（正常粘贴文本），只拦图片文件
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const draftInternalPaste = (tool === 'select' || tool === 'text')
-        && ((strokeClipboardRef.current?.length ?? 0) > 0 || textClipboardRef.current !== null);
-      if (draftInternalPaste) return; // 内部复制是用户刚发起的显式操作，优先于系统剪贴板旧内容
+      // 内部图形复制优先于旧图片；内部文本复制不与图片争用（图片文件优先，见统一粘贴监听）
+      const draftShapePaste = tool === 'select' && (strokeClipboardRef.current?.length ?? 0) > 0;
+      if (draftShapePaste) return;
       if (isEditableTarget(e.target)) return;
       const file = Array.from(e.clipboardData?.items ?? [])
         .find((it) => it.kind === 'file' && it.type.startsWith('image/'))
