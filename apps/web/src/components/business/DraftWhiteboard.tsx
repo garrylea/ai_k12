@@ -1303,6 +1303,7 @@ export function DraftWhiteboard({
       const old = textsRef.current.find((t) => t.id === current.id);
       if (!old || old.source === source) return;
       updateTexts((prev) => prev.map((t) => (t.id === current.id ? { ...t, source } : t)));
+      redraw(); // 文本高度可能变化，选中框要按新 DOM 尺寸重画
       pushHistory();
       return;
     }
@@ -1310,7 +1311,7 @@ export function DraftWhiteboard({
     updateTexts((prev) => [...prev, created]);
     setSelection(new Set(), new Set(), new Set([created.id]));
     pushHistory();
-  }, [closeEditing, pushHistory, setSelection, updateTexts]);
+  }, [closeEditing, pushHistory, redraw, setSelection, updateTexts]);
 
   /** 贴图四角缩放进行中（DraftImageLayer 内部手势，父级只能靠回调感知） */
   const imageResizeRef = useRef(false);
@@ -1940,6 +1941,7 @@ export function DraftWhiteboard({
   // 学生擦掉画歪的弧后切回继续画，符合「放下圆规再拿起」的心智）
   useEffect(() => {
     toolRef.current = tool;
+    textTapRef.current = null; // 切工具后旧的双击计时不能跨工具命中
     redraw();
   }, [tool, redraw]);
 
