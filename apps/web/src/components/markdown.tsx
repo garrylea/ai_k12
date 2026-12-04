@@ -43,6 +43,7 @@ import 'katex/dist/katex.min.css';
 import '@/styles/katex-fonts.css';
 // 题干图 → 草稿的指针拖拽（draggableQuestionMarkdownComponents 的 img 起拖时调用）
 import { beginImageDrag, wasJustDragged } from './business/draft-image-drag';
+import { rehypeSanitizeDraftText } from './business/draft-text-sanitize';
 
 // 静态资产前缀。优先取 env（生产部署可能改到 CDN），缺省 /assets/ 走 Vite proxy。
 const ASSET_BASE = (import.meta.env.VITE_ASSET_BASE_URL as string) || '/assets/';
@@ -523,6 +524,16 @@ function rehypeMathInHtml() {
 
 export const markdownRehypePlugins: NonNullable<Options['rehypePlugins']> = [
   rehypeRaw,
+  rehypeMathInHtml,
+  [rehypeKatex, { output: 'html' }],
+  rehypeSvgAttrNames,
+];
+
+/** 草稿文本专用 rehype 管线：raw → 清洗 → 公式 → KaTeX → SVG 属性名。
+ *  与题面管线的唯一差别是 rehypeRaw 后多一步 sanitize（草稿输入来自剪贴板，不可信）。 */
+export const draftMarkdownRehypePlugins: NonNullable<Options['rehypePlugins']> = [
+  rehypeRaw,
+  rehypeSanitizeDraftText,
   rehypeMathInHtml,
   [rehypeKatex, { output: 'html' }],
   rehypeSvgAttrNames,
