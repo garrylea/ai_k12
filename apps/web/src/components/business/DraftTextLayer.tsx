@@ -9,6 +9,8 @@ import { DEFAULT_TEXT_WIDTH } from './draft-text';
 
 const draftTextComponents = {
   ...markdownComponents,
+  // node 是 react-markdown 注入的 HAST 节点，不是合法 DOM 属性；解构丢弃，避免透传触发警告
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   img: ({ node: _node, ...rest }: { node?: unknown; src?: string; alt?: string }) => (
     <MarkdownImg {...rest} zoomable={false} />
   ),

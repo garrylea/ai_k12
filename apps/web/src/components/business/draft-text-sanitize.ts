@@ -23,7 +23,7 @@ const URL_ATTRS = new Set(['href', 'src', 'xlinkHref', 'xlink:href']);
 
 function isUnsafeUrl(v: unknown): boolean {
   if (typeof v !== 'string') return false;
-  const s = v.replace(/[\u0000-\u0020]/g, '').toLowerCase();
+  const s = v.replace(/\s+/g, '').toLowerCase();
   return s.startsWith('javascript:') || s.startsWith('vbscript:') || s.startsWith('data:text/html');
 }
 
