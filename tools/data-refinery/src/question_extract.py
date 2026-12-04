@@ -975,9 +975,13 @@ def extract_questions_file(source, config, llm, fb_llm,
     labeled = labeler.confirm_new_kps(labeled)
     # 确定性题型校正：能拆出完整选项的一律按选择题入库（LLM 偶发把选择题标成 short_answer）。
     # 「完整」的项数区间由策略 `choice_bounds()` 决定（语文 3–6，其余 4–4）。
+    # 修复路径要按**最终入库的选项**判：原文的 A–D 可能被 OCR 截断（汇编 Q7 的 D 项
+    # 只剩一个字母，split_options 拆不出），但 LLM 已把选项补齐，不能因此仍标短答。
     choice_low, choice_high = strategy.choice_bounds()
     for lab in labeled:
-        _, opts = strategy.split_options(lab.content)
+        opts = (lab.regenerated or {}).get("options") if not lab.is_complete else None
+        if not opts:
+            _, opts = strategy.split_options(lab.content)
         if not opts:
             continue
         enough = choice_low <= len(opts) <= choice_high

@@ -54,8 +54,12 @@ def test_physics_sections_map_types_by_range():
     assert mapping[1] == "choice" and mapping[3] == "multi_choice"
 
 
-def test_missing_header_is_inferred_as_one_block():
-    """大题标题丢了：缺口整段判一个题型，不逐题抖动。"""
+def test_missing_header_classifies_each_question_by_features():
+    """大题标题丢了：缺口内逐题按题面判，不再整段压一个题型。
+
+    旧实现把缺口整段推成 short_answer，会推翻前面「能拆出 4 个选项 → choice」的
+    校正；现在只有真正拆得出完整选项组的题才升为 choice。
+    """
     md = """## 一、单项选择题（共4分，每小题2分）
 1. 甲
 A. 1
@@ -87,6 +91,51 @@ D. 4
     assert any(s.inferred and s.type == "choice" for s in sections)
     assert mapping[3] == "choice" and mapping[4] == "choice"
     assert mapping[5] == "short_answer"
+
+
+def test_gap_without_options_keeps_caller_type():
+    """缺口里拆不出选项的题不写进 mapping —— 没扫到 A–D 不等于不是选择题。"""
+    md = """## 一、选择题（共2题，每题2分，共4分）
+1. 甲
+A. 1
+B. 2
+C. 3
+D. 4
+2. 乙
+
+3. 丙（选项在图片里）
+
+## 二、填空题（共4分）
+4. 丁
+"""
+    mapping, _sections = analyze_sections(md, "math")
+
+    assert mapping[1] == "choice"
+    assert 3 not in mapping, "缺口里判不出的题必须保留 labeler 结果"
+
+
+def test_compilation_numbering_does_not_invent_types():
+    """汇编卷题号是原卷号（8/16/26 重复出现），缺口对不上任何题时不许凭空造题型。
+
+    2026-12-03 综合题汇编：md 里第 1 题印的是原卷「8.」，缺口 1–7 在正文里没有
+    对应题号，旧实现照样把 1–7 全填成 short_answer，把 4 个选项的选择题改坏。
+    """
+    md = """## 一、选填压轴
+
+8. 第一题（原卷号 8）
+A. ①③ B. ①④ C. ②③ D. ②④
+
+16. 第二题（原卷号 16）
+
+16. 第三题（原卷号 16）
+
+## 二、代综
+
+26. 第四题（原卷号 26）
+"""
+    mapping, _sections = analyze_sections(md, "math")
+
+    assert mapping == {}, "缺口没有对应题号，不许按题号区间硬填题型"
 
 
 def test_math_answer_section_is_not_overridden():
@@ -148,7 +197,9 @@ D. 4
 """
     mapping, sections = analyze_sections(md, "politics")
     assert [(s.start_no, s.end_no, s.type) for s in sections] == [
-        (1, 2, "true_false"), (3, 4, "choice"), (5, 6, "short_answer"),
+        (1, 2, "true_false"), (3, 4, "choice"),
     ]
     assert mapping[4] == "choice"
-    assert mapping[5] == "short_answer" and mapping[6] == "short_answer"
+    # 超出「共 2 题」的 5–6 是材料题：缺口里逐题判（拆不出选项 → 不覆盖），
+    # 不能顺着选择题大题铺过去，也不该被硬压成某个题型。
+    assert 5 not in mapping and 6 not in mapping
