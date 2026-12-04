@@ -21,7 +21,7 @@ import { drawStroke, drawStrokes, renderDraftSnapshot } from './draft-render';
 import { DraftTextLayer } from './DraftTextLayer';
 import { DraftTextEditor } from './DraftTextEditor';
 import {
-  DEFAULT_TEXT_HEIGHT, DEFAULT_TEXT_WIDTH, newDraftTextId,
+  copyPlainTextToClipboard, DEFAULT_TEXT_HEIGHT, DEFAULT_TEXT_WIDTH, newDraftTextId,
 } from './draft-text';
 
 type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 'ellipse' | 'triangle' | 'text';
@@ -776,6 +776,9 @@ export function DraftWhiteboard({
   /** 选中图形的复制快照；每次粘贴再深拷贝一份，连续粘贴按 10/20/30px 递增偏移 */
   const strokeClipboardRef = useRef<Stroke[] | null>(null);
   const pasteGenerationRef = useRef(0);
+  /** 文本内部剪贴板：source + 复制瞬间的位置，连续粘贴按 20px 递增偏移 */
+  const textClipboardRef = useRef<{ source: string; x: number; y: number } | null>(null);
+  const textPasteGenerationRef = useRef(0);
   const selectGestureRef = useRef<
     | { kind: 'move'; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; pivotPick: { x: number; y: number } | null; origImages: Map<string, { x: number; y: number }>; origTexts: Map<string, { x: number; y: number }>; hitTextId: string | null; blankInside: boolean }
     | { kind: 'marquee'; startX: number; startY: number; x: number; y: number }
@@ -986,10 +989,9 @@ export function DraftWhiteboard({
   // 焦点在输入框时放行（正常粘贴文本），只拦图片文件
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const draftShapePaste = tool === 'select'
-        && selectedStrokesRef.current.size > 0
-        && (strokeClipboardRef.current?.length ?? 0) > 0;
-      if (draftShapePaste) return; // 图形复制是用户刚刚发起的显式操作，优先于系统剪贴板旧内容
+      const draftInternalPaste = (tool === 'select' || tool === 'text')
+        && ((strokeClipboardRef.current?.length ?? 0) > 0 || textClipboardRef.current !== null);
+      if (draftInternalPaste) return; // 内部复制是用户刚发起的显式操作，优先于系统剪贴板旧内容
       if (isEditableTarget(e.target)) return;
       const file = Array.from(e.clipboardData?.items ?? [])
         .find((it) => it.kind === 'file' && it.type.startsWith('image/'))
@@ -1325,41 +1327,116 @@ export function DraftWhiteboard({
     || compassRef.current.phase === 'drawing'
   ), []);
 
-  // Ctrl/Cmd+C：仅复制「选中」工具当前选中的笔迹/图形，不占历史；后续移动原图不会改到快照。
+  // Ctrl/Cmd+C：选中文本优先复制源码（并写系统剪贴板）；否则复制选中的笔迹/图形。
+  // 文本输入框打开时保留原生复制；复制本身不占历史。
   useEffect(() => {
     if (tool !== 'select') return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       if (e.key.toLowerCase() !== 'c') return;
-      if (selectedStrokesRef.current.size === 0 || gestureBusy()) return;
+      if (gestureBusy()) return;
+      if (editingRef.current) return; // 文本输入框打开时保留原生复制
+
+      const textIds = selectedTextIdsRef.current;
+      if (textIds.size > 0) {
+        if (isEditableTarget(e.target)) return; // 输入框里复制原生文本
+        e.preventDefault();
+        const selected = textsRef.current.filter((t) => textIds.has(t.id));
+        const source = selected.map((t) => t.source).join('\n\n');
+        textClipboardRef.current = {
+          source,
+          x: Math.min(...selected.map((t) => t.x)),
+          y: Math.min(...selected.map((t) => t.y)),
+        };
+        textPasteGenerationRef.current = 0;
+        strokeClipboardRef.current = null;
+        void copyPlainTextToClipboard(source);
+        return;
+      }
+
+      if (selectedStrokesRef.current.size === 0) return;
       e.preventDefault();
       strokeClipboardRef.current = Array.from(selectedStrokesRef.current).map(cloneStroke);
       pasteGenerationRef.current = 0;
+      textClipboardRef.current = null;
+      textPasteGenerationRef.current = 0;
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [tool, gestureBusy]);
 
-  // 粘贴选中图形：图片文件优先走现有图片粘贴链路；这里只消费内部复制的图形快照。
+  // 粘贴优先级：输入框原生 → 图片文件（图片监听）→ 内部文本 → 内部图形（仅选中工具）→ 系统纯文本。
+  // 文本粘贴不限工具：拿着笔/图形工具也能把复制来的文字直接粘成文本元素。
   useEffect(() => {
-    if (tool !== 'select') return;
     const onPaste = (e: ClipboardEvent) => {
-      const copied = strokeClipboardRef.current;
-      if (!copied || copied.length === 0) return;
       if (gestureBusy()) return;
 
+      // 内部图形复制是用户在草稿里的显式操作：即使焦点还在答题输入框、系统剪贴板仍是旧图片，
+      // 也优先粘贴图形（与既有行为一致）。
+      if (tool === 'select') {
+        const copied = strokeClipboardRef.current;
+        if (copied && copied.length > 0) {
+          e.preventDefault();
+          pasteGenerationRef.current += 1;
+          const offset = pasteGenerationRef.current * 10;
+          const pasted = copied.map((s) => cloneStrokeOffset(s, offset, offset));
+          strokesRef.current = [...strokesRef.current, ...pasted];
+          if (persist) setDraft(questionId, strokesRef.current);
+          setSelection(new Set(pasted), new Set(), new Set());
+          pushHistory();
+          return;
+        }
+      }
+
+      if (isEditableTarget(e.target)) return; // 输入框/textarea 原生粘贴
+
+      const items = Array.from(e.clipboardData?.items ?? []);
+      if (items.some((it) => it.kind === 'file' && it.type.startsWith('image/'))) return; // 图片监听处理
+
+      const tc = textClipboardRef.current;
+      if (tc) {
+        e.preventDefault();
+        textPasteGenerationRef.current += 1;
+        const offset = textPasteGenerationRef.current * 20;
+        const created: DraftText = {
+          id: newDraftTextId(),
+          x: Math.max(0, tc.x + offset),
+          y: Math.max(0, tc.y + offset),
+          source: tc.source,
+        };
+        updateTexts((prev) => [...prev, created]);
+        setSelection(new Set(), new Set(), new Set([created.id]));
+        pushHistory();
+        return;
+      }
+
+      const plain = e.clipboardData?.getData('text/plain') ?? '';
+      if (!plain.trim()) return;
       e.preventDefault();
-      pasteGenerationRef.current += 1;
-      const offset = pasteGenerationRef.current * 10;
-      const pasted = copied.map((s) => cloneStrokeOffset(s, offset, offset));
-      strokesRef.current = [...strokesRef.current, ...pasted];
-      if (persist) setDraft(questionId, strokesRef.current);
-      setSelection(new Set(pasted), new Set());
+      const canvas = canvasRef.current;
+      const wrap = wrapRef.current;
+      const boardW = canvas?.clientWidth || DEFAULT_TEXT_WIDTH + 16;
+      const width = Math.min(DEFAULT_TEXT_WIDTH, Math.max(120, boardW - 16));
+      const at = lastPointerRef.current;
+      const x0 = at?.x ?? Math.max(0, (boardW - width) / 2);
+      const y0 = at?.y ?? (
+        scrollMode === 'scroll-y'
+          ? (wrap?.scrollTop ?? 0) + (wrap?.clientHeight ?? 0) / 2
+          : (canvas?.clientHeight ?? 240) / 2
+      );
+      const created: DraftText = {
+        id: newDraftTextId(),
+        x: Math.min(Math.max(0, Math.round(x0)), Math.max(0, boardW - width)),
+        y: Math.max(0, Math.round(y0)),
+        source: plain,
+      };
+      updateTexts((prev) => [...prev, created]);
+      setSelection(new Set(), new Set(), new Set([created.id]));
       pushHistory();
     };
     document.addEventListener('paste', onPaste);
     return () => document.removeEventListener('paste', onPaste);
-  }, [tool, gestureBusy, persist, questionId, setSelection, pushHistory]);
+  }, [tool, gestureBusy, persist, questionId, setSelection, pushHistory, updateTexts, scrollMode]);
 
   /** 把历史快照写回视图与 store；选区必须清空——快照里是另一批对象引用 */
   const applyHistoryState = useCallback((snap: DraftState) => {
@@ -1835,6 +1912,8 @@ export function DraftWhiteboard({
     selectGestureRef.current = null;
     strokeClipboardRef.current = null;
     pasteGenerationRef.current = 0;
+    textClipboardRef.current = null;
+    textPasteGenerationRef.current = 0;
     // 历史登记初始态：必须在任何 pushState 之前，否则第一笔会被当成初始态、撤销不到空板
     initHistory(questionId, {
       strokes: strokesRef.current,

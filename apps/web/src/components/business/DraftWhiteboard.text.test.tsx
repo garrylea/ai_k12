@@ -115,3 +115,46 @@ describe('草稿白板：文本工具', () => {
     expect(getDraftTexts('q1')).toHaveLength(1);
   });
 });
+
+function dispatchPaste(text: string | null, items: Array<{ kind: string; type?: string }> = []) {
+  const ev = new Event('paste', { bubbles: true, cancelable: true }) as Event & {
+    clipboardData: { items: unknown[]; getData: (t: string) => string };
+  };
+  ev.clipboardData = {
+    items: items.map((it) => ({ ...it, getAsFile: () => null })),
+    getData: () => text ?? '',
+  };
+  document.dispatchEvent(ev);
+}
+
+describe('草稿白板：文本复制粘贴', () => {
+  it('选中文本 Ctrl+C / Ctrl+V：偏移 20px 生成副本，连续粘贴递增', () => {
+    setDraftTexts('q1', [{ id: 't1', x: 100, y: 100, source: '原文' }]);
+    const { container, canvas } = setup();
+    pickTool(container, '选中');
+    tapText(canvas);
+    fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+    dispatchPaste(null);
+    expect(getDraftTexts('q1')).toHaveLength(2);
+    expect(getDraftTexts('q1')[1]).toMatchObject({ x: 120, y: 120, source: '原文' });
+
+    dispatchPaste(null);
+    expect(getDraftTexts('q1')).toHaveLength(3);
+    expect(getDraftTexts('q1')[2]).toMatchObject({ x: 140, y: 140 });
+  });
+
+  it('系统剪贴板纯文本 Ctrl+V 生成文本元素', () => {
+    const { container } = setup();
+    pickTool(container, '选中');
+    dispatchPaste('系统文本');
+    expect(getDraftTexts('q1')).toHaveLength(1);
+    expect(getDraftTexts('q1')[0].source).toBe('系统文本');
+  });
+
+  it('剪贴板含图片文件时不生成文本元素', () => {
+    const { container } = setup();
+    pickTool(container, '选中');
+    dispatchPaste('', [{ kind: 'file', type: 'image/png' }]);
+    expect(getDraftTexts('q1')).toHaveLength(0);
+  });
+});
