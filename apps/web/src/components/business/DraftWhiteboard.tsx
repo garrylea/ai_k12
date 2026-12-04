@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useCallback, type MutableRefObject } from 'react';
 import { useThemeStore } from '@/store/themeStore';
 import {
-  getDraft, setDraft, getDraftImages, setDraftImages,
-  type Stroke, type DraftImage, type DraftPoint,
+  getDraft, setDraft, getDraftImages, setDraftImages, getDraftTexts, setDraftTexts,
+  type Stroke, type DraftImage, type DraftPoint, type DraftText,
 } from './draft-store';
 import {
   initHistory, pushState, undo as undoHistory, redo as redoHistory, canUndo, canRedo,
@@ -18,8 +18,13 @@ import { registerDropTarget } from './draft-image-drag';
 import { strokePivots, nearestPivot, type PivotCandidate } from './draft-shape-pivots';
 import { rotateHandleFor, hitRotateHandle, ROTATE_HANDLE_R, type RotateHandle } from './draft-rotate-handle';
 import { drawStroke, drawStrokes, renderDraftSnapshot } from './draft-render';
+import { DraftTextLayer } from './DraftTextLayer';
+import { DraftTextEditor } from './DraftTextEditor';
+import {
+  DEFAULT_TEXT_HEIGHT, DEFAULT_TEXT_WIDTH, newDraftTextId,
+} from './draft-text';
 
-type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 'ellipse' | 'triangle';
+type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 'ellipse' | 'triangle' | 'text';
 
 /** 拖拽成形的图形工具（直线/矩形/椭圆），共用同一手势骨架 */
 type ShapeKind = 'line' | 'rect' | 'ellipse';
@@ -50,6 +55,7 @@ const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
 /** 各工具的画布光标（手写笔用笔形光标，橡皮用圆圈圈出擦除范围，其余绘制工具用十字准星对齐落点） */
 function cursorForTool(t: Tool): string {
   if (t === 'select') return 'default';
+  if (t === 'text') return 'text';
   if (t === 'eraser') return ERASER_CURSOR;
   if (t === 'pen') return PEN_CURSOR;
   return 'crosshair';
@@ -257,6 +263,18 @@ interface RotateGesture {
   }>;
 }
 
+/** 文本输入框状态：id=null 新建；id 有值 = 编辑已有文本（此时该文本在层里隐藏） */
+interface EditingText {
+  id: string | null;
+  x: number;
+  y: number;
+  source: string;
+  width: number;
+}
+
+/** 双击文本的判定窗口（ms）：鼠标双击与触屏双击轻点共用 */
+const TEXT_DOUBLE_TAP_MS = 350;
+
 /** scroll-y 模式画板高 = 容器可视高 × 该系数（纵向滚动条由此产生） */
 const SCROLL_Y_FACTOR = 1.6;
 
@@ -269,6 +287,15 @@ const PenIcon = () => (
     <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
     <path d="M2 2l7.586 7.586" />
     <circle cx="11" cy="11" r="2" />
+  </svg>
+);
+
+/** 文本工具：线性 T */
+const TextIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 5h14" />
+    <path d="M12 5v14" />
+    <path d="M9 19h6" />
   </svg>
 );
 
@@ -545,6 +572,7 @@ function drawSelectionOverlay(
   selectedStrokes: ReadonlySet<Stroke>,
   images: DraftImage[],
   selectedImageIds: ReadonlySet<string>,
+  selectedTextBounds: Array<{ x: number; y: number; w: number; h: number }>,
   marquee: { startX: number; startY: number; x: number; y: number } | null,
   rotate: {
     handle: RotateHandle;
@@ -567,6 +595,9 @@ function drawSelectionOverlay(
   for (const im of images) {
     if (!selectedImageIds.has(im.id)) continue;
     ctx.strokeRect(im.x - 2, im.y - 2, im.w + 4, im.h + 4);
+  }
+  for (const b of selectedTextBounds) {
+    ctx.strokeRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
   }
   if (marquee) {
     const x0 = Math.min(marquee.startX, marquee.x);
@@ -733,11 +764,20 @@ export function DraftWhiteboard({
   const [selectedImageIds, setSelectedImageIds] = useState<ReadonlySet<string>>(EMPTY_SET);
   const selectedStrokesRef = useRef<Set<Stroke>>(new Set());
   const selectedImageIdsRef = useRef<Set<string>>(new Set());
+  const selectedTextIdsRef = useRef<Set<string>>(new Set());
+  // 文本元素：state 驱动 DOM 层渲染，ref 给 dep-free 的 redraw / 手势读取
+  const [texts, setTexts] = useState<DraftText[]>([]);
+  const textsRef = useRef<DraftText[]>([]);
+  const textElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const textTapRef = useRef<{ id: string; at: number } | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const [editing, setEditing] = useState<EditingText | null>(null);
+  const editingRef = useRef<EditingText | null>(null);
   /** 选中图形的复制快照；每次粘贴再深拷贝一份，连续粘贴按 10/20/30px 递增偏移 */
   const strokeClipboardRef = useRef<Stroke[] | null>(null);
   const pasteGenerationRef = useRef(0);
   const selectGestureRef = useRef<
-    | { kind: 'move'; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; pivotPick: { x: number; y: number } | null; origImages: Map<string, { x: number; y: number }>; blankInside: boolean }
+    | { kind: 'move'; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; pivotPick: { x: number; y: number } | null; origImages: Map<string, { x: number; y: number }>; origTexts: Map<string, { x: number; y: number }>; hitTextId: string | null; blankInside: boolean }
     | { kind: 'marquee'; startX: number; startY: number; x: number; y: number }
     | RotateGesture
     | null
@@ -760,7 +800,11 @@ export function DraftWhiteboard({
 
   /** 记一步：内容与当前态相同（引用全同）时 pushState 返回 false，按钮不会误亮 */
   const pushHistory = useCallback(() => {
-    if (pushState(questionId, { strokes: strokesRef.current, images: imagesRef.current, texts: [] })) {
+    if (pushState(questionId, {
+      strokes: strokesRef.current,
+      images: imagesRef.current,
+      texts: textsRef.current,
+    })) {
       bumpHistory((v) => v + 1);
     }
   }, [questionId]);
@@ -780,6 +824,24 @@ export function DraftWhiteboard({
     if (persist) setDraft(questionId, strokesRef.current);
     pushHistory();
   }, [persist, questionId, pushHistory]);
+
+  /** 文本层挂载的 DOM 元素：用于读取实际宽高（选中框/框选/快照） */
+  const registerTextEl = useCallback((id: string, el: HTMLDivElement | null) => {
+    if (el) textElsRef.current.set(id, el);
+    else textElsRef.current.delete(id);
+  }, []);
+
+  /** 文本包围盒：x/y 是数据坐标，宽高以已挂载 DOM 为准。
+   *  jsdom/首帧 offsetWidth 为 0，用 || 退回常量（?? 不会命中 0）。 */
+  const textBounds = (t: DraftText) => {
+    const el = textElsRef.current.get(t.id);
+    return {
+      x: t.x,
+      y: t.y,
+      w: el?.offsetWidth || DEFAULT_TEXT_WIDTH,
+      h: el?.offsetHeight || DEFAULT_TEXT_HEIGHT,
+    };
+  };
 
   /** 画板可视尺寸（CSS px）：旋转旋钮的夹取边界。只读 ref，dep-free 的 redraw 也是同一口径 */
   const boardSize = () => {
@@ -811,10 +873,18 @@ export function DraftWhiteboard({
         ? { x: choice.x, y: choice.y }
         : shapePivots?.defaultCenter
           ?? (selB ? { x: (selB.x0 + selB.x1) / 2, y: (selB.y0 + selB.y1) / 2 } : null);
+      const selectedTextBounds = Array.from(selectedTextIdsRef.current)
+        .map((id) => {
+          const t = textsRef.current.find((v) => v.id === id);
+          return t ? textBounds(t) : null;
+        })
+        .filter((b): b is { x: number; y: number; w: number; h: number } => b !== null);
+      const textSelected = selectedTextIdsRef.current.size > 0;
       drawSelectionOverlay(
         ctx, canvas, selectedStrokesRef.current, imagesRef.current, selectedImageIdsRef.current,
+        selectedTextBounds,
         g && g.kind === 'marquee' ? g : null,
-        selB
+        selB && !textSelected
           ? {
               handle: rotateHandleFor(selB, { w: canvas.clientWidth, h: canvas.clientHeight }),
               deg: g && g.kind === 'rotate' ? (g.total * 180) / Math.PI : null,
@@ -852,6 +922,22 @@ export function DraftWhiteboard({
       if (alive.size !== sel.size) {
         selectedImageIdsRef.current = alive;
         setSelectedImageIds(alive);
+        redraw();
+      }
+    }
+  }, [persist, questionId, redraw]);
+
+  /** 文本全量更新：ref 镜像 + state + 落 store；文本被删除后同步从选区清掉 */
+  const updateTexts = useCallback((updater: (prev: DraftText[]) => DraftText[]) => {
+    const next = updater(textsRef.current);
+    textsRef.current = next;
+    setTexts(next);
+    if (persist) setDraftTexts(questionId, next);
+    const sel = selectedTextIdsRef.current;
+    if (sel.size) {
+      const alive = new Set(next.filter((t) => sel.has(t.id)).map((t) => t.id));
+      if (alive.size !== sel.size) {
+        selectedTextIdsRef.current = alive;
         redraw();
       }
     }
@@ -1150,12 +1236,78 @@ export function DraftWhiteboard({
 
   // —— 选中工具：点选 / Shift 加选 / 框选 / 拖动移动（笔画与贴图统一，board 坐标）——
 
-  const setSelection = useCallback((strokes: Set<Stroke>, imageIds: Set<string>) => {
+  const setSelection = useCallback((
+    strokes: Set<Stroke>,
+    imageIds: Set<string>,
+    textIds: Set<string> = new Set(),
+  ) => {
     selectedStrokesRef.current = strokes;
     selectedImageIdsRef.current = imageIds;
+    selectedTextIdsRef.current = textIds;
     setSelectedImageIds(imageIds);
     redraw();
   }, [redraw]);
+
+  const closeEditing = useCallback(() => {
+    editingRef.current = null;
+    setEditing(null);
+  }, []);
+
+  const openNewText = useCallback((x: number, y: number) => {
+    const canvas = canvasRef.current;
+    const boardW = canvas?.clientWidth ?? DEFAULT_TEXT_WIDTH + 16;
+    const width = Math.min(DEFAULT_TEXT_WIDTH, Math.max(120, boardW - 16));
+    const next: EditingText = {
+      id: null,
+      x: Math.min(Math.max(0, x), Math.max(0, boardW - width)),
+      y: Math.max(0, y),
+      source: '',
+      width,
+    };
+    editingRef.current = next;
+    setEditing(next);
+  }, []);
+
+  const openExistingText = useCallback((id: string) => {
+    const text = textsRef.current.find((t) => t.id === id);
+    if (!text) return;
+    const canvas = canvasRef.current;
+    const boardW = canvas?.clientWidth ?? DEFAULT_TEXT_WIDTH + 16;
+    const el = textElsRef.current.get(id);
+    const width = Math.min(
+      DEFAULT_TEXT_WIDTH,
+      Math.max(120, el?.offsetWidth || DEFAULT_TEXT_WIDTH, boardW - text.x - 8),
+    );
+    const next: EditingText = { id, x: text.x, y: text.y, source: text.source, width };
+    editingRef.current = next;
+    setEditing(next);
+  }, []);
+
+  /** 确认输入：空内容 = 新建取消 / 编辑时删除；已有文本内容未变只关闭不记历史 */
+  const commitEditing = useCallback((value?: string) => {
+    const current = editingRef.current;
+    if (!current) return;
+    const source = value ?? current.source;
+    closeEditing();
+    if (!source.trim()) {
+      if (current.id) {
+        updateTexts((prev) => prev.filter((t) => t.id !== current.id));
+        pushHistory();
+      }
+      return;
+    }
+    if (current.id) {
+      const old = textsRef.current.find((t) => t.id === current.id);
+      if (!old || old.source === source) return;
+      updateTexts((prev) => prev.map((t) => (t.id === current.id ? { ...t, source } : t)));
+      pushHistory();
+      return;
+    }
+    const created: DraftText = { id: newDraftTextId(), x: current.x, y: current.y, source };
+    updateTexts((prev) => [...prev, created]);
+    setSelection(new Set(), new Set(), new Set([created.id]));
+    pushHistory();
+  }, [closeEditing, pushHistory, setSelection, updateTexts]);
 
   /** 贴图四角缩放进行中（DraftImageLayer 内部手势，父级只能靠回调感知） */
   const imageResizeRef = useRef(false);
@@ -1163,6 +1315,7 @@ export function DraftWhiteboard({
   const gestureBusy = useCallback(() => (
     drawingRef.current
     || eraserActiveRef.current
+    || editingRef.current !== null
     || imageResizeRef.current
     || selectGestureRef.current !== null
     || shapeGestureRef.current !== null
@@ -1212,12 +1365,15 @@ export function DraftWhiteboard({
   const applyHistoryState = useCallback((snap: DraftState) => {
     strokesRef.current = snap.strokes;
     imagesRef.current = snap.images;
+    textsRef.current = snap.texts;
     setImages(snap.images);
+    setTexts(snap.texts);
     if (persist) {
       setDraft(questionId, snap.strokes);
       setDraftImages(questionId, snap.images);
+      setDraftTexts(questionId, snap.texts);
     }
-    setSelection(new Set(), new Set());
+    setSelection(new Set(), new Set(), new Set());
   }, [persist, questionId, setSelection]);
 
   const doUndo = useCallback(() => {
@@ -1238,12 +1394,20 @@ export function DraftWhiteboard({
 
   /** 命中检测：笔画优先（canvas 恒绘制在贴图之上，视觉上层先命中），均从末位（最上层）向前找。
    *  笔迹用严格的起手容差（SELECT_HIT_SLOP）——宽判定会把「拖框框选」抢成「抓住这条笔画」。 */
-  const hitElement = (x: number, y: number): { stroke: Stroke } | { imageId: string } | null => {
+  const hitElement = (x: number, y: number): { stroke: Stroke } | { imageId: string } | { textId: string } | null => {
     for (let i = strokesRef.current.length - 1; i >= 0; i--) {
       const s = strokesRef.current[i];
       if (hitStroke(s, x, y, s.size / 2 + SELECT_HIT_SLOP)) return { stroke: s };
       // 闭合图形（矩形/圆/三角）点内部也算命中：空心轮廓只有 2px 细边，点里面选不中会像"坏了"
       if (isClosedStroke(s.points) && pointInPolygon(x, y, s.points)) return { stroke: s };
+    }
+    // 文本层在贴图之上、canvas 之下：命中顺序与视觉层一致（笔迹 → 文本 → 贴图）
+    for (let i = textsRef.current.length - 1; i >= 0; i--) {
+      const t = textsRef.current[i];
+      const b = textBounds(t);
+      if (x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4) {
+        return { textId: t.id };
+      }
     }
     for (let i = imagesRef.current.length - 1; i >= 0; i--) {
       const im = imagesRef.current[i];
@@ -1262,6 +1426,11 @@ export function DraftWhiteboard({
     for (const im of imagesRef.current) {
       if (!selectedImageIdsRef.current.has(im.id)) continue;
       if (x >= im.x - 4 && x <= im.x + im.w + 4 && y >= im.y - 4 && y <= im.y + im.h + 4) return true;
+    }
+    for (const t of textsRef.current) {
+      if (!selectedTextIdsRef.current.has(t.id)) continue;
+      const b = textBounds(t);
+      if (x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4) return true;
     }
     return false;
   };
@@ -1293,7 +1462,7 @@ export function DraftWhiteboard({
       const clone = cloneOf.get(only);
       rotatePivotRef.current = clone ? { stroke: clone, x: chosen.x, y: chosen.y } : null;
     }
-    setSelection(new Set(items.map((it) => it.stroke)), new Set(selectedImageIdsRef.current));
+    setSelection(new Set(items.map((it) => it.stroke)), new Set(selectedImageIdsRef.current), new Set());
     selectGestureRef.current = { kind: 'rotate', cx, cy, a0: angleAt(cx, cy, x, y), total: 0, items };
     const canvas = canvasRef.current;
     if (canvas) canvas.style.cursor = 'grabbing';
@@ -1302,7 +1471,7 @@ export function DraftWhiteboard({
   const selectDown = (x: number, y: number, shiftKey: boolean) => {
     // 旋转手柄的命中优先于元素命中：手柄常常压在选择框外/贴图上方，否则会变成拖走底下那条笔画
     const selBounds = selectedStrokesRef.current.size ? unionStrokeBounds(selectedStrokesRef.current) : null;
-    if (selBounds && hitRotateHandle(selBounds, x, y, boardSize())) {
+    if (selBounds && selectedTextIdsRef.current.size === 0 && hitRotateHandle(selBounds, x, y, boardSize())) {
       startRotate(x, y, selBounds);
       return;
     }
@@ -1311,18 +1480,26 @@ export function DraftWhiteboard({
       if (shiftKey) { // 加选/移出选区，不起移动手势
         const next = new Set(selectedStrokesRef.current);
         if (next.has(hit.stroke)) next.delete(hit.stroke); else next.add(hit.stroke);
-        setSelection(next, selectedImageIdsRef.current);
+        setSelection(next, selectedImageIdsRef.current, selectedTextIdsRef.current);
         return;
       }
-      if (!selectedStrokesRef.current.has(hit.stroke)) setSelection(new Set([hit.stroke]), new Set());
+      if (!selectedStrokesRef.current.has(hit.stroke)) setSelection(new Set([hit.stroke]), new Set(), new Set());
+    } else if (hit && 'textId' in hit) {
+      if (shiftKey) {
+        const next = new Set(selectedTextIdsRef.current);
+        if (next.has(hit.textId)) next.delete(hit.textId); else next.add(hit.textId);
+        setSelection(selectedStrokesRef.current, selectedImageIdsRef.current, next);
+        return;
+      }
+      if (!selectedTextIdsRef.current.has(hit.textId)) setSelection(new Set(), new Set(), new Set([hit.textId]));
     } else if (hit) {
       if (shiftKey) {
         const next = new Set(selectedImageIdsRef.current);
         if (next.has(hit.imageId)) next.delete(hit.imageId); else next.add(hit.imageId);
-        setSelection(selectedStrokesRef.current, next);
+        setSelection(selectedStrokesRef.current, next, selectedTextIdsRef.current);
         return;
       }
-      if (!selectedImageIdsRef.current.has(hit.imageId)) setSelection(new Set(), new Set([hit.imageId]));
+      if (!selectedImageIdsRef.current.has(hit.imageId)) setSelection(new Set(), new Set([hit.imageId]), new Set());
     } else if (!insideSelectionBounds(x, y)) {
       // 空白且不在任何选中元素的包围盒内：框选待定（抬手位移不超阈值视为点按 → 清空选区）
       selectGestureRef.current = { kind: 'marquee', startX: x, startY: y, x, y };
@@ -1351,6 +1528,13 @@ export function DraftWhiteboard({
         .filter((im) => selectedImageIdsRef.current.has(im.id))
         .map((im) => [im.id, { x: im.x, y: im.y }] as const),
     );
+    // 文本原位快照：与图片同口径，按手势起点绝对定位，避免逐帧取整漂移
+    const origTexts = new Map(
+      textsRef.current
+        .filter((t) => selectedTextIdsRef.current.has(t.id))
+        .map((t) => [t.id, { x: t.x, y: t.y }] as const),
+    );
+    const hitTextId = hit && 'textId' in hit ? hit.textId : null;
     // 中心候选点压在图形上：按下时先记下「可能是在点中心」，
     // 抬手时按有没有位移分流——点一下换中心，拖动照常移动（否则中点那 32px 会吃掉“抓住图形拖走”）
     const only = singleSelectedStroke(selectedStrokesRef.current);
@@ -1360,7 +1544,10 @@ export function DraftWhiteboard({
     // blankInside：按在「选中包围盒内的空白」上。拖动照旧移动整块选区（抓取区），
     // 但**点按**（没位移）必须清掉选区 —— 否则包围盒盖住点按点时永远取消不了选中，
     // 而大图形/旋转过的图形包围盒常常铺满整块画板，学生就表现为「点哪都在拖图形」。
-    selectGestureRef.current = { kind: 'move', startX: x, startY: y, lastX: x, lastY: y, moved: false, pivotPick, origImages, blankInside: !hit };
+    selectGestureRef.current = {
+      kind: 'move', startX: x, startY: y, lastX: x, lastY: y, moved: false,
+      pivotPick, origImages, origTexts, hitTextId, blankInside: !hit,
+    };
   };
 
   const selectMove = (x: number, y: number, shiftKey: boolean) => {
@@ -1435,6 +1622,17 @@ export function DraftWhiteboard({
           : im;
       }));
     }
+    if (g.origTexts.size) {
+      const dxTotal = x - g.startX;
+      const dyTotal = y - g.startY;
+      const orig = g.origTexts;
+      updateTexts((prev) => prev.map((t) => {
+        const o = orig.get(t.id);
+        return o
+          ? { ...t, x: Math.max(0, Math.round(o.x + dxTotal)), y: Math.max(0, Math.round(o.y + dyTotal)) }
+          : t;
+      }));
+    }
     redraw();
   };
 
@@ -1454,6 +1652,17 @@ export function DraftWhiteboard({
       return;
     }
     if (g.kind === 'move') {
+      // 双击文本（350ms 内两次点按同一文本）：进入编辑
+      if (!g.moved && g.hitTextId) {
+        const now = Date.now();
+        const prev = textTapRef.current;
+        if (prev && prev.id === g.hitTextId && now - prev.at <= TEXT_DOUBLE_TAP_MS) {
+          textTapRef.current = null;
+          openExistingText(g.hitTextId);
+          return;
+        }
+        textTapRef.current = { id: g.hitTextId, at: now };
+      }
       // 没位移又按在中心候选点上：这次手势是「选旋转中心」，不落盘、不记历史
       if (!g.moved && g.pivotPick) {
         const only = singleSelectedStroke(selectedStrokesRef.current);
@@ -1465,12 +1674,14 @@ export function DraftWhiteboard({
       }
       // 没位移、按的是选中框内的空白：点按空白 = 取消选中（与「按在框外空白」同语义）
       if (!g.moved && g.blankInside) {
-        setSelection(new Set(), new Set());
+        textTapRef.current = null;
+        setSelection(new Set(), new Set(), new Set());
         const canvas = canvasRef.current;
         if (canvas) canvas.style.cursor = 'default';
         return;
       }
       if (g.moved) {
+        textTapRef.current = null;
         if (persist) setDraft(questionId, strokesRef.current); // 笔画平移落盘（贴图已随 updateImages 逐帧落盘）
         // 只有净位移够大才记历史：拖出去又拖回原位是空步，记了会让撤销「看起来没反应」
         if (Math.hypot(x - g.startX, y - g.startY) >= MIN_MOVE_PX) pushHistory();
@@ -1481,7 +1692,8 @@ export function DraftWhiteboard({
       return;
     }
     if (Math.hypot(x - g.startX, y - g.startY) <= TAP_SLOP) {
-      setSelection(new Set(), new Set()); // 点按空白：清空选区
+      textTapRef.current = null;
+      setSelection(new Set(), new Set(), new Set()); // 点按空白：清空选区
       return;
     }
     // 框选落定：包围盒与框选矩形相交即选中（笔画 + 贴图并集）
@@ -1496,7 +1708,12 @@ export function DraftWhiteboard({
     for (const im of imagesRef.current) {
       if (im.x <= x1 && im.x + im.w >= x0 && im.y <= y1 && im.y + im.h >= y0) imageIds.add(im.id);
     }
-    setSelection(strokes, imageIds);
+    const textIds = new Set<string>();
+    for (const t of textsRef.current) {
+      const b = textBounds(t);
+      if (b.x <= x1 && b.x + b.w >= x0 && b.y <= y1 && b.y + b.h >= y0) textIds.add(t.id);
+    }
+    setSelection(strokes, imageIds, textIds);
   };
 
   // 选中手势收尾（系统打断/丢失捕获/两指平移接管）：移动按当前位置落盘，框选丢弃，旋转按当前角度落定
@@ -1513,6 +1730,7 @@ export function DraftWhiteboard({
       return;
     }
     if (g.kind === 'move' && g.moved) {
+      textTapRef.current = null;
       if (persist) setDraft(questionId, strokesRef.current);
       // 同上：抬手（此处是最后一帧位置）净位移不足时是空步，不记历史
       if (Math.hypot(g.lastX - g.startX, g.lastY - g.startY) >= MIN_MOVE_PX) pushHistory();
@@ -1598,7 +1816,9 @@ export function DraftWhiteboard({
   useEffect(() => {
     strokesRef.current = persist ? getDraft(questionId) : [];
     imagesRef.current = persist ? getDraftImages(questionId) : [];
+    textsRef.current = persist ? getDraftTexts(questionId) : [];
     setImages(imagesRef.current);
+    setTexts(textsRef.current);
     compassRef.current = { phase: 'idle' };
     setCompass({ phase: 'idle' });
     shapeGestureRef.current = null;
@@ -1607,15 +1827,23 @@ export function DraftWhiteboard({
     triDragRef.current = null;
     selectedStrokesRef.current = new Set();
     selectedImageIdsRef.current = new Set();
+    selectedTextIdsRef.current = new Set();
     setSelectedImageIds(new Set());
+    textElsRef.current.clear();
+    textTapRef.current = null;
+    closeEditing();
     selectGestureRef.current = null;
     strokeClipboardRef.current = null;
     pasteGenerationRef.current = 0;
     // 历史登记初始态：必须在任何 pushState 之前，否则第一笔会被当成初始态、撤销不到空板
-    initHistory(questionId, { strokes: strokesRef.current, images: imagesRef.current, texts: [] });
+    initHistory(questionId, {
+      strokes: strokesRef.current,
+      images: imagesRef.current,
+      texts: textsRef.current,
+    });
     bumpHistory((v) => v + 1);
     redraw();
-  }, [questionId, persist, redraw]);
+  }, [questionId, persist, redraw, closeEditing]);
 
   // 工具切换：同步 redraw 用的 toolRef 并重绘（圆规参考层随工具显隐；圆规状态本身保留——
   // 学生擦掉画歪的弧后切回继续画，符合「放下圆规再拿起」的心智）
@@ -1716,6 +1944,7 @@ export function DraftWhiteboard({
       activePointersRef.current.set(e.pointerId, { y: e.clientY, type: e.pointerType, at: Date.now() });
       if (!wasPanning && prevCount === 1 && activePointersRef.current.size === 2) {
         panRef.current = true;
+        if (editingRef.current) closeEditing(); // 第一根手指可能刚打开文本输入框，第二根进入平移时收掉
         panLastYRef.current = meanActiveY();
         if (drawingRef.current) {
           // 取消进行中的单指笔画：只有刚按下未成形的单点笔迹才移除，已拖出的保留
@@ -1748,6 +1977,11 @@ export function DraftWhiteboard({
       }
     }
     const p = pointFromEvent(e);
+    lastPointerRef.current = { x: p.x, y: p.y };
+    if (tool === 'text') {
+      openNewText(p.x, p.y);
+      return;
+    }
     if (tool === 'eraser') {
       eraserActiveRef.current = true; // 拖拽开始：eraseAt 在 move 里持续擦，手势期间不响应撤销
       eraserDirtyRef.current = false; // 新手势：之前的脏标记已在抬手/取消时冲掉
@@ -1800,6 +2034,7 @@ export function DraftWhiteboard({
       return;
     }
     const p = pointFromEvent(e);
+    lastPointerRef.current = { x: p.x, y: p.y };
     if (tool === 'eraser') {
       if (e.buttons === 0) return; // 未按下不擦
       eraseAt(p.x, p.y);
@@ -1892,8 +2127,17 @@ export function DraftWhiteboard({
   const handleClear = () => {
     strokesRef.current = [];
     imagesRef.current = [];
+    textsRef.current = [];
     setImages([]);
-    if (persist) { setDraft(questionId, []); setDraftImages(questionId, []); }
+    setTexts([]);
+    textElsRef.current.clear();
+    textTapRef.current = null;
+    closeEditing();
+    if (persist) {
+      setDraft(questionId, []);
+      setDraftImages(questionId, []);
+      setDraftTexts(questionId, []);
+    }
     // 清空可能发生在另一个输入源还按着画布时（触屏第二指）：顺手结束进行中的笔/橡皮手势
     drawingRef.current = false;
     eraserActiveRef.current = false;
@@ -1901,7 +2145,7 @@ export function DraftWhiteboard({
     shapeGestureRef.current = null;
     resetTriangle();
     selectGestureRef.current = null;
-    setSelection(new Set(), new Set());
+    setSelection(new Set(), new Set(), new Set());
     pushHistory();
   };
 
@@ -1913,19 +2157,21 @@ export function DraftWhiteboard({
       if (isEditableTarget(e.target)) return;
       const selS = selectedStrokesRef.current;
       const selI = selectedImageIdsRef.current;
-      if (selS.size === 0 && selI.size === 0) return;
+      const selT = selectedTextIdsRef.current;
+      if (selS.size === 0 && selI.size === 0 && selT.size === 0) return;
       e.preventDefault();
       if (selS.size) {
         strokesRef.current = strokesRef.current.filter((s) => !selS.has(s));
         if (persist) setDraft(questionId, strokesRef.current);
       }
       if (selI.size) updateImages((prev) => prev.filter((im) => !selI.has(im.id)));
+      if (selT.size) updateTexts((prev) => prev.filter((t) => !selT.has(t.id)));
       pushHistory();
-      setSelection(new Set(), new Set());
+      setSelection(new Set(), new Set(), new Set());
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [tool, persist, questionId, updateImages, setSelection, pushHistory]);
+  }, [tool, persist, questionId, updateImages, updateTexts, setSelection, pushHistory]);
 
   // 撤销/重做全局快捷键：Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y。
   // 不绑 Ctrl+R —— 它是浏览器/Electron 的刷新，误触会整页重载、内存草稿全丢。
@@ -2022,6 +2268,7 @@ export function DraftWhiteboard({
       {/* 工具条（flex-wrap：40% 窄抽屉下按钮多时折行，不溢出） */}
       <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--bg-subtle)]">
         {toolBtn('pen', '手写笔', <PenIcon />)}
+        {toolBtn('text', '文本（点画布输入 Markdown/LaTeX/HTML/SVG）', <TextIcon />)}
         {toolBtn('compass', '圆规', <CompassIcon />)}
         {toolBtn('dot', '点（点按放置一个点）', <DotIcon />)}
         {toolBtn('line', '直线（按住 Shift 吸附 45° 方向）', <LineIcon />)}
@@ -2195,13 +2442,37 @@ export function DraftWhiteboard({
           <div ref={wrapRef} className="absolute inset-0 overflow-y-auto overflow-x-hidden">
             <div ref={boardRef} className="relative" style={{ width: '100%' }}>
               <DraftImageLayer key={questionId} images={images} onImagesChange={updateImages} selectedIds={selectedImageIds} handlesEnabled={tool === 'select'} onCommit={pushHistory} onGestureChange={(active) => { imageResizeRef.current = active; }} />
+              <DraftTextLayer texts={texts} hiddenId={editing?.id ?? null} onEl={registerTextEl} />
               {canvasEl}
+              {editing && (
+                <DraftTextEditor
+                  key={editing.id ?? 'new'}
+                  initial={editing.source}
+                  x={editing.x}
+                  y={editing.y}
+                  width={editing.width}
+                  onCommit={commitEditing}
+                  onCancel={closeEditing}
+                />
+              )}
             </div>
           </div>
         ) : (
           <div ref={wrapRef} className="absolute inset-0">
             <DraftImageLayer key={questionId} images={images} onImagesChange={updateImages} selectedIds={selectedImageIds} handlesEnabled={tool === 'select'} onCommit={pushHistory} onGestureChange={(active) => { imageResizeRef.current = active; }} />
+            <DraftTextLayer texts={texts} hiddenId={editing?.id ?? null} onEl={registerTextEl} />
             {canvasEl}
+            {editing && (
+              <DraftTextEditor
+                key={editing.id ?? 'new'}
+                initial={editing.source}
+                x={editing.x}
+                y={editing.y}
+                width={editing.width}
+                onCommit={commitEditing}
+                onCancel={closeEditing}
+              />
+            )}
           </div>
         )}
       </div>

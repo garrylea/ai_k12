@@ -1,0 +1,117 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { cleanup, render, fireEvent } from '@testing-library/react';
+import { DraftWhiteboard } from './DraftWhiteboard';
+import { clearDraft, getDraftTexts, setDraftTexts } from './draft-store';
+
+beforeEach(() => {
+  clearDraft('q1');
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: () => ({
+      clearRect() {}, setTransform() {}, beginPath() {}, arc() {}, fill() {},
+      moveTo() {}, lineTo() {}, quadraticCurveTo() {}, stroke() {},
+      save() {}, restore() {}, fillRect() {}, fillText() {}, strokeRect() {},
+      scale() {}, drawImage() {}, setLineDash() {},
+      measureText: (s: string) => ({ width: s.length * 8 }),
+    }),
+  });
+  Object.defineProperty(Element.prototype, 'setPointerCapture', { value: () => {}, configurable: true });
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver =
+    class { observe() {} disconnect() {} };
+});
+
+afterEach(() => { vi.restoreAllMocks(); cleanup(); });
+
+function setup() {
+  const { container } = render(<DraftWhiteboard questionId="q1" />);
+  return { container, canvas: container.querySelector('canvas')! };
+}
+
+function pickTool(container: Element, titlePrefix: string) {
+  fireEvent.click(container.querySelector(`button[title^="${titlePrefix}"]`)!);
+}
+
+function tapText(canvas: Element, x = 110, y = 110, pointerId = 2) {
+  fireEvent.pointerDown(canvas, { pointerId, pointerType: 'mouse', button: 0, clientX: x, clientY: y });
+  fireEvent.pointerUp(canvas, { pointerId, pointerType: 'mouse', clientX: x, clientY: y });
+}
+
+describe('草稿白板：文本工具', () => {
+  it('点画布 → 输入 Markdown + Enter → 落库并渲染', () => {
+    const { container, canvas } = setup();
+    pickTool(container, '文本');
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 80, clientY: 60 });
+    const ta = container.querySelector('textarea')!;
+    fireEvent.change(ta, { target: { value: '**粗体** $x^2$' } });
+    fireEvent.keyDown(ta, { key: 'Enter' });
+
+    const texts = getDraftTexts('q1');
+    expect(texts).toHaveLength(1);
+    expect(texts[0].source).toContain('**粗体**');
+    expect(container.querySelector('strong')?.textContent).toBe('粗体');
+    expect(container.querySelector('.katex')).not.toBeNull();
+  });
+
+  it('空白内容 Enter 不创建；Esc 取消不创建', () => {
+    const { container, canvas } = setup();
+    pickTool(container, '文本');
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 80, clientY: 60 });
+    fireEvent.keyDown(container.querySelector('textarea')!, { key: 'Enter' });
+    expect(getDraftTexts('q1')).toHaveLength(0);
+
+    fireEvent.pointerDown(canvas, { pointerId: 3, pointerType: 'mouse', button: 0, clientX: 80, clientY: 60 });
+    fireEvent.keyDown(container.querySelector('textarea')!, { key: 'Escape' });
+    expect(getDraftTexts('q1')).toHaveLength(0);
+  });
+
+  it('选中工具 350ms 内双击文本进入编辑；修改后 Enter 原地替换', () => {
+    setDraftTexts('q1', [{ id: 't1', x: 100, y: 100, source: '原文' }]);
+    const { container, canvas } = setup();
+    pickTool(container, '选中');
+    tapText(canvas);
+    tapText(canvas);
+
+    const ta = container.querySelector('textarea') as HTMLTextAreaElement;
+    expect(ta.value).toBe('原文');
+    fireEvent.change(ta, { target: { value: '**新文**' } });
+    fireEvent.keyDown(ta, { key: 'Enter' });
+    expect(getDraftTexts('q1')).toHaveLength(1);
+    expect(getDraftTexts('q1')[0].source).toBe('**新文**');
+  });
+
+  it('选中文本 Delete 删除；Ctrl+Z 撤销恢复', () => {
+    setDraftTexts('q1', [{ id: 't1', x: 100, y: 100, source: '原文' }]);
+    const { container, canvas } = setup();
+    pickTool(container, '选中');
+    tapText(canvas);
+    fireEvent.keyDown(document, { key: 'Delete' });
+    expect(getDraftTexts('q1')).toHaveLength(0);
+
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraftTexts('q1')).toHaveLength(1);
+  });
+
+  it('拖动文本改变坐标，抬手后一步撤销回到原位', () => {
+    setDraftTexts('q1', [{ id: 't1', x: 100, y: 100, source: '原文' }]);
+    const { container, canvas } = setup();
+    pickTool(container, '选中');
+    fireEvent.pointerDown(canvas, { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 110, clientY: 110 });
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 150, clientY: 140 });
+    fireEvent.pointerUp(canvas, { pointerId: 2, pointerType: 'mouse', clientX: 150, clientY: 140 });
+    expect(getDraftTexts('q1')[0].x).toBe(140);
+    expect(getDraftTexts('q1')[0].y).toBe(130);
+
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraftTexts('q1')[0].x).toBe(100);
+    expect(getDraftTexts('q1')[0].y).toBe(100);
+  });
+
+  it('清空按钮清空文本，撤销恢复', () => {
+    setDraftTexts('q1', [{ id: 't1', x: 100, y: 100, source: '原文' }]);
+    const { container } = setup();
+    fireEvent.click(container.querySelector('button[title="清空草稿"]')!);
+    expect(getDraftTexts('q1')).toHaveLength(0);
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraftTexts('q1')).toHaveLength(1);
+  });
+});
