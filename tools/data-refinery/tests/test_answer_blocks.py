@@ -157,6 +157,37 @@ def test_decimal_in_previous_answer_is_not_next_question():
     ]
 
 
+def test_decimal_tail_after_full_stop_is_not_next_question():
+    """`stroke-width="1.2"` 里的 2 不是第 2 题的起点。
+
+    自建专项题5 第 1 题解析内嵌 SVG，第 2 题答案被切成了 SVG 尾巴：
+    上一题的答案到 `1.` 截断、下一题从 `"/>` 开始。小数尾数前面是
+    「数字 + 小数点」，即使小数点属于 _STRONG_PREFIXES 也不能当分隔符。
+    """
+    lines = [
+        AnswerLine(1, "1."),
+        AnswerLine(2, "### 答案：错误，$abc > 0$。"),
+        AnswerLine(3, "### 解析：如图"),
+        AnswerLine(
+            4,
+            '<line x1="20" y1="90" x2="320" y2="90" '
+            'stroke="#333" stroke-width="1.2"/>',
+        ),
+        AnswerLine(5, "2."),
+        AnswerLine(6, "### 答案：错误，$a - b + c < 0$。"),
+    ]
+    result = parse_answer_region(
+        lines,
+        [AnswerQuestion(no=number, group_id=None) for number in (1, 2)],
+        first_line_no=1,
+    )
+    got = {fragment.question_no: fragment for fragment in result.fragments}
+
+    assert got[1].text == "错误，$abc > 0$。"
+    assert got[1].approach.endswith('stroke-width="1.2"/>')
+    assert got[2].text == "错误，$a - b + c < 0$。"
+
+
 def test_single_letter_is_not_compact_choice_key():
     block = _block("compact_choice", "A", group_id="一")
     fragments, issues = parse_compact_choice(block, [1, 2, 3])

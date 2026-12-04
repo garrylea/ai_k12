@@ -404,6 +404,13 @@ def _marker_allowed(
         # （`1 3 .`）时成立，否则和公式里的空格数字分不开。
         if re.search(r"\s", match.group("number")):
             return False
+        # 小数尾数不是题号：`1.2` 里的 2，前两位是「数字 + 小数点」。
+        # SVG 的 `stroke-width="1.2"` 曾被当成第 2 题起点，把第 2 题答案
+        # 切成了第 1 题解析里 SVG 的尾巴（自建专项题5/6/7，2026-12-04）。
+        if match.start() >= 2:
+            left = text[match.start() - 2:match.start()]
+            if left[0].isdigit() and left[1] in ".．":
+                return False
         after = text[match.end():]
         next_char = after.lstrip()[:1]
         # 「1 分」是分值说明、`2 2 x` 是空格拆开的公式数字，都不是题号。
