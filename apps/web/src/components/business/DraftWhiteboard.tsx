@@ -22,6 +22,7 @@ import { DraftTextLayer } from './DraftTextLayer';
 import { DraftTextEditor } from './DraftTextEditor';
 import {
   copyPlainTextToClipboard, DEFAULT_TEXT_HEIGHT, DEFAULT_TEXT_WIDTH, newDraftTextId,
+  sourceToPlainText,
 } from './draft-text';
 
 type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 'ellipse' | 'triangle' | 'text';
@@ -1856,9 +1857,20 @@ export function DraftWhiteboard({
       // 否则首张与重试张的 scale 不同、贴图位置会漂
       const width = board.clientWidth;
       const height = board.clientHeight;
+      // 文本按「学生看到的可见文本」导出（innerText）；元素不在时退回源码去标签
+      const textBlocks = textsRef.current.map((t) => {
+        const el = textElsRef.current.get(t.id);
+        return {
+          x: t.x,
+          y: t.y,
+          w: el?.offsetWidth || DEFAULT_TEXT_WIDTH,
+          text: el?.innerText || el?.textContent || sourceToPlainText(t.source),
+        };
+      });
       const first = await renderDraftSnapshot({
         strokes: strokesRef.current,
         images: imagesRef.current,
+        texts: textBlocks,
         width,
         height,
       });
@@ -1866,7 +1878,7 @@ export function DraftWhiteboard({
       // data URL 字符串长度约等于字节数；超过 5MB 降质量重试一次
       if (first.length > 5 * 1024 * 1024) {
         return renderDraftSnapshot({
-          strokes: strokesRef.current, images: imagesRef.current,
+          strokes: strokesRef.current, images: imagesRef.current, texts: textBlocks,
           width, height, quality: 0.7,
         });
       }

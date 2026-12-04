@@ -16,6 +16,10 @@ beforeEach(() => {
     }),
   });
   Object.defineProperty(Element.prototype, 'setPointerCapture', { value: () => {}, configurable: true });
+  Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', {
+    configurable: true,
+    value: () => 'data:image/jpeg;base64,TEXT',
+  });
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver =
     class { observe() {} disconnect() {} };
 });
@@ -156,5 +160,19 @@ describe('草稿白板：文本复制粘贴', () => {
     pickTool(container, '选中');
     dispatchPaste('', [{ kind: 'file', type: 'image/png' }]);
     expect(getDraftTexts('q1')).toHaveLength(0);
+  });
+});
+
+describe('草稿白板：文本快照', () => {
+  it('只有文本时也返回图片', async () => {
+    setDraftTexts('q1', [{ id: 't1', x: 10, y: 10, source: '**文字**' }]);
+    const snapshotRef = { current: null as (() => Promise<string | null>) | null };
+    const { container } = render(<DraftWhiteboard questionId="q1" snapshotRef={snapshotRef} />);
+    // jsdom 不做布局：给画板父容器一个真实尺寸，否则快照按 0×0 直接返回 null
+    const board = container.querySelector('canvas')!.parentElement!;
+    Object.defineProperty(board, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(board, 'clientHeight', { configurable: true, value: 300 });
+    expect(container.querySelector('strong')?.textContent).toBe('文字');
+    await expect(snapshotRef.current!()).resolves.toBe('data:image/jpeg;base64,TEXT');
   });
 });

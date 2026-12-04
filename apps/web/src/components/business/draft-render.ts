@@ -77,6 +77,60 @@ export function drawStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[]): v
   ctx.setLineDash([]);
 }
 
+/** 快照文本块：text 由白板从已渲染 DOM 的 innerText 取出（失败时退回源码去标签） */
+export interface SnapshotText {
+  x: number;
+  y: number;
+  w: number;
+  text: string;
+}
+
+const TEXT_FONT = '14px system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+const TEXT_LINE_HEIGHT = 22;
+
+/** 按宽度逐字符换行：中文/公式源码没有空格，按字符切最稳；英文单词可能被切开，判题可读即可 */
+function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  if (!text) return [];
+  const lines: string[] = [];
+  let current = '';
+  for (const ch of text) {
+    const next = current + ch;
+    if (current && ctx.measureText(next).width > maxWidth) {
+      lines.push(current);
+      current = ch;
+    } else {
+      current = next;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+/** 文本纯文本近似：黑字、按块宽换行、保留 \n；超出画板高度的行自然裁掉 */
+function drawSnapshotTexts(
+  ctx: CanvasRenderingContext2D,
+  texts: SnapshotText[],
+  boardHeight: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = INK;
+  ctx.font = TEXT_FONT;
+  ctx.textBaseline = 'top';
+  for (const block of texts) {
+    if (!block.text.trim()) continue;
+    let y = block.y;
+    for (const raw of block.text.split('\n')) {
+      for (const line of wrapText(ctx, raw, Math.max(20, block.w))) {
+        if (y > boardHeight) break;
+        ctx.fillText(line, block.x, y);
+        y += TEXT_LINE_HEIGHT;
+      }
+      if (y > boardHeight) break;
+    }
+  }
+  ctx.restore();
+}
+
 /** 把图片解码成可 drawImage 的 Image 元素；失败（坏图/跨域拿不到）解析为 null，由调用方跳过 */
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -94,10 +148,11 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
  * - 先铺白底再画：夜间主题下笔迹可能是浅色，透明底会让浅色笔迹在白纸/深底上看不见。
  */
 export async function renderDraftSnapshot(opts: {
-  strokes: Stroke[]; images: DraftImage[]; width: number; height: number;
+  strokes: Stroke[]; images: DraftImage[]; texts?: SnapshotText[]; width: number; height: number;
   maxEdge?: number; quality?: number;
 }): Promise<string | null> {
-  if (opts.strokes.length === 0 && opts.images.length === 0) return null;
+  const texts = opts.texts ?? [];
+  if (opts.strokes.length === 0 && opts.images.length === 0 && texts.length === 0) return null;
   const width = opts.width;
   const height = opts.height;
   // 尺寸为 0（画板还没布局出来）时不产出 1×1 白图，直接视作无可导出内容
@@ -114,11 +169,13 @@ export async function renderDraftSnapshot(opts: {
   ctx.strokeStyle = INK;
   ctx.fillStyle = INK;
   ctx.scale(scale, scale);
-  drawStrokes(ctx, opts.strokes);
   for (const img of opts.images) {
     const el = await loadImage(img.src);
     if (el) ctx.drawImage(el, img.x, img.y, img.w, img.h);
   }
+  // 与页面图层顺序一致：贴图 → 文本 → 笔迹
+  drawSnapshotTexts(ctx, texts, height);
+  drawStrokes(ctx, opts.strokes);
   try {
     return canvas.toDataURL('image/jpeg', opts.quality ?? 0.85);
   } catch {

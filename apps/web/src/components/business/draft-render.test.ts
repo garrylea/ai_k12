@@ -48,6 +48,12 @@ function makeCtx(): { ctx: CanvasRenderingContext2D; rec: CtxRecord } {
     fillRect: push('fillRect'),
     drawImage: push('drawImage'),
     scale: push('scale'),
+    save: push('save'),
+    restore: push('restore'),
+    fillText: push('fillText'),
+    measureText: (s: string) => ({ width: s.length * 8 }),
+    font: '',
+    textBaseline: 'top',
     setLineDash: (segs: number[]) => { rec.dashes.push([...(segs ?? [])]); },
     lineCap: 'butt',
     lineJoin: 'miter',
@@ -275,5 +281,25 @@ describe('renderDraftSnapshot', () => {
     });
     expect(out).toBe('data:image/jpeg;base64,AAA');
     expect(rec.ops).not.toContain('drawImage');
+  });
+
+  it('只有文本也算有内容，并按行绘制', async () => {
+    const out = await renderDraftSnapshot({
+      strokes: [], images: [],
+      texts: [{ x: 10, y: 20, w: 100, text: '第一行\n第二行' }],
+      width: 400, height: 300,
+    });
+    expect(out).toBe('data:image/jpeg;base64,AAA');
+    expect(rec.calls.filter((c) => c.op === 'fillText').map((c) => c.args[0]))
+      .toEqual(['第一行', '第二行']);
+  });
+
+  it('文本为空字符串时不产生 fillText', async () => {
+    await renderDraftSnapshot({
+      strokes: [], images: [],
+      texts: [{ x: 0, y: 0, w: 100, text: '   ' }],
+      width: 100, height: 100,
+    });
+    expect(rec.calls.some((c) => c.op === 'fillText')).toBe(false);
   });
 });
