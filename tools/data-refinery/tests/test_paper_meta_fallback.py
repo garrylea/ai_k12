@@ -24,6 +24,23 @@ PAPER_MD = """# 初三年级数学学科试卷
 学校：____ 班级：____ 姓名：____
 """
 
+SELF_BUILT_MD = """## 试卷
+
+1. 若 $a>0$，判断 $a+1>0$ 是否正确。
+
+## 参考答案
+
+1.
+### 答案
+正确。
+
+### 思路
+由 $a>0$ 得 $a+1>1>0$。
+
+### 解析
+因为 $a>0$，所以 $a+1>0$。
+"""
+
 
 # === 目录段 ===
 
@@ -116,6 +133,26 @@ def test_meta_from_sidecar_refuses_incomplete():
     assert meta_from_sidecar(BAD_REL, {"merged": {"grade": "初三"}}) is None
 
 
+def test_meta_from_sidecar_without_path_parts_self_built():
+    """自建卷目录不是「学科/学段/学期/年份」：靠 sidecar 里的学科/学段还原。"""
+    rel = "数学/初中/自建题/自建专项题1.jsonl"
+    sidecar = {"merged": {
+        "title": "自建专项题1", "district": "", "grade": "初三", "year": 2026,
+        "semester": "first", "exam_type": "自建专题",
+        "subject": "数学", "grade_band": "junior", "file_type": "试卷",
+    }}
+    meta = meta_from_sidecar(rel, sidecar)
+    assert meta is not None
+    assert (meta.subject, meta.grade_band, meta.file_type) == ("数学", "junior", "试卷")
+    assert (meta.year, meta.semester, meta.exam_type) == (2026, "first", "自建专题")
+
+
+def test_meta_from_sidecar_self_built_refuses_incomplete():
+    rel = "数学/初中/自建题/自建专项题1.jsonl"
+    assert meta_from_sidecar(rel, {"merged": {"title": "x", "grade": "初三",
+                                             "exam_type": "自建专题"}}) is None
+
+
 # === 第 4 步整体 ===
 
 def _run(tmp_path, md_text, name="2026北京北京中学初三（上）期中数学", file=None):
@@ -168,3 +205,30 @@ def test_paper_meta_cli_skips_when_not_interactive(tmp_path, monkeypatch):
     rc, rel = _run(tmp_path, PAPER_MD, name="随便起的名字")
     assert rc == 0
     assert not (tmp_path / "meta" / rel.with_suffix(".json")).exists()
+
+
+def test_paper_meta_cli_self_built_nonstandard_path(tmp_path):
+    """--self-built：目录不在 first/年份 下也能写 sidecar（学科/学段来自路径）。"""
+    name = "自建专项题1"
+    md_dir = tmp_path / "md/数学/初中/自建题"
+    md_dir.mkdir(parents=True)
+    (md_dir / f"{name}.md").write_text(SELF_BUILT_MD, encoding="utf-8")
+    cfg = RefineryConfig.from_env(output_dir=str(tmp_path))
+    args = SimpleNamespace(
+        input_dir=None, output_dir=str(tmp_path), file=name,
+        dry_run=False, no_llm=True, source="all", subject="数学",
+        stage=None, term=None, year=None, self_built=True,
+    )
+    assert paper_meta_cli.run(cfg, args) == 0
+
+    rel = Path("数学/初中/自建题") / f"{name}.jsonl"
+    sidecar = tmp_path / "meta" / rel.with_suffix(".json")
+    assert sidecar.exists()
+    text = sidecar.read_text(encoding="utf-8")
+    assert '"subject": "数学"' in text
+    assert '"grade_band": "junior"' in text
+    assert '"exam_type": "自建专题"' in text
+    # db_loader 能凭这份 sidecar 还原 PaperMeta
+    from paper_head import meta_from_sidecar
+    meta = meta_from_sidecar(rel.as_posix(), __import__("json").loads(text))
+    assert meta is not None and meta.grade_band == "junior"

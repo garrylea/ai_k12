@@ -343,6 +343,11 @@ def write_sidecar(output_dir: Path, rel_jsonl: str | Path, head: HeadMeta,
         "year": merged.year,
         "semester": merged.semester,
         "exam_type": merged.exam_type,
+        # 自建专题卷目录不在「学科/学段/学期/年份」下，db_loader 靠这三项
+        # 在 parse_path_parts 失败时还原 PaperMeta（见 meta_from_sidecar）。
+        "subject": merged.subject,
+        "grade_band": merged.grade_band,
+        "file_type": merged.file_type,
     }
     if notes:
         payload["notes"] = notes
@@ -359,14 +364,31 @@ def meta_from_sidecar(rel_jsonl: str | Path, sidecar: dict) -> PaperMeta | None:
 
     merged = sidecar.get("merged") or {}
     parts = parse_path_parts(str(rel_jsonl).replace("\\", "/"))
-    if parts is None:
-        return None
     grade = merged.get("grade") or sidecar.get("grade")
     exam_type = merged.get("exam_type")
     title = merged.get("title")
-    if not (grade and exam_type and title):
-        return None
     district = merged.get("district", sidecar.get("district")) or ""
     school = sidecar.get("school")
+    if parts is None:
+        # 自建专题卷：目录不是「学科/学段/学期/年份」，学科/学段/文件类型
+        # 由 paper_meta_cli --self-built 写进 merged；字段不齐仍拒收。
+        subject = merged.get("subject")
+        grade_band = merged.get("grade_band")
+        if not (subject and grade_band and grade and exam_type and title):
+            return None
+        return PaperMeta(
+            subject=subject,
+            grade=grade,
+            grade_band=grade_band,
+            semester=merged.get("semester") or "first",
+            year=int(merged.get("year") or 0),
+            district=district,
+            exam_type=exam_type,
+            file_type=merged.get("file_type") or "试卷",
+            title=title,
+            location=district or None,
+        )
+    if not (grade and exam_type and title):
+        return None
     meta = build_paper_meta(parts, grade, exam_type, district or "", school)
     return replace(meta, title=title)

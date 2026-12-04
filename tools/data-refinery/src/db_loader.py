@@ -1536,15 +1536,16 @@ class DbLoader:
                 if qid is None:
                     self._exec(
                         "INSERT INTO questions (subject_id, group_id, group_order, sub_no, type, difficulty, full_score, "
-                        "content, options, answer, explanation, material_text, material_url, "
+                        "content, options, answer, explanation, approach, material_text, material_url, "
                         "grade_band, source, source_year, content_hash, is_active) "
-                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                         (sid, q.get("group_id"), q.get("group_order"), q.get("sub_no") or 0,
                          q.get("type"), q.get("difficulty"),
                          q.get("full_score"),
                          content,
                          json.dumps(opts, ensure_ascii=False) if opts is not None else None,
-                         q.get("answer") or "", q.get("explanation"), q.get("material_text"),
+                         q.get("answer") or "", q.get("explanation"), q.get("approach"),
+                         q.get("material_text"),
                          q.get("material_url"),
                          q.get("grade_band"), q.get("source"), q.get("source_year"),
                          chash,

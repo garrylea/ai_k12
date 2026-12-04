@@ -130,6 +130,40 @@ card 分析发现的新小节由 `toc_merge` 在入库前合并进
 > **只导试卷（zgkao）请用 `import_cli`**：它在同样四步之后多一个第 5 步「答案回填」
 > （试卷 md → `questions.answer`，默认只补空答案）。见使用手册 §4.11 / §5.0。
 
+### 0.1 自建专题卷（`--self-built`）
+
+手工写的单文件试卷，不走 MinerU，也不跑答案回填：
+
+```bash
+python src/import_cli.py --file "自建专项题1" --self-built --preview   # 只看切题，不调 LLM/不写库
+python src/import_cli.py --file "自建专项题1" --self-built             # 物化 + 建卷 + 入库
+```
+
+格式（答案小标题的冒号可有可无）：
+
+```md
+## 试卷
+1. 题干……
+![](images/fig1.jpg)
+
+## 参考答案
+1.
+### 答案
+……
+### 思路
+……
+### 解析
+……（可内嵌 <svg>）
+```
+
+- 答案区标题 `## 答案` / `## 参考答案` 均可；`解析` 写入 `questions.explanation`，
+  `思路` 写入 `questions.approach`（内嵌 `<svg>` 原样保留，前端能渲染）。
+- 目录前两段必须是「学科/学段」（如 `数学/初中/自建题/`）；年份默认当前年、学期默认
+  `first`，文件名带 `初一/初二/初三/高一…` 时自动取年级，否则按学段默认（初中→初三）。
+- 图片放本卷 `images/` 下用 `![](images/xxx.jpg)` 引用，publish 会物化到本卷资源目录；
+  直接复制别卷的 `questions/...` 也可以，`--self-built` 会先拷到本卷 `images/` 再改写。
+- 该参数自动跳过 convert（手工 md 无 PDF）与答案回填（答案已在 md 里）。
+
 ### 1. convert：素材 → Markdown
 
 ```bash

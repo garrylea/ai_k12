@@ -1,7 +1,9 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from extract_cli import _load_prompt, _match_source
+import pytest
+
+from extract_cli import _load_prompt, _match_source, parse_args
 from markdown_scanner import MarkdownSource
 
 
@@ -926,3 +928,8 @@ def test_fallback_label_keeps_question():
     assert lab.difficulty == 2
     assert lab.answer == "A"
     assert lab.is_complete is True
+
+
+def test_self_built_requires_file():
+    with pytest.raises(SystemExit):
+        parse_args(["--self-built"])

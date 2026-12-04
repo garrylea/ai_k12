@@ -115,6 +115,11 @@ def parse_args(argv=None):
     parser.add_argument("--redo", action="store_true", help="等价于 --reconvert --re-extract --re-publish")
     parser.add_argument("--questions-only", action="store_true", help="入库只写试卷题（不碰教材卡）")
     parser.add_argument("--cards-only", action="store_true", help="入库只写教材卡（不碰试卷题）")
+    parser.add_argument("--self-built", action="store_true",
+                        help="自建专题卷：## 试卷 + ## 参考答案 + 每题 "
+                             "### 答案/思路/解析（解析写入 explanation）；"
+                             "自动跳过 convert（手工 md 无 PDF）与答案回填（答案已在 md 里）。"
+                             "需配合 --file/--files 指定自建卷")
     parser.add_argument("--interval", type=float, default=0.0,
                         help="extract 每次 LLM 调用后 sleep 秒数（默认 0）")
     parser.add_argument("--batch-size", type=int, default=0,
@@ -126,6 +131,10 @@ def parse_args(argv=None):
         parser.error("--questions-only 与 --cards-only 互斥")
     if args.files and args.file:
         parser.error("--files 与 --file 只能用一个（--files 就是多个 --file）")
+    if args.self_built and not (args.file or args.files):
+        parser.error("--self-built 需要 --file/--files 指定自建卷")
+    if args.self_built and args.cards_only:
+        parser.error("--self-built 只用于自建专题试卷，不能与 --cards-only 同用")
     if args.paper_id is not None:
         if not args.answers:
             parser.error("--paper-id 只用于 --answers 的 .md 答案文档；"
@@ -140,7 +149,7 @@ def parse_args(argv=None):
             (args.subject, "--subject"), (args.stage, "--stage"), (args.term, "--term"),
             (args.year, "--year"), (args.file, "--file"), (args.files, "--files"),
             (args.preview, "--preview"), (args.cards_only, "--cards-only"),
-            (args.fix_only, "--fix-only"),
+            (args.fix_only, "--fix-only"), (args.self_built, "--self-built"),
             (args.reconvert, "--reconvert"), (args.re_extract, "--re-extract"),
             (args.re_publish, "--re-publish"), (args.redo, "--redo"),
         ):
@@ -156,6 +165,7 @@ def parse_args(argv=None):
         # 这些开关和「只补题」语义相反：同给会让用户以为会重建/导入，实际都被跳过
         for given, flag in (            (args.answers, "--answers"),
             (args.cards_only, "--cards-only"),
+            (args.self_built, "--self-built"),
             (args.reconvert, "--reconvert"),
             (args.re_extract, "--re-extract"),
             (args.re_publish, "--re-publish"),
@@ -215,6 +225,8 @@ def extract_argv(args) -> list[str]:
         argv += ["--file-exact", exact]
     elif args.file:
         argv += ["--file", args.file]
+    if args.self_built:
+        argv.append("--self-built")
     if args.dry_run or args.preview:
         argv.append("--dry-run")
     if args.re_extract or args.redo:
@@ -251,6 +263,8 @@ def meta_argv(args) -> list[str]:
         argv += ["--file-exact", exact]
     elif args.file:
         argv += ["--file", args.file]
+    if args.self_built:
+        argv.append("--self-built")
     if args.dry_run:
         argv.append("--dry-run")
     return argv
@@ -357,6 +371,14 @@ def _print_no_match(args, scope, candidates: list[Path]) -> None:
             print(f"           - {rel.as_posix()}", flush=True)
         if len(ordered) > 5:
             print(f"           …另有 {len(ordered) - 5} 份", flush=True)
+        if getattr(args, "self_built", False):
+            # 自建卷常被文件名一字之差卡住（「自建专题1」vs「自建专项题1」）；
+            # 直接把自建目录下的候选列出来，省得翻 728 份素材。
+            built = [c for c in candidates if "自建" in normalize_path(c)]
+            if built:
+                print("         自建卷候选（--file 用完整文件名）：", flush=True)
+                for rel in built[:10]:
+                    print(f"           - {rel.as_posix()}", flush=True)
         print("         换个关键词，或去掉 --year/--subject 扩大范围。", flush=True)
     else:
         where = scope_prefix(args.subject, args.stage, args.term, args.year) or "全部素材"
@@ -817,6 +839,13 @@ def _confirm_reload(args) -> int | None:
 def _execute(args) -> int:
     """按 args 里的范围跑完整管线（单卷/单批）。"""
     answers_only = _answers_only(args)
+    if args.self_built:
+        # 自建卷是手工 md：没有 PDF 可转（也避免 MinerU token 拦截）；
+        # 答案/思路/解析已在 md 里切好，不让 answer_backfill 再碰。
+        args.skip_convert = True
+        args.skip_answers = True
+        print("=== 自建专题卷（--self-built）：跳过 convert 与答案回填 ===",
+              flush=True)
     if args.preview:
         # --preview：只跑 convert（必要时生成 md）+ extract --dry-run（打印切题），
         # 其余阶段全关；不调 LLM、不写库。

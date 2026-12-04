@@ -110,8 +110,14 @@ def parse_args(argv=None):
                         help="批次之间 sleep 秒数（默认 0）")
     parser.add_argument("--label-batch-size", type=int, default=1,
                         help="仅 questions（试卷）：每 N 题一批调 LLM。0=全部一次，1=每题一次（默认）")
+    parser.add_argument("--self-built", action="store_true",
+                        help="自建专题卷格式：## 试卷 + ## 参考答案 + 每题 "
+                             "### 答案/思路/解析（解析写入 explanation）；需配合 --file/--file-exact 指定单卷")
     parser.add_argument("--dry-run", action="store_true", help="只打印将要处理的 Markdown")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.self_built and not (args.file or args.file_exact):
+        parser.error("--self-built 需要 --file/--file-exact 指定单份自建卷")
+    return args
 
 
 def _load_prompt(kind: str) -> str:
@@ -184,7 +190,9 @@ def _preview_text(text: str, *, head: int, tail: int = 0) -> str:
     return s
 
 
-def _print_split_preview(source: MarkdownSource, *, detailed: bool) -> None:
+def _print_split_preview(source: MarkdownSource, *, detailed: bool,
+                         self_built: bool = False,
+                         assets_root: Path | None = None) -> None:
     """--dry-run：打印 md 切出的题目，供人工比对是否切错（不调 LLM）。
 
     每题打印「题号 / 选项数 / 答案首 24 字 / 材料有无 / 题干首 40 字+尾 10 字」；
@@ -193,7 +201,9 @@ def _print_split_preview(source: MarkdownSource, *, detailed: bool) -> None:
     from question_extract import preview_split_questions
 
     try:
-        questions, strategy = preview_split_questions(source)
+        questions, strategy = preview_split_questions(
+            source, self_built=self_built, assets_root=assets_root,
+        )
     except Exception as e:  # 预览失败不能影响 dry-run 的其余输出
         print(f"  [WARN] 切题预览失败：{type(e).__name__}: {e}", flush=True)
         return
@@ -535,10 +545,14 @@ def main(argv=None):
     err_log_path = config.output_dir / "labeling_errors.jsonl"
 
     sources = [s for s in scanner.scan() if _match_source(s, args.source)]
-    scope = build_scope(
-        subject=args.subject, stage=args.stage, term=args.term, year=args.year,
-        file=args.file, file_exact=args.file_exact,
-    )
+    if args.self_built:
+        # 自建卷目录不在「学科/学段/学期/年份」下，维度过滤必然失配；只按文件定位。
+        scope = build_scope(file=args.file, file_exact=args.file_exact)
+    else:
+        scope = build_scope(
+            subject=args.subject, stage=args.stage, term=args.term, year=args.year,
+            file=args.file, file_exact=args.file_exact,
+        )
     if scope.active:
         sources = [s for s in sources if match_scope(s.rel_path / s.md_path.name, scope)]
         print(f"[scope] {describe(scope)} -> {len(sources)} 个文件", flush=True)
@@ -552,6 +566,10 @@ def main(argv=None):
               "`python3 src/import_cli.py --file <卷名> --preview` "
               "会一步完成转换并打印切题结果（不调 LLM、不入库）", flush=True)
         return
+    if args.self_built and len(sources) != 1:
+        print(f"[ERROR] --self-built 只支持单份自建卷，当前命中 {len(sources)} 份；"
+              f"请用更精确的 --file", flush=True)
+        return 2
     if args.dry_run:
         detailed = len(sources) == 1  # 只对单卷打印逐题明细，避免整学科刷屏
         # 切题预览要跑一次 split（不调 LLM，但整学科上百卷会明显变慢），
@@ -562,16 +580,22 @@ def main(argv=None):
                   f"用 --file 指定单卷可看逐题明细", flush=True)
         for s in sources:
             key = str(s.rel_path / s.md_path.name)
-            try:
-                kind = resolve_kind(key, s.md_path.name, s.md_path, kind_cache,
-                                    allow_ask=False)
+            if args.self_built:
+                kind = KIND_PAPER
                 label = KIND_LABELS[kind]
-            except MaterialKindUnknown:
-                kind = None
-                label = "类型未知（正式执行时会问你）"
+            else:
+                try:
+                    kind = resolve_kind(key, s.md_path.name, s.md_path, kind_cache,
+                                        allow_ask=False)
+                    label = KIND_LABELS[kind]
+                except MaterialKindUnknown:
+                    kind = None
+                    label = "类型未知（正式执行时会问你）"
             print(f"[dry-run] {s.rel_path / s.md_path.name} ({label})", flush=True)
             if kind == KIND_PAPER and preview_enabled:
-                _print_split_preview(s, detailed=detailed)
+                _print_split_preview(s, detailed=detailed,
+                                     self_built=args.self_built,
+                                     assets_root=config.output_dir / "assets")
         return
 
     # --reconvert：清理匹配页的 checkpoint + 删除已有 JSONL
@@ -618,17 +642,21 @@ def main(argv=None):
         # 试卷题（questions）与教材卡（cards）分流：
         # 名称 → 卷面首屏 → 目录结构（同目录有 page_*.md 即教材）→ 都没有就问用户。
         # 判不出时绝不默认当教材：2026-11-03 两份手工丢进来的卷子就是这样静默降级的。
-        try:
-            material_kind = resolve_kind(
-                file_key, source.md_path.name, source.md_path, kind_cache,
-            )
-        except MaterialKindUnknown:
-            print(f"[ERROR] ({idx}/{total_processed}) {file_key}：无法判断素材类型"
-                  f"（文件名、卷面、目录结构都没有试卷/答案/教材特征）", flush=True)
-            print(f"        交互终端下重跑会问你；也可以直接写 "
-                  f"{kind_cache.path}：{{\"{file_key}\": \"paper|answer|textbook\"}}", flush=True)
-            failed += 1
-            continue
+        # --self-built 是用户显式声明，不再猜类型。
+        if args.self_built:
+            material_kind = KIND_PAPER
+        else:
+            try:
+                material_kind = resolve_kind(
+                    file_key, source.md_path.name, source.md_path, kind_cache,
+                )
+            except MaterialKindUnknown:
+                print(f"[ERROR] ({idx}/{total_processed}) {file_key}：无法判断素材类型"
+                      f"（文件名、卷面、目录结构都没有试卷/答案/教材特征）", flush=True)
+                print(f"        交互终端下重跑会问你；也可以直接写 "
+                      f"{kind_cache.path}：{{\"{file_key}\": \"paper|answer|textbook\"}}", flush=True)
+                failed += 1
+                continue
 
         if material_kind == KIND_PAPER:
             from question_extract import extract_questions_file
@@ -636,6 +664,7 @@ def main(argv=None):
                 count = extract_questions_file(
                     source, config, llm, fb_llm_client,
                     extracted_dir, args.label_batch_size,
+                    self_built=args.self_built,
                 )
             except Exception as e:
                 print(f"[ERROR] ({idx}/{total_processed}) {file_key}: {e}", flush=True)

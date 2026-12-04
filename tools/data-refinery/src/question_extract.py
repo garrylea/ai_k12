@@ -33,6 +33,8 @@ from stem_chain import (
     StemIssue, collect_interval_candidates, collect_main_stem_probes,
     select_stem_anchors, select_stem_chains, supports_global_stem_chain,
 )
+from self_built import (materialize_self_built_images,
+                        normalize_self_built_markdown)
 from stem_chain_arbiter import arbitrate_stem_ambiguities
 from subject_codes import subject_code_for_parts
 from subject_strategies import get_strategy
@@ -805,13 +807,28 @@ def _log_post_material_review(output_dir: Path, paper_stem: str,
         print(f"[WARN] 写题后材料复核清单失败：{exc}", flush=True)
 
 
-def _load_prepared_text(md_path: Path) -> str:
+def _load_prepared_text(md_path: Path, *, self_built: bool = False,
+                        assets_root: Path | None = None) -> str:
     """读 MD + 切题前的确定性清洗（不调 LLM、不写盘）。
 
     正式提取与 ``--dry-run`` 预览共用同一段，避免两边口径漂移。
+
+    ``self_built=True`` 时先做自建专题卷的格式归一（答案小标题补冒号、
+    `解析` 改写为 `详解` 以落入 explanation），并把别的卷的规范图片引用
+    拷到本卷 images/ 后改写（避免新卷挂到旧卷资源目录）。
     """
     # 1. 全角括号归一
     text = md_path.read_text(encoding="utf-8")
+    if self_built:
+        text, changed = normalize_self_built_markdown(text)
+        if changed:
+            print(f"[self-built] {md_path.stem}: 规范化答案小标题 {changed} 处",
+                  flush=True)
+        if assets_root is not None:
+            text, copied = materialize_self_built_images(md_path, text, assets_root)
+            if copied:
+                print(f"[self-built] {md_path.stem}: 复制资源图 {copied} 张到"
+                      f" {md_path.parent / 'images'}", flush=True)
     text = normalize_fullwidth_parens(text)
 
     # 2. 答案合并检测（4 case）
@@ -837,7 +854,8 @@ def _load_prepared_text(md_path: Path) -> str:
     return text
 
 
-def preview_split_questions(source) -> tuple[list, object]:
+def preview_split_questions(source, *, self_built: bool = False,
+                            assets_root: Path | None = None) -> tuple[list, object]:
     """预览：只跑「md → 题目」的确定性步骤，不调 LLM、不写盘。
 
     供 ``extract_cli --dry-run`` 打印切题结果，让人先比对有没有切错，
@@ -848,7 +866,8 @@ def preview_split_questions(source) -> tuple[list, object]:
     """
     md_path = source.md_path
     rel_parts = Path(str(source.rel_path)).parts
-    text = _load_prepared_text(md_path)
+    text = _load_prepared_text(md_path, self_built=self_built,
+                               assets_root=assets_root)
     strategy = get_strategy(_subject_code_for(rel_parts))
     questions = split_page(text, md_path, strategy=strategy)
     kept = [q for q in questions if not is_junk_question(q)]
@@ -857,7 +876,8 @@ def preview_split_questions(source) -> tuple[list, object]:
 
 
 def extract_questions_file(source, config, llm, fb_llm,
-                            extracted_dir: Path, label_batch_size: int = 1) -> int:
+                            extracted_dir: Path, label_batch_size: int = 1,
+                            *, self_built: bool = False) -> int:
     """处理单个试卷 MD：切题 + 标注 + 写 JSONL。返回切出的题数。
 
     Args:
@@ -867,6 +887,7 @@ def extract_questions_file(source, config, llm, fb_llm,
         fb_llm: 兜底模型 LLMClient（双模型确认新增 KP）
         extracted_dir: output/extracted
         label_batch_size: 每 N 题一批调 LLM。1=每题单独，0=全部一次
+        self_built: 自建专题卷格式（答案小标题归一、解析→explanation）
 
     Returns:
         切出的题数（0 = 空试卷）
@@ -882,7 +903,9 @@ def extract_questions_file(source, config, llm, fb_llm,
         extracted_dir.parent / "labeling_issues.jsonl", md_path.stem)
 
     # 1-2.6 读 MD → 归一 → 合并答案 → 去二维码 → 洗页码
-    text = _load_prepared_text(md_path)
+    assets_root = Path(config.output_dir) / "assets" if self_built else None
+    text = _load_prepared_text(md_path, self_built=self_built,
+                               assets_root=assets_root)
 
     # 3. 元数据（学科决定切分策略，需在切分前）
     subject_code = _subject_code_for(rel_parts)

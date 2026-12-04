@@ -2,6 +2,18 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-04 data-refinery 新增 `--self-built` 自建专题卷导入
+
+**需求**：老师手写的单文件专题卷（`## 试卷` + `## 参考答案` + 每题 `### 答案/思路/解析`）无法入库：`### 答案` 少冒号 → 整段（含 SVG）进 answer；`解析` 被旧口径归到 approach；目录 `数学/初中/自建题/` 不满足「学科/学段/学期/年份」→ 不建 exam_papers。
+
+**实现**：
+1. 新增 `src/self_built.py`：`normalize_self_built_markdown` **只在答案区**把小标题归一（缺冒号补 `：`；`解析/分析 → 详解` 以落入 explanation，思路仍进 approach），跳过 ``` 围栏、幂等；`materialize_self_built_images` 把别卷的 `questions/...` 规范图引用拷到本卷 `images/` 再改写，避免新卷挂到旧卷资源目录（`a630f54e` vs `06dff626` 的「目录对不上」）；`build_self_built_meta` 在非标准目录按「学科/学段 + 文件名年级 + 当前年/first + 自建专题」生成 PaperMeta。
+2. `--self-built` 接入 `import_cli` / `extract_cli` / `paper_meta_cli`：强制 paper 类型、只用文件范围过滤、单卷校验；`import_cli` 自动跳过 convert（手工 md 无 PDF）与答案回填（答案已在 md 里）。一条命令：`python src/import_cli.py --file "自建专项题1" --self-built`。
+3. sidecar 的 merged 增加 `subject/grade_band/file_type`；`meta_from_sidecar` 在 `parse_path_parts` 失败时用这三项还原 PaperMeta（老 sidecar 缺字段仍拒收）。
+4. 修 `db_loader` 新题 INSERT 漏写 `approach` 的旧 bug——自建卷首次导入不跑答案回填，思路会静默丢失。
+
+**验证**：新增 `tests/test_self_built.py`（7 条）+ paper_meta/import/extract/db_loader 用例；data-refinery 全量 **2468 passed / 10 skipped**；`import_cli --file 自建专项题1 --self-built --preview` 显示 4 题、答案/解析各 4 题。
+
 ## 2026-12-04 草稿白板新增文本工具（Markdown + LaTeX + HTML + SVG）
 
 **需求**：学生要在演算草稿上写带格式的说明，而不是只能手写。工具栏新增「文本」：点画布原位弹输入框，Enter 确认、Shift+Enter 换行、Esc 取消；选中工具下双击（触屏 350ms 内双击轻点）已有文本可再编辑。

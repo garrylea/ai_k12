@@ -824,6 +824,26 @@ class TestLoadQuestionsPaperGrouping:
         upd = [a for sql, a in queries if "UPDATE exam_papers SET question_count" in sql]
         assert upd == [(2, 9)]
 
+    def test_new_question_insert_writes_approach(self):
+        """新插入的题必须带 approach（思路）；自建卷首次入库不靠答案回填。"""
+        q = {"subject_id": "math", "content": "新题干", "type": "short_answer",
+             "group_id": "一", "group_order": 1, "difficulty": 2,
+             "answer": "正确。", "approach": "由 $a>0$ 推出 $a+1>0$。",
+             "explanation": "详细过程", "needs_review": False}
+        loader, queries = _make_loader_seq({
+            "FROM subjects WHERE code": [[(1,)]],
+            "FROM questions WHERE content_hash": [[]],
+            "LAST_INSERT_ID": [[(501,)]],
+        })
+        loader.load_questions([q], paper=(_paper_meta(), 9))
+
+        sql, args = next((s, a) for s, a in queries
+                         if s.startswith("INSERT INTO questions "))
+        assert "approach" in sql
+        assert q["approach"] in args
+        assert q["explanation"] in args
+        assert q["answer"] in args
+
     def test_shared_question_renumber_uses_paper_link_group_order(self):
         """跨卷复用题的本卷题号以 paper_questions.group_order 为准。
 
@@ -1175,7 +1195,7 @@ def test_cross_paper_shared_row_is_split():
     })
     loader.load_questions([q], paper=(_paper_meta(), 667))
     inserts = [a for sql, a in queries if sql.startswith("INSERT INTO questions")]
-    assert inserts and inserts[0][16] == chash  # 新行用带材料指纹的 hash
+    assert inserts and chash in inserts[0]  # 新行用带材料指纹的 hash
     assert not [a for sql, a in queries if sql.startswith("UPDATE questions")]  # 旧行没被覆盖
 
 
