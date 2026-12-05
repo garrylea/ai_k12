@@ -21,6 +21,23 @@ function formatDate(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function historySummary(item: PracticeHistoryItem): string {
+  if (item.objectiveCount == null || item.selfAssessCount == null) {
+    return `共 ${item.totalCount} 题 · 对 ${item.correctCount}/${item.totalCount}`;
+  }
+  const parts = [`共 ${item.totalCount} 题`];
+  if (item.objectiveCount > 0) {
+    parts.push(`客观题答对 ${item.objectiveCorrectCount ?? 0}/${item.objectiveCount}`);
+  }
+  if (item.selfAssessCount > 0) {
+    parts.push(
+      `主观题自评 ${item.selfAssessedCount ?? 0}/${item.selfAssessCount}`
+      + ` · 做对 ${item.selfAssessCorrectCount ?? 0} 道`,
+    );
+  }
+  return parts.join(' · ');
+}
+
 function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown }) {
   const inProgress = item.completedAt === null;
   const sourceLabel = item.source === 'exam'
@@ -58,7 +75,7 @@ function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-[var(--text-secondary)]">
           <span>
-            {`共 ${item.totalCount} 题 · 对 ${item.correctCount}/${item.totalCount}`}
+            {historySummary(item)}
           </span>
           {item.unscoredCount > 0 && (
             <span className="text-xs text-[var(--text-tertiary)]">

@@ -54,6 +54,28 @@ describe('PracticeHistoryPage', () => {
     expect(screen.getByText('考试')).toBeInTheDocument();
   });
 
+  it('含主观自评的记录拆分客观题与主观自评汇总，不混成笼统的「对」', async () => {
+    getPracticeHistoryMock.mockResolvedValue({
+      items: [{
+        ...EXAM_ITEM,
+        totalCount: 4,
+        correctCount: 0,
+        objectiveCount: 1,
+        objectiveCorrectCount: 0,
+        selfAssessCount: 3,
+        selfAssessedCount: 2,
+        selfAssessCorrectCount: 2,
+      }],
+      total: 1, page: 1, pageSize: 20,
+    });
+    render(<MemoryRouter><PracticeHistoryPage /></MemoryRouter>);
+
+    await waitFor(() => expect(screen.getByText('北师大物理实验卷')).toBeInTheDocument());
+    expect(screen.getByText(
+      '共 4 题 · 客观题答对 0/1 · 主观题自评 2/3 · 做对 2 道',
+    )).toBeInTheDocument();
+  });
+
   it('同一套卷子做两次显示两条（session 粒度）', async () => {
     getPracticeHistoryMock.mockResolvedValue({
       items: [EXAM_ITEM, { ...EXAM_ITEM, sessionId: 2, startedAt: '2026-10-31T06:00:00.000Z' }],

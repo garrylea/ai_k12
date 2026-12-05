@@ -9285,6 +9285,21 @@ components:
           type: integer
         correctCount:
           type: integer
+        objectiveCount:
+          type: integer
+          description: 客观题题数（不含主观自评与无参考答案题）
+        objectiveCorrectCount:
+          type: integer
+          description: 客观题答对数；考试主观自评不计入
+        selfAssessCount:
+          type: integer
+          description: 主观自评题数
+        selfAssessedCount:
+          type: integer
+          description: 已完成自评的主观题数
+        selfAssessCorrectCount:
+          type: integer
+          description: 自评做对的主观题数
         unscoredCount:
           type: integer
           description: 无参考答案、不判不计的题数
@@ -9312,6 +9327,13 @@ components:
         method:
           type: string
           nullable: true
+        selfAssessment:
+          type: string
+          enum: [correct, incorrect]
+          nullable: true
+          description: >-
+            主观题最近一次自评。考试 answer 行的 isCorrect 按设计保持 null，
+            读取详情时从 question_self_assessments 合并；null=尚未自评。
         analysis:
           type: string
           nullable: true

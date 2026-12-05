@@ -35,6 +35,36 @@ describe('ExamSessionsRepository.countAnswersBySession', () => {
       total: 10, correct: 7, unscored: 2,
     });
   });
+
+  it('考试主观题计数合并最近一次自评：客观题与主观自评分开统计', async () => {
+    const pool = mockPool([{
+      total: 4,
+      correct: 0,
+      unscored: 0,
+      objectiveCount: 1,
+      objectiveCorrectCount: 0,
+      selfAssessCount: 3,
+      selfAssessedCount: 2,
+      selfAssessCorrectCount: 2,
+    }]);
+    const repo = new ExamSessionsRepository(pool as any);
+
+    const r = await repo.countAnswerBreakdownBySession(9, 7);
+
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('question_self_assessments');
+    expect(params).toEqual([7, 9]);
+    expect(r).toEqual({
+      total: 4,
+      correct: 0,
+      unscored: 0,
+      objectiveCount: 1,
+      objectiveCorrectCount: 0,
+      selfAssessCount: 3,
+      selfAssessedCount: 2,
+      selfAssessCorrectCount: 2,
+    });
+  });
 });
 
 describe('ExamSessionsRepository.findAnswersWithQuestions', () => {

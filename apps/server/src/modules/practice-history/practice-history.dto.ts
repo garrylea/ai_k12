@@ -23,6 +23,13 @@ export interface PracticeHistoryItem {
   /** 计分题数（已排除 method='no_standard_answer' 的无参考答案题）。 */
   totalCount: number;
   correctCount: number;
+  /** 客观题题数与答对数；考试主观自评不计入客观题得分。 */
+  objectiveCount?: number;
+  objectiveCorrectCount?: number;
+  /** 主观自评题数、已自评题数、其中自评做对数。 */
+  selfAssessCount?: number;
+  selfAssessedCount?: number;
+  selfAssessCorrectCount?: number;
   /** 无参考答案、不判不计的题数（974 卷整卷无答案时 totalCount=0、unscoredCount=32（在架题；另有 3 道 is_active=0））。 */
   unscoredCount: number;
 }
@@ -35,6 +42,8 @@ export interface PracticeHistoryQuestion {
   isCorrect: boolean | null;
   score: number | null;
   method: string | null;
+  /** 主观题最近一次自评；考试作答行 is_correct 保持 NULL，由独立自评表恢复。 */
+  selfAssessment: 'correct' | 'incorrect' | null;
   analysis: string | null;
   judgedAt: Date | null;
   /** 题面（考试：questions.content；语文专项：null，改用 passageTitle + passageSentence）。 */

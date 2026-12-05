@@ -40,6 +40,11 @@ function make() {
     listSubmittedByStudent: vi.fn().mockResolvedValue([]),
     countSubmittedByStudent: vi.fn().mockResolvedValue(0),
     countAnswersBySession: vi.fn().mockResolvedValue({ total: 0, correct: 0, unscored: 0 }),
+    countAnswerBreakdownBySession: vi.fn().mockResolvedValue({
+      total: 0, correct: 0, unscored: 0,
+      objectiveCount: 0, objectiveCorrectCount: 0,
+      selfAssessCount: 0, selfAssessedCount: 0, selfAssessCorrectCount: 0,
+    }),
     findAnswersWithQuestions: vi.fn().mockResolvedValue([]),
     findAnswersBySession: vi.fn().mockResolvedValue([]),
     findByIdOwned: vi.fn().mockResolvedValue(null),
@@ -52,6 +57,9 @@ function make() {
   const specialAnswersRepo = {
     listBySession: vi.fn().mockResolvedValue([]),
     countBySession: vi.fn().mockResolvedValue({ total: 0, correct: 0 }),
+  };
+  const selfAssessRepo = {
+    findLatestByStudentAndQuestionIds: vi.fn().mockResolvedValue(new Map()),
   };
   const paperBatchRecordsRepo = {
     listByStudent: vi.fn().mockResolvedValue([]),
@@ -69,7 +77,7 @@ function make() {
   };
   const service = new PracticeHistoryService(
     examSessionsRepo as never, specialSessionsRepo as never,
-    specialAnswersRepo as never, passagesRepo as never,
+    specialAnswersRepo as never, selfAssessRepo as never, passagesRepo as never,
     questionsRepo as never, historyPractice as never,
     paperBatchRecordsRepo as never,
   );
@@ -78,6 +86,7 @@ function make() {
     examSessionsRepo,
     specialSessionsRepo,
     specialAnswersRepo,
+    selfAssessRepo,
     paperBatchRecordsRepo,
     passagesRepo,
     questionsRepo,
@@ -92,7 +101,11 @@ describe('PracticeHistoryService.list', () => {
   it('考试 + 专项合并按开始时间倒序', async () => {
     h.examSessionsRepo.listSubmittedByStudent.mockResolvedValue([mkExamSession()]);
     h.specialSessionsRepo.listByStudent.mockResolvedValue([mkSpecialSession()]);
-    h.examSessionsRepo.countAnswersBySession.mockResolvedValue({ total: 10, correct: 7, unscored: 0 });
+    h.examSessionsRepo.countAnswerBreakdownBySession.mockResolvedValue({
+      total: 10, correct: 7, unscored: 0,
+      objectiveCount: 10, objectiveCorrectCount: 7,
+      selfAssessCount: 0, selfAssessedCount: 0, selfAssessCorrectCount: 0,
+    });
     h.specialAnswersRepo.countBySession.mockResolvedValue({ total: 1, correct: 0 });
     h.examSessionsRepo.countSubmittedByStudent.mockResolvedValue(1);
     h.specialSessionsRepo.countByStudent.mockResolvedValue(1);
@@ -112,9 +125,35 @@ describe('PracticeHistoryService.list', () => {
     expect(r.pageSize).toBe(20);
   });
 
+  it('考试列表项透传客观题/主观自评拆分计数', async () => {
+    h.examSessionsRepo.listSubmittedByStudent.mockResolvedValue([mkExamSession()]);
+    h.examSessionsRepo.countAnswerBreakdownBySession.mockResolvedValue({
+      total: 4, correct: 0, unscored: 0,
+      objectiveCount: 1, objectiveCorrectCount: 0,
+      selfAssessCount: 3, selfAssessedCount: 2, selfAssessCorrectCount: 2,
+    });
+    h.examSessionsRepo.countSubmittedByStudent.mockResolvedValue(1);
+
+    const r = await h.service.list({ studentId: 7 });
+
+    expect(h.examSessionsRepo.countAnswerBreakdownBySession).toHaveBeenCalledWith(1, 7);
+    expect(r.items[0]).toMatchObject({
+      totalCount: 4,
+      objectiveCount: 1,
+      objectiveCorrectCount: 0,
+      selfAssessCount: 3,
+      selfAssessedCount: 2,
+      selfAssessCorrectCount: 2,
+    });
+  });
+
   it('整卷无参考答案：计数块透传 total/correct/unscored（total 已排除无答案题）', async () => {
     h.examSessionsRepo.listSubmittedByStudent.mockResolvedValue([mkExamSession()]);
-    h.examSessionsRepo.countAnswersBySession.mockResolvedValue({ total: 0, correct: 0, unscored: 32 });
+    h.examSessionsRepo.countAnswerBreakdownBySession.mockResolvedValue({
+      total: 0, correct: 0, unscored: 32,
+      objectiveCount: 0, objectiveCorrectCount: 0,
+      selfAssessCount: 0, selfAssessedCount: 0, selfAssessCorrectCount: 0,
+    });
     h.examSessionsRepo.countSubmittedByStudent.mockResolvedValue(1);
 
     const r = await h.service.list({ studentId: 7 });
@@ -290,6 +329,34 @@ describe('PracticeHistoryService.getDetail', () => {
     });
   });
 
+  it('考试详情：主观题合并该生最近一次自评，不被 exam_answers.is_correct=NULL 显示成未判定', async () => {
+    h.examSessionsRepo.findByIdOwned.mockResolvedValue(mkExamSession());
+    h.examSessionsRepo.countAnswersBySession.mockResolvedValue({ total: 1, correct: 0, unscored: 0 });
+    h.examSessionsRepo.findAnswersWithQuestions.mockResolvedValue([
+      {
+        question_id: 101, question_order: 2, answer_text: '我的作答', is_correct: null,
+        score: null, analysis: null, method: 'self_assess',
+        judged_at: new Date('2026-11-01T06:40:00Z'),
+        text: '第2题题面', type: 'short_answer', options: '[]', explanation: null,
+        question_approach: null, answer: '参考答案',
+        material_text: null, material_url: null, is_active: 1,
+      },
+    ]);
+    h.selfAssessRepo.findLatestByStudentAndQuestionIds.mockResolvedValue(
+      new Map([[101, 'correct']]),
+    );
+
+    const r = await h.service.getDetail({ studentId: 7, source: 'exam', sessionId: 1 });
+
+    expect(h.selfAssessRepo.findLatestByStudentAndQuestionIds).toHaveBeenCalledWith(7, [101]);
+    expect(r!.questions[0]).toMatchObject({
+      questionId: 101,
+      isCorrect: null,
+      method: 'self_assess',
+      selfAssessment: 'correct',
+    });
+  });
+
   it('专项详情：语文 passage 回放篇名 + 句原文', async () => {
     h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession());
     h.specialAnswersRepo.countBySession.mockResolvedValue({ total: 1, correct: 0 });
@@ -318,6 +385,36 @@ describe('PracticeHistoryService.getDetail', () => {
     });
     // 同篇只查一次
     expect(h.passagesRepo.findById).toHaveBeenCalledTimes(1);
+  });
+
+  it('专项详情：迁移前主观题 is_correct=NULL 时也恢复最近一次自评', async () => {
+    h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession({
+      id: 6, subject_id: 1, module: 'math_targeted', title: '数学专项',
+    }));
+    h.specialAnswersRepo.countBySession.mockResolvedValue({ total: 1, correct: 0 });
+    h.specialAnswersRepo.listBySession.mockResolvedValue([
+      {
+        id: 1, session_id: 6, question_id: 101, ref_type: 'question', ref_id: null,
+        sentence_index: null, question_order: 1, answer_text: '我的作答',
+        is_correct: null, score: null, method: 'self_assess', self_assess_state: null,
+        analysis: null, judged_at: new Date('2026-10-31T11:35:00Z'),
+        question_content: '题面', question_answer: '参考答案', question_analysis: null,
+        question_approach: null, question_source: null, question_paper_no: 1,
+        question_is_active: 1, question_subject_id: 1, question_material_text: null,
+      },
+    ]);
+    h.selfAssessRepo.findLatestByStudentAndQuestionIds.mockResolvedValue(
+      new Map([[101, 'correct']]),
+    );
+
+    const r = await h.service.getDetail({ studentId: 7, source: 'special', sessionId: 6 });
+
+    expect(h.selfAssessRepo.findLatestByStudentAndQuestionIds).toHaveBeenCalledWith(7, [101]);
+    expect(r!.questions[0]).toMatchObject({
+      isCorrect: null,
+      method: 'self_assess',
+      selfAssessment: 'correct',
+    });
   });
 
   it('含义专项：标准答案按句回查题库（字词 + 深层含义 + 情感），不依赖作答记录', async () => {

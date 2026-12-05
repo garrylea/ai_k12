@@ -33,6 +33,17 @@ export interface ExamAnswerRow {
   updated_at: Date;
 }
 
+export interface ExamAnswerBreakdown {
+  total: number;
+  correct: number;
+  unscored: number;
+  objectiveCount: number;
+  objectiveCorrectCount: number;
+  selfAssessCount: number;
+  selfAssessedCount: number;
+  selfAssessCorrectCount: number;
+}
+
 /** upsertAnswer 入参（isCorrect/method 等判题字段可缺省——在途作答只落 answerText；
  *  isCorrect 传 null = 主观题 self_assess 模式落「不判对错」终态行）。 */
 export interface UpsertAnswerRow {
@@ -230,6 +241,61 @@ export class ExamSessionsRepository {
       total: Number(r.total ?? 0),
       correct: Number(r.correct ?? 0),
       unscored: Number(r.unscored ?? 0),
+    };
+  }
+
+  /**
+   * 练习记录列表拆分口径：客观题与主观自评分开计数。
+   *
+   * 考试提交时主观题 `exam_answers.is_correct` 按设计保留 NULL，最近一次自评在
+   * `question_self_assessments`；这里必须按学生取每题最大 id，否则仍会把已自评题
+   * 当成待自评/未判定。
+   */
+  async countAnswerBreakdownBySession(
+    sessionId: number,
+    studentId: number,
+  ): Promise<ExamAnswerBreakdown> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT COALESCE(SUM(COALESCE(ea.method,'') <> 'no_standard_answer'),0) AS total,
+              COALESCE(SUM(ea.is_correct = 1),0) AS correct,
+              COALESCE(SUM(ea.method = 'no_standard_answer'),0) AS unscored,
+              COALESCE(SUM(
+                COALESCE(ea.method,'') <> 'no_standard_answer'
+                AND COALESCE(ea.method,'') <> 'self_assess'
+              ),0) AS objectiveCount,
+              COALESCE(SUM(
+                COALESCE(ea.method,'') <> 'no_standard_answer'
+                AND COALESCE(ea.method,'') <> 'self_assess'
+                AND ea.is_correct = 1
+              ),0) AS objectiveCorrectCount,
+              COALESCE(SUM(ea.method = 'self_assess'),0) AS selfAssessCount,
+              COALESCE(SUM(
+                ea.method = 'self_assess'
+                AND (ea.is_correct IS NOT NULL OR sa.assessment IS NOT NULL)
+              ),0) AS selfAssessedCount,
+              COALESCE(SUM(
+                ea.method = 'self_assess'
+                AND (ea.is_correct = 1 OR sa.assessment = 'correct')
+              ),0) AS selfAssessCorrectCount
+       FROM exam_answers ea
+       LEFT JOIN question_self_assessments sa ON sa.id = (
+         SELECT MAX(sa2.id) FROM question_self_assessments sa2
+         WHERE sa2.student_id = ? AND sa2.question_id = ea.question_id
+       )
+       WHERE ea.session_id = ?`,
+      [studentId, sessionId],
+    );
+    const r = rows[0] as Record<string, number | string | null>;
+    const n = (key: string) => Number(r[key] ?? 0);
+    return {
+      total: n('total'),
+      correct: n('correct'),
+      unscored: n('unscored'),
+      objectiveCount: n('objectiveCount'),
+      objectiveCorrectCount: n('objectiveCorrectCount'),
+      selfAssessCount: n('selfAssessCount'),
+      selfAssessedCount: n('selfAssessedCount'),
+      selfAssessCorrectCount: n('selfAssessCorrectCount'),
     };
   }
 

@@ -3,6 +3,7 @@ import { ExamSessionsRepository } from '../../database/repositories/exam-session
 import { SpecialPracticeSessionsRepository } from '../../database/repositories/special-practice-sessions.repo.js';
 import { SpecialAnswerRecordsRepository } from '../../database/repositories/special-answer-records.repo.js';
 import { PaperPracticeBatchRecordsRepository } from '../../database/repositories/paper-practice-batch-records.repo.js';
+import { QuestionSelfAssessmentsRepository } from '../../database/repositories/question-self-assessments.repo.js';
 import {
   ChinesePassagesRepository, toSentences, toKeyTerms, toSentenceMeanings,
   type PassageSentence,
@@ -75,6 +76,7 @@ export class PracticeHistoryService {
     private readonly examSessionsRepo: ExamSessionsRepository,
     private readonly specialSessionsRepo: SpecialPracticeSessionsRepository,
     private readonly specialAnswersRepo: SpecialAnswerRecordsRepository,
+    private readonly selfAssessRepo: QuestionSelfAssessmentsRepository,
     private readonly passagesRepo: ChinesePassagesRepository,
     private readonly questionsRepo: QuestionsRepository,
     private readonly historyPractice: HistoryPracticeService,
@@ -103,7 +105,7 @@ export class PracticeHistoryService {
     ]);
 
     const examItems = await Promise.all(exams.map(async (e): Promise<PracticeHistoryItem> => {
-      const c = await this.examSessionsRepo.countAnswersBySession(e.id);
+      const c = await this.examSessionsRepo.countAnswerBreakdownBySession(e.id, e.student_id);
       return {
         source: 'exam',
         sessionId: e.id,
@@ -115,6 +117,11 @@ export class PracticeHistoryService {
         totalCount: c.total,
         correctCount: c.correct,
         unscoredCount: c.unscored,
+        objectiveCount: c.objectiveCount,
+        objectiveCorrectCount: c.objectiveCorrectCount,
+        selfAssessCount: c.selfAssessCount,
+        selfAssessedCount: c.selfAssessedCount,
+        selfAssessCorrectCount: c.selfAssessCorrectCount,
       };
     }));
     const specialItems = await Promise.all(specials.map(async (s): Promise<PracticeHistoryItem> => {
@@ -186,6 +193,12 @@ export class PracticeHistoryService {
       const questionIds = answers
         .map((a) => a.question_id)
         .filter((id): id is number => id != null);
+      const selfAssessed = await this.selfAssessRepo.findLatestByStudentAndQuestionIds(
+        input.studentId,
+        answers
+          .filter((a) => a.question_id != null && a.method === 'self_assess')
+          .map((a) => a.question_id as number),
+      );
       // 语文按「知识点顶层模块」判定（阅读/写作不开放）；数学/物理仍按「有知识点」。
       const isChinese = session.subject_id === SUBJECT_CHINESE;
       const kpMap = isChinese
@@ -217,6 +230,9 @@ export class PracticeHistoryService {
             isCorrect: a.is_correct === null ? null : a.is_correct === 1,
             score: a.score !== null ? Number(a.score) : null,
             method: a.method,
+            selfAssessment: a.question_id == null
+              ? null
+              : selfAssessed.get(a.question_id) ?? null,
             analysis: a.analysis,
             judgedAt: a.judged_at,
             questionContent: a.text,
@@ -270,7 +286,7 @@ export class PracticeHistoryService {
           correctCount: Number(record.correct_count),
           unscoredCount: Number(record.unscored_count),
         },
-        questions: await this.buildSpecialQuestions(session, answers),
+        questions: await this.buildSpecialQuestions(session, answers, input.studentId),
       };
     }
 
@@ -287,7 +303,7 @@ export class PracticeHistoryService {
         completedAt: session.completed_at, totalCount: count.total, correctCount: count.correct,
         unscoredCount: 0,
       },
-      questions: await this.buildSpecialQuestions(session, answers),
+      questions: await this.buildSpecialQuestions(session, answers, input.studentId),
     };
   }
 
@@ -315,10 +331,17 @@ export class PracticeHistoryService {
       ref_id: number | null;
       sentence_index: number | null;
     }>,
+    studentId: number,
   ): Promise<PracticeHistoryQuestion[]> {
     const questionIds = answers
       .map((a) => a.question_id)
       .filter((id): id is number => id != null);
+    const selfAssessed = await this.selfAssessRepo.findLatestByStudentAndQuestionIds(
+      studentId,
+      answers
+        .filter((a) => a.question_id != null && a.method === 'self_assess' && a.is_correct === null)
+        .map((a) => a.question_id as number),
+    );
     const isChinese = session.subject_id === SUBJECT_CHINESE;
     const kpMap = isChinese
       ? new Map<number, number>()
@@ -373,6 +396,15 @@ export class PracticeHistoryService {
         isCorrect: a.is_correct === null ? null : a.is_correct === 1,
         score: a.score !== null ? Number(a.score) : null,
         method: a.method,
+        selfAssessment: a.method !== 'self_assess'
+          ? null
+          : a.is_correct === 1
+            ? 'correct'
+            : a.is_correct === 0
+              ? 'incorrect'
+              : a.question_id == null
+                ? null
+                : selfAssessed.get(a.question_id) ?? null,
         analysis: a.analysis,
         judgedAt: a.judged_at,
         questionContent: a.question_content,

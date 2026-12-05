@@ -114,10 +114,12 @@ function StatusBadge({
   isCorrect,
   answered,
   method,
+  selfAssessment,
 }: {
   isCorrect: boolean | null;
   answered: boolean;
   method: string | null;
+  selfAssessment?: 'correct' | 'incorrect' | null;
 }) {
   if (method === 'no_standard_answer') {
     return (
@@ -130,6 +132,36 @@ function StatusBadge({
     return (
       <span className="inline-flex items-center rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--warning)]">
         未作答
+      </span>
+    );
+  }
+  if (method === 'self_assess') {
+    const assessed = selfAssessment
+      ?? (isCorrect === true ? 'correct' : isCorrect === false ? 'incorrect' : null);
+    if (assessed === 'correct') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--success)]">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+          自评做对了
+        </span>
+      );
+    }
+    if (assessed === 'incorrect') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--error)]">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+            <line x1="6" y1="6" x2="18" y2="18" />
+            <line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+          自评做错了
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--text-tertiary)]">
+        未判定
       </span>
     );
   }
@@ -195,7 +227,12 @@ function QuestionCard({
     <li className="rounded-[var(--radius-md)] border border-[var(--bg-subtle)] bg-[var(--bg-card)] p-4">
       <div className="mb-3 flex items-center gap-2">
         <span className="text-sm text-[var(--text-tertiary)]">{`第 ${q.questionOrder} 题`}</span>
-        <StatusBadge isCorrect={q.isCorrect} answered={answered} method={q.method} />
+        <StatusBadge
+          isCorrect={q.isCorrect}
+          answered={answered}
+          method={q.method}
+          selfAssessment={q.selfAssessment}
+        />
         {(q.canRedo || (q.canSimilar && similarCounts.length > 0)) && (
           <div className="ml-auto flex items-center gap-1">
             {q.canRedo && (
@@ -359,6 +396,22 @@ export default function PracticeHistoryDetailPage() {
   const [notFound, setNotFound] = useState(false);
   // 同类型题量 = 学生可用档位 ∩ [1,2,3,5]；空数组 → 不渲染同类型入口
   const [similarCounts, setSimilarCounts] = useState<number[]>([]);
+
+  const objectiveQuestions = (data?.questions ?? []).filter(
+    (q) => q.method !== 'self_assess' && q.method !== 'no_standard_answer',
+  );
+  const objectiveCorrectCount = objectiveQuestions.filter((q) => q.isCorrect === true).length;
+  const selfAssessQuestions = (data?.questions ?? []).filter(
+    (q) => q.method === 'self_assess',
+  );
+  const selfAssessedQuestions = selfAssessQuestions.filter((q) =>
+    q.selfAssessment != null || q.isCorrect != null,
+  );
+  const selfAssessCorrectCount = selfAssessQuestions.filter((q) => {
+    const assessment = q.selfAssessment
+      ?? (q.isCorrect === true ? 'correct' : q.isCorrect === false ? 'incorrect' : null);
+    return assessment === 'correct';
+  }).length;
 
   useEffect(() => {
     if (source !== 'exam' && source !== 'special' && source !== 'paper_practice') {
@@ -545,9 +598,25 @@ export default function PracticeHistoryDetailPage() {
             </div>
             <div className="text-right">
               <p className="text-2xl font-bold tabular-nums text-[var(--text-primary)]">
-                {`${session.correctCount}/${session.totalCount}`}
+                {objectiveQuestions.length > 0
+                  ? `${objectiveCorrectCount}/${objectiveQuestions.length}`
+                  : selfAssessQuestions.length > 0
+                    ? '0/0'
+                  : `${session.correctCount}/${session.totalCount}`}
               </p>
-              <p className="text-xs text-[var(--text-tertiary)]">答对</p>
+              <p className="text-xs text-[var(--text-tertiary)]">
+                {objectiveQuestions.length > 0 || selfAssessQuestions.length > 0
+                  ? '客观题答对'
+                  : '答对'}
+              </p>
+              {selfAssessQuestions.length > 0 && (
+                <p
+                  className="mt-1 text-xs text-[var(--text-tertiary)]"
+                  data-testid="history-self-assess-summary"
+                >
+                  {`主观题已自评 ${selfAssessedQuestions.length}/${selfAssessQuestions.length} · 做对 ${selfAssessCorrectCount} 道`}
+                </p>
+              )}
               {session.unscoredCount > 0 && (
                 <p className="mt-1 text-xs text-[var(--text-tertiary)]">
                   {`无参考答案 ${session.unscoredCount} 题 · 不计分`}

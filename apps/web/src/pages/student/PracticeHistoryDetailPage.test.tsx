@@ -193,6 +193,53 @@ describe('PracticeHistoryDetailPage', () => {
     expect(material.className).toContain('md-prose');
   });
 
+  it('考试主观题恢复最近一次自评：做对/做错分别显示，未自评显示未判定', async () => {
+    getDetailMock.mockResolvedValue({
+      session: { ...EXAM_SESSION, totalCount: 3, correctCount: 0 },
+      questions: [
+        {
+          questionId: 101, questionOrder: 1, answerText: '我的作答', isCorrect: null,
+          score: null, method: 'self_assess', selfAssessment: 'correct', analysis: null,
+          judgedAt: '2026-11-01T06:40:00.000Z', materialText: null, materialUrl: null,
+          questionContent: '已自评题', questionAnswer: '参考答案', questionAnalysis: null,
+          refType: 'question', refId: null, sentenceIndex: null,
+          passageTitle: null, passageSentence: null,
+          canRedo: false, canSimilar: false,
+        },
+        {
+          questionId: 102, questionOrder: 2, answerText: '还没自评', isCorrect: null,
+          score: null, method: 'self_assess', selfAssessment: null, analysis: null,
+          judgedAt: '2026-11-01T06:40:00.000Z', materialText: null, materialUrl: null,
+          questionContent: '待自评题', questionAnswer: '参考答案', questionAnalysis: null,
+          refType: 'question', refId: null, sentenceIndex: null,
+          passageTitle: null, passageSentence: null,
+          canRedo: false, canSimilar: false,
+        },
+        {
+          questionId: 103, questionOrder: 3, answerText: '我也做错了', isCorrect: null,
+          score: null, method: 'self_assess', selfAssessment: 'incorrect', analysis: null,
+          judgedAt: '2026-11-01T06:40:00.000Z', materialText: null, materialUrl: null,
+          questionContent: '自评做错题', questionAnswer: '参考答案', questionAnalysis: null,
+          refType: 'question', refId: null, sentenceIndex: null,
+          passageTitle: null, passageSentence: null,
+          canRedo: false, canSimilar: false,
+        },
+      ],
+    });
+
+    renderAt('exam', '1');
+
+    await waitFor(() => expect(screen.getByText('已自评题')).toBeInTheDocument());
+    expect(screen.getByText('自评做对了')).toBeInTheDocument();
+    expect(screen.getByText('自评做错了')).toBeInTheDocument();
+    expect(screen.getByText('未判定')).toBeInTheDocument();
+    expect(screen.getByText('0/0')).toBeInTheDocument();
+    expect(screen.getByText('客观题答对')).toBeInTheDocument();
+    expect(screen.getByTestId('history-self-assess-summary')).toHaveTextContent(
+      '主观题已自评 2/3 · 做对 1 道',
+    );
+  });
+
   it('分段练习批次详情按 paper_practice 来源加载本组题', async () => {
     getDetailMock.mockResolvedValue({
       session: {
