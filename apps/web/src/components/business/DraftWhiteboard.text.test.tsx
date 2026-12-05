@@ -118,6 +118,23 @@ describe('草稿白板：文本工具', () => {
     fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
     expect(getDraftTexts('q1')).toHaveLength(1);
   });
+
+  it('橡皮划过文本时整段删除，一次手势撤销全部恢复', () => {
+    setDraftTexts('q1', [
+      { id: 't1', x: 100, y: 100, source: '第一段' },
+      { id: 't2', x: 300, y: 200, source: '第二段' },
+    ]);
+    const { container, canvas } = setup();
+    pickTool(container, '橡皮');
+
+    fireEvent.pointerDown(canvas, { pointerId: 4, pointerType: 'mouse', button: 0, clientX: 110, clientY: 110 });
+    fireEvent.pointerMove(canvas, { pointerId: 4, pointerType: 'mouse', buttons: 1, clientX: 310, clientY: 210 });
+    expect(getDraftTexts('q1')).toHaveLength(0);
+
+    fireEvent.pointerUp(canvas, { pointerId: 4, pointerType: 'mouse', clientX: 310, clientY: 210 });
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraftTexts('q1')).toHaveLength(2);
+  });
 });
 
 function dispatchPaste(text: string | null, items: Array<{ kind: string; type?: string }> = []) {

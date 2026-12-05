@@ -1962,9 +1962,21 @@ export function DraftWhiteboard({
   };
 
   const eraseAt = (x: number, y: number) => {
-    const before = strokesRef.current.length;
+    const strokesBefore = strokesRef.current.length;
     strokesRef.current = strokesRef.current.filter((s) => !hitStroke(s, x, y, s.size + ERASER_HIT_SLOP));
-    if (strokesRef.current.length !== before) {
+    const strokesChanged = strokesRef.current.length !== strokesBefore;
+    // 文本按可见包围盒整段擦除；4px 与选中/点选一致，让字形边缘也好擦。
+    const hitTextIds = new Set<string>();
+    for (const t of textsRef.current) {
+      const b = textBounds(t);
+      if (x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4) {
+        hitTextIds.add(t.id);
+      }
+    }
+    if (hitTextIds.size) {
+      updateTexts((prev) => prev.filter((t) => !hitTextIds.has(t.id)));
+    }
+    if (strokesChanged || hitTextIds.size) {
       eraserDirtyRef.current = true;
       // 被擦掉的笔画若在选区内，同步移出（防选中框残留）
       const sel = selectedStrokesRef.current;
@@ -1974,7 +1986,7 @@ export function DraftWhiteboard({
           selectedStrokesRef.current = alive;
         }
       }
-      if (persist) setDraft(questionId, strokesRef.current);
+      if (persist && strokesChanged) setDraft(questionId, strokesRef.current);
       redraw();
     }
   };
