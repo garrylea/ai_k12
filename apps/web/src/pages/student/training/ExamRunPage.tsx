@@ -6,6 +6,7 @@ import { RunExitGuard } from '@/components/business/answer/RunExitGuard';
 import { DraftPanel, DraftIconButton } from '@/components/business/DraftPanel';
 import type { RunnerQuestion } from '@/components/business/answer/types';
 import {
+  ApiError,
   getExamSession,
   submitExamAnswer,
   submitExamSession,
@@ -22,6 +23,16 @@ const SESSION_KEY = 'exam:session';
 
 /** 剩余时间低于该秒数时倒计时变红（--error）。 */
 const LOW_TIME_SECONDS = 5 * 60;
+
+interface DeadlineAnchor {
+  deadlineAtMs: number;
+  /** 服务端时钟 - 浏览器时钟；按每次响应重算，避免本机时钟偏差影响考试。 */
+  clockOffsetMs: number;
+}
+
+function remainingFromDeadline(anchor: DeadlineAnchor): number {
+  return Math.max(0, Math.ceil((anchor.deadlineAtMs - (Date.now() + anchor.clockOffsetMs)) / 1000));
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -63,6 +74,7 @@ export default function ExamRunPage() {
   // 页面级草稿抽屉：考试中始终可见图标；交卷后（currentQ 不再更新）不渲染抽屉
   const [draftOpen, setDraftOpen] = useState(false);
   const [currentQ, setCurrentQ] = useState<RunnerQuestion | null>(null);
+  const deadlineAnchorRef = useRef<DeadlineAnchor | null>(null);
   /** 交卷去重：倒计时归零与 onFinish 可能并发触发。 */
   const submittingRef = useRef(false);
   // 交卷成功跳结果页前放行导航（同步置 ref.current=false 再 navigate，绕开 RunExitGuard 拦截——ref 是同步生效的）
@@ -115,7 +127,18 @@ export default function ExamRunPage() {
         return;
       }
       setSession(info);
-      setRemainingSeconds(info.remainingSeconds);
+      const deadlineAtMs = Date.parse(info.deadlineAt);
+      const serverNowEstimateMs = Number.isFinite(deadlineAtMs)
+        ? deadlineAtMs - info.remainingSeconds * 1000
+        : Date.now();
+      const anchor: DeadlineAnchor = {
+        deadlineAtMs: Number.isFinite(deadlineAtMs)
+          ? deadlineAtMs
+          : Date.now() + info.remainingSeconds * 1000,
+        clockOffsetMs: serverNowEstimateMs - Date.now(),
+      };
+      deadlineAnchorRef.current = anchor;
+      setRemainingSeconds(remainingFromDeadline(anchor));
       // 续考恢复的已答进度（answered 键为 questionId 的字符串形态）
       const answeredKeys = new Set(Object.keys(info.answered ?? {}));
       setAnsweredNs(
@@ -130,13 +153,25 @@ export default function ExamRunPage() {
     void boot();
   }, [sid, navigate, subjectId]);
 
-  // 倒计时：以服务端 remainingSeconds 为锚，本地每秒递减（不依赖本地时钟绝对值）；减到 0 停止
+  // 倒计时：每次都由服务端截止时间反推，而不是在上一次显示值上减一。
+  // 页面隐藏/挂起会让 interval 暂停或降频；回到前台时下面的事件会立即按真实时间校正。
   useEffect(() => {
     if (session == null) return;
-    const t = setInterval(() => {
-      setRemainingSeconds((s) => (s == null || s <= 0 ? s : s - 1));
-    }, 1000);
-    return () => clearInterval(t);
+    const tick = () => {
+      const anchor = deadlineAnchorRef.current;
+      if (anchor) setRemainingSeconds(remainingFromDeadline(anchor));
+    };
+    tick();
+    const t = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    window.addEventListener('pageshow', tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+      window.removeEventListener('pageshow', tick);
+    };
   }, [session]);
 
   // 交卷（倒计时归零自动交卷与末题答完 onFinish 共用；submittingRef 去重）
@@ -202,10 +237,11 @@ export default function ExamRunPage() {
   }, [session]);
 
   const handleSubmit = useCallback(
-    (q: RunnerQuestion, answer: string) => {
+    async (q: RunnerQuestion, answer: string) => {
       const questionId = questionIdMap.get(q.n);
-      if (questionId == null) return Promise.reject(new Error('题目数据异常'));
-      return submitExamAnswer(sid, questionId, answer).then(() => {
+      if (questionId == null) throw new Error('题目数据异常');
+      try {
+        await submitExamAnswer(sid, questionId, answer);
         setAnsweredNs((prev) => {
           if (prev.has(q.n)) return prev;
           const next = new Set(prev);
@@ -215,9 +251,15 @@ export default function ExamRunPage() {
         // 后端白名单不回传对错；占位 JudgeResult 仅为满足组件契约（结果页从 getExamResults 拉真数据，
         // 发分在交卷响应里，这里恒 0）
         return { questionId: 0, isCorrect: true, method: 'exact', analysis: null, pointsAwarded: 0 } as JudgeResult;
-      });
+      } catch (err) {
+        if (err instanceof ApiError && (err.code === 4101 || err.code === 4102)) {
+          guardRef.current = false;
+          navigate(`/student/training/exam/result/${sid}?subjectId=${subjectId}`, { replace: true });
+        }
+        throw err;
+      }
     },
-    [sid, questionIdMap],
+    [sid, questionIdMap, navigate, subjectId],
   );
 
   const handleFinish = useCallback(() => {
@@ -265,6 +307,7 @@ export default function ExamRunPage() {
               variant="embedded"
               draftDisabled  // 内嵌草稿由页面级草稿面板替代（2026-09-07）
               showResultFeedback={false}
+              blockingSubmit
               // 标题用**原始题号**（q.n = 卷内 question_no），不用顺序位 idx+1：
               // needs_review 题被 is_active=0 过滤后，顺序位会整体前移，页面
               // 「第8题」实际是题9（2026-11-03 汇文事故）。用题号后，隐藏题
@@ -329,6 +372,20 @@ export default function ExamRunPage() {
           confirmLabel="确认离开"
           cancelLabel="继续考试"
         />
+
+        {remaining <= 0 && (
+          <div
+            className="fixed inset-0 z-[55] flex items-center justify-center bg-[var(--bg-page)]/95"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex flex-col items-center gap-3 text-center">
+              {SPINNER_SVG}
+              <p className="text-base font-semibold text-[var(--text-primary)]">考试时间已到，正在交卷</p>
+              <p className="text-sm text-[var(--text-secondary)]">正在保存已提交的答案，请稍候</p>
+            </div>
+          </div>
+        )}
 
         {/* 交卷失败重试层（QuestionRunner 此时停在提交等待态，交卷成功即跳结果页） */}
         {submitError && (

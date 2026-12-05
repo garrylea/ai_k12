@@ -7779,6 +7779,8 @@ paths:
       summary: 会话状态（断线恢复）
       description: >-
         考试会话状态（student JWT）。会话不存在 404；非本人 403。
+        deadlineAt 为服务端权威绝对截止时间，客户端应据此反推剩余时间，
+        不能在页面隐藏/挂起后仅依赖本地 interval 递减。
         answered 为 questionId -> {answerText} map，只含作答文本，
         判题字段（对错/题解）一律剥离（考试防作弊）。发现已超 deadline
         的 in_progress 会话时服务端自动收卷（与手动交卷同一 finalize
@@ -13844,6 +13846,10 @@ components:
           type: string
           enum: [in_progress, submitted]
           description: in_progress=进行中；submitted=已交卷（含超时自动收卷）
+        deadlineAt:
+          type: string
+          format: date-time
+          description: 服务端权威绝对截止时间（ISO 8601）；客户端倒计时以此为准
         remainingSeconds:
           type: integer
           description: 剩余秒数（submitted 为 0）
@@ -13862,7 +13868,7 @@ components:
                 type: string
                 nullable: true
                 description: 学生作答文本（无判题字段，不泄露对错）
-      required: [sessionId, status, remainingSeconds, questions, answered]
+      required: [sessionId, status, deadlineAt, remainingSeconds, questions, answered]
 
     ExamSummary:
       type: object

@@ -94,6 +94,8 @@ export interface QuestionRunnerProps {
   onRequestHint?: (q: RunnerQuestion) => Promise<string>;
   /** 默认 true；考试置 false（不渲染判题对错反馈，judging 文案用「正在提交」） */
   showResultFeedback?: boolean;
+  /** true = 等提交成功后再生效切题；失败停留本题、保留输入/草稿并提示。考试专用，缺省 false 保持既有 fire-and-forget。 */
+  blockingSubmit?: boolean;
   onSubmit: (q: RunnerQuestion, answer: string) => Promise<RunnerJudgeOutcome>;
   /** 主观题自评提交（self_assess 模式）：学生点「我做对了/我做错了」后调用；父层落库。
    *  缺省时自评不落库但仍强制选择后才放行（防跳过）。 */
@@ -138,6 +140,7 @@ export function QuestionRunner({
   hints,
   onRequestHint,
   showResultFeedback = true,
+  blockingSubmit = false,
   onSubmit,
   onSelfAssess,
   onFinish,
@@ -179,6 +182,7 @@ export function QuestionRunner({
   const [phase, setPhase] = useState<'answering' | 'judging' | 'self_assess'>('answering');
   // P1（2026-11-26）：自评题已作答 / 判题 409 时的拦截提示；停留当前题，不重发请求、不 advance。
   const [submitBlocked, setSubmitBlocked] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [hintState, setHintState] = useState<{ show: boolean; loading: boolean; error: boolean }>({
     show: false,
     loading: false,
@@ -256,6 +260,7 @@ export function QuestionRunner({
   useLayoutEffect(() => {
     setHintState({ show: false, loading: false, error: false });
     setSubmitBlocked(null); // 切题后清掉上一题的拦截提示（409 留在本题时不会触发本 effect）
+    setSubmitError(null);
     const nq = questions[idx];
     setAnswer(nq ? (answerByNRef.current[nq.n] ?? '') : '');
     // 上传归属上一题的文本，切题后必须归零：切到选择题时 LatexEditor 会卸载，它不再回传 false；
@@ -306,12 +311,14 @@ export function QuestionRunner({
     }
     setSubmitBlocked(null);
 
-    // 客观题 / 考试 fire-and-forget 分支的既有语义不变（提交即清本地草稿与输入）。
+    // 客观题 / 非阻塞分支的既有语义不变（提交即清本地草稿与输入）。
     // 内联自评题不在这里清：请求成功前保留答案与草稿，失败（含 409/5xx）可重试（spec §7）。
-    if (!inlineSelfAssess) {
+    // 考试阻塞提交同样等到成功后再清，网络/5xx 时学生能直接重试原答案。
+    if (!inlineSelfAssess && !blockingSubmit) {
       clearDraft(`${draftKeyPrefix}-${question.n}`);
       setAnswer('');
     }
+    setSubmitError(null);
 
     const seq = (seqRef.current[question.n] ?? 0) + 1;
     seqRef.current[question.n] = seq;
@@ -370,6 +377,30 @@ export function QuestionRunner({
       return;
     }
 
+    // 考试阻塞提交：失败不能静默翻页。成功才清草稿/输入并 advance；失败停在本题保留作答。
+    if (blockingSubmit) {
+      setPhase('judging');
+      try {
+        const res = await Promise.resolve(onSubmit(question, submittedAnswer));
+        if (seqRef.current[question.n] !== seq) return;
+        clearDraft(`${draftKeyPrefix}-${question.n}`);
+        setAnswer('');
+        resultsRef.current[question.n] = {
+          isCorrect: res.isCorrect ?? false,
+          method: res.method,
+          errorType: res.errorType ?? null,
+          studentAnswer: submittedAnswer,
+          referenceAnswer: res.referenceAnswer ?? null,
+        };
+        advance(thisIdx);
+      } catch (e: unknown) {
+        if (seqRef.current[question.n] !== seq) return;
+        setPhase('answering');
+        setSubmitError(e instanceof Error && e.message ? e.message : '请检查网络后重试');
+      }
+      return;
+    }
+
     // fire-and-forget：不 await，判题在后台进行，学生立即切下一题。
     // showResultFeedback=false 时结果仍记入 resultsRef（供 onFinish），仅 UI 不显示对错。
     const p = Promise.resolve(onSubmit(question, submittedAnswer))
@@ -398,7 +429,7 @@ export function QuestionRunner({
     pendingRef.current.set(thisIdx, p);
 
     advance(thisIdx);
-  }, [answer, phase, q, idx, draftKeyPrefix, showResultFeedback, subjectId, onSubmit, advance]);
+  }, [answer, phase, q, idx, draftKeyPrefix, showResultFeedback, blockingSubmit, subjectId, onSubmit, advance]);
 
   // 自评提交：学生点「我做对了/我做错了」——先经父层落库（onSelfAssess 可缺省），
   // 成功后本地记录布尔结果并放行；落库失败留在自评视图可重试。
@@ -779,6 +810,14 @@ export function QuestionRunner({
             className="shrink-0 px-3 pb-2 text-sm text-[var(--error)]"
           >
             {submitBlocked}
+          </p>
+        )}
+        {submitError && (
+          <p
+            role="alert"
+            className="shrink-0 px-3 pb-2 text-sm text-[var(--error)]"
+          >
+            答案保存失败：{submitError}
           </p>
         )}
 

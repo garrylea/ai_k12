@@ -92,6 +92,7 @@ function myPoints(levelName: string): MyPoints {
 const SESSION: ExamSessionInfo = {
   sessionId: 77,
   status: 'submitted',
+  deadlineAt: new Date().toISOString(),
   remainingSeconds: 0,
   questions: [{ questionId: 101, questionNo: 1, text: '1 + 1 = ?', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null }],
 };

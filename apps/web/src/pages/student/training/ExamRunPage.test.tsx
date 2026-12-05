@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import ExamRunPage from './ExamRunPage';
 import { ParentUnlockContext } from '@/kiosk/parentUnlockContext';
 import {
+  ApiError,
   getExamSession,
   submitExamAnswer,
   submitExamSession,
@@ -26,6 +27,7 @@ import {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  vi.useRealTimers();
 });
 
 vi.mock('@/services/api', async (importOriginal) => {
@@ -40,6 +42,7 @@ const submitMock = vi.mocked(submitExamSession);
 const SESSION: ExamSessionInfo = {
   sessionId: 77,
   status: 'in_progress',
+  deadlineAt: new Date(Date.now() + 600000).toISOString(),
   remainingSeconds: 600,
   questions: [{ questionId: 101, questionNo: 1, text: '1 + 1 = ?', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null }],
 };
@@ -156,6 +159,111 @@ describe('ExamRunPage 交卷发分交接', () => {
     // 必须显示"第 3 题"（卷内题号），而不是顺序位的"第 1/1 题"
     await waitFor(() => expect(screen.getByText('第 3 题')).toBeTruthy());
     expect(screen.queryByText('第 1/1 题')).toBeNull();
+  });
+
+  it('切后台后回到前台：倒计时按 deadlineAt 校正，不按 interval tick 数漂移', async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date('2026-12-05T10:00:00.000Z');
+    vi.setSystemTime(startedAt);
+    const withDeadline: ExamSessionInfo = {
+      ...SESSION,
+      deadlineAt: new Date(startedAt.getTime() + 10 * 60000).toISOString(),
+      remainingSeconds: 600,
+    };
+    sessionMock.mockResolvedValue(withDeadline);
+    sessionStorage.setItem('exam:session', JSON.stringify(withDeadline));
+
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText('剩余时间')).toHaveTextContent('10:00');
+
+    // 模拟页面隐藏 9 分钟：interval 一次都没走，但回前台必须直接按绝对时间校正。
+    act(() => {
+      vi.setSystemTime(startedAt.getTime() + 9 * 60000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByLabelText('剩余时间')).toHaveTextContent('01:00');
+  });
+
+  it('单题保存失败：停留在当前题、保留作答并提示，失败不增加已答计数', async () => {
+    const twoQuestionSession: ExamSessionInfo = {
+      ...SESSION,
+      questions: [
+        { questionId: 101, questionNo: 1, text: '第一题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+        { questionId: 102, questionNo: 2, text: '第二题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+      ],
+    };
+    sessionMock.mockResolvedValue(twoQuestionSession);
+    sessionStorage.setItem('exam:session', JSON.stringify(twoQuestionSession));
+    answerMock.mockRejectedValueOnce(new Error('网络不可用'));
+
+    const router = renderPage();
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('答案保存失败');
+    expect(screen.getByText('第一题题干')).toBeInTheDocument();
+    expect(screen.queryByText('第二题题干')).toBeNull();
+    expect(screen.getByText('已答 0/2')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/student/training/exam/run/77');
+  });
+
+  it('服务端已自动收卷（4102）：立即去结果页，不再让页面继续作答', async () => {
+    const twoQuestionSession: ExamSessionInfo = {
+      ...SESSION,
+      questions: [
+        { questionId: 101, questionNo: 1, text: '第一题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+        { questionId: 102, questionNo: 2, text: '第二题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+      ],
+    };
+    sessionMock.mockResolvedValue(twoQuestionSession);
+    sessionStorage.setItem('exam:session', JSON.stringify(twoQuestionSession));
+    answerMock.mockRejectedValueOnce(new ApiError(4102, '考试时间已到，已自动收卷', false, 409));
+
+    const router = renderPage();
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/student/training/exam/result/77');
+    });
+  });
+
+  it('倒计时归零：立即锁定答题界面并自动交卷', async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date('2026-12-05T10:00:00.000Z');
+    vi.setSystemTime(startedAt);
+    const ending: ExamSessionInfo = {
+      ...SESSION,
+      deadlineAt: new Date(startedAt.getTime() + 1000).toISOString(),
+      remainingSeconds: 1,
+    };
+    sessionMock.mockResolvedValue(ending);
+    sessionStorage.setItem('exam:session', JSON.stringify(ending));
+    submitMock.mockImplementation(() => new Promise(() => {}));
+
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText('剩余时间')).toHaveTextContent('00:01');
+
+    await act(async () => {
+      vi.setSystemTime(startedAt.getTime() + 2000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+
+    expect(submitMock).toHaveBeenCalledWith(77);
+    expect(screen.getByRole('status')).toHaveTextContent('考试时间已到，正在交卷');
   });
 });
 

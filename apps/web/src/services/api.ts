@@ -2360,14 +2360,15 @@ export interface ExamPaperDetail {
 }
 
 /**
- * 会话信息（create 与 getSession 响应的并集，差异字段可选）：
+ * 会话信息（create 与 getSession 响应共享 deadlineAt）：
  * create 返回 {sessionId, deadlineAt, remainingSeconds, questions}（无 status/answered）；
- * getSession 返回 {sessionId, status, remainingSeconds, questions, answered}（无 deadlineAt）。
+ * getSession 返回 {sessionId, status, deadlineAt, remainingSeconds, questions, answered}。
+ * deadlineAt 是服务端权威截止时间，前端不得只靠 remainingSeconds + 本地递减计时。
  */
 export interface ExamSessionInfo {
   sessionId: number;
   status?: 'in_progress' | 'submitted';
-  deadlineAt?: string;
+  deadlineAt: string;
   remainingSeconds: number;
   questions: ExamQuestion[];
   /** questionId（JSON 序列化后为字符串键）-> 作答文本；仅 getSession 返回。 */

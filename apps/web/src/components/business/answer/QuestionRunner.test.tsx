@@ -346,6 +346,52 @@ describe('内联自评闸门按学科开放（闸门③）', () => {
   });
 });
 
+describe('考试阻塞提交', () => {
+  const questions: RunnerQuestion[] = [
+    { n: '1', text: '第一题题干', type: 'choice', options: [
+      { label: 'A', text: '选项A' },
+      { label: 'B', text: '选项B' },
+    ] },
+    { n: '2', text: '第二题题干', type: 'choice', options: [
+      { label: 'A', text: '选项A' },
+      { label: 'B', text: '选项B' },
+    ] },
+  ];
+
+  it('考试提交失败时停留本题、保留答案并提示，重试成功后才进入下一题', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn()
+      .mockRejectedValueOnce(new Error('网络不可用'))
+      .mockResolvedValueOnce({ isCorrect: true, method: 'exact' });
+
+    render(
+      <QuestionRunner
+        questions={questions}
+        subjectId={4}
+        draftKeyPrefix="exam-blocking"
+        variant="embedded"
+        draftDisabled
+        showResultFeedback={false}
+        blockingSubmit
+        onSubmit={onSubmit}
+        onFinish={() => {}}
+      />,
+    );
+
+    await user.click(optionRadio('选项A') as HTMLElement);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('答案保存失败');
+    expect(screen.getByText('第一题题干')).toBeInTheDocument();
+    expect(screen.queryByText('第二题题干')).toBeNull();
+    expect(optionRadio('选项A')).toHaveAttribute('aria-checked', 'true');
+
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    expect(await screen.findByText('第二题题干')).toBeInTheDocument();
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('QuestionRunner 材料渲染（语文阅读/文段题）', () => {
   it('material_text 非空时题干下方渲染材料块（含图片走 resolveAsset），无 material 不渲染', () => {
     const withMaterial: RunnerQuestion[] = [{

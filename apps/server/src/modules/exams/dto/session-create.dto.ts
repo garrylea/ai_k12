@@ -51,6 +51,8 @@ export interface SessionCreatedDto {
 export interface SessionStateDto {
   sessionId: number;
   status: 'in_progress' | 'submitted';
+  /** 服务端权威绝对截止时间；前端用它重算倒计时，避免 setInterval 被节流后计时漂移。 */
+  deadlineAt: Date;
   remainingSeconds: number;
   questions: SessionQuestionDto[];
   answered: Record<number, { answerText: string | null }>;

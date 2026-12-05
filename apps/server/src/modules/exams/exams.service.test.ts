@@ -821,12 +821,13 @@ describe('ExamsService.submit — 埋点（exam_submitted）', () => {
 });
 
 describe('ExamsService.getSession', () => {
-  it('进行中：返回 answered map（只有 answerText，无对错）+ remainingSeconds', async () => {
+  it('进行中：返回 answered map（只有 answerText，无对错）+ deadlineAt/remainingSeconds', async () => {
+    const deadlineAt = new Date(Date.now() + 600000);
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
       examSessionsRepo: {
         ...mk().examSessionsRepo,
-        findById: vi.fn().mockResolvedValue(sessionRow()),
+        findById: vi.fn().mockResolvedValue(sessionRow({ deadline_at: deadlineAt })),
         findAnswersBySession: vi.fn().mockResolvedValue([
           { id: 1, session_id: 77, question_id: 10, question_order: 1, answer_text: 'A', is_correct: 1, method: 'exact', analysis: null, error_type: null, judged_at: new Date() },
         ]),
@@ -834,6 +835,7 @@ describe('ExamsService.getSession', () => {
     });
     const r = await mkSvc(deps).getSession(1, 77);
     expect(r.status).toBe('in_progress');
+    expect(r.deadlineAt).toEqual(deadlineAt);
     expect(r.remainingSeconds).toBeGreaterThan(0);
     expect(r.questions).toHaveLength(3);
     expect(r.answered).toEqual({ 10: { answerText: 'A' } });

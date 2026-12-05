@@ -156,20 +156,35 @@ export class ExamsService {
 
     if (session.status === 'submitted') {
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
-      return { sessionId, status: 'submitted', remainingSeconds: 0, questions, answered: this.toAnsweredMap(answers) };
+      return {
+        sessionId,
+        status: 'submitted',
+        deadlineAt: session.deadline_at,
+        remainingSeconds: 0,
+        questions,
+        answered: this.toAnsweredMap(answers),
+      };
     }
 
     if (this.isExpired(session)) {
       // 发现超时 -> 服务端自动收卷（与手动交卷同一 finalize 逻辑）
       await this.finalizeSession(session);
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
-      return { sessionId, status: 'submitted', remainingSeconds: 0, questions, answered: this.toAnsweredMap(answers) };
+      return {
+        sessionId,
+        status: 'submitted',
+        deadlineAt: session.deadline_at,
+        remainingSeconds: 0,
+        questions,
+        answered: this.toAnsweredMap(answers),
+      };
     }
 
     const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
     return {
       sessionId,
       status: 'in_progress',
+      deadlineAt: session.deadline_at,
       remainingSeconds: this.remainingSeconds(session),
       questions,
       answered: this.toAnsweredMap(answers),
