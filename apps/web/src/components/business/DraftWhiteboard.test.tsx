@@ -3,7 +3,7 @@ import type { MutableRefObject } from 'react';
 import { cleanup, render, fireEvent, waitFor } from '@testing-library/react';
 import { DraftWhiteboard } from './DraftWhiteboard';
 import { rotateHandleFor } from './draft-rotate-handle';
-import { clearDraft, getDraft, getDraftImages, setDraftImages } from './draft-store';
+import { clearDraft, getDraft, getDraftImages, getDraftTexts, setDraftImages } from './draft-store';
 import { beginImageDrag } from './draft-image-drag';
 
 /**
@@ -641,11 +641,12 @@ describe('草稿白板：复制粘贴选中图形', () => {
   const paste = (
     target: EventTarget = document,
     items: Array<{ kind: string; type: string; getAsFile: () => File }> = [],
+    text = '',
   ) => {
     const evt = new Event('paste', { bubbles: true, cancelable: true }) as Event & {
       clipboardData?: unknown;
     };
-    Object.defineProperty(evt, 'clipboardData', { value: { items } });
+    Object.defineProperty(evt, 'clipboardData', { value: { items, getData: () => text } });
     return fireEvent(target as Element, evt);
   };
 
@@ -736,6 +737,33 @@ describe('草稿白板：复制粘贴选中图形', () => {
 
     expect(getDraft('q1')).toHaveLength(2);
     expect(readAsDataURL).not.toHaveBeenCalled();
+  });
+
+  it('草稿外选中题干文字再复制后粘贴：应粘文字，而不是上一条复制的图形', () => {
+    const { container, canvas } = setup();
+    rectShape(container, canvas);
+    selectRect(container, canvas);
+    copy(); // 内部图形剪贴板已有内容，且图形仍处于选中态
+
+    // 用户转到左侧题干，选中一段文字后按 Cmd/Ctrl+C（选区落在草稿容器之外）
+    const question = document.createElement('p');
+    question.textContent = '题干文字';
+    document.body.appendChild(question);
+    const range = document.createRange();
+    range.selectNodeContents(question);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+    paste(document, [], '题干文字');
+
+    expect(getDraft('q1')).toHaveLength(1); // 没有粘出图形副本
+    expect(getDraftTexts('q1')).toHaveLength(1);
+    expect(getDraftTexts('q1')[0].source).toBe('题干文字');
+
+    sel.removeAllRanges();
+    question.remove();
   });
 });
 

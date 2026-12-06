@@ -62,6 +62,22 @@ function cursorForTool(t: Tool): string {
   return 'crosshair';
 }
 
+/** 这次复制的内容是否来自草稿之外（题干选字 / 输入框里选中文字）。
+ *  是则 Ctrl/Cmd+C 必须交给浏览器原生复制，并作废草稿内部剪贴板 ——
+ *  否则后一次复制不会替换前一条，Ctrl/Cmd+V 会粘出上一条复制的图形/文本。 */
+function isExternalTextCopy(target: EventTarget | null, root: HTMLElement | null): boolean {
+  const el = target as HTMLInputElement | HTMLTextAreaElement | null;
+  if (
+    el && isEditableTarget(target) && typeof el.selectionStart === 'number'
+    && el.selectionStart !== el.selectionEnd
+  ) {
+    return true;
+  }
+  const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+  if (!root || !sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+  return !root.contains(sel.getRangeAt(0).commonAncestorContainer);
+}
+
 /** 笔迹线宽（CSS px）：恒定线宽细线（钢笔感），属性条未调前的默认值 */
 const INK_WIDTH = 2;
 
@@ -780,6 +796,8 @@ export function DraftWhiteboard({
   /** 文本内部剪贴板：source + 复制瞬间的位置，连续粘贴按 20px 递增偏移 */
   const textClipboardRef = useRef<{ source: string; x: number; y: number } | null>(null);
   const textPasteGenerationRef = useRef(0);
+  /** 正在用 Clipboard API / execCommand 把草稿文本写进系统剪贴板：其中的 copy 事件不算「草稿外复制」 */
+  const programmaticCopyRef = useRef(false);
   const selectGestureRef = useRef<
     | { kind: 'move'; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; pivotPick: { x: number; y: number } | null; origImages: Map<string, { x: number; y: number }>; origTexts: Map<string, { x: number; y: number }>; hitTextId: string | null; blankInside: boolean }
     | { kind: 'marquee'; startX: number; startY: number; x: number; y: number }
@@ -1339,6 +1357,14 @@ export function DraftWhiteboard({
       if (gestureBusy()) return;
       if (editingRef.current) return; // 文本输入框打开时保留原生复制
 
+      // 在草稿外选了字（题干/答题框）再按 Ctrl/Cmd+C：走浏览器原生复制，
+      // 同时作废内部剪贴板，保证这次复制真正替换掉之前复制的图形/文本。
+      if (isExternalTextCopy(e.target, wrapRef.current)) {
+        strokeClipboardRef.current = null;
+        textClipboardRef.current = null;
+        return;
+      }
+
       const textIds = selectedTextIdsRef.current;
       if (textIds.size > 0) {
         if (isEditableTarget(e.target)) return; // 输入框里复制原生文本
@@ -1352,7 +1378,10 @@ export function DraftWhiteboard({
         };
         textPasteGenerationRef.current = 0;
         strokeClipboardRef.current = null;
-        void copyPlainTextToClipboard(source);
+        programmaticCopyRef.current = true;
+        void copyPlainTextToClipboard(source).finally(() => {
+          programmaticCopyRef.current = false;
+        });
         return;
       }
 
@@ -1366,6 +1395,18 @@ export function DraftWhiteboard({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [tool, gestureBusy]);
+
+  // 右键/菜单里的「复制」不经过上面的 keydown：只要复制发生在草稿外，同样作废内部剪贴板。
+  useEffect(() => {
+    const onCopy = (e: ClipboardEvent) => {
+      if (programmaticCopyRef.current) return; // 草稿文本写入系统剪贴板时的 copy 事件
+      if (!isExternalTextCopy(e.target, wrapRef.current)) return;
+      strokeClipboardRef.current = null;
+      textClipboardRef.current = null;
+    };
+    document.addEventListener('copy', onCopy);
+    return () => document.removeEventListener('copy', onCopy);
+  }, []);
 
   // 粘贴优先级：输入框原生 → 图片文件（图片监听）→ 内部文本 → 内部图形（仅选中工具）→ 系统纯文本。
   // 文本粘贴不限工具：拿着笔/图形工具也能把复制来的文字直接粘成文本元素。
