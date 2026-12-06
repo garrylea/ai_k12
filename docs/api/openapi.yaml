@@ -6467,8 +6467,9 @@ paths:
       summary: 试卷题号选项与题号清单
       description: >-
         student JWT。subjectId 支持 1/2/3/4/5/9（数学/语文/英语/物理/化学/道法），某学科无卷时返回空选项。grade 与 semester 必须同时出现；
-        semester 仅 first/second。typicalQuestionCount 是该年级学期卷面题数的众数（并列取较大），
-        positions 固定为 1..该值，无题题号三个数都为 0。
+        semester 仅 first/second；examType 可选（全部/期中/期末/模拟一/模拟二/零模），缺省全部。
+        options 按年级+学期+考试阶段平铺，每个组合都包含“全部”；typicalQuestionCount 是该组合
+        卷面题数的众数（并列取较大），positions 固定为 1..该值，无题题号三个数都为 0。
       operationId: listPaperPositions
       security: [{ bearerAuth: [] }]
       parameters:
@@ -6484,6 +6485,12 @@ paths:
           name: semester
           required: false
           schema: { type: string, enum: [first, second] }
+        - in: query
+          name: examType
+          required: false
+          schema:
+            type: string
+            enum: [全部, 期中, 期末, 模拟一, 模拟二, 零模]
       responses:
         '200':
           description: 选项与题号清单
@@ -6497,7 +6504,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/PaperPositionsResult'
         '400':
-          description: grade 与 semester 只给一个 / semester 非法值（`semester 仅允许 first | second`） / 组合不存在
+          description: grade 与 semester 只给一个 / semester 或 examType 非法 / 组合不存在
 
   /training/targeted/start:
     post:
@@ -6516,9 +6523,10 @@ paths:
         模型微专题模式（传 category+model 代替 kpId）：仅 subjectId=1，type 必须 null，
         count 必须是家长已开启档位且不超过可练数（可练数不足时对应档位不可选），
         题单按 q.id ASC，会话 ref_type='model'。
-        试卷题号模式（传 paperQuestionNo+grade+semester 代替 kpId）：支持 subjectId=1/2/3/4/5/9，
-        type 必须 null，题号 1..typicalQuestionCount；先取从未做过的同题号题，不足再取
-        未清错题（level 降序、同级别最近入本在前），仍不足取做过里最久没碰的，仍不足 400；
+        试卷题号模式（传 paperQuestionNo+grade+semester+examType 代替 kpId）：支持 subjectId=1/2/3/4/5/9，
+        examType 为 全部/期中/期末/模拟一/模拟二/零模（缺省全部），type 必须 null；
+        题号 1..该考试阶段的 typicalQuestionCount；统计与三个抽题池统一按考试阶段过滤；
+        先取从未做过的同题号题，不足再取未清错题，仍不足取做过里最久没碰的，仍不足 400；
         会话 ref_type='paper_position'、ref_id=题号。
       operationId: startTargetedPractice
       security: [{ bearerAuth: [] }]
@@ -7814,18 +7822,21 @@ paths:
   /exams/sessions/{id}/answers:
     post:
       tags: [Exams]
-      summary: 单题提交（同步判题，白名单响应）
+      summary: 单题提交（保存后立即返回，服务端后台判题）
       description: >-
-        考试逐题作答（student JWT）。同步走 JudgeCore（source='exam',
-        sourceRefId=sessionId）：客观题 exact 即返；自评学科的非客观题
+        考试逐题作答（student JWT）。端点先写入在途作答并立即返回，不等待模型；
+        服务端按会话后台走 JudgeCore（source='exam', sourceRefId=sessionId）并回填
+        同一条 exam_answers。交卷或超时自动收卷前会先等待本场考试在途判题；
+        进程中断遗留的 is_correct=NULL 行仍走既有交卷补判。同题重交时仅最新
+        提交的后台结果允许回填，旧请求迟到不会覆盖新答案。客观题 exact 即返；自评学科的非客观题
         不判题，直接落 is_correct=NULL + method='self_assess'（语文 =
         非 choice/multi_choice/true_false；物理/化学/道法/英语 = 仅
         short_answer/proof，英语为显式学科规则、不依赖 JUDGE_SUBJECTIVE_MODE）。
         无参考答案的题（questions.answer 空）在此不判，交卷时统一落
         method='no_standard_answer'——不判、不计分、不入错题本、不要求自评。
-        其余主观题 AI 判定（judgment per-scene 90s）；判题结果全量落
-        exam_answers，答错由 JudgeCore 写 main_error_books。判题失败先落
-        answerText（在途，is_correct NULL，交卷时统一补判）、错误透传前端重试。
+        其余主观题后台 AI 判定（judgment per-scene 90s）；判题结果全量落
+        exam_answers，答错由 JudgeCore 写 main_error_books。后台判题失败只记
+        服务端告警并保留在途行供交卷补判，不影响保存响应。
         响应白名单 {saved:true}——不回传对错（考试防作弊设计，
         对错只在交卷后的 results 出现）。错误：题目不在题单 400；
         已交卷再提交 409（code=4101）；超 deadline 先自动收卷再 409
@@ -7847,7 +7858,7 @@ paths:
               $ref: '#/components/schemas/ExamSubmitAnswerRequest'
       responses:
         '200':
-          description: 已保存（白名单，不含对错）
+          description: 答案已保存、后台判题已启动（白名单，不含对错）
           content:
             application/json:
               schema:
@@ -7883,6 +7894,7 @@ paths:
       summary: 交卷（幂等）
       description: >-
         交卷（student JWT，幂等：已 submitted 直接重算汇总返回）。
+        进入 finalize 时先等待本场考试在途后台判题全部结束。
         收卷分支（手动交卷与超时自动收卷共用 finalize，按优先级）：①
         无参考答案（questions.answer 为空，任何科目）-> is_correct=NULL +
         score=NULL + method='no_standard_answer'，不判、不计分、不入错题本、
@@ -12561,10 +12573,17 @@ components:
             properties:
               grade: { type: string }
               semester: { type: string, enum: [first, second] }
+              examType:
+                type: string
+                enum: [全部, 期中, 期末, 模拟一, 模拟二, 零模]
               paperCount: { type: integer }
               typicalQuestionCount: { type: integer }
         grade: { type: string, nullable: true }
         semester: { type: string, nullable: true, enum: [first, second] }
+        examType:
+          type: string
+          nullable: true
+          enum: [全部, 期中, 期末, 模拟一, 模拟二, 零模]
         typicalQuestionCount: { type: integer, nullable: true }
         positions:
           type: array
@@ -12579,7 +12598,7 @@ components:
     TargetedStartRequest:
       type: object
       required: [subjectId, type, count]
-      description: kpId / category+model / paperQuestionNo+grade+semester 三选一；模型与 paper 模式 type 必须 null。
+      description: kpId / category+model / paperQuestionNo+grade+semester(+examType) 三选一；模型与 paper 模式 type 必须 null。
       properties:
         subjectId: { type: integer }
         kpId: { type: integer, description: 知识点 id；与 category+model / paperQuestionNo+grade+semester 三选一 }
@@ -12588,6 +12607,10 @@ components:
         paperQuestionNo: { type: integer, description: 卷面题号；必须与 grade、semester 同时出现 }
         grade: { type: string, description: 年级；必须与 semester、paperQuestionNo 同时出现 }
         semester: { type: string, enum: [first, second], description: 学期 }
+        examType:
+          type: string
+          enum: [全部, 期中, 期末, 模拟一, 模拟二, 零模]
+          description: 考试阶段；试卷题号模式可选，缺省“全部”
         type:
           type: string
           nullable: true
@@ -13854,7 +13877,7 @@ components:
       properties:
         saved:
           type: boolean
-          description: 恒为 true（判题结果落库但不透出）
+          description: 恒为 true（答案已保存、后台判题已启动；对错不透出）
       required: [saved]
 
     ExamSessionState:
