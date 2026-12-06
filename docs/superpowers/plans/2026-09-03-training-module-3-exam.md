@@ -117,7 +117,7 @@ export class ExamSessionsRepository {
 // POST /api/exams/sessions/:id/answers {questionId, answerText} -> {saved: true}  // 白名单响应；判题后台进行落 exam_answers
 //   超 deadline -> 409 + 触发自动收卷
 // POST /api/exams/sessions/:id/submit -> {correctCount, totalCount, accuracy}
-//   未作答题按错计（method='unanswered'）并入错题本；在途判题（is_correct IS NULL 且 answer_text 非空）同步补判（逐题调 JudgeCore，限 judgment 90s per-scene 已由 retry.yaml 保证；失败按错计 method='failed' 仍入错题本）
+//   未作答题按错计（method='unanswered'）并入错题本；先等待本场后台任务，异常/进程中断遗留的在途题（is_correct IS NULL 且 answer_text 非空）再补判（逐题调 JudgeCore，限 judgment 90s per-scene 已由 retry.yaml 保证；失败按错计 method='failed' 仍入错题本）
 // GET /api/exams/sessions/:id/results -> {correctCount, totalCount, accuracy, items: Array<{questionId, questionNo, text, type, options, answerText, isCorrect, analysis, explanation}>}
 //   JOIN questions 取 explanation
 ```
@@ -134,13 +134,13 @@ export class ExamSessionsRepository {
 // 6. getResults：汇总 accuracy + items 含 explanation
 ```
 
-**注意**：judgeCore.judgeQuestion 的入参是 studentAnswer——未作答题不走 judgeCore（无答案可判），直接写 exam_answers（is_correct=0, method='unanswered'）+ mainErrorRepo.create（question_id, source='exam', source_ref_id=sessionId）。已在途判题（fire-and-forget 提交后学生没等到判完就交卷——本设计中单题提交是 await 判题完成再返回还是 fire-and-forget？**设计决定：单题提交端点同步判题**（exact 即返，AI 最长 judgment 90s）——前端 QuestionRunner 的 onSubmit await 它，学生切题时请求在后台继续（fetch 不 abort），与错题练习体验一致。submit 时的「在途补判」仅兜：提交后 answer 落库但判题 HTTP 尚未返回的窗口（崩溃/断网场景，is_correct IS NULL 且 answer_text 非空）。）
+**注意**：judgeCore.judgeQuestion 的入参是 studentAnswer——未作答题不走 judgeCore（无答案可判），直接写 exam_answers（is_correct=0, method='unanswered'）+ mainErrorRepo.create（question_id, source='exam', source_ref_id=sessionId）。**2026-12-06 更新：单题提交改为保存优先**——先写 `answerText + is_correct=NULL` 在途行并立即返回，模型判题在服务端后台回填；交卷/超时自动收卷先等待本场在途任务，异常或进程中断遗留的 NULL 行再走补判。前端只等待保存确认，不等待模型。
 
 - [x] **Step 2: 失败 → Step 3: 实现**
 
 service 核心流程：
 - `createSession`：findInProgressByStudentPaper 命中返回；否则 deadline_at = new Date(now + duration*60000)，create，返回题单（复用 getPaperDetail 的查询）。
-- `submitAnswer`：查 session → 过期则 409 + autoSubmit + 抛；否则 judgeCore.judgeQuestion（source='exam', sourceRefId=sessionId）→ upsertAnswer（is_correct/method/analysis/error_type/judged_at）→ 返回 {saved:true}（**白名单**——判题结果只在 results 出现）。
+- `submitAnswer`：查 session → 过期则 409 + autoSubmit + 抛；否则先 upsert 在途行并立即返回 `{saved:true}`；后台 judgeCore.judgeQuestion（source='exam', sourceRefId=sessionId）完成后再回填 is_correct/method/analysis/error_type/judged_at（**白名单**——判题结果只在 results 出现）。
 - `submit`（幂等：status 已 submitted 直接重算返回）：① findAnswersBySession；② 未答题（题单里有但 answers 无）→ upsertAnswer(unanswered) + mainErrorRepo.create；③ 在途题（answer_text 非空 is_correct NULL）→ judgeCore 补判（catch → method='failed' 判错 + 错题本）；④ markSubmitted；⑤ 汇总返回。
 - `getSession`：过期 → autoSubmit（复用 submit 内部逻辑）；answered map 只含 answerText。
 - `getResults`：仅 submitted 可查（in_progress 409）；items JOIN questions 带 explanation。

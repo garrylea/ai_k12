@@ -9,6 +9,8 @@ import { toast } from '@/components/base/Toast';
 interface Props {
   value: string;
   onChange: (v: string) => void;
+  /** 保存确认期间锁定编辑，避免异步成功切题时吞掉继续输入的内容。 */
+  disabled?: boolean;
   /** 左输入区 → 右预览区的滚动跟随通道（QuestionRunner 传入同一实例，见 PreviewScrollSync 注释） */
   scrollSync?: { current: PreviewScrollSync };
   /** 有图片正在上传时回调 true：上层据此禁用提交，避免占位文本落库（spec §4.1 第 8 步） */
@@ -37,7 +39,7 @@ function nextImageIndex(text: string): number {
   return max + 1;
 }
 
-export function LatexEditor({ value, onChange, scrollSync, onUploadingChange, onReplaceToken }: Props) {
+export function LatexEditor({ value, onChange, disabled = false, scrollSync, onUploadingChange, onReplaceToken }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -215,10 +217,11 @@ export function LatexEditor({ value, onChange, scrollSync, onUploadingChange, on
 
   return (
     <div className="flex flex-col h-full">
-      <SymbolPalette onInsert={insertAtCursor} />
+      <SymbolPalette onInsert={insertAtCursor} disabled={disabled} />
       <textarea
         ref={ref}
         value={value}
+        disabled={disabled}
         onChange={e => {
           emit(e.target.value);
           // 粘贴 / IME 提交走 onChange（input 事件），打完钉底（见 pinToBottomIfCaretAtEnd 注释）

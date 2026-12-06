@@ -40,6 +40,16 @@ const mk = (overrides: any = {}) => ({
 const mkSvc = (deps: ReturnType<typeof mk>) =>
   new ExamsService(deps.examPapersRepo, deps.examSessionsRepo, deps.judgeCore, deps.mainErrorRepo, deps.selfAssessRepo, deps.pointsService, deps.events);
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 // 判题体系重构：subjectiveJudgeMode 读 JUDGE_SUBJECTIVE_MODE（缺省 self_assess）。
 // 设过 ai 的用例在 afterEach 清理，避免污染其它用例（铁律：模式间互不串扰）。
 afterEach(() => {
@@ -295,32 +305,38 @@ describe('ExamsService.createSession', () => {
 });
 
 describe('ExamsService.submitAnswer', () => {
-  it('正常路径：judgeQuestion(source=exam, sourceRefId=sessionId) -> upsertAnswer 落完整判题结果 -> 白名单响应', async () => {
+  it('先保存在途行并立即返回，模型完成后后台回填同一条作答', async () => {
+    const judged = deferred<any>();
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
       examSessionsRepo: { ...mk().examSessionsRepo, findById: vi.fn().mockResolvedValue(sessionRow()) },
       judgeCore: {
-        judgeQuestion: vi.fn().mockResolvedValue({ questionId: 10, isCorrect: false, method: 'exact', errorType: null, errorBookId: 9 }),
+        judgeQuestion: vi.fn().mockReturnValue(judged.promise),
       },
     });
-    const r = await mkSvc(deps).submitAnswer(1, 77, { questionId: 10, answerText: 'A' });
+    const request = mkSvc(deps).submitAnswer(1, 77, { questionId: 10, answerText: 'A' });
+    const outcome = await Promise.race([
+      request.then((value) => ({ kind: 'returned' as const, value })),
+      new Promise<{ kind: 'waiting' }>((resolve) => setTimeout(() => resolve({ kind: 'waiting' }), 50)),
+    ]);
+    expect(outcome.kind).toBe('returned');
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({
       studentId: 1, subjectId: 1, questionId: 10, studentAnswer: 'A', source: 'exam', sourceRefId: 77,
     });
-    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith({
-      sessionId: 77, questionId: 10, questionOrder: 1, answerText: 'A',
-      isCorrect: 0, score: null, method: 'exact', errorType: null, judgedAt: expect.any(Date),
-    });
-    // I-1：判题前先落「在途行」（is_correct NULL）——判题在途窗口内自动收卷走补判而非未作答
-    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledTimes(2);
+    // 在返回时只落「在途行」，模型结果尚未回填。
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledTimes(1);
     const inflight = deps.examSessionsRepo.upsertAnswer.mock.calls[0][0];
     expect(inflight).toMatchObject({ sessionId: 77, questionId: 10, questionOrder: 1, answerText: 'A' });
     expect(inflight.isCorrect).toBeUndefined();
-    expect(deps.examSessionsRepo.upsertAnswer.mock.invocationCallOrder[0])
-      .toBeLessThan(deps.judgeCore.judgeQuestion.mock.invocationCallOrder[0]);
-    // 白名单：只回 saved，不泄露对错
-    expect(Object.keys(r).sort()).toEqual(['saved']);
-    expect(r.saved).toBe(true);
+    expect(outcome).toEqual({ kind: 'returned', value: { saved: true } });
+
+    judged.resolve({ questionId: 10, isCorrect: false, method: 'exact', errorType: null, errorBookId: 9 });
+    await vi.waitFor(() => {
+      expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith({
+        sessionId: 77, questionId: 10, questionOrder: 1, answerText: 'A',
+        isCorrect: 0, score: null, method: 'exact', errorType: null, judgedAt: expect.any(Date),
+      });
+    });
   });
 
   it('主观题 self_assess 模式（缺省）：不调 judgeCore，落 is_correct=NULL + method=self_assess 即返', async () => {
@@ -377,19 +393,52 @@ describe('ExamsService.submitAnswer', () => {
     });
   });
 
-  it('judgeCore 抛错 -> 先落 answerText（is_correct NULL 在途）再透传错误，交卷时补判', async () => {
+  it('后台判题抛错 -> 请求仍成功返回，保留 answerText 在途行供交卷补判', async () => {
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
       examSessionsRepo: { ...mk().examSessionsRepo, findById: vi.fn().mockResolvedValue(sessionRow()) },
       judgeCore: { judgeQuestion: vi.fn().mockRejectedValue({ status: 503 }) },
     });
-    await expect(mkSvc(deps).submitAnswer(1, 77, { questionId: 10, answerText: 'A' })).rejects.toMatchObject({ status: 503 });
+    await expect(mkSvc(deps).submitAnswer(1, 77, { questionId: 10, answerText: 'A' }))
+      .resolves.toEqual({ saved: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledTimes(1);
     expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 77, questionId: 10, questionOrder: 1, answerText: 'A',
     }));
     const call = deps.examSessionsRepo.upsertAnswer.mock.calls[0][0];
     expect(call.isCorrect).toBeUndefined();
     expect(call.method).toBeUndefined();
+  });
+
+  it('同题重交：旧后台判题迟到时不得覆盖新作答', async () => {
+    const first = deferred<any>();
+    const second = deferred<any>();
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: { ...mk().examSessionsRepo, findById: vi.fn().mockResolvedValue(sessionRow()) },
+      judgeCore: {
+        judgeQuestion: vi.fn()
+          .mockReturnValueOnce(first.promise)
+          .mockReturnValueOnce(second.promise),
+      },
+    });
+    const svc = mkSvc(deps);
+    await svc.submitAnswer(1, 77, { questionId: 10, answerText: 'A' });
+    await svc.submitAnswer(1, 77, { questionId: 10, answerText: 'B' });
+
+    second.resolve({ questionId: 10, isCorrect: true, method: 'exact', errorType: null });
+    await vi.waitFor(() => {
+      expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(
+        expect.objectContaining({ questionId: 10, answerText: 'B', isCorrect: 1 }),
+      );
+    });
+
+    first.resolve({ questionId: 10, isCorrect: false, method: 'exact', errorType: null });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ questionId: 10, answerText: 'B', isCorrect: 1 }),
+    );
   });
 
   it('会话已 submitted -> 409，不再判题', async () => {
@@ -509,6 +558,58 @@ describe('ExamsService 语文考试（subject_id=2，2026-10-28）', () => {
 });
 
 describe('ExamsService.submit', () => {
+  it('交卷先等待该场考试的在途后台判题，完成后再按已回填结果收卷', async () => {
+    const judged = deferred<any>();
+    let answers: any[] = [];
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow()),
+        upsertAnswer: vi.fn().mockImplementation(async (row) => {
+          const idx = answers.findIndex((a) => a.question_id === row.questionId);
+          const next = {
+            id: row.questionId,
+            session_id: row.sessionId,
+            question_id: row.questionId,
+            question_order: row.questionOrder,
+            answer_text: row.answerText,
+            is_correct: row.isCorrect ?? null,
+            score: row.score ?? null,
+            method: row.method ?? null,
+            analysis: null,
+            error_type: row.errorType ?? null,
+            judged_at: row.judgedAt ?? null,
+          };
+          if (idx >= 0) answers[idx] = next;
+          else answers.push(next);
+        }),
+        findAnswersBySession: vi.fn().mockImplementation(async () => answers.map((a) => ({ ...a }))),
+      },
+      judgeCore: {
+        judgeQuestion: vi.fn()
+          .mockReturnValueOnce(judged.promise)
+          .mockResolvedValueOnce({ questionId: 10, isCorrect: true, method: 'exact', errorType: null }),
+      },
+    });
+    const svc = mkSvc(deps);
+    await svc.submitAnswer(1, 77, { questionId: 10, answerText: 'A' });
+
+    const submitting = svc.submit(1, 77);
+    const early = await Promise.race([
+      submitting.then(() => 'returned' as const),
+      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 50)),
+    ]);
+    expect(early).toBe('waiting');
+    expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledTimes(1);
+    expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
+
+    judged.resolve({ questionId: 10, isCorrect: true, method: 'exact', errorType: null });
+    await submitting;
+    expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledTimes(1);
+    expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(77);
+  });
+
   it('1 题未答（客观）+ 1 题主观未答 + 1 题已答对：客观未答按错计 + 入错题本；主观统一 self_assess 行', async () => {
     // 收卷前只查到 q10 已答；markSubmitted 后复查返回三题终态（q11 unanswered / q12 self_assess）
     const answeredRow = (qid: number, order: number, answer: string | null, isCorrect: number | null, method: string | null) => ({

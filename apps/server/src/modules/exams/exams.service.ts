@@ -43,7 +43,7 @@ export function shouldSelfAssess(subjectId: number, type: string): boolean {
  * 考试模块 service。
  *
  * Task 1：试卷列表 + 详情（白名单序列化，answer/explanation 一律剥离）。
- * Task 2：会话生命周期——创建/续考、单题提交（同步判题）、交卷（幂等）、
+ * Task 2：会话生命周期——创建/续考、单题提交（保存优先、后台判题）、交卷（幂等）、
  * 超时自动收卷、结果查询。
  *
  * 判题复用 JudgeCoreService（source='exam', sourceRefId=sessionId）：
@@ -53,6 +53,10 @@ export function shouldSelfAssess(subjectId: number, type: string): boolean {
 @Injectable()
 export class ExamsService {
   private readonly logger = new Logger(ExamsService.name);
+  /** 后台判题任务按考试会话归组；交卷时必须先等这些任务落库，避免把在途题当未答。 */
+  private readonly pendingJudges = new Map<number, Set<Promise<void>>>();
+  /** 会话内逐题提交版本；只允许最新一次后台判题回填，防旧请求迟到覆盖重交答案。 */
+  private readonly judgeVersions = new Map<number, Map<number, number>>();
 
   constructor(
     private readonly examPapersRepo: ExamPapersRepository,
@@ -192,12 +196,11 @@ export class ExamsService {
   }
 
   /**
-   * 单题提交（同步判题）：**先落「在途行」**（answerText + questionOrder，is_correct NULL）
-   * 再 await judgeCore（exact 即返，AI 最长 judgment 90s per-scene）——judge 在途窗口内
-   * 倒计时归零触发自动收卷时，finalizeSession 按「在途补判」而非「未作答」处理
-   * （Task 2 设计注释：提交后 answer 落库但判题 HTTP 尚未返回的窗口）。
-   * 判完 upsertAnswer 覆盖完整结果 -> 白名单响应 {saved:true}（对错只在 results 出现）。
-   * 判题抛错时在途行已落库（is_correct NULL），错误透传，交卷时统一补判。
+   * 单题提交（保存优先、后台判题）：**先落「在途行」**（answerText + questionOrder，
+   * is_correct NULL）并立即返回白名单 {saved:true}（对错只在 results 出现）。
+   * judgeCore 在服务端后台运行（exact 即返，AI 最长 judgment 90s per-scene）并回填
+   * 同一条作答；交卷/超时自动收卷先等待本场在途任务，异常或进程中断遗留的 NULL 行
+   * 再由 finalizeSession 按「在途补判」处理。
    */
   async submitAnswer(studentId: number, sessionId: number, dto: SubmitAnswerDto): Promise<{ saved: true }> {
     const session = await this.loadOwnedSession(studentId, sessionId);
@@ -225,7 +228,6 @@ export class ExamsService {
       questionOrder: q.questionNo,
       answerText: dto.answerText,
     });
-
     // 自评（数学主观题 / 语文非客观题）：不判题，作答已落库；结果页对照参考答案自评。
     if (shouldSelfAssess(session.subject_id, q.type)) {
       await this.examSessionsRepo.upsertAnswer({
@@ -240,26 +242,87 @@ export class ExamsService {
       return { saved: true };
     }
 
-    const out = await this.judgeCore.judgeQuestion({
-      studentId,
-      subjectId: session.subject_id,
-      questionId: dto.questionId,
-      studentAnswer: dto.answerText,
-      source: 'exam',
-      sourceRefId: sessionId,
-    });
-    await this.examSessionsRepo.upsertAnswer({
-      sessionId,
-      questionId: dto.questionId,
+    const judgeVersion = this.nextJudgeVersion(session.id, q.questionId);
+    // HTTP 只负责确认答案已保存。模型判题在服务端后台继续，避免把模型延迟暴露为
+    // 逐题“正在提交”；交卷前由 finalizeSession 等待在途任务，进程重启等丢失场景
+    // 仍由 is_correct=NULL 的在途行走既有补判路径。
+    this.trackPendingJudge(session.id, this.judgePersistedAnswer({
+      session,
+      questionId: q.questionId,
       questionOrder: q.questionNo,
       answerText: dto.answerText,
-      isCorrect: out.isCorrect === null ? null : (out.isCorrect ? 1 : 0),
-      score: out.score ?? null,
-      method: out.method,
-      errorType: out.errorType ?? null,
-      judgedAt: new Date(),
-    });
+      judgeVersion,
+    }));
     return { saved: true };
+  }
+
+  private nextJudgeVersion(sessionId: number, questionId: number): number {
+    const versions = this.judgeVersions.get(sessionId) ?? new Map<number, number>();
+    const next = (versions.get(questionId) ?? 0) + 1;
+    versions.set(questionId, next);
+    this.judgeVersions.set(sessionId, versions);
+    return next;
+  }
+
+  private trackPendingJudge(sessionId: number, task: Promise<void>): void {
+    const tasks = this.pendingJudges.get(sessionId) ?? new Set<Promise<void>>();
+    tasks.add(task);
+    this.pendingJudges.set(sessionId, tasks);
+    const cleanup = () => {
+      tasks.delete(task);
+      if (tasks.size === 0 && this.pendingJudges.get(sessionId) === tasks) {
+        this.pendingJudges.delete(sessionId);
+        this.judgeVersions.delete(sessionId);
+      }
+    };
+    void task.then(cleanup, cleanup);
+  }
+
+  /** 等待当前会话全部后台判题结束；循环一次以覆盖等待期间新加入的任务。 */
+  private async waitForPendingJudges(sessionId: number): Promise<void> {
+    while (true) {
+      const tasks = Array.from(this.pendingJudges.get(sessionId) ?? []);
+      if (tasks.length === 0) return;
+      await Promise.allSettled(tasks);
+    }
+  }
+
+  /** 后台判题并回填已保存的在途作答。失败只告警并保留 is_correct=NULL，交卷时统一补判。 */
+  private async judgePersistedAnswer(input: {
+    session: ExamSessionRow;
+    questionId: number;
+    questionOrder: number;
+    answerText: string;
+    judgeVersion: number;
+  }): Promise<void> {
+    const { session, questionId, questionOrder, answerText, judgeVersion } = input;
+    try {
+      const out = await this.judgeCore.judgeQuestion({
+        studentId: session.student_id,
+        subjectId: session.subject_id,
+        questionId,
+        studentAnswer: answerText,
+        source: 'exam',
+        sourceRefId: session.id,
+      });
+      if (this.judgeVersions.get(session.id)?.get(questionId) !== judgeVersion) return;
+      await this.examSessionsRepo.upsertAnswer({
+        sessionId: session.id,
+        questionId,
+        questionOrder,
+        answerText,
+        isCorrect: out.isCorrect === null ? null : (out.isCorrect ? 1 : 0),
+        score: out.score ?? null,
+        method: out.method,
+        errorType: out.errorType ?? null,
+        judgedAt: new Date(),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `background exam judge failed (student=${session.student_id}, session=${session.id}, question=${questionId}), `
+        + `kept in-flight for finalize: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /** 交卷（幂等：已 submitted 直接重算汇总返回）。 */
@@ -349,6 +412,8 @@ export class ExamsService {
    *  在途题（answer_text 非空、is_correct NULL）judgeCore 补判，失败按错计 method='failed' 仍入错题本；
    *  最后 markSubmitted 并汇总。 */
   private async finalizeSession(session: ExamSessionRow): Promise<ExamSummaryDto> {
+    await this.waitForPendingJudges(session.id);
+    this.judgeVersions.delete(session.id);
     const questions = await this.examPapersRepo.findQuestionsByPaperId(session.paper_id);
     const answers = await this.examSessionsRepo.findAnswersBySession(session.id);
     const byQuestion = new Map(answers.map((a) => [a.question_id, a]));

@@ -175,8 +175,8 @@ CREATE TABLE exam_answers (
 | `GET /api/exams/papers/:id` | 题目元数据（id/order/type/options，**不含 answer/explanation**）+ 推荐时长（客观题 ×1min + 主观题 ×3min，向上取整到 15 的倍数，clamp 30–180） |
 | `POST /api/exams/sessions {paperId, durationMinutes}` | 创建会话；同卷已有 in_progress 则返回续考。题目顺序 = JOIN paper_questions `ORDER BY question_no`（loader 按 JSONL 行序写入的全局题号，原卷顺序） |
 | `GET /api/exams/sessions/:id` | 恢复：题目 + 已答状态（不回传判题对错）+ `remainingSeconds`（服务器算）；发现 `deadline_at` 已过则**服务端自动收卷**（逻辑同 submit：未答按错计 + 在途补判），返回 submitted 状态——学生关浏览器后 session 不会永远 in_progress |
-| `POST /api/exams/sessions/:id/answers {questionId, answerText}` | 单题提交走 JudgeCore；答错入错题本（source='exam', source_ref_id=session_id）；upsert exam_answers；**超 deadline 拒收 409**（超时发现时同 GET 触发服务端自动收卷）；**响应不含 is_correct/analysis**（判题仍后台进行、落 exam_answers，对错仅在 results 可见） |
-| `POST /api/exams/sessions/:id/submit` | 收卷：未作答题按错计（method='unanswered'）并入错题本；在途判题同步补判（限 judgment per-scene 90s，超时按错计 method='failed'）；汇总对错 + 百分比；status=submitted |
+| `POST /api/exams/sessions/:id/answers {questionId, answerText}` | 先 upsert 在途作答并立即返回 `{saved:true}`；服务端后台走 JudgeCore，完成后回填同一 exam_answers 行；答错入错题本（source='exam', source_ref_id=session_id）；**超 deadline 拒收 409**（超时发现时同 GET 触发服务端自动收卷）；**响应不含 is_correct/analysis**（对错仅在 results 可见） |
+| `POST /api/exams/sessions/:id/submit` | 收卷：先等待本场在途后台判题；未作答题按错计（method='unanswered'）并入错题本；后台异常/进程中断遗留的在途题补判（限 judgment per-scene 90s，超时按错计 method='failed'）；汇总对错 + 百分比；status=submitted |
 | `GET /api/exams/sessions/:id/results` | 逐题对错 + analysis + questions.explanation |
 
 **前端页面**：试卷列表（筛选 + 时长选择含推荐默认值）→ 考试进行页（QuestionRunner + 恒显大倒计时，倒计时归零即调 submit）→ 结果页（得分 + AnswerResultList）。
@@ -220,7 +220,7 @@ CREATE TABLE exam_answers (
 
 ## 11. 风险与边界
 
-- 考试 submit 同步补判在多题在途时可能拖长请求——限补判超时（judgment 90s）并对超时按错处理。
+- 考试 submit 只补判后台任务异常/进程中断后仍为 NULL 的遗留题；多题在途会拖长交卷请求，限补判超时（judgment 90s）并对超时按错处理。
 - `RAND()` 抽题在题库万级以内无性能问题。
 - KP 标注质量依赖本地 Qwen——prompt 附白名单 + 少样本，抽样人工校对后再开放。
 - 训练侧新错题不会反向阻塞主线门禁（门禁查询只看 source='practice'），语义正确。

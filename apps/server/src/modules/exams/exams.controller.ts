@@ -47,7 +47,7 @@ export class ExamsController {
     return this.examsService.getSession(user.sub, id);
   }
 
-  /** 单题提交（同步判题，白名单响应 {saved:true}，不泄露对错）；超 deadline 409 + 自动收卷。 */
+  /** 单题提交（保存后立即返回，服务端后台判题；白名单 {saved:true} 不泄露对错）；超 deadline 409 + 自动收卷。 */
   @Post('sessions/:id/answers')
   async submitAnswer(
     @Param('id', ParseIntPipe) id: number,

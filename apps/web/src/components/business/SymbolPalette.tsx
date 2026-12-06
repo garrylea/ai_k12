@@ -39,7 +39,10 @@ const SYMBOLS: SymbolDef[] = [
 
 const GROUPS = ['运算', '幂根', '几何', '其它', '分段'];
 
-export function SymbolPalette({ onInsert }: { onInsert: (latex: string) => void }) {
+export function SymbolPalette({ onInsert, disabled = false }: {
+  onInsert: (latex: string) => void;
+  disabled?: boolean;
+}) {
   return (
     <div className="flex flex-wrap items-center gap-1.5 p-2 border-b border-[var(--bg-subtle)]">
       {GROUPS.map((g, gi) => (
@@ -49,6 +52,7 @@ export function SymbolPalette({ onInsert }: { onInsert: (latex: string) => void 
             <button
               key={s.label}
               type="button"
+              disabled={disabled}
               onClick={() => onInsert(s.latex)}
               className={clsx(
                 'min-w-[32px] h-8 px-2 rounded-md text-sm',

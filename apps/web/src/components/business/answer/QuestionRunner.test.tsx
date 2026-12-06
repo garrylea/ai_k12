@@ -47,6 +47,12 @@ import { clearDraft, getDraft, setDraft } from '../draft-store';
 import type { Stroke } from '../draft-store';
 import type { RunnerJudgeOutcome, RunnerQuestion } from './types';
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
 function makeQuestions(): RunnerQuestion[] {
   return [
     { n: '1', text: '第一题题干', type: 'choice', options: [{ label: 'A', text: '选项A' }, { label: 'B', text: '选项B' }] },
@@ -158,6 +164,30 @@ describe('QuestionRunner 回看上一题保留作答（bug 复现）', () => {
     await user.click(screen.getByRole('button', { name: '上一题' }));
     expect(screen.getByText('第一题题干')).toBeInTheDocument();
     expect(optionRadio('选项A')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('三道题答完前两题后回看，必须能通过「下一题」返回当前未答题', async () => {
+    const { user } = await renderRunner();
+
+    await user.click(optionRadio('选项A') as HTMLElement);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await screen.findByText('第二题题干');
+
+    await user.click(optionRadio('选项B') as HTMLElement);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await screen.findByText('第三题题干');
+
+    // 翻回第二题、再翻回第一题查看原作答。
+    await user.click(screen.getByRole('button', { name: '上一题' }));
+    expect(screen.getByText('第二题题干')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '上一题' }));
+    expect(screen.getByText('第一题题干')).toBeInTheDocument();
+
+    // 回看后不能要求重交已答题，必须用独立的“下一题”逐题返回。
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第二题题干')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第三题题干')).toBeInTheDocument();
   });
 
   it('文本作答（LaTeX 输入框）：答完提交再回退，应恢复已填内容', async () => {
@@ -389,6 +419,106 @@ describe('考试阻塞提交', () => {
     await user.click(screen.getByRole('button', { name: '提交' }));
     expect(await screen.findByText('第二题题干')).toBeInTheDocument();
     expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it('只等待保存确认：请求未返回时保留当前题，不进入全屏“正在提交”', async () => {
+    const user = userEvent.setup();
+    const saved = deferred<RunnerJudgeOutcome>();
+    render(
+      <QuestionRunner
+        questions={questions}
+        subjectId={4}
+        draftKeyPrefix="exam-save-only"
+        variant="embedded"
+        draftDisabled
+        showResultFeedback={false}
+        blockingSubmit
+        onSubmit={vi.fn().mockReturnValue(saved.promise)}
+        onFinish={() => {}}
+      />,
+    );
+
+    await user.click(optionRadio('选项A') as HTMLElement);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    expect(screen.getByText('第一题题干')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '提交' })).toBeDisabled();
+    expect(screen.queryByText('正在提交，请稍候…')).toBeNull();
+
+    await act(async () => { saved.resolve({ isCorrect: true, method: 'exact' }); });
+    expect(await screen.findByText('第二题题干')).toBeInTheDocument();
+  });
+
+  it('保存确认期间锁定文本输入，避免成功后切题吞掉追加快捷输入', async () => {
+    const user = userEvent.setup();
+    const saved = deferred<RunnerJudgeOutcome>();
+    render(
+      <QuestionRunner
+        questions={[{ n: '1', text: '填空第一题', type: 'fill_blank' }, { n: '2', text: '填空第二题', type: 'fill_blank' }]}
+        subjectId={4}
+        draftKeyPrefix="exam-save-lock"
+        variant="embedded"
+        draftDisabled
+        showResultFeedback={false}
+        blockingSubmit
+        onSubmit={vi.fn().mockReturnValue(saved.promise)}
+        onFinish={() => {}}
+      />,
+    );
+
+    await user.type(screen.getAllByRole('textbox')[0], 'x=1');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    expect(screen.getAllByRole('textbox')[0]).toBeDisabled();
+
+    await act(async () => { saved.resolve({ isCorrect: true, method: 'exact' }); });
+    expect(await screen.findByText('填空第二题')).toBeInTheDocument();
+  });
+
+  it('保存确认期间锁定上一题导航，防止响应回来时从旧位置触发切题', async () => {
+    const user = userEvent.setup();
+    const saved = deferred<RunnerJudgeOutcome>();
+    render(
+      <QuestionRunner
+        questions={questions}
+        subjectId={4}
+        draftKeyPrefix="exam-save-nav"
+        variant="embedded"
+        draftDisabled
+        showResultFeedback={false}
+        blockingSubmit
+        startIndex={1}
+        onSubmit={vi.fn().mockReturnValue(saved.promise)}
+        onFinish={() => {}}
+      />,
+    );
+
+    await user.click(optionRadio('选项A') as HTMLElement);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    expect(screen.getByRole('button', { name: /上一题/ })).toBeDisabled();
+
+    await act(async () => { saved.resolve({ isCorrect: true, method: 'exact' }); });
+  });
+
+  it('最后一题保存后进入交卷态，不再显示逐题“正在提交”', async () => {
+    const user = userEvent.setup();
+    render(
+      <QuestionRunner
+        questions={[questions[0]]}
+        subjectId={4}
+        draftKeyPrefix="exam-final-persist"
+        variant="embedded"
+        draftDisabled
+        showResultFeedback={false}
+        blockingSubmit
+        onSubmit={vi.fn().mockResolvedValue({ isCorrect: true, method: 'exact' })}
+        onFinish={() => {}}
+      />,
+    );
+
+    await user.click(optionRadio('选项A') as HTMLElement);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    expect(await screen.findByText('正在交卷，请稍候…')).toBeInTheDocument();
+    expect(screen.queryByText('正在提交，请稍候…')).toBeNull();
   });
 });
 
@@ -1003,6 +1133,37 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
     { n: '2', text: '第二道自评题', type: 'proof' },
   ];
   const BLOCK_MSG = '本题已作答，如需重做请重新进入练习';
+
+  it('回看已自评题可用「下一题」返回，不触发重复提交拦截', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({
+      isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '参考答案',
+    }));
+    render(
+      <QuestionRunner
+        questions={SA_TWO}
+        subjectId={1}
+        draftKeyPrefix="p1-next"
+        variant="embedded"
+        draftDisabled
+        onSubmit={onSubmit}
+        onFinish={() => {}}
+      />,
+    );
+
+    await user.type(screen.getByRole('textbox'), '第一题答案');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await user.click(await screen.findByRole('button', { name: '我做对了' }));
+    expect(await screen.findByText('第二道自评题')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: '上一题' }));
+    expect(screen.getByText('第一道自评题')).toBeTruthy();
+    const callsBefore = onSubmit.mock.calls.length;
+
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第二道自评题')).toBeTruthy();
+    expect(onSubmit).toHaveBeenCalledTimes(callsBefore);
+  });
 
   it('回退到已作答自评题再提交：不调用 onSubmit，停留当前题并显示提示', async () => {
     const user = userEvent.setup();

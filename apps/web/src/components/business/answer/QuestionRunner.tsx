@@ -53,6 +53,12 @@ const ChevronLeftIcon = () => (
   </svg>
 );
 
+const ChevronRightIcon = () => (
+  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="9 18 15 12 9 6" />
+  </svg>
+);
+
 // 自定义 img：题面图走 MarkdownImg 的 bucketHeight 模式——按宽高比分桶固定高度
 // （>5→60px / 其它→120px，见 markdown.tsx MarkdownImg 注释），
 // resolveAsset / 破图隐藏仍由 MarkdownImg 处理。className 不带固定高（分桶算法给），
@@ -180,6 +186,8 @@ export function QuestionRunner({
   const previewScrollSync = useRef<PreviewScrollSync>({ ratio: 0 });
   // answering：作答中；judging：末题已交，等待后台判题全部完成；self_assess：主观题自评视图
   const [phase, setPhase] = useState<'answering' | 'judging' | 'self_assess'>('answering');
+  /** 考试阻塞分支只等后端确认答案已保存；模型判题已在服务端转为后台任务。 */
+  const [saving, setSaving] = useState(false);
   // P1（2026-11-26）：自评题已作答 / 判题 409 时的拦截提示；停留当前题，不重发请求、不 advance。
   const [submitBlocked, setSubmitBlocked] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -190,6 +198,9 @@ export function QuestionRunner({
   });
   // 本地追踪判题结果（避免父层闭包过期问题），onFinish 时快照交给父层
   const resultsRef = useRef<Record<string, RunnerAnswerRecord>>({});
+  // 已提交题集合（同步写入，不等异步判题返回）：回看历史题时用它放出独立的「下一题」，
+  // 不能靠 resultsRef —— fire-and-forget 判题还没返回时 resultsRef 仍是空的。
+  const submittedRef = useRef<Set<string>>(new Set());
   const pendingRef = useRef<Map<number, Promise<unknown>>>(new Map());
   // 重交竞态防护：每次提交递增该题的序号，慢的旧 promise resolve 时序号不匹配即丢弃，
   // 防止首次提交的慢 AI 判题结果覆盖学生重交后的新结果。
@@ -261,6 +272,7 @@ export function QuestionRunner({
     setHintState({ show: false, loading: false, error: false });
     setSubmitBlocked(null); // 切题后清掉上一题的拦截提示（409 留在本题时不会触发本 effect）
     setSubmitError(null);
+    setSaving(false);
     const nq = questions[idx];
     setAnswer(nq ? (answerByNRef.current[nq.n] ?? '') : '');
     // 上传归属上一题的文本，切题后必须归零：切到选择题时 LatexEditor 会卸载，它不再回传 false；
@@ -272,7 +284,7 @@ export function QuestionRunner({
   // （自评完成后走同一出口，保证末题自评也正确触发 onFinish。）
   const advance = useCallback((fromIdx: number) => {
     if (fromIdx + 1 < total) {
-      // 自评完成/同步判题返回后切下一题：phase 复位回作答态
+      // 自评完成/保存确认返回后切下一题：phase 复位回作答态
       // （inline 分支期间曾置 'judging'，自评分支曾置 'self_assess'）
       setPhase('answering');
       setIdx(fromIdx + 1);
@@ -286,7 +298,7 @@ export function QuestionRunner({
   }, [total, onFinish]);
 
   const handleSubmit = useCallback(async () => {
-    if (!answer.trim() || phase !== 'answering' || !q) return;
+    if (!answer.trim() || phase !== 'answering' || saving || !q) return;
 
     const thisIdx = idx;
     const submittedAnswer = answer;
@@ -351,6 +363,7 @@ export function QuestionRunner({
           return;
         }
         // ai 模式 / 客观题语义的返回：noStandardAnswer（空答案守卫）也走这里——中性记录不进自评
+        submittedRef.current.add(question.n);
         resultsRef.current[question.n] = {
           isCorrect: res.isCorrect ?? false,
           method: res.method,
@@ -372,6 +385,7 @@ export function QuestionRunner({
         resultsRef.current[question.n] = {
           isCorrect: false, method: 'ai', errorType: null, studentAnswer: submittedAnswer, failed: true,
         };
+        submittedRef.current.add(question.n);
         advance(thisIdx);
       }
       return;
@@ -379,7 +393,7 @@ export function QuestionRunner({
 
     // 考试阻塞提交：失败不能静默翻页。成功才清草稿/输入并 advance；失败停在本题保留作答。
     if (blockingSubmit) {
-      setPhase('judging');
+      setSaving(true);
       try {
         const res = await Promise.resolve(onSubmit(question, submittedAnswer));
         if (seqRef.current[question.n] !== seq) return;
@@ -392,11 +406,13 @@ export function QuestionRunner({
           studentAnswer: submittedAnswer,
           referenceAnswer: res.referenceAnswer ?? null,
         };
+        submittedRef.current.add(question.n);
         advance(thisIdx);
       } catch (e: unknown) {
         if (seqRef.current[question.n] !== seq) return;
-        setPhase('answering');
         setSubmitError(e instanceof Error && e.message ? e.message : '请检查网络后重试');
+      } finally {
+        if (seqRef.current[question.n] === seq) setSaving(false);
       }
       return;
     }
@@ -427,9 +443,10 @@ export function QuestionRunner({
       });
 
     pendingRef.current.set(thisIdx, p);
+    submittedRef.current.add(question.n);
 
     advance(thisIdx);
-  }, [answer, phase, q, idx, draftKeyPrefix, showResultFeedback, blockingSubmit, subjectId, onSubmit, advance]);
+  }, [answer, phase, saving, q, idx, draftKeyPrefix, showResultFeedback, blockingSubmit, subjectId, onSubmit, advance]);
 
   // 自评提交：学生点「我做对了/我做错了」——先经父层落库（onSelfAssess 可缺省），
   // 成功后本地记录布尔结果并放行；落库失败留在自评视图可重试。
@@ -452,6 +469,7 @@ export function QuestionRunner({
       errorType: null,
       studentAnswer: submittedAnswer,
     };
+    submittedRef.current.add(question.n);
     const idxOf = questions.findIndex((x) => x.n === question.n);
     setSelfAssess(null);
     advance(idxOf < 0 ? idx : idxOf);
@@ -506,10 +524,10 @@ export function QuestionRunner({
       <div className="text-center space-y-4 p-8 rounded-xl" style={{ backgroundColor: 'var(--learn-card-bg)' }}>
         {SPINNER_SVG}
         <h2 className="text-lg font-bold text-[var(--text-primary)]">
-          {showResultFeedback ? '判题中，请稍候…' : '正在提交，请稍候…'}
+          {showResultFeedback ? '判题中，请稍候…' : '正在交卷，请稍候…'}
         </h2>
         <p className="text-sm text-[var(--text-tertiary)]">
-          {showResultFeedback ? 'AI 正在判定你的答案，请耐心等待' : '正在提交'}
+          {showResultFeedback ? 'AI 正在判定你的答案，请耐心等待' : '正在汇总本场答案与成绩'}
         </p>
       </div>
     </div>
@@ -751,6 +769,7 @@ export function QuestionRunner({
                 options={choiceOptions}
                 value={answer}
                 onChange={isMultiChoice ? toggleMulti : updateAnswer}
+                disabled={saving}
                 multiple={isMultiChoice}
                 trueFalse={q.type === 'true_false'}
               />
@@ -769,6 +788,7 @@ export function QuestionRunner({
                 <LatexEditor
                   key={q.n}
                   value={answer}
+                  disabled={saving}
                   onChange={(next) => updateAnswerFor(q.n, next)}
                   onReplaceToken={(token, replacement) => replaceAnswerTokenFor(q.n, token, replacement)}
                   scrollSync={previewScrollSync}
@@ -794,6 +814,7 @@ export function QuestionRunner({
               <textarea
                 value={answer}
                 onChange={(e) => updateAnswer(e.target.value)}
+                disabled={saving}
                 placeholder="请在此作答"
                 aria-label="作答区"
                 className="flex-1 w-full p-4 resize-none outline-none bg-transparent text-[var(--text-primary)] text-base leading-[1.8]"
@@ -827,6 +848,7 @@ export function QuestionRunner({
             {onClose && (
               <button
                 onClick={() => onClose(Object.keys(resultsRef.current).length)}
+                disabled={saving}
                 className="w-10 h-10 rounded-full border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] flex items-center justify-center text-[var(--text-tertiary)] hover:bg-[var(--bg-base)] transition-colors"
                 title="关闭"
                 aria-label="关闭"
@@ -840,35 +862,54 @@ export function QuestionRunner({
             {showPrevButton && (
               <button
                 onClick={() => setIdx((i) => Math.max(0, i - 1))}
-                disabled={idx <= 0}
+                disabled={saving || idx <= 0}
                 className="flex items-center gap-1 h-10 px-4 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-tertiary)] text-sm disabled:opacity-40 hover:bg-[var(--bg-base)] transition-colors"
               >
                 <ChevronLeftIcon />
                 <span>上一题</span>
               </button>
             )}
+            {idx < total - 1 && submittedRef.current.has(q.n) && (
+              <button
+                onClick={() => setIdx((i) => Math.min(total - 1, i + 1))}
+                disabled={saving}
+                className="flex items-center gap-1 h-10 px-4 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-tertiary)] text-sm disabled:opacity-40 hover:bg-[var(--bg-base)] transition-colors"
+              >
+                <span>下一题</span>
+                <ChevronRightIcon />
+              </button>
+            )}
           </div>
           <button
             onClick={handleSubmit}
-            disabled={!answer.trim() || answerUploading || hasPendingUpload || hasUploadFailure}
+            disabled={saving || !answer.trim() || answerUploading || hasPendingUpload || hasUploadFailure}
             className="w-12 h-12 rounded-full bg-[var(--brand-500)] text-white flex items-center justify-center disabled:opacity-40 hover:bg-[var(--brand-600)] transition-all shadow-md"
             title={
-              !answer.trim()
-                ? '请先作答'
-                : answerUploading
-                  ? '图片上传中'
-                  : hasPendingUpload
-                    ? '有图片未上传完成，请删除标记后重试'
-                    : hasUploadFailure
-                      ? '有图片上传失败，请删除标记后重新粘贴'
-                      : '提交'
+              saving
+                ? '正在保存答案'
+                : !answer.trim()
+                  ? '请先作答'
+                  : answerUploading
+                    ? '图片上传中'
+                    : hasPendingUpload
+                      ? '有图片未上传完成，请删除标记后重试'
+                      : hasUploadFailure
+                        ? '有图片上传失败，请删除标记后重新粘贴'
+                        : '提交'
             }
             aria-label="提交"
+            aria-busy={saving}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="5" y1="12" x2="19" y2="12" />
-              <polyline points="12 5 19 12 12 19" />
-            </svg>
+            {saving ? (
+              <svg className="animate-spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+            ) : (
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            )}
           </button>
         </div>
       </div>
