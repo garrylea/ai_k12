@@ -29,6 +29,7 @@ import re
 import shutil
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from paper_meta import PaperMeta
 
@@ -66,9 +67,18 @@ _LABEL_CANONICAL = {
 
 _LEVEL_TO_BAND = {"小学": "primary", "初中": "junior", "高中": "senior"}
 _DEFAULT_GRADE = {"primary": "六年级", "junior": "初三", "senior": "高三"}
+_GRADE_OPTIONS = ["初一", "初二", "初三", "高一", "高二", "高三"]
 _GRADE_RE = re.compile(r"(初[一二三]|高[一二三]|小[一二三四五六])")
 _PAPER_TITLE_RE = re.compile(r"^#{1,2}\s*试卷\s*[:：]\s*(.+?)\s*$", re.MULTILINE)
 _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
+_EXAM_RE = re.compile(r"零模|模拟[一二三]|[一二三]模|期中|期末")
+_EXAM_LABELS = {
+    "一模": "模拟一",
+    "二模": "模拟二",
+    "三模": "模拟三",
+}
+_VALID_EXAMS = {"期中", "期末", "模拟一", "模拟二", "零模"}
+_TERM_OPTIONS = ["上学期", "下学期"]
 
 
 def normalize_self_built_markdown(text: str) -> tuple[str, int]:
@@ -179,11 +189,21 @@ def _first_year(value) -> int | None:
     return int(match.group(0)) if match else None
 
 
-def _semester(value) -> str:
+def _semester_hint(value) -> str | None:
     raw = (value or "").lower()
     if any(marker in raw for marker in ("下", "second", "下册")):
         return "second"
-    return "first"
+    if any(marker in raw for marker in ("上", "first", "上册")):
+        return "first"
+    return None
+
+
+def _exam_type_hint(value) -> str | None:
+    match = _EXAM_RE.search(value or "")
+    if not match:
+        return None
+    label = _EXAM_LABELS.get(match.group(0), match.group(0))
+    return label if label in _VALID_EXAMS else None
 
 
 def build_self_built_meta(
@@ -192,11 +212,16 @@ def build_self_built_meta(
     *,
     year=None,
     term=None,
+    grade=None,
+    semester=None,
+    exam_type=None,
+    ask_choice: Callable[[str, list[str], str | None], str | None] | None = None,
 ) -> PaperMeta | None:
     """按「学科/学段」目录 + 文件名构造自建卷元数据。
 
     路径不足两段或学段不认识时返回 None（宁可不建卷，也不拼假数据）。
-    年级优先取文件名里的 `初X/高X/小X`，否则按学段给默认值。
+    年级/学期/年份/考试阶段优先取显式参数、文件名或卷面标题；仍缺失时通过
+    ``ask_choice`` 询问用户。默认值只在兼容旧调用（未注入 ask_choice）时使用。
     """
     rel = str(rel_jsonl).replace("\\", "/")
     parts = Path(rel).parts
@@ -210,19 +235,52 @@ def build_self_built_meta(
 
     stem = Path(rel).stem
     grade_match = _GRADE_RE.search(stem)
-    grade = grade_match.group(1) if grade_match else _DEFAULT_GRADE[grade_band]
-
     title_match = _PAPER_TITLE_RE.search(text or "")
     title = title_match.group(1).strip() if title_match else stem
+
+    title_grade = _GRADE_RE.search(title)
+    grade = grade or (grade_match.group(1) if grade_match else None) \
+        or (title_grade.group(1) if title_grade else None)
+    semester = semester or _semester_hint(term) or _semester_hint(stem) \
+        or _semester_hint(title)
+    exam_type = exam_type or _exam_type_hint(stem) or _exam_type_hint(title)
+    year = _first_year(year) or _first_year(stem) or _first_year(title)
+
+    if not grade:
+        grade = ask_choice("年级", _GRADE_OPTIONS,
+                           _DEFAULT_GRADE[grade_band]) if ask_choice \
+            else _DEFAULT_GRADE[grade_band]
+        if not grade:
+            return None
+    if not semester:
+        semester_answer = ask_choice("学期", _TERM_OPTIONS, "上学期") if ask_choice else None
+        semester = _semester_hint(semester_answer) if ask_choice else "first"
+        if not semester:
+            return None
+    if exam_type not in _VALID_EXAMS:
+        exam_type = ask_choice(
+            "考试阶段", ["期中", "期末", "模拟一", "模拟二", "零模"], "期末",
+        ) if ask_choice else "期末"
+        exam_type = _exam_type_hint(exam_type)
+        if not exam_type:
+            return None
+    if year is None:
+        current_year = datetime.now().year
+        year_answer = ask_choice(
+            "年份", [str(current_year - i) for i in range(3)], str(current_year),
+        ) if ask_choice else str(current_year)
+        year = _first_year(year_answer)
+        if year is None:
+            return None
 
     return PaperMeta(
         subject=subject,
         grade=grade,
         grade_band=grade_band,
-        semester=_semester(term),
-        year=_first_year(year) or datetime.now().year,
+        semester=semester,
+        year=year,
         district="",
-        exam_type="自建专题",
+        exam_type=exam_type,
         file_type="试卷",
         title=title,
         location=None,

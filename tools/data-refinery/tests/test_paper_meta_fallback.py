@@ -72,7 +72,27 @@ def test_detect_exam_type():
     assert detect_exam_type("2026北京北京中学初三（上）期中数学.pdf")[0] == "期中"
     assert detect_exam_type(PAPER_MD)[0] is None            # 卷首没写考试类型
     assert detect_exam_type("…学年第一学期期中联合质量检测")[0] == "期中"
-    assert detect_exam_type("第一次模拟考试")[0] == "一模"     # 长词优先
+    assert detect_exam_type("第一次模拟考试")[0] == "模拟一"
+    assert detect_exam_type("2026 海淀初三模拟一数学.pdf")[0] == "模拟一"
+    assert detect_exam_type("2026 海淀初三模拟二数学.pdf")[0] == "模拟二"
+    assert detect_exam_type("2026 海淀初三零模数学.pdf")[0] == "零模"
+
+
+def test_paper_meta_cli_monthly_exam_asks_for_midterm_or_final(tmp_path, monkeypatch):
+    """月考不足以判断期中/期末，不能作为独立考试类型落库。"""
+    asked = []
+
+    def fake_ask(label, options, default=None):
+        asked.append((label, options, default))
+        return "期末"
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(paper_meta_cli, "_ask_choice", fake_ask)
+    rc, rel = _run(tmp_path, PAPER_MD, name="2026海淀初三（上）月考数学")
+    assert rc == 0
+    assert asked == [("考试阶段", ["期中", "期末", "模拟一", "模拟二", "零模"], None)]
+    text = (tmp_path / "meta" / rel.with_suffix(".json")).read_text(encoding="utf-8")
+    assert '"exam_type": "期末"' in text
 
 
 def test_detect_grade_from_name():
@@ -212,12 +232,13 @@ def test_paper_meta_cli_self_built_nonstandard_path(tmp_path):
     name = "自建专项题1"
     md_dir = tmp_path / "md/数学/初中/自建题"
     md_dir.mkdir(parents=True)
-    (md_dir / f"{name}.md").write_text(SELF_BUILT_MD, encoding="utf-8")
+    text = SELF_BUILT_MD.replace("## 试卷", "## 试卷：初三上期末自建专项")
+    (md_dir / f"{name}.md").write_text(text, encoding="utf-8")
     cfg = RefineryConfig.from_env(output_dir=str(tmp_path))
     args = SimpleNamespace(
         input_dir=None, output_dir=str(tmp_path), file=name,
         dry_run=False, no_llm=True, source="all", subject="数学",
-        stage=None, term=None, year=None, self_built=True,
+        stage=None, term=None, year=2025, self_built=True,
     )
     assert paper_meta_cli.run(cfg, args) == 0
 
@@ -227,8 +248,157 @@ def test_paper_meta_cli_self_built_nonstandard_path(tmp_path):
     text = sidecar.read_text(encoding="utf-8")
     assert '"subject": "数学"' in text
     assert '"grade_band": "junior"' in text
-    assert '"exam_type": "自建专题"' in text
+    assert '"exam_type": "期末"' in text
     # db_loader 能凭这份 sidecar 还原 PaperMeta
     from paper_head import meta_from_sidecar
     meta = meta_from_sidecar(rel.as_posix(), __import__("json").loads(text))
     assert meta is not None and meta.grade_band == "junior"
+
+
+def test_paper_meta_cli_self_built_skips_incomplete_metadata_without_tty(tmp_path, monkeypatch):
+    """自建卷元数据不完整且不能交互时跳过，不静默拼造 sidecar。"""
+    name = "自建专项题1"
+    md_dir = tmp_path / "md/数学/初中/自建题"
+    md_dir.mkdir(parents=True)
+    (md_dir / f"{name}.md").write_text(SELF_BUILT_MD, encoding="utf-8")
+    cfg = RefineryConfig.from_env(output_dir=str(tmp_path))
+    args = SimpleNamespace(
+        input_dir=None, output_dir=str(tmp_path), file=name,
+        dry_run=False, no_llm=True, source="all", subject="数学",
+        stage=None, term=None, year=None, self_built=True,
+    )
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+    assert paper_meta_cli.run(cfg, args) == 0
+    rel = Path("数学/初中/自建题") / f"{name}.jsonl"
+    assert not (tmp_path / "meta" / rel.with_suffix(".json")).exists()
+
+
+def test_paper_meta_cli_self_built_asks_for_incomplete_metadata(tmp_path, monkeypatch):
+    """自建卷名缺年级/学期/考试阶段/年份时，逐项问用户并写入 sidecar。"""
+    name = "自建专项题1"
+    md_dir = tmp_path / "md/数学/初中/自建题"
+    md_dir.mkdir(parents=True)
+    (md_dir / f"{name}.md").write_text(SELF_BUILT_MD, encoding="utf-8")
+    cfg = RefineryConfig.from_env(output_dir=str(tmp_path))
+    args = SimpleNamespace(
+        input_dir=None, output_dir=str(tmp_path), file=name,
+        dry_run=False, no_llm=True, source="all", subject="数学",
+        stage=None, term=None, year=None, self_built=True,
+    )
+    answers = {"年级": "初二", "学期": "下学期", "考试阶段": "模拟二", "年份": "2024"}
+    asked: list[tuple[str, list[str]]] = []
+
+    def fake_ask(label, options, default=None):
+        asked.append((label, options))
+        return answers[label]
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(paper_meta_cli, "_ask_choice", fake_ask)
+
+    assert paper_meta_cli.run(cfg, args) == 0
+    assert [label for label, _ in asked] == ["年级", "学期", "考试阶段", "年份"]
+    assert asked[0][1] == ["初一", "初二", "初三", "高一", "高二", "高三"]
+
+    rel = Path("数学/初中/自建题") / f"{name}.jsonl"
+    text = (tmp_path / "meta" / rel.with_suffix(".json")).read_text(encoding="utf-8")
+    assert '"grade": "初二"' in text
+    assert '"semester": "second"' in text
+    assert '"exam_type": "模拟二"' in text
+    assert '"year": 2024' in text
+
+
+def test_paper_meta_cli_self_built_ignores_exam_words_in_question_body(tmp_path, monkeypatch):
+    """题干提到“期中”不等于试卷是期中卷，考试阶段缺失时仍要问用户。"""
+    name = "初三自建专项题1"
+    md_dir = tmp_path / "md/数学/初中/自建题"
+    md_dir.mkdir(parents=True)
+    text = SELF_BUILT_MD.replace(
+        "1. 若 $a>0$，判断 $a+1>0$ 是否正确。",
+        "1. 学校安排期中讲评，若 $a>0$，判断 $a+1>0$ 是否正确。",
+    )
+    (md_dir / f"{name}.md").write_text(text, encoding="utf-8")
+    cfg = RefineryConfig.from_env(output_dir=str(tmp_path))
+    args = SimpleNamespace(
+        input_dir=None, output_dir=str(tmp_path), file=name,
+        dry_run=False, no_llm=True, source="all", subject="数学",
+        stage=None, term="上", year=2025, self_built=True,
+    )
+    asked: list[str] = []
+
+    def fake_ask(label, options, default=None):
+        asked.append(label)
+        return "期末"
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(paper_meta_cli, "_ask_choice", fake_ask)
+
+    assert paper_meta_cli.run(cfg, args) == 0
+    assert asked == ["考试阶段"]
+    rel = Path("数学/初中/自建题") / f"{name}.jsonl"
+    text = (tmp_path / "meta" / rel.with_suffix(".json")).read_text(encoding="utf-8")
+    assert '"exam_type": "期末"' in text
+
+
+def test_paper_meta_cli_self_built_reuses_user_answers_on_rerun(tmp_path, monkeypatch):
+    """用户答案已写入 sidecar；重跑同一卷时不再重复询问。"""
+    name = "自建专项题1"
+    md_dir = tmp_path / "md/数学/初中/自建题"
+    md_dir.mkdir(parents=True)
+    (md_dir / f"{name}.md").write_text(SELF_BUILT_MD, encoding="utf-8")
+    cfg = RefineryConfig.from_env(output_dir=str(tmp_path))
+    args = SimpleNamespace(
+        input_dir=None, output_dir=str(tmp_path), file=name,
+        dry_run=False, no_llm=True, source="all", subject="数学",
+        stage=None, term=None, year=None, self_built=True,
+    )
+    asked: list[str] = []
+
+    def fake_ask(label, options, default=None):
+        asked.append(label)
+        return default
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(paper_meta_cli, "_ask_choice", fake_ask)
+
+    assert paper_meta_cli.run(cfg, args) == 0
+    assert asked == ["年级", "学期", "考试阶段", "年份"]
+
+    asked.clear()
+    assert paper_meta_cli.run(cfg, args) == 0
+    assert asked == []
+
+    rel = Path("数学/初中/自建题") / f"{name}.jsonl"
+    text = (tmp_path / "meta" / rel.with_suffix(".json")).read_text(encoding="utf-8")
+    assert '"grade": "初三"' in text
+    assert '"semester": "first"' in text
+    assert '"exam_type": "期末"' in text
+
+
+def test_paper_meta_cli_self_built_explicit_term_overrides_sidecar(tmp_path):
+    """命令行的 --term 是显式意图，必须压过上次 sidecar 的学期。"""
+    name = "初三自建专项题1"
+    md_dir = tmp_path / "md/数学/初中/自建题"
+    md_dir.mkdir(parents=True)
+    text = SELF_BUILT_MD.replace("## 试卷", "## 试卷：期末自建专项")
+    (md_dir / f"{name}.md").write_text(text, encoding="utf-8")
+
+    rel = Path("数学/初中/自建题") / f"{name}.jsonl"
+    sidecar = tmp_path / "meta" / rel.with_suffix(".json")
+    sidecar.parent.mkdir(parents=True)
+    sidecar.write_text(
+        '{"merged":{"title":"期末自建专项","district":"","grade":"初三",'
+        '"year":2025,"semester":"first","exam_type":"期末",'
+        '"subject":"数学","grade_band":"junior","file_type":"试卷"}}',
+        encoding="utf-8",
+    )
+
+    cfg = RefineryConfig.from_env(output_dir=str(tmp_path))
+    args = SimpleNamespace(
+        input_dir=None, output_dir=str(tmp_path), file=name,
+        dry_run=False, no_llm=True, source="all", subject="数学",
+        stage=None, term="下", year=2025, self_built=True,
+    )
+    assert paper_meta_cli.run(cfg, args) == 0
+    text = sidecar.read_text(encoding="utf-8")
+    assert '"semester": "second"' in text

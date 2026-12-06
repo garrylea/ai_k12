@@ -84,18 +84,26 @@ def run(cfg: RefineryConfig, args, llm=None) -> int:
         notes: list[str] = []
 
         if self_built:
+            prev = (load_sidecar(cfg.output_dir, rel_jsonl) or {}).get("merged") or {}
             merged = build_self_built_meta(
-                rel_jsonl.as_posix(), text, year=args.year, term=args.term,
+                rel_jsonl.as_posix(), text,
+                year=args.year or prev.get("year"),
+                term=args.term or prev.get("semester"),
+                grade=prev.get("grade"),
+                semester=prev.get("semester") if not args.term else None,
+                exam_type=prev.get("exam_type"),
+                ask_choice=_ask_choice,
             )
             if merged is None:
-                print(f"[meta] 跳过 {rel_jsonl}：自建卷路径前两段必须是"
-                      f"「学科/学段」（如 数学/初中/自建题/xxx.md）", flush=True)
+                print(f"[meta] 跳过 {rel_jsonl}：自建卷元数据不完整；"
+                      f"路径前两段须为「学科/学段」，其余缺失项请在交互终端输入",
+                      flush=True)
                 continue
             head = HeadMeta(grade=merged.grade)
             notes = ["自建专题卷（--self-built）"]
             print(f"[meta] {s.rel_path.name}: 自建专题 → 学科={merged.subject} "
                   f"学段={merged.grade_band} 年级={merged.grade} "
-                  f"年份={merged.year} 学期={merged.semester} "
+                  f"年份={merged.year} 学期={merged.semester} 考试阶段={merged.exam_type} "
                   f"标题={merged.title}", flush=True)
         else:
             head = extract_head_meta(text, llm=None if args.no_llm else llm)
@@ -129,7 +137,7 @@ def run(cfg: RefineryConfig, args, llm=None) -> int:
 
 
 _GRADES = ["初一", "初二", "初三", "高一", "高二", "高三"]
-_COMMON_EXAMS = ["期中", "期末", "一模", "二模", "月考", "联考"]
+_COMMON_EXAMS = ["期中", "期末", "模拟一", "模拟二", "零模"]
 
 
 def _ask_choice(label: str, options: list[str], default: str | None = None) -> str | None:
@@ -185,9 +193,9 @@ def _fallback_meta(source, text: str, head, rel_jsonl, cfg, args):
             return None, []
         notes.append(f"年级={grade}（用户指定）")
     if not exam_type:
-        exam_type = _ask_choice("考试类型", _COMMON_EXAMS)
+        exam_type = _ask_choice("考试阶段", _COMMON_EXAMS)
         if not exam_type:
-            print(f"[meta] 跳过 {rel_jsonl}：推断不出考试类型（非交互终端不猜）；"
+            print(f"[meta] 跳过 {rel_jsonl}：推断不出考试阶段（非交互终端不猜）；"
                   f"交互终端下重跑会问你", flush=True)
             return None, []
 

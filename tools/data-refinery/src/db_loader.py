@@ -1258,7 +1258,8 @@ class DbLoader:
         UPDATE（不删重建，保留 paper_id 与 paper_questions 关联）。
         """
         row = self._query(
-            "SELECT id, title, grade, district FROM exam_papers WHERE source_key=%s LIMIT 1",
+            "SELECT id, title, grade, district, subject_id, grade_band, semester, year, exam_type "
+            "FROM exam_papers WHERE source_key=%s LIMIT 1",
             (source_key,))
         if not row:
             self._exec(
@@ -1269,15 +1270,22 @@ class DbLoader:
             )
             return int(self._query("SELECT LAST_INSERT_ID()")[0][0])
         paper_id = int(row[0][0])
-        old_title, old_grade, old_district = row[0][1], row[0][2], row[0][3]
-        if (old_title, old_grade, old_district) != (meta.title, meta.grade, meta.district):
+        old_meta = tuple(row[0][1:])
+        new_meta = (
+            meta.title, meta.grade, meta.district, subject_id,
+            meta.grade_band, meta.semester, meta.year, meta.exam_type,
+        )
+        if old_meta != new_meta:
             self._exec(
-                "UPDATE exam_papers SET title=%s, grade=%s, district=%s WHERE id=%s",
-                (meta.title, meta.grade, meta.district, paper_id),
+                "UPDATE exam_papers SET title=%s, grade=%s, district=%s, subject_id=%s, "
+                "grade_band=%s, semester=%s, year=%s, exam_type=%s WHERE id=%s",
+                (*new_meta, paper_id),
             )
             print(f"[paper] 更新元数据 #{paper_id}: "
-                  f"grade {old_grade or '空'}→{meta.grade} / "
-                  f"district {old_district or '空'}→{meta.district or '空'}",
+                  f"grade {row[0][2] or '空'}→{meta.grade} / "
+                  f"district {row[0][3] or '空'}→{meta.district or '空'} / "
+                  f"semester {row[0][6] or '空'}→{meta.semester} / "
+                  f"exam_type {row[0][8] or '空'}→{meta.exam_type}",
                   flush=True)
         return paper_id
 

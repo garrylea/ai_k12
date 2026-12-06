@@ -96,7 +96,7 @@ def test_build_meta_on_nonstandard_path():
     assert meta.grade == "初三"
     assert meta.semester == "second"
     assert meta.year == 2025
-    assert meta.exam_type == "自建专题"
+    assert meta.exam_type == "期末"
     assert meta.title == "自建专项题1"
 
 
@@ -108,6 +108,18 @@ def test_build_meta_prefers_explicit_title_and_grade():
     assert meta is not None
     assert meta.title == "二次函数判断专题"
     assert meta.grade == "初二"
+
+
+def test_build_meta_detects_term_and_exam_type_from_title():
+    text = SAMPLE.replace("## 试卷", "## 试卷：2025 初三（下）模拟二自建专题")
+    meta = build_self_built_meta(
+        "数学/初中/自建题/自建专项题2.jsonl", text,
+    )
+    assert meta is not None
+    assert meta.grade == "初三"
+    assert meta.semester == "second"
+    assert meta.year == 2025
+    assert meta.exam_type == "模拟二"
 
 
 def test_build_meta_rejects_bad_path():
