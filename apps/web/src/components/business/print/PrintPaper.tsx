@@ -8,6 +8,7 @@ import {
 } from '@/components/markdown';
 import { MaterialBlock } from '@/components/business/answer/MaterialBlock';
 import { materialSlots } from '@/components/business/answer/materialPlacement';
+import { formatQuestionSource } from '@/utils/questionSource';
 import type { RunnerQuestion } from '@/components/business/answer/types';
 
 export interface PrintMeta {
@@ -81,6 +82,7 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
         lastText = slots.above ?? slots.below;
         const options = optionsOf(q);
         const blank = answerSpaceClass(q.type);
+        const source = formatQuestionSource(q.source);
 
         return (
           <section className="print-q" data-testid="print-question" key={q.n}>
@@ -135,6 +137,13 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
               <div className="print-material md-prose" data-testid="print-material-text">
                 <MaterialBlock url={null} text={slots.below} variant="print" />
               </div>
+            )}
+
+            {/* 题目来源（哪套卷子）：小字浅灰，紧跟题干之后、作答空白之前 */}
+            {source && (
+              <p className="print-q-source" data-testid="print-source">
+                来源：{source}
+              </p>
             )}
 
             {blank && (

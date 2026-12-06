@@ -105,6 +105,15 @@
 .print-opt-label { flex: 0 0 5mm; font-weight: 600; }
 .print-opt-text { flex: 1 1 auto; min-width: 0; }
 
+/* 题目来源（卷子名称）：小字浅灰，与题干内容左对齐 */
+.print-q-source {
+  margin: 1.5mm 0 0 9mm;
+  font-size: 8pt;
+  line-height: 1.4;
+  color: #999;
+  break-inside: avoid;
+}
+
 .print-answer-blank { margin-left: 9mm; }
 .print-answer-blank--short { height: 24mm; }
 .print-answer-blank--medium { height: 40mm; }

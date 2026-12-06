@@ -493,7 +493,7 @@ export default function TargetedRunPage() {
         {/* 段位晋升 / 全屏庆祝（决策表在 points-feedback，本页不自己判断何时弹） */}
         <CelebrationOverlay {...celebrationProps} />
 
-        {/* 打印预览：答题态 / 结果态共用，只导出题干与选项 */}
+        {/* 打印预览：答题态 / 结果态共用，导出题干、选项与来源卷子 */}
         <PrintPreview
           open={printOpen}
           questions={questions}
