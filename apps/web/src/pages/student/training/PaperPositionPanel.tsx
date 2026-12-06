@@ -3,6 +3,7 @@ import type {
   PointRuleTier,
   TrainingPaperPosition,
   TrainingPaperPositionOption,
+  TrainingPaperExamType,
   TrainingSemester,
 } from '@/services/api';
 import { tierStatus } from './point-tiers';
@@ -19,8 +20,10 @@ export interface PaperPositionPanelProps {
   optionsError: string | null;
   grade: string | null;
   semester: TrainingSemester | null;
+  examType: TrainingPaperExamType | null;
   onSelectGrade: (grade: string) => void;
   onSelectSemester: (semester: TrainingSemester) => void;
+  onSelectExamType: (examType: TrainingPaperExamType) => void;
   positionsStatus: 'idle' | 'loading' | 'ok' | 'error';
   positionsError: string | null;
   positions: TrainingPaperPosition[];
@@ -48,8 +51,8 @@ const selectClassName =
 
 export function PaperPositionPanel(props: PaperPositionPanelProps) {
   const {
-    options, optionsStatus, optionsError, grade, semester,
-    onSelectGrade, onSelectSemester,
+    options, optionsStatus, optionsError, grade, semester, examType,
+    onSelectGrade, onSelectSemester, onSelectExamType,
     positionsStatus, positionsError, positions, typicalQuestionCount,
     selectedQuestionNo, onSelectQuestionNo,
     tiers, tiersError, eligibleTiers, tierKey,
@@ -86,8 +89,16 @@ export function PaperPositionPanel(props: PaperPositionPanelProps) {
 
   const gradeOptions = Array.from(new Set(options.map((o) => o.grade)));
   const displayGrade = grade ?? gradeOptions[0] ?? '';
-  const semesterOptions = options.filter((o) => o.grade === displayGrade);
-  const displaySemester = semester ?? semesterOptions[0]?.semester ?? '';
+  const semesterOptions = Array.from(new Set(
+    options.filter((o) => o.grade === displayGrade).map((o) => o.semester),
+  ));
+  const displaySemester = semester ?? semesterOptions[0] ?? '';
+  const examTypeOptions = Array.from(new Set(
+    options
+      .filter((o) => o.grade === displayGrade && o.semester === displaySemester)
+      .map((o) => o.examType),
+  ));
+  const displayExamType = examType ?? examTypeOptions[0] ?? '全部';
   // 可练数用后端 total（错题 + 未做 + 做过最久）；做过的题也要能回头练。
   const allZero = positions.length === 0 || positions.every((p) => p.total === 0);
   const selectedPosition = positions.find((p) => p.questionNo === selectedQuestionNo);
@@ -120,8 +131,19 @@ export function PaperPositionPanel(props: PaperPositionPanelProps) {
             className={selectClassName}
           >
             {semesterOptions.map((o) => (
-              <option key={o.semester} value={o.semester}>{SEMESTER_LABELS[o.semester]}</option>
+              <option key={o} value={o}>{SEMESTER_LABELS[o]}</option>
             ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-[var(--learn-text-secondary)]">考试阶段</span>
+          <select
+            aria-label="考试阶段"
+            value={displayExamType}
+            onChange={(e) => onSelectExamType(e.target.value as TrainingPaperExamType)}
+            className={selectClassName}
+          >
+            {examTypeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
       </div>

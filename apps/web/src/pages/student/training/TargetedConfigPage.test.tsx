@@ -580,9 +580,9 @@ describe('试卷题号模式', () => {
     getPaperPositionsMock.mockReset();
     getPaperPositionsMock.mockResolvedValue({
       options: [
-        { grade: '初三', semester: 'first', paperCount: 7, typicalQuestionCount: 28 },
+        { grade: '初三', semester: 'first', examType: '全部', paperCount: 7, typicalQuestionCount: 28 },
       ],
-      grade: null, semester: null, typicalQuestionCount: null, positions: [],
+      grade: null, semester: null, examType: null, typicalQuestionCount: null, positions: [],
     });
     startMock.mockReset();
     startMock.mockResolvedValue({ questions: [STARTED_QUESTION], sessionId: 9 });
@@ -590,14 +590,14 @@ describe('试卷题号模式', () => {
 
   it('切到试卷题号：拉选项+清单，选题号与档位后按 paper 字段开练', async () => {
     getPaperPositionsMock.mockImplementation(async (_s, grade) => grade
-      ? { options: [{ grade: '初三', semester: 'first', paperCount: 7, typicalQuestionCount: 28 }],
-          grade: '初三', semester: 'first', typicalQuestionCount: 28, positions: POSITIONS }
-      : { options: [{ grade: '初三', semester: 'first', paperCount: 7, typicalQuestionCount: 28 }],
-          grade: null, semester: null, typicalQuestionCount: null, positions: [] });
+      ? { options: [{ grade: '初三', semester: 'first', examType: '全部', paperCount: 7, typicalQuestionCount: 28 }],
+          grade: '初三', semester: 'first', examType: '全部', typicalQuestionCount: 28, positions: POSITIONS }
+      : { options: [{ grade: '初三', semester: 'first', examType: '全部', paperCount: 7, typicalQuestionCount: 28 }],
+          grade: null, semester: null, examType: null, typicalQuestionCount: null, positions: [] });
 
     await renderPage('/?subjectId=1');
     fireEvent.click(screen.getByRole('button', { name: '试卷题号' }));
-    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'first'));
+    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'first', '全部'));
 
     fireEvent.click(await screen.findByRole('button', { name: '第24题，可练2题' }));
     // 可练 2 题：只应出现 1/2 档，3 档不可选
@@ -611,6 +611,7 @@ describe('试卷题号模式', () => {
       subjectId: 1,
       grade: '初三',
       semester: 'first',
+      examType: '全部',
       paperQuestionNo: 24,
       type: null,
       count: 2,
@@ -619,11 +620,11 @@ describe('试卷题号模式', () => {
 
   it('全部做过的题号按 total 参与档位过滤，仍可开练', async () => {
     getPaperPositionsMock.mockImplementation(async (_s, grade) => grade
-      ? { options: [{ grade: '初三', semester: 'first', paperCount: 7, typicalQuestionCount: 28 }],
-          grade: '初三', semester: 'first', typicalQuestionCount: 28,
+      ? { options: [{ grade: '初三', semester: 'first', examType: '全部', paperCount: 7, typicalQuestionCount: 28 }],
+          grade: '初三', semester: 'first', examType: '全部', typicalQuestionCount: 28,
           positions: [{ questionNo: 24, total: 3, wrongCount: 0, untriedCount: 0 }] }
-      : { options: [{ grade: '初三', semester: 'first', paperCount: 7, typicalQuestionCount: 28 }],
-          grade: null, semester: null, typicalQuestionCount: null, positions: [] });
+      : { options: [{ grade: '初三', semester: 'first', examType: '全部', paperCount: 7, typicalQuestionCount: 28 }],
+          grade: null, semester: null, examType: null, typicalQuestionCount: null, positions: [] });
 
     await renderPage('/?subjectId=1');
     fireEvent.click(screen.getByRole('button', { name: '试卷题号' }));
@@ -634,22 +635,24 @@ describe('试卷题号模式', () => {
     fireEvent.click(screen.getByRole('button', { name: /^3 题/ }));
     fireEvent.click(screen.getByRole('button', { name: '开始练习' }));
     await waitFor(() => expect(startMock).toHaveBeenCalledWith({
-      subjectId: 1, grade: '初三', semester: 'first', paperQuestionNo: 24, type: null, count: 3,
+      subjectId: 1, grade: '初三', semester: 'first', examType: '全部',
+      paperQuestionNo: 24, type: null, count: 3,
     }));
   });
 
   it('快速切学期：先发的旧学期响应后到，不得覆盖当前学期的题号与开练载荷', async () => {
     // 同一年级两个学期都有试卷，学期下拉才能切
     const OPTIONS = [
-      { grade: '初三', semester: 'first' as const, paperCount: 7, typicalQuestionCount: 28 },
-      { grade: '初三', semester: 'second' as const, paperCount: 6, typicalQuestionCount: 26 },
+      { grade: '初三', semester: 'first' as const, examType: '全部' as const, paperCount: 7, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'second' as const, examType: '全部' as const, paperCount: 6, typicalQuestionCount: 26 },
     ];
     const firstCall = deferred<TrainingPaperPositionsResult>();
     const secondCall = deferred<TrainingPaperPositionsResult>();
     getPaperPositionsMock.mockImplementation((_subject, grade, semester) => {
       if (!grade || !semester) {
         return Promise.resolve({
-          options: OPTIONS, grade: null, semester: null, typicalQuestionCount: null, positions: [],
+          options: OPTIONS, grade: null, semester: null, examType: null,
+          typicalQuestionCount: null, positions: [],
         });
       }
       return semester === 'first' ? firstCall.promise : secondCall.promise;
@@ -657,16 +660,16 @@ describe('试卷题号模式', () => {
 
     await renderPage('/?subjectId=1');
     fireEvent.click(screen.getByRole('button', { name: '试卷题号' }));
-    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'first'));
+    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'first', '全部'));
 
     // 切到下学期：发出第二次题号清单请求
     fireEvent.change(screen.getByLabelText('学期'), { target: { value: 'second' } });
-    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'second'));
+    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'second', '全部'));
 
     // 后发的新学期响应先回来
     await act(async () => {
       secondCall.resolve({
-        options: OPTIONS, grade: '初三', semester: 'second', typicalQuestionCount: 26,
+        options: OPTIONS, grade: '初三', semester: 'second', examType: '全部', typicalQuestionCount: 26,
         positions: [{ questionNo: 26, total: 2, wrongCount: 1, untriedCount: 1 }],
       });
     });
@@ -676,7 +679,7 @@ describe('试卷题号模式', () => {
     // 先发的旧学期响应最后才回来：必须被丢弃，界面不能跳回上学期的题号
     await act(async () => {
       firstCall.resolve({
-        options: OPTIONS, grade: '初三', semester: 'first', typicalQuestionCount: 28,
+        options: OPTIONS, grade: '初三', semester: 'first', examType: '全部', typicalQuestionCount: 28,
         positions: [{ questionNo: 24, total: 5, wrongCount: 2, untriedCount: 3 }],
       });
     });
@@ -696,9 +699,49 @@ describe('试卷题号模式', () => {
       subjectId: 1,
       grade: '初三',
       semester: 'second',
+      examType: '全部',
       paperQuestionNo: 26,
       type: null,
       count: 2,
+    });
+  });
+
+  it('切换考试阶段后重新拉题号，并按该阶段开练', async () => {
+    const OPTIONS = [
+      { grade: '初三', semester: 'first' as const, examType: '全部' as const, paperCount: 8, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'first' as const, examType: '期末' as const, paperCount: 6, typicalQuestionCount: 28 },
+    ];
+    getPaperPositionsMock.mockImplementation(async (_s, grade, _semester, examType) => {
+      if (!grade) {
+        return {
+          options: OPTIONS, grade: null, semester: null, examType: null,
+          typicalQuestionCount: null, positions: [],
+        };
+      }
+      return {
+        options: OPTIONS, grade: '初三', semester: 'first', examType: examType ?? '全部',
+        typicalQuestionCount: 28,
+        positions: examType === '期末'
+          ? [{ questionNo: 24, total: 2, wrongCount: 0, untriedCount: 2 }]
+          : POSITIONS,
+      };
+    });
+
+    await renderPage('/?subjectId=1');
+    fireEvent.click(screen.getByRole('button', { name: '试卷题号' }));
+    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'first', '全部'));
+
+    fireEvent.change(screen.getByLabelText('考试阶段'), { target: { value: '期末' } });
+    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(1, '初三', 'first', '期末'));
+
+    fireEvent.click(await screen.findByRole('button', { name: '第24题，可练2题' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^2 题/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '开始练习' }));
+    });
+    expect(startMock).toHaveBeenCalledWith({
+      subjectId: 1, grade: '初三', semester: 'first', examType: '期末',
+      paperQuestionNo: 24, type: null, count: 2,
     });
   });
 
@@ -721,20 +764,21 @@ describe('试卷题号模式', () => {
       }],
     });
     const OPTIONS = [
-      { grade: '初三', semester: 'first' as const, paperCount: 33, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'first' as const, examType: '全部' as const, paperCount: 33, typicalQuestionCount: 28 },
     ];
     getPaperPositionsMock.mockImplementation(async (_s, grade) => grade
       ? {
-          options: OPTIONS, grade: '初三', semester: 'first', typicalQuestionCount: 28,
+          options: OPTIONS, grade: '初三', semester: 'first', examType: '全部', typicalQuestionCount: 28,
           positions: [{ questionNo: 12, total: 1, wrongCount: 0, untriedCount: 1 }],
         }
       : {
-          options: OPTIONS, grade: null, semester: null, typicalQuestionCount: null, positions: [],
+          options: OPTIONS, grade: null, semester: null, examType: null,
+          typicalQuestionCount: null, positions: [],
         });
 
     await renderPage('/?subjectId=2');
     fireEvent.click(screen.getByRole('button', { name: '试卷题号' }));
-    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(2, '初三', 'first'));
+    await waitFor(() => expect(getPaperPositionsMock).toHaveBeenCalledWith(2, '初三', 'first', '全部'));
 
     fireEvent.click(await screen.findByRole('button', { name: '第12题，可练1题' }));
     fireEvent.click(await screen.findByRole('button', { name: /^1 题/ }));
@@ -746,6 +790,7 @@ describe('试卷题号模式', () => {
       subjectId: 2,
       grade: '初三',
       semester: 'first',
+      examType: '全部',
       paperQuestionNo: 12,
       type: null,
       count: 1,

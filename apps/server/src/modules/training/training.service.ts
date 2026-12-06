@@ -59,11 +59,18 @@ import type {
   InterpretationTermJudgeItem,
   InterpretationSentenceJudgeItem,
 } from './dto/interpretation.dto.js';
+import {
+  isPaperExamType,
+  PAPER_EXAM_TYPES,
+  paperExamTypeFilter,
+  type PaperExamType,
+} from './paper-position.js';
 
 /** 试卷题号：一个「年级 + 学期」的卷面统计（题目清单接口与开练校验共用）。 */
 export interface PaperPositionOption {
   grade: string;
   semester: string;
+  examType: PaperExamType;
   paperCount: number;
   typicalQuestionCount: number;
 }
@@ -868,6 +875,7 @@ export class TrainingService {
 
   /** 学期排序用（API 只认 first/second）。 */
   private static readonly SEMESTER_ORDER: Record<string, number> = { first: 0, second: 1 };
+  private static readonly PAPER_EXAM_ORDER = new Map(PAPER_EXAM_TYPES.map((t, i) => [t, i]));
 
   /**
    * 试卷题号：校验 + 选项聚合 + 众数（**轻量**，不跑题号计数）。
@@ -882,6 +890,7 @@ export class TrainingService {
     subjectId: number,
     grade?: string | null,
     semester?: string | null,
+    examType?: string | null,
   ): Promise<{ options: PaperPositionOption[]; option: PaperPositionOption | null }> {
     if ((grade == null) !== (semester == null)) {
       throw new BadRequestException('grade 与 semester 必须同时出现');
@@ -889,30 +898,47 @@ export class TrainingService {
     if (semester != null && semester !== 'first' && semester !== 'second') {
       throw new BadRequestException('semester 仅允许 first | second');
     }
+    if (examType != null && !isPaperExamType(examType)) {
+      throw new BadRequestException(
+        `examType 仅允许 ${PAPER_EXAM_TYPES.join(' | ')}`,
+      );
+    }
+    if (examType != null && (grade == null || semester == null)) {
+      throw new BadRequestException('examType 必须与 grade、semester 同时出现');
+    }
 
     const rows = await this.questionsRepo.listPaperPositionOptions(subjectId);
     const grouped = new Map<string, {
-      grade: string; semester: string; paperCount: number; counts: Map<number, number>;
+      grade: string; semester: string; examType: PaperExamType;
+      paperCount: number; counts: Map<number, number>;
     }>();
     for (const r of rows) {
-      const key = `${r.grade}::${r.semester}`;
-      const g = grouped.get(key) ?? {
-        grade: r.grade, semester: r.semester, paperCount: 0, counts: new Map<number, number>(),
-      };
       const qCount = Number(r.question_count);
       const papers = Number(r.papers);
-      g.paperCount += papers;
-      g.counts.set(qCount, (g.counts.get(qCount) ?? 0) + papers);
-      grouped.set(key, g);
+      for (const stage of ['全部', r.exam_type]) {
+        if (!isPaperExamType(stage)) continue;
+        const key = `${r.grade}::${r.semester}::${stage}`;
+        const g = grouped.get(key) ?? {
+          grade: r.grade, semester: r.semester, examType: stage,
+          paperCount: 0, counts: new Map<number, number>(),
+        };
+        g.paperCount += papers;
+        g.counts.set(qCount, (g.counts.get(qCount) ?? 0) + papers);
+        grouped.set(key, g);
+      }
     }
 
     const options = Array.from(grouped.values())
       .sort((a, b) =>
         a.grade.localeCompare(b.grade)
-        || (TrainingService.SEMESTER_ORDER[a.semester] ?? 9) - (TrainingService.SEMESTER_ORDER[b.semester] ?? 9))
+        || (TrainingService.SEMESTER_ORDER[a.semester] ?? 9)
+          - (TrainingService.SEMESTER_ORDER[b.semester] ?? 9)
+        || (TrainingService.PAPER_EXAM_ORDER.get(a.examType) ?? 99)
+          - (TrainingService.PAPER_EXAM_ORDER.get(b.examType) ?? 99))
       .map((g) => ({
         grade: g.grade,
         semester: g.semester,
+        examType: g.examType,
         paperCount: g.paperCount,
         typicalQuestionCount: this.pickTypicalQuestionCount(g.counts),
       }));
@@ -921,9 +947,15 @@ export class TrainingService {
       return { options, option: null };
     }
 
-    const option = options.find((o) => o.grade === grade && o.semester === semester);
+    const selectedExamType = (examType ?? '全部') as PaperExamType;
+    const option = options.find((o) =>
+      o.grade === grade && o.semester === semester && o.examType === selectedExamType);
     if (!option) {
-      throw new BadRequestException('该年级学期暂无试卷');
+      throw new BadRequestException(
+        selectedExamType === '全部'
+          ? '该年级学期暂无试卷'
+          : '该年级学期该考试阶段暂无试卷',
+      );
     }
     return { options, option };
   }
@@ -939,21 +971,26 @@ export class TrainingService {
     subjectId: number,
     grade?: string | null,
     semester?: string | null,
+    examType?: string | null,
   ): Promise<{
     options: PaperPositionOption[];
     grade: string | null;
     semester: string | null;
+    examType: PaperExamType | null;
     typicalQuestionCount: number | null;
     positions: Array<{ questionNo: number; total: number; wrongCount: number; untriedCount: number }>;
   }> {
-    const { options, option } = await this.resolvePaperOption(subjectId, grade, semester);
+    const { options, option } = await this.resolvePaperOption(subjectId, grade, semester, examType);
 
     if (!option || grade == null || semester == null) {
-      return { options, grade: null, semester: null, typicalQuestionCount: null, positions: [] };
+      return {
+        options, grade: null, semester: null, examType: null,
+        typicalQuestionCount: null, positions: [],
+      };
     }
 
     const countRows = await this.questionsRepo.countPaperPositionQuestions(
-      studentId, subjectId, grade, semester,
+      studentId, subjectId, grade, semester, paperExamTypeFilter(option.examType),
     );
     const byNo = new Map<number, { total: number; wrong_count: number; untried_count: number }>();
     for (const r of countRows) {
@@ -970,7 +1007,10 @@ export class TrainingService {
       };
     });
 
-    return { options, grade, semester, typicalQuestionCount: option.typicalQuestionCount, positions };
+    return {
+      options, grade, semester, examType: option.examType,
+      typicalQuestionCount: option.typicalQuestionCount, positions,
+    };
   }
 
   /** 卷长众数；并列取较大值（宁可多给题位，也不隐藏可练题）。 */
@@ -1032,7 +1072,12 @@ export class TrainingService {
     /** 模型微专题；与 kpId / paperPosition 三选一，控制器已校验。 */
     modelSpecial?: ModelSpecial | null;
     /** 试卷题号；与 kpId / modelSpecial 三选一，控制器已校验。 */
-    paperPosition?: { grade: string; semester: 'first' | 'second'; questionNo: number } | null;
+    paperPosition?: {
+      grade: string;
+      semester: 'first' | 'second';
+      examType?: PaperExamType;
+      questionNo: number;
+    } | null;
     type: string | null;
     count: number;
   }): Promise<{
@@ -1052,10 +1097,12 @@ export class TrainingService {
     sessionId: number | null;
   }> {
     const paperPosition = input.paperPosition ?? null;
+    let paperExamFilter: string | null = null;
     if (paperPosition) {
       // 只解析选项取卷长众数：开练不跑 countPaperPositionQuestions（题号清单才有用）。
       const { option } = await this.resolvePaperOption(
         input.subjectId, paperPosition.grade, paperPosition.semester,
+        paperPosition.examType ?? '全部',
       );
       if (!option) {
         throw new BadRequestException('该年级学期暂无试卷');
@@ -1063,6 +1110,7 @@ export class TrainingService {
       if (paperPosition.questionNo < 1 || paperPosition.questionNo > option.typicalQuestionCount) {
         throw new BadRequestException(`题号超出卷面范围（1-${option.typicalQuestionCount}）`);
       }
+      paperExamFilter = paperExamTypeFilter(option.examType);
     }
     const modelSpecial = input.modelSpecial ?? null;
     let rows: QuestionRow[];
@@ -1071,12 +1119,14 @@ export class TrainingService {
       const untried = await this.questionsRepo.findPaperPositionUntriedQuestions(
         input.studentId, input.subjectId,
         paperPosition.grade, paperPosition.semester, paperPosition.questionNo, input.count,
+        paperExamFilter,
       );
       const afterUntried = input.count - untried.length;
       const wrong = afterUntried > 0
         ? await this.questionsRepo.findPaperPositionWrongQuestions(
             input.studentId, input.subjectId,
             paperPosition.grade, paperPosition.semester, paperPosition.questionNo, afterUntried,
+            paperExamFilter,
           )
         : [];
       const afterWrong = afterUntried - wrong.length;
@@ -1084,6 +1134,7 @@ export class TrainingService {
         ? await this.questionsRepo.findPaperPositionAnsweredQuestions(
             input.studentId, input.subjectId,
             paperPosition.grade, paperPosition.semester, paperPosition.questionNo, afterWrong,
+            paperExamFilter,
           )
         : [];
       rows = [...untried, ...wrong, ...answered];

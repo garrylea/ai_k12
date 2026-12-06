@@ -313,7 +313,9 @@ describe('QuestionsRepository.findKpRefsByQuestionIds', () => {
 });
 
 describe('QuestionsRepository — 试卷题号', () => {
-  const optionsRow = { grade: '初三', semester: 'first', question_count: 28, papers: 5 };
+  const optionsRow = {
+    grade: '初三', semester: 'first', exam_type: '期末', question_count: 28, papers: 5,
+  };
 
   it('listPaperPositionOptions：按 grade/semester/question_count 分组，只统计可判题', async () => {
     const pool = mockPool([optionsRow]);
@@ -323,7 +325,8 @@ describe('QuestionsRepository — 试卷题号', () => {
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).toContain('COUNT(DISTINCT p.id) AS papers');
     expect(sql).toContain("p.semester IN ('first', 'second')");
-    expect(sql).toContain('GROUP BY p.grade, p.semester, p.question_count');
+    expect(sql).toContain("p.exam_type IN ('期中', '期末', '模拟一', '模拟二', '零模')");
+    expect(sql).toContain('GROUP BY p.grade, p.semester, p.exam_type, p.question_count');
     expect(sql).toContain('q.is_active = 1');
     expect(sql).toContain("q.answer <> ''");
     expect(params).toEqual([1]);
@@ -356,6 +359,16 @@ describe('QuestionsRepository — 试卷题号', () => {
     expect(sql).toContain('GROUP BY pq.question_no');
     expect(params).toEqual([7, 1, 7, 1, 7, 7, 7, 7, 1, '初三', 'first', 7, 1]);
     expect(rows[0].wrong_count).toBe(2);
+  });
+
+  it('countPaperPositionQuestions：指定考试阶段时同时过滤 exam_papers.exam_type', async () => {
+    const pool = mockPool([]);
+    const repo = new QuestionsRepository(pool as any);
+    await repo.countPaperPositionQuestions(7, 1, '初三', 'first', '期末');
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('p.exam_type = ?');
+    expect(params).toEqual([7, 1, 7, 1, 7, 7, 7, 7, 1, '初三', 'first', '期末', 7, 1]);
   });
 
   it('findPaperPositionWrongQuestions：JOIN 未清错题本 + level 降序 + LIMIT ?', async () => {

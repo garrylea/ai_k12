@@ -1517,10 +1517,14 @@ export function getModelSpecials(
 /** 试卷学期口径：后端只认 first | second（同时给 grade 才按此过滤）。 */
 export type TrainingSemester = 'first' | 'second';
 
-/** 该生有试卷的「年级 + 学期」组合；typicalQuestionCount 为可练题号数。 */
+/** 试卷题号的考试阶段；值直接沿用 exam_papers.exam_type。 */
+export type TrainingPaperExamType = '全部' | '期中' | '期末' | '模拟一' | '模拟二' | '零模';
+
+/** 该生有试卷的「年级 + 学期 + 考试阶段」组合；typicalQuestionCount 为可练题号数。 */
 export interface TrainingPaperPositionOption {
   grade: string;
   semester: TrainingSemester;
+  examType: TrainingPaperExamType;
   paperCount: number;
   typicalQuestionCount: number;
 }
@@ -1537,6 +1541,7 @@ export interface TrainingPaperPositionsResult {
   options: TrainingPaperPositionOption[];
   grade: string | null;
   semester: TrainingSemester | null;
+  examType: TrainingPaperExamType | null;
   typicalQuestionCount: number | null;
   positions: TrainingPaperPosition[];
 }
@@ -1546,11 +1551,13 @@ export function getPaperPositions(
   subjectId: number,
   grade?: string,
   semester?: TrainingSemester,
+  examType?: TrainingPaperExamType,
 ): Promise<TrainingPaperPositionsResult> {
   const qs = new URLSearchParams({ subjectId: String(subjectId) });
   if (grade && semester) {
     qs.set('grade', grade);
     qs.set('semester', semester);
+    if (examType) qs.set('examType', examType);
   }
   return fetchApi<TrainingPaperPositionsResult>(
     `/training/paper-positions?${qs.toString()}`,
@@ -1581,7 +1588,7 @@ export interface TargetedPracticeQuestion {
  * 专项练习开练入参（三种抽题口径，互斥）：
  * - 知识点（含语文/英语等既有专项）：`kpId`；
  * - 中考模型微专题：`category` + `model`，题型恒为不限（`type: null`）。
- * - 试卷题号：`grade` + `semester` + `paperQuestionNo`，题型恒为不限（`type: null`）。
+ * - 试卷题号：`grade` + `semester` + `examType` + `paperQuestionNo`，题型恒为不限。
  */
 export type StartTargetedPayload =
   | {
@@ -1591,6 +1598,7 @@ export type StartTargetedPayload =
       model?: never;
       grade?: never;
       semester?: never;
+      examType?: never;
       paperQuestionNo?: never;
       type: string | null;
       count: number;
@@ -1602,6 +1610,7 @@ export type StartTargetedPayload =
       model: string;
       grade?: never;
       semester?: never;
+      examType?: never;
       paperQuestionNo?: never;
       type: null;
       count: number;
@@ -1613,6 +1622,7 @@ export type StartTargetedPayload =
       model?: never;
       grade: string;
       semester: TrainingSemester;
+      examType: TrainingPaperExamType;
       paperQuestionNo: number;
       type: null;
       count: number;

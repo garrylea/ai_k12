@@ -568,21 +568,25 @@ describe('TrainingService.listModelSpecials', () => {
 
 describe('TrainingService.listPaperPositions', () => {
   const optionsRows = [
-    { grade: '初三', semester: 'first', question_count: 28, papers: 5 },
-    { grade: '初三', semester: 'first', question_count: 21, papers: 1 },
-    { grade: '初三', semester: 'first', question_count: 29, papers: 1 },
-    { grade: '初三', semester: 'second', question_count: 28, papers: 10 },
+    { grade: '初三', semester: 'first', exam_type: '期末', question_count: 28, papers: 5 },
+    { grade: '初三', semester: 'first', exam_type: '期中', question_count: 28, papers: 2 },
+    { grade: '初三', semester: 'first', exam_type: '期末', question_count: 21, papers: 1 },
+    { grade: '初三', semester: 'second', exam_type: '模拟二', question_count: 28, papers: 10 },
   ];
 
-  it('众数取 28（并列取较大），选项按学期 first→second', async () => {
+  it('按年级/学期/考试阶段展开选项，全部计入所有阶段', async () => {
     const deps = mk({ questionsRepo: { listPaperPositionOptions: vi.fn().mockResolvedValue(optionsRows) } as never });
     const r = await mkSvc(deps).listPaperPositions(7, 1);
     expect(r.options).toEqual([
-      { grade: '初三', semester: 'first', paperCount: 7, typicalQuestionCount: 28 },
-      { grade: '初三', semester: 'second', paperCount: 10, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'first', examType: '全部', paperCount: 8, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'first', examType: '期中', paperCount: 2, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'first', examType: '期末', paperCount: 6, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'second', examType: '全部', paperCount: 10, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'second', examType: '模拟二', paperCount: 10, typicalQuestionCount: 28 },
     ]);
     expect(r.positions).toEqual([]);
     expect(r.typicalQuestionCount).toBeNull();
+    expect(r.examType).toBeNull();
   });
 
   it('题号清单按 1..28 补零并映射三个数', async () => {
@@ -595,18 +599,20 @@ describe('TrainingService.listPaperPositions', () => {
         ]),
       } as never,
     });
-    const r = await mkSvc(deps).listPaperPositions(7, 1, '初三', 'first');
+    const r = await mkSvc(deps).listPaperPositions(7, 1, '初三', 'first', '期末');
     expect(r.positions).toHaveLength(28);
     expect(r.positions[0]).toEqual({ questionNo: 1, total: 5, wrongCount: 2, untriedCount: 3 });
     expect(r.positions[23]).toEqual({ questionNo: 24, total: 6, wrongCount: 1, untriedCount: 4 });
     expect(r.positions[2]).toEqual({ questionNo: 3, total: 0, wrongCount: 0, untriedCount: 0 });
+    expect(deps.questionsRepo.countPaperPositionQuestions)
+      .toHaveBeenCalledWith(7, 1, '初三', 'first', '期末');
   });
 
   it('非数学不再 400：无卷时返回空选项', async () => {
     const deps = mk({ questionsRepo: { listPaperPositionOptions: vi.fn().mockResolvedValue([]) } as never });
     const r = await mkSvc(deps).listPaperPositions(7, 2);
     expect(r).toEqual({
-      options: [], grade: null, semester: null, typicalQuestionCount: null, positions: [],
+      options: [], grade: null, semester: null, examType: null, typicalQuestionCount: null, positions: [],
     });
   });
 
@@ -614,7 +620,7 @@ describe('TrainingService.listPaperPositions', () => {
     const deps = mk({
       questionsRepo: {
         listPaperPositionOptions: vi.fn().mockResolvedValue([
-          { grade: '初三', semester: 'first', question_count: 28, papers: 33 },
+          { grade: '初三', semester: 'first', exam_type: '期中', question_count: 28, papers: 33 },
         ]),
         countPaperPositionQuestions: vi.fn().mockResolvedValue([
           { question_no: 12, total: 18, wrong_count: 2, untried_count: 16 },
@@ -623,7 +629,8 @@ describe('TrainingService.listPaperPositions', () => {
     });
     const r = await mkSvc(deps).listPaperPositions(7, 2, '初三', 'first');
     expect(r.options).toEqual([
-      { grade: '初三', semester: 'first', paperCount: 33, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'first', examType: '全部', paperCount: 33, typicalQuestionCount: 28 },
+      { grade: '初三', semester: 'first', examType: '期中', paperCount: 33, typicalQuestionCount: 28 },
     ]);
     expect(r.positions[11]).toEqual({ questionNo: 12, total: 18, wrongCount: 2, untriedCount: 16 });
   });
@@ -633,6 +640,9 @@ describe('TrainingService.listPaperPositions', () => {
     const svc = mkSvc(deps);
     await expect(svc.listPaperPositions(7, 1, '初三', null)).rejects.toThrow('grade 与 semester 必须同时出现');
     await expect(svc.listPaperPositions(7, 1, '初二', 'first')).rejects.toThrow('该年级学期暂无试卷');
+    await expect(svc.listPaperPositions(7, 1, '初三', 'first', '月考')).rejects.toThrow(
+      'examType 仅允许 全部 | 期中 | 期末 | 模拟一 | 模拟二 | 零模',
+    );
   });
 });
 
@@ -798,7 +808,7 @@ describe('TrainingService.startTargetedPractice', () => {
     const deps = mk({
       questionsRepo: {
         listPaperPositionOptions: vi.fn().mockResolvedValue([
-          { grade: '初三', semester: 'first', question_count: 28, papers: 6 },
+          { grade: '初三', semester: 'first', exam_type: '期末', question_count: 28, papers: 6 },
         ]),
         countPaperPositionQuestions: vi.fn().mockResolvedValue([]),
         findPaperPositionUntriedQuestions: vi.fn().mockResolvedValue([untried1, untried2]),
@@ -807,16 +817,17 @@ describe('TrainingService.startTargetedPractice', () => {
       } as never,
     });
     const r = await mkSvc(deps).startTargetedPractice({
-      studentId: 7, subjectId: 1, paperPosition: { grade: '初三', semester: 'first', questionNo: 24 },
+      studentId: 7, subjectId: 1,
+      paperPosition: { grade: '初三', semester: 'first', examType: '期末', questionNo: 24 },
       type: null, count: 4,
     });
 
     expect(deps.questionsRepo.findPaperPositionUntriedQuestions)
-      .toHaveBeenCalledWith(7, 1, '初三', 'first', 24, 4);
+      .toHaveBeenCalledWith(7, 1, '初三', 'first', 24, 4, '期末');
     expect(deps.questionsRepo.findPaperPositionWrongQuestions)
-      .toHaveBeenCalledWith(7, 1, '初三', 'first', 24, 2);
+      .toHaveBeenCalledWith(7, 1, '初三', 'first', 24, 2, '期末');
     expect(deps.questionsRepo.findPaperPositionAnsweredQuestions)
-      .toHaveBeenCalledWith(7, 1, '初三', 'first', 24, 1);
+      .toHaveBeenCalledWith(7, 1, '初三', 'first', 24, 1, '期末');
     expect(r.questions.map((q) => q.questionId)).toEqual([31, 32, 21, 11]);
     expect(deps.trainingSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       task_code: 'math_targeted', tier_key: '4', expected_count: 4,
@@ -920,7 +931,7 @@ describe('TrainingService.startTargetedPractice', () => {
     });
     expect(r.questions.map((q) => q.questionId)).toEqual([501]);
     expect(deps.questionsRepo.findPaperPositionUntriedQuestions)
-      .toHaveBeenCalledWith(7, 2, '初三', 'first', 12, 1);
+      .toHaveBeenCalledWith(7, 2, '初三', 'first', 12, 1, null);
     expect(deps.trainingSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       student_id: 7, subject_id: 2, task_code: 'cn_targeted',
       tier_key: '1', ref_type: 'paper_position', ref_id: 12,

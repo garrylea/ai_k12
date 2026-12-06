@@ -15,6 +15,7 @@ import type { SelfAssessTrainingDto } from './dto/self-assess.dto.js';
 import { targetedTaskCode, SUBJECT_MATH } from '../../common/subject-config.js';
 import { findModelSpecial } from './model-specials.js';
 import { PaperPracticeService } from './paper-practice.service.js';
+import { isPaperExamType, PAPER_EXAM_TYPES, type PaperExamType } from './paper-position.js';
 
 @Controller('api/training')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -206,9 +207,13 @@ export class TrainingController {
     @CurrentUser() user: JwtUser,
     @Query('grade') grade?: string,
     @Query('semester') semester?: string,
+    @Query('examType') examType?: string,
   ) {
+    if (examType != null && !isPaperExamType(examType)) {
+      throw new BadRequestException(`examType 仅允许 ${PAPER_EXAM_TYPES.join(' | ')}`);
+    }
     return this.trainingService.listPaperPositions(
-      user.sub, subjectId, grade ?? null, semester ?? null,
+      user.sub, subjectId, grade ?? null, semester ?? null, examType ?? null,
     );
   }
 
@@ -245,6 +250,7 @@ export class TrainingController {
       paperQuestionNo?: number;
       grade?: string;
       semester?: string;
+      examType?: string;
       type: string | null;
       count: number;
     },
@@ -256,7 +262,8 @@ export class TrainingController {
     const hasPaperNo = Number.isInteger(dto.paperQuestionNo) && (dto.paperQuestionNo as number) > 0;
     const hasGrade = typeof dto.grade === 'string' && dto.grade.trim() !== '';
     const hasSemester = typeof dto.semester === 'string' && dto.semester.trim() !== '';
-    const hasPaperPosition = hasPaperNo || hasGrade || hasSemester;
+    const hasExamType = typeof dto.examType === 'string' && dto.examType.trim() !== '';
+    const hasPaperPosition = hasPaperNo || hasGrade || hasSemester || hasExamType;
 
     const modes = [hasKp, hasCategory || hasModel, hasPaperPosition].filter(Boolean).length;
     if (modes !== 1) {
@@ -271,6 +278,9 @@ export class TrainingController {
       }
       if (dto.semester !== 'first' && dto.semester !== 'second') {
         throw new BadRequestException('semester 仅允许 first | second');
+      }
+      if (dto.examType != null && !isPaperExamType(dto.examType)) {
+        throw new BadRequestException(`examType 仅允许 ${PAPER_EXAM_TYPES.join(' | ')}`);
       }
       if (dto.type !== null && dto.type !== undefined) {
         throw new BadRequestException('试卷题号不支持题型筛选');
@@ -321,6 +331,7 @@ export class TrainingController {
             paperPosition: {
               grade: dto.grade as string,
               semester: dto.semester as 'first' | 'second',
+              examType: (dto.examType ?? '全部') as PaperExamType,
               questionNo: dto.paperQuestionNo as number,
             },
           }

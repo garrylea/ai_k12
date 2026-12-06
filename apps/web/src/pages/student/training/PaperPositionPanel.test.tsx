@@ -6,8 +6,11 @@ import type { PointRuleTier, TrainingPaperPositionOption } from '@/services/api'
 afterEach(cleanup);
 
 const OPTIONS: TrainingPaperPositionOption[] = [
-  { grade: '初三', semester: 'first', paperCount: 7, typicalQuestionCount: 28 },
-  { grade: '初三', semester: 'second', paperCount: 12, typicalQuestionCount: 28 },
+  { grade: '初三', semester: 'first', examType: '全部', paperCount: 7, typicalQuestionCount: 28 },
+  { grade: '初三', semester: 'first', examType: '期中', paperCount: 4, typicalQuestionCount: 28 },
+  { grade: '初三', semester: 'first', examType: '期末', paperCount: 3, typicalQuestionCount: 28 },
+  { grade: '初三', semester: 'second', examType: '全部', paperCount: 12, typicalQuestionCount: 28 },
+  { grade: '初三', semester: 'second', examType: '模拟二', paperCount: 12, typicalQuestionCount: 28 },
 ];
 
 function tier(key: string, label: string, points: number): PointRuleTier {
@@ -24,8 +27,10 @@ function props(over: Partial<PaperPositionPanelProps> = {}): PaperPositionPanelP
     optionsError: null,
     grade: '初三',
     semester: 'first',
+    examType: '期末',
     onSelectGrade: vi.fn(),
     onSelectSemester: vi.fn(),
+    onSelectExamType: vi.fn(),
     positionsStatus: 'ok',
     positionsError: null,
     positions: [
@@ -53,11 +58,14 @@ function props(over: Partial<PaperPositionPanelProps> = {}): PaperPositionPanelP
 }
 
 describe('PaperPositionPanel', () => {
-  it('渲染年级/学期/共 28 题/可练数，点题号与档位', () => {
+  it('渲染年级/学期/考试阶段/共 28 题/可练数，点题号与档位', () => {
     const p = props();
     render(<PaperPositionPanel {...p} />);
     expect(screen.getByLabelText('年级')).toHaveValue('初三');
     expect(screen.getByLabelText('学期')).toHaveValue('first');
+    expect(screen.getByLabelText('考试阶段')).toHaveValue('期末');
+    expect(screen.getByRole('option', { name: '期中' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '模拟二' })).toBeNull();
     expect(screen.getByText('共 28 题')).toBeTruthy();
     expect(screen.getByRole('button', { name: '第1题，可练5题' })).toBeTruthy();
 
@@ -68,6 +76,16 @@ describe('PaperPositionPanel', () => {
     expect(p.onSelectTier).toHaveBeenCalledWith('3');
     fireEvent.click(screen.getByRole('button', { name: '开始练习' }));
     expect(p.onStart).toHaveBeenCalled();
+  });
+
+  it('切换考试阶段只显示当前年级学期可用的阶段', () => {
+    const p = props();
+    render(<PaperPositionPanel {...p} />);
+    fireEvent.change(screen.getByLabelText('考试阶段'), { target: { value: '期中' } });
+    expect(p.onSelectExamType).toHaveBeenCalledWith('期中');
+
+    fireEvent.change(screen.getByLabelText('学期'), { target: { value: 'second' } });
+    expect(p.onSelectSemester).toHaveBeenCalledWith('second');
   });
 
   it('可练 0 的题号禁用', () => {
@@ -108,14 +126,16 @@ describe('PaperPositionPanel', () => {
     expect(p.onRetryOptions).toHaveBeenCalled();
   });
 
-  it('年级/学期为 null 时回落到首个选项，不显示无题空态', () => {
-    const p = props({ grade: null, semester: null });
+  it('年级/学期/考试阶段为 null 时回落到首个选项，不显示无题空态', () => {
+    const p = props({ grade: null, semester: null, examType: null });
     render(<PaperPositionPanel {...p} />);
     expect(screen.getByLabelText('年级')).toHaveValue('初三');
     expect(screen.getByLabelText('学期')).toHaveValue('first');
+    expect(screen.getByLabelText('考试阶段')).toHaveValue('全部');
     expect(screen.queryByText('该年级学期暂无可练题目。')).toBeNull();
     expect(p.onSelectGrade).not.toHaveBeenCalled();
     expect(p.onSelectSemester).not.toHaveBeenCalled();
+    expect(p.onSelectExamType).not.toHaveBeenCalled();
   });
 
   it('选中的题号无可练题时开始禁用', () => {

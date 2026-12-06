@@ -71,18 +71,26 @@ describe('TrainingController.startTargetedPractice — 学科任务码（cn_targ
 });
 
 describe('TrainingController.getPaperPositions', () => {
-  it('透传 subjectId + grade/semester + studentId', async () => {
+  it('透传 subjectId + grade/semester/examType + studentId', async () => {
     const service = { listPaperPositions: vi.fn().mockResolvedValue({ options: [] }) };
     const controller = new TrainingController(service as never, {} as never, {} as never, {} as never);
-    await controller.getPaperPositions(1, USER, '初三', 'first');
-    expect(service.listPaperPositions).toHaveBeenCalledWith(7, 1, '初三', 'first');
+    await controller.getPaperPositions(1, USER, '初三', 'first', '期末');
+    expect(service.listPaperPositions).toHaveBeenCalledWith(7, 1, '初三', 'first', '期末');
   });
 
-  it('缺省 grade/semester 传 null', async () => {
+  it('缺省 grade/semester/examType 传 null', async () => {
     const service = { listPaperPositions: vi.fn().mockResolvedValue({ options: [] }) };
     const controller = new TrainingController(service as never, {} as never, {} as never, {} as never);
-    await controller.getPaperPositions(1, USER, undefined, undefined);
-    expect(service.listPaperPositions).toHaveBeenCalledWith(7, 1, null, null);
+    await controller.getPaperPositions(1, USER, undefined, undefined, undefined);
+    expect(service.listPaperPositions).toHaveBeenCalledWith(7, 1, null, null, null);
+  });
+
+  it('非法 examType 400', async () => {
+    const service = { listPaperPositions: vi.fn().mockResolvedValue({ options: [] }) };
+    const controller = new TrainingController(service as never, {} as never, {} as never, {} as never);
+    await expect(
+      controller.getPaperPositions(1, USER, '初三', 'first', '月考'),
+    ).rejects.toThrow('examType 仅允许 全部 | 期中 | 期末 | 模拟一 | 模拟二 | 零模');
   });
 });
 
@@ -127,7 +135,7 @@ describe('TrainingController.startTargetedPractice — 试卷题号校验', () =
     expect(pointRulesService.listTierKeys).toHaveBeenCalledWith(7, 'physics_targeted');
     expect(service.startTargetedPractice).toHaveBeenCalledWith(expect.objectContaining({
       subjectId: 4,
-      paperPosition: { grade: '初三', semester: 'first', questionNo: 24 },
+      paperPosition: { grade: '初三', semester: 'first', examType: '全部', questionNo: 24 },
       type: null,
       count: 2,
     }));
@@ -140,10 +148,28 @@ describe('TrainingController.startTargetedPractice — 试卷题号校验', () =
     }, USER);
     expect(service.startTargetedPractice).toHaveBeenCalledWith(expect.objectContaining({
       subjectId: 1,
-      paperPosition: { grade: '初三', semester: 'first', questionNo: 24 },
+      paperPosition: { grade: '初三', semester: 'first', examType: '全部', questionNo: 24 },
       type: null,
       count: 2,
     }));
+  });
+
+  it('试卷题号模式透传考试阶段，非法阶段 400', async () => {
+    const { controller, service } = makeController();
+    await controller.startTargetedPractice({
+      subjectId: 1, grade: '初三', semester: 'first', examType: '期末',
+      paperQuestionNo: 24, type: null, count: 2,
+    }, USER);
+    expect(service.startTargetedPractice).toHaveBeenCalledWith(expect.objectContaining({
+      paperPosition: {
+        grade: '初三', semester: 'first', examType: '期末', questionNo: 24,
+      },
+    }));
+
+    await expect(controller.startTargetedPractice({
+      subjectId: 1, grade: '初三', semester: 'first', examType: '月考',
+      paperQuestionNo: 24, type: null, count: 2,
+    }, USER)).rejects.toThrow('examType 仅允许 全部 | 期中 | 期末 | 模拟一 | 模拟二 | 零模');
   });
 });
 

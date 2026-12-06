@@ -65,6 +65,7 @@ const ANSWERED_TIMES_SQL = `SELECT question_id, MAX(answered_at) AS answered_at 
 export interface PaperPositionOptionRow extends RowDataPacket {
   grade: string;
   semester: string;
+  exam_type: string;
   question_count: number;
   papers: number;
 }
@@ -333,15 +334,17 @@ export class QuestionsRepository {
     return rows as QuestionRow[];
   }
 
-  /** 「试卷题号」选项：按年级+学期+卷面题数分组统计卷数（只算可判题，避免空卷占位）。 */
+  /** 「试卷题号」选项：按年级+学期+考试阶段+卷面题数分组统计卷数（只算可判题）。 */
   async listPaperPositionOptions(subjectId: number): Promise<PaperPositionOptionRow[]> {
-    const sql = `SELECT p.grade, p.semester, p.question_count, COUNT(DISTINCT p.id) AS papers
+    const sql = `SELECT p.grade, p.semester, p.exam_type, p.question_count,
+        COUNT(DISTINCT p.id) AS papers
       FROM exam_papers p
       JOIN paper_questions pq ON pq.paper_id = p.id
       JOIN questions q ON q.id = pq.question_id
       WHERE p.subject_id = ? AND p.semester IN ('first', 'second')
+        AND p.exam_type IN ('期中', '期末', '模拟一', '模拟二', '零模')
         AND q.is_active = 1 AND q.answer <> ''
-      GROUP BY p.grade, p.semester, p.question_count`;
+      GROUP BY p.grade, p.semester, p.exam_type, p.question_count`;
     const [rows] = await this.pool.query<RowDataPacket[]>(sql, [subjectId]);
     return rows as PaperPositionOptionRow[];
   }
@@ -359,7 +362,9 @@ export class QuestionsRepository {
     subjectId: number,
     grade: string,
     semester: string,
+    examType?: string | null,
   ): Promise<PaperPositionCountRow[]> {
+    const examFilter = examType ? ' AND p.exam_type = ?' : '';
     const sql = `SELECT pq.question_no,
         COUNT(DISTINCT q.id) AS total,
         COUNT(DISTINCT CASE WHEN EXISTS (
@@ -394,7 +399,7 @@ export class QuestionsRepository {
       FROM paper_questions pq
       JOIN exam_papers p ON p.id = pq.paper_id
       JOIN questions q ON q.id = pq.question_id
-      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ?
+      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ?${examFilter}
         AND q.is_active = 1 AND q.answer <> ''
         AND NOT EXISTS (
           SELECT 1 FROM student_hidden_questions shq
@@ -404,7 +409,7 @@ export class QuestionsRepository {
     const [rows] = await this.pool.query<RowDataPacket[]>(
       sql,
       [studentId, subjectId, studentId, subjectId, studentId, studentId, studentId, studentId,
-        subjectId, grade, semester, studentId, subjectId],
+        subjectId, grade, semester, ...(examType ? [examType] : []), studentId, subjectId],
     );
     return rows as PaperPositionCountRow[];
   }
@@ -417,7 +422,9 @@ export class QuestionsRepository {
     semester: string,
     questionNo: number,
     limit: number,
+    examType?: string | null,
   ): Promise<QuestionRow[]> {
+    const examFilter = examType ? ' AND p.exam_type = ?' : '';
     const sql = `SELECT q.*, MIN(pq.question_no) AS question_no,
         MAX(meb.level) AS wrong_level, MAX(meb.created_at) AS last_wrong_at
       FROM paper_questions pq
@@ -425,7 +432,8 @@ export class QuestionsRepository {
       JOIN questions q ON q.id = pq.question_id
       JOIN main_error_books meb ON meb.question_id = q.id
         AND meb.student_id = ? AND meb.subject_id = ? AND meb.is_cleared = 0
-      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ? AND pq.question_no = ?
+      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ?${examFilter}
+        AND pq.question_no = ?
         AND q.is_active = 1 AND q.answer <> ''
         AND NOT EXISTS (
           SELECT 1 FROM student_hidden_questions shq
@@ -437,7 +445,10 @@ export class QuestionsRepository {
     // pool.query：LIMIT ? 不能走 execute 的 server-side prepare（仓库既有约定）。
     const [rows] = await this.pool.query<RowDataPacket[]>(
       sql,
-      [studentId, subjectId, subjectId, grade, semester, questionNo, studentId, subjectId, limit],
+      [
+        studentId, subjectId, subjectId, grade, semester,
+        ...(examType ? [examType] : []), questionNo, studentId, subjectId, limit,
+      ],
     );
     return rows as QuestionRow[];
   }
@@ -450,12 +461,15 @@ export class QuestionsRepository {
     semester: string,
     questionNo: number,
     limit: number,
+    examType?: string | null,
   ): Promise<QuestionRow[]> {
+    const examFilter = examType ? ' AND p.exam_type = ?' : '';
     const sql = `SELECT q.*, MIN(pq.question_no) AS question_no
       FROM paper_questions pq
       JOIN exam_papers p ON p.id = pq.paper_id
       JOIN questions q ON q.id = pq.question_id
-      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ? AND pq.question_no = ?
+      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ?${examFilter}
+        AND pq.question_no = ?
         AND q.is_active = 1 AND q.answer <> ''
         AND NOT EXISTS (
           SELECT 1 FROM student_hidden_questions shq
@@ -495,7 +509,8 @@ export class QuestionsRepository {
     // pool.query：同上，LIMIT ? 必须走 client-side escaping。
     const [rows] = await this.pool.query<RowDataPacket[]>(
       sql,
-      [subjectId, grade, semester, questionNo, studentId, subjectId,
+      [subjectId, grade, semester, ...(examType ? [examType] : []), questionNo,
+        studentId, subjectId,
         studentId, subjectId, studentId, studentId, studentId, studentId, limit],
     );
     return rows as QuestionRow[];
@@ -510,14 +525,17 @@ export class QuestionsRepository {
     semester: string,
     questionNo: number,
     limit: number,
+    examType?: string | null,
   ): Promise<QuestionRow[]> {
+    const examFilter = examType ? ' AND p.exam_type = ?' : '';
     const sql = `SELECT q.*, MIN(pq.question_no) AS question_no,
         MAX(ans.answered_at) AS last_answered_at
       FROM paper_questions pq
       JOIN exam_papers p ON p.id = pq.paper_id
       JOIN questions q ON q.id = pq.question_id
       JOIN (${ANSWERED_TIMES_SQL}) ans ON ans.question_id = q.id
-      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ? AND pq.question_no = ?
+      WHERE p.subject_id = ? AND p.grade = ? AND p.semester = ?${examFilter}
+        AND pq.question_no = ?
         AND q.is_active = 1 AND q.answer <> ''
         AND NOT EXISTS (
           SELECT 1 FROM student_hidden_questions shq
@@ -534,7 +552,7 @@ export class QuestionsRepository {
     // pool.query：同上，LIMIT ? 不能走 execute 的 server-side prepare。
     const [rows] = await this.pool.query<RowDataPacket[]>(sql, [
       studentId, studentId, studentId, studentId,
-      subjectId, grade, semester, questionNo,
+      subjectId, grade, semester, ...(examType ? [examType] : []), questionNo,
       studentId, subjectId, studentId, subjectId,
       limit,
     ]);

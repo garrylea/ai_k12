@@ -9,6 +9,7 @@ import {
   startTargetedPractice,
   type TrainingKnowledgePoint,
   type TrainingModelSpecial,
+  type TrainingPaperExamType,
   type TrainingPaperPosition,
   type TrainingPaperPositionOption,
   type TrainingSemester,
@@ -156,6 +157,7 @@ export default function TargetedConfigPage() {
   const [paperOptions, setPaperOptions] = useState<TrainingPaperPositionOption[]>([]);
   const [paperGrade, setPaperGrade] = useState<string | null>(null);
   const [paperSemester, setPaperSemester] = useState<TrainingSemester | null>(null);
+  const [paperExamType, setPaperExamType] = useState<TrainingPaperExamType | null>(null);
   const [posStatus, setPosStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [posError, setPosError] = useState<string | null>(null);
   const [paperPositions, setPaperPositions] = useState<TrainingPaperPosition[]>([]);
@@ -225,6 +227,7 @@ export default function TargetedConfigPage() {
       const first = data.options[0] ?? null;
       setPaperGrade(first?.grade ?? null);
       setPaperSemester(first?.semester ?? null);
+      setPaperExamType(first?.examType ?? null);
       setPaperQuestionNo(null);
       setPaperTierKey(null);
       setPaperStatus('ok');
@@ -235,11 +238,13 @@ export default function TargetedConfigPage() {
       setPaperOptions([]);
       setPaperGrade(null);
       setPaperSemester(null);
+      setPaperExamType(null);
     }
   }, [subjectId]);
 
   const loadPaperPositions = useCallback(async (
     subject: number, grade: string, semester: TrainingSemester,
+    examType: TrainingPaperExamType,
   ) => {
     const reqId = ++paperReqIdRef.current;
     setPosStatus('loading');
@@ -247,7 +252,7 @@ export default function TargetedConfigPage() {
     // 清掉上个年级/学期的卷长，避免加载中面板仍显示「共 N 题」
     setTypicalQuestionCount(null);
     try {
-      const data = await getPaperPositions(subject, grade, semester);
+      const data = await getPaperPositions(subject, grade, semester, examType);
       // 只有最后发出的那次请求可以落地：极快切学期时先发的响应可能后到，
       // 放过它会让题号清单与当前年级/学期错位（开练带错 paperQuestionNo）。
       if (reqId !== paperReqIdRef.current) return;
@@ -279,6 +284,7 @@ export default function TargetedConfigPage() {
     setPaperOptions([]);
     setPaperGrade(null);
     setPaperSemester(null);
+    setPaperExamType(null);
     setPosStatus('idle');
     setPosError(null);
     setPaperPositions([]);
@@ -337,15 +343,15 @@ export default function TargetedConfigPage() {
   }, [mode, selectedPosition, eligiblePaperTiers, paperTierKey]);
 
   useEffect(() => {
-    if (mode !== 'paper' || !paperGrade || !paperSemester) return;
+    if (mode !== 'paper' || !paperGrade || !paperSemester || !paperExamType) return;
     // 选项还没到当前学科手里：切学科的那一帧 grade/semester 仍是旧值，
     // 此时发请求会拿新学科 + 旧年级，必错；等选项落地后 effect 会再跑。
     if (paperOptionsSubjectRef.current !== subjectId) return;
     setPaperQuestionNo(null);
     setPaperTierKey(null);
     setEmptyHint(false);
-    void loadPaperPositions(subjectId, paperGrade, paperSemester);
-  }, [mode, subjectId, paperGrade, paperSemester, loadPaperPositions]);
+    void loadPaperPositions(subjectId, paperGrade, paperSemester, paperExamType);
+  }, [mode, subjectId, paperGrade, paperSemester, paperExamType, loadPaperPositions]);
 
   const selectModel = (next: TrainingModelSpecial) => {
     setSelectedModel(next);
@@ -402,12 +408,16 @@ export default function TargetedConfigPage() {
   const canStartPaper = paperQuestionNo != null
     && paperGrade != null
     && paperSemester != null
+    && paperExamType != null
     && paperTierKey != null
     && eligiblePaperTiers.some((t) => t.tierKey === paperTierKey)
     && !starting;
 
   const startPaperPractice = async () => {
-    if (!canStartPaper || paperQuestionNo == null || paperGrade == null || paperSemester == null || paperTierKey == null) return;
+    if (
+      !canStartPaper || paperQuestionNo == null || paperGrade == null
+      || paperSemester == null || paperExamType == null || paperTierKey == null
+    ) return;
     setStarting(true);
     setStartError(null);
     setEmptyHint(false);
@@ -416,6 +426,7 @@ export default function TargetedConfigPage() {
         subjectId,
         grade: paperGrade,
         semester: paperSemester,
+        examType: paperExamType,
         paperQuestionNo,
         type: null,
         count: Number(paperTierKey),
@@ -427,7 +438,9 @@ export default function TargetedConfigPage() {
       const handoff: TargetedRunHandoff = {
         sessionId: res.sessionId,
         questions: res.questions,
-        title: `${paperGrade}${SEMESTER_LABELS[paperSemester]} · 第${paperQuestionNo}题`,
+        title: `${paperGrade}${SEMESTER_LABELS[paperSemester]}`
+          + (paperExamType === '全部' ? '' : ` · ${paperExamType}`)
+          + ` · 第${paperQuestionNo}题`,
       };
       sessionStorage.setItem('training:targeted', JSON.stringify(handoff));
       navigate(`/student/training/targeted/run${subjectQuery}`);
@@ -716,12 +729,22 @@ export default function TargetedConfigPage() {
               optionsError={paperError}
               grade={paperGrade}
               semester={paperSemester}
+              examType={paperExamType}
               onSelectGrade={(g) => {
                 setPaperGrade(g);
                 const next = paperOptions.find((o) => o.grade === g);
-                if (next) setPaperSemester(next.semester);
+                if (next) {
+                  setPaperSemester(next.semester);
+                  setPaperExamType(next.examType);
+                }
               }}
-              onSelectSemester={setPaperSemester}
+              onSelectSemester={(nextSemester) => {
+                setPaperSemester(nextSemester);
+                const next = paperOptions.find((o) =>
+                  o.grade === paperGrade && o.semester === nextSemester);
+                if (next) setPaperExamType(next.examType);
+              }}
+              onSelectExamType={setPaperExamType}
               positionsStatus={posStatus}
               positionsError={posError}
               positions={paperPositions}
@@ -737,7 +760,9 @@ export default function TargetedConfigPage() {
               emptyHint={emptyHint}
               onRetryOptions={() => void loadPaperOptions()}
               onRetryPositions={() => {
-                if (paperGrade && paperSemester) void loadPaperPositions(subjectId, paperGrade, paperSemester);
+                if (paperGrade && paperSemester && paperExamType) {
+                  void loadPaperPositions(subjectId, paperGrade, paperSemester, paperExamType);
+                }
               }}
               onRetryTiers={() => void loadTiers()}
               onSelectTier={(k) => { setPaperTierKey(k); setEmptyHint(false); }}
