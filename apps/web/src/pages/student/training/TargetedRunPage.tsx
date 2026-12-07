@@ -349,6 +349,7 @@ export default function TargetedRunPage() {
               <div data-testid="recommend-featured-slot">
                 <RecommendFeaturedSetButton
                   questionIds={(entries ?? []).map((q) => q.questionId)}
+                  iconOnly
                 />
               </div>
             }
