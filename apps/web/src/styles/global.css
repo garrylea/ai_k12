@@ -341,6 +341,27 @@ body {
 .md-prose pre code { padding: 0; background: transparent; }
 .md-prose .katex { font-size: 1.05em; }
 
+/* ===== 长公式：横向滚动（全局，不依赖 md-prose） =====
+   KaTeX 的块级公式固定 `white-space: nowrap`（不许换行），宽度超过容器就整条溢出。
+   外层卡片/弹层多为 overflow-hidden，溢出的右半截会被永久裁掉看不到（2026-12-07
+   用户报告：专项训练结果页第 3 题解析里 PQ= 那条连等式）。这里让公式本身成为横向
+   滚动容器：放得下的仍居中（fit-content + auto 外边距），放不下的从最左边开始排、
+   可以左右滑动看完，任何情况下都不再丢内容。
+   overflow-y 用 hidden 只为不出现竖向滚动条；KaTeX 的 strut 已撑起行高，不会裁到字形。 */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 2px;
+}
+.katex-display > .katex {
+  width: fit-content;
+  margin-inline: auto;
+}
+@media print {
+  /* 纸面/导出 PDF 不能滚动：沿用旧的溢出行为，别在纸上留一条滚不动的滚动条 */
+  .katex-display { overflow: visible; }
+}
+
 /* ===== Learn Page Prose (reference page styles) ===== */
 .learn-prose {
   color: var(--learn-text-primary);

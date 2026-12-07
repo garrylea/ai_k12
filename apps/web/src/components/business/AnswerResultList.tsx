@@ -142,7 +142,7 @@ export function AnswerResultList({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" role="dialog" aria-modal="true">
-      <div className="w-[92vw] max-w-2xl max-h-[80vh] flex flex-col bg-[var(--bg-card)] rounded-2xl shadow-xl overflow-hidden">
+      <div className="w-[92vw] max-w-5xl max-h-[88vh] flex flex-col bg-[var(--bg-card)] rounded-2xl shadow-xl overflow-hidden">
 
         {/* ═══ Header: title + stats ═══ */}
         <div className="shrink-0 px-5 py-4 border-b border-[var(--bg-subtle)] flex items-center justify-between">
