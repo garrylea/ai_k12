@@ -1200,15 +1200,29 @@ export class TrainingService {
   }
 
   /**
-   * 打印带答案：按题号批量取参考答案。
+   * 打印带答案：按题号批量取「答案 + 思路 + 解析」。
    *
-   * 每题恒回一条、`answer` 恒为字符串（库里为空/题不存在/已停用 → 空串），
-   * 前端按题号直接对齐；与开练题单分离，作答过程中不下发答案。
+   * 每题恒回一条、`answer` 恒为字符串（库里为空/题不存在/已停用 → 空串）；
+   * `approach`/`explanation` 没有时回 null（与结果页「只读库」口径一致，不触发生成）。
+   * 与开练题单分离，作答过程中不下发答案。
    */
-  async getAnswers(questionIds: number[]): Promise<Array<{ questionId: number; answer: string }>> {
+  async getAnswers(questionIds: number[]): Promise<Array<{
+    questionId: number;
+    answer: string;
+    approach: string | null;
+    explanation: string | null;
+  }>> {
     const rows = await this.questionsRepo.findAnswersByIds(questionIds);
-    const byId = new Map(rows.map((r) => [r.id, r.answer]));
-    return questionIds.map((id) => ({ questionId: id, answer: byId.get(id) ?? '' }));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return questionIds.map((id) => {
+      const row = byId.get(id);
+      return {
+        questionId: id,
+        answer: row?.answer ?? '',
+        approach: row?.approach ?? null,
+        explanation: row?.explanation ?? null,
+      };
+    });
   }
 
   /** 标记某题「不再展示」：校验题目存在（避免标记已删题），再 INSERT IGNORE 幂等写入。 */

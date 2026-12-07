@@ -24,6 +24,10 @@ export interface PrintMeta {
 export interface PrintAnswer {
   questionId: number;
   answer: string;
+  /** 解题思路；库里没有为 null。 */
+  approach?: string | null;
+  /** 详解；库里没有为 null。 */
+  explanation?: string | null;
 }
 
 interface PrintPaperProps {
@@ -72,6 +76,21 @@ function answerLabel(q: RunnerQuestion, index: number): string {
   return origin ? `第${index + 1}题（来源：${origin}）` : `第${index + 1}题`;
 }
 
+/** 答案/思路/解析共用同一条 Markdown+LaTeX 管线。 */
+function AnswerMarkdown({ text }: { text: string }) {
+  return (
+    <div className="md-prose">
+      <ReactMarkdown
+        remarkPlugins={markdownRemarkPlugins}
+        rehypePlugins={markdownRehypePlugins}
+        components={markdownComponents}
+      >
+        {preprocessMarkdown(text)}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function PrintPaper(
   { questions, meta, answers },
   ref,
@@ -80,8 +99,8 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
   const title = meta?.title ?? `${subject}专项 · ${questions.length} 题`;
   const date = meta?.date ?? today();
 
-  // 专项练习的 n 就是题目 id；按 n 对齐答案，缺题按空答案处理。
-  const answerByN = new Map((answers ?? []).map((a) => [String(a.questionId), a.answer]));
+  // 专项练习的 n 就是题目 id；按 n 对齐答案/思路/解析，缺题按空答案处理。
+  const answerByN = new Map((answers ?? []).map((a) => [String(a.questionId), a]));
 
   let lastUrl: string | null = null;
   let lastText: string | null = null;
@@ -184,22 +203,35 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
         <section className="print-answers" data-testid="print-answers">
           <h2 className="print-answers-title">参考答案</h2>
           {questions.map((q, i) => {
-            const answer = (answerByN.get(q.n) ?? '').trim();
+            const detail = answerByN.get(q.n);
+            const answer = (detail?.answer ?? '').trim();
+            const approach = detail?.approach?.trim() ?? '';
+            const explanation = detail?.explanation?.trim() ?? '';
             return (
               <div className="print-answer" data-testid="print-answer" key={`answer-${q.n}`}>
                 <p className="print-answer-label">{answerLabel(q, i)}</p>
-                {answer ? (
-                  <div className="md-prose">
-                    <ReactMarkdown
-                      remarkPlugins={markdownRemarkPlugins}
-                      rehypePlugins={markdownRehypePlugins}
-                      components={markdownComponents}
-                    >
-                      {preprocessMarkdown(answer)}
-                    </ReactMarkdown>
+                <div className="print-answer-field">
+                  <p className="print-answer-field-label">答案</p>
+                  {answer ? (
+                    <AnswerMarkdown text={answer} />
+                  ) : (
+                    <p className="print-answer-empty">（暂无答案）</p>
+                  )}
+                </div>
+                {approach && (
+                  <div className="print-answer-field">
+                    <p className="print-answer-field-label">思路</p>
+                    <AnswerMarkdown text={approach} />
                   </div>
-                ) : (
-                  <p className="print-answer-empty">（暂无答案）</p>
+                )}
+                {explanation && (
+                  <div className="print-answer-field">
+                    <p className="print-answer-field-label">解析</p>
+                    <AnswerMarkdown text={explanation} />
+                  </div>
+                )}
+                {answer && !approach && !explanation && (
+                  <p className="print-answer-empty">（暂无思路与解析）</p>
                 )}
               </div>
             );

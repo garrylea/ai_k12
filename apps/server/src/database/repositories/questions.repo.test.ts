@@ -468,23 +468,23 @@ describe('QuestionsRepository.findAnsweredQuestionIds', () => {
 });
 
 describe('QuestionsRepository.findAnswersByIds（打印带答案）', () => {
-  it('按题号批量取 answer，NULL 归空串；只取在用题', async () => {
+  it('按题号批量取答案+思路+解析；answer NULL 归空串，思路/解析空白归 null', async () => {
     const pool = mockPool([
-      { id: 11, answer: 'C' },
-      { id: 12, answer: null },
-      { id: 13, answer: '解：x=2' },
+      { id: 11, answer: 'C', approach: '先算判别式', explanation: '令 Δ=0' },
+      { id: 12, answer: null, approach: null, explanation: '   ' },
+      { id: 13, answer: '解：x=2', approach: null, explanation: null },
     ]);
     const repo = new QuestionsRepository(pool as any);
 
     const rows = await repo.findAnswersByIds([11, 12, 13]);
 
     expect(rows).toEqual([
-      { id: 11, answer: 'C' },
-      { id: 12, answer: '' },
-      { id: 13, answer: '解：x=2' },
+      { id: 11, answer: 'C', approach: '先算判别式', explanation: '令 Δ=0' },
+      { id: 12, answer: '', approach: null, explanation: null },
+      { id: 13, answer: '解：x=2', approach: null, explanation: null },
     ]);
     const [sql, params] = pool.query.mock.calls[0];
-    expect(sql).toContain('SELECT id, answer FROM questions');
+    expect(sql).toContain('SELECT id, answer, approach, explanation FROM questions');
     expect(sql).toContain('id IN (?,?,?)');
     expect(sql).toContain('is_active = 1');
     expect(params).toEqual([11, 12, 13]);

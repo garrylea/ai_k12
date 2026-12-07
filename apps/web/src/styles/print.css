@@ -150,6 +150,13 @@
   font-weight: 600;
   color: #555;
 }
+.print-answer-field { margin: 0 0 2mm; }
+.print-answer-field-label {
+  margin: 0 0 0.5mm;
+  font-size: 9pt;
+  font-weight: 600;
+  color: #333;
+}
 .print-answer-empty { margin: 0; font-size: 9pt; color: #999; }
 
 .print-sheet table { width: 100%; border-collapse: collapse; }

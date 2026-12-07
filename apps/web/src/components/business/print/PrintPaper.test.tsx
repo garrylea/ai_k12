@@ -130,16 +130,18 @@ describe('PrintPaper', () => {
     expect(screen.queryByText(/解析/)).toBeNull();
   });
 
-  it('传入 answers 时另起答案区：标出题序+来源，空答案显示暂无答案', () => {
+  it('传入 answers 时另起答案区：标出题序+来源，并印答案/思路/解析', () => {
     render(
       <PrintPaper
         questions={[
           q({ n: '101', source: '北京市西城区九年级模拟测试试卷', questionNo: 12 }),
           q({ n: '205' }),
+          q({ n: '309' }),
         ]}
         answers={[
-          { questionId: 101, answer: 'C' },
-          { questionId: 205, answer: '' },
+          { questionId: 101, answer: 'C', approach: '先算判别式', explanation: '令 Δ=0' },
+          { questionId: 205, answer: 'x=2' },
+          { questionId: 309, answer: '' },
         ]}
       />,
     );
@@ -147,8 +149,15 @@ describe('PrintPaper', () => {
     expect(section.textContent).toContain('参考答案');
     expect(section.textContent).toContain('第1题（来源：北京市西城区九年级模拟测试试卷 试卷第 12 题）');
     expect(section.textContent).toContain('第2题');
-    expect(section.textContent).toContain('C');
+    // 答案 + 思路 + 解析三段都在
+    expect(section.textContent).toContain('答案');
+    expect(section.textContent).toContain('先算判别式');
+    expect(section.textContent).toContain('思路');
+    expect(section.textContent).toContain('令 Δ=0');
+    expect(section.textContent).toContain('解析');
+    // 只有答案时明确标出没有思路/解析
+    expect(section.textContent).toContain('（暂无思路与解析）');
     expect(section.textContent).toContain('（暂无答案）');
-    expect(screen.getAllByTestId('print-answer')).toHaveLength(2);
+    expect(screen.getAllByTestId('print-answer')).toHaveLength(3);
   });
 });

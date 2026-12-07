@@ -1765,20 +1765,20 @@ describe('TrainingController.completeSpecialSession — 专项会话完成端点
 });
 
 describe('TrainingService.getAnswers — 打印带答案', () => {
-  it('每题恒回一条；库里缺失/空答案回空串', async () => {
+  it('每题恒回一条；空答案回空串，思路/解析缺失回 null', async () => {
     const deps = mk({
       questionsRepo: {
         findAnswersByIds: vi.fn().mockResolvedValue([
-          { id: 11, answer: 'C' },
-          { id: 12, answer: '' },
+          { id: 11, answer: 'C', approach: '思路A', explanation: '解析A' },
+          { id: 12, answer: '', approach: null, explanation: null },
         ]),
       },
     });
     const r = await mkSvc(deps).getAnswers([11, 12, 13]);
     expect(r).toEqual([
-      { questionId: 11, answer: 'C' },
-      { questionId: 12, answer: '' },
-      { questionId: 13, answer: '' },
+      { questionId: 11, answer: 'C', approach: '思路A', explanation: '解析A' },
+      { questionId: 12, answer: '', approach: null, explanation: null },
+      { questionId: 13, answer: '', approach: null, explanation: null },
     ]);
     expect(deps.questionsRepo.findAnswersByIds).toHaveBeenCalledWith([11, 12, 13]);
   });

@@ -125,20 +125,28 @@ export class QuestionsRepository {
   }
 
   /**
-   * 打印带答案：按题号批量取参考答案（`questions.answer`）。
+   * 打印带答案：按题号批量取「答案 + 思路 + 解析」。
    *
    * 只服务「打印时勾选带答案」这一条路径，**不得**并入开练题单——开练序列化
-   * 刻意剥离 answer（防作答过程中泄露，见 `startTargetedPractice`）。这里用
-   * `pool.query` 而不是 execute：IN 的占位符数量随题数变化，值仍由 mysql2 转义。
+   * 刻意剥离 answer/explanation（防作答过程中泄露，见 `startTargetedPractice`）。
+   * 这里用 `pool.query` 而不是 execute：IN 的占位符数量随题数变化，值仍由 mysql2 转义。
+   * 思路/解析库里没有时回 null（区分「没有」与「空串答案」）。
    */
-  async findAnswersByIds(ids: number[]): Promise<Array<{ id: number; answer: string }>> {
+  async findAnswersByIds(ids: number[]): Promise<
+    Array<{ id: number; answer: string; approach: string | null; explanation: string | null }>
+  > {
     if (ids.length === 0) return [];
     const placeholders = ids.map(() => '?').join(',');
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT id, answer FROM questions WHERE id IN (${placeholders}) AND is_active = 1`,
+      `SELECT id, answer, approach, explanation FROM questions WHERE id IN (${placeholders}) AND is_active = 1`,
       ids,
     );
-    return rows.map((r) => ({ id: Number(r.id), answer: (r.answer as string | null) ?? '' }));
+    return rows.map((r) => ({
+      id: Number(r.id),
+      answer: (r.answer as string | null) ?? '',
+      approach: (r.approach as string | null)?.trim() || null,
+      explanation: (r.explanation as string | null)?.trim() || null,
+    }));
   }
 
   /** 判错解析缓存：LLM 生成/长答案直写后回写 questions.explanation。 */

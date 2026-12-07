@@ -6559,7 +6559,8 @@ paths:
         打印预览勾选「带答案」时调用（student JWT）。与开练题单刻意分离：
         targeted/start 仍不下发答案，避免作答过程中从网络请求里看到答案。
         questionIds 为正整数数组、去重后最多 50 个（空数组 / 非整数 / 超限 400）。
-        每题恒回一条；answer 恒为字符串，库里为空/NULL、题不存在或已停用均为空串。
+        每题恒回一条；answer 恒为字符串，库里为空/NULL、题不存在或已停用均为空串；
+        approach（思路）/ explanation（解析）库里没有时为 null（只读库，不触发生成）。
       operationId: getTargetedAnswers
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -12673,12 +12674,20 @@ components:
           type: array
           items:
             type: object
-            required: [questionId, answer]
+            required: [questionId, answer, approach, explanation]
             properties:
               questionId: { type: integer }
               answer:
                 type: string
                 description: 参考答案；库里为空/NULL、题不存在或已停用为空串
+              approach:
+                type: string
+                nullable: true
+                description: 解题思路（questions.approach）；没有为 null
+              explanation:
+                type: string
+                nullable: true
+                description: 详解（questions.explanation）；没有为 null
 
     TargetedStartResult:
       type: object

@@ -1647,14 +1647,16 @@ export function startTargetedPractice(payload: StartTargetedPayload): Promise<{
   });
 }
 
-/** 打印带答案：单题参考答案（`answer` 恒为字符串，库里为空时是空串）。 */
+/** 打印带答案：单题的答案 + 思路 + 解析（`answer` 恒为字符串；思路/解析没有为 null）。 */
 export interface TargetedAnswer {
   questionId: number;
   answer: string;
+  approach?: string | null;
+  explanation?: string | null;
 }
 
 /**
- * 打印带答案：按题号批量取参考答案（仅打印预览勾选「带答案」时调用）。
+ * 打印带答案：按题号批量取「答案 + 思路 + 解析」（仅打印预览勾选「带答案」时调用）。
  * 与开练接口分离：作答过程中不提前下发答案。
  */
 export function fetchTargetedAnswers(questionIds: number[]): Promise<TargetedAnswer[]> {
