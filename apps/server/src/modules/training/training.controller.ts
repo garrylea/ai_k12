@@ -341,6 +341,31 @@ export class TrainingController {
     });
   }
 
+  /**
+   * 打印带答案：按题号批量取参考答案（前端在打印预览勾选「带答案」时才调用）。
+   *
+   * 与开练题单刻意分离：作答过程中题目不含答案，避免从网络请求里直接拿到答案。
+   * 每题恒回一条、答案恒为字符串（空题回空串）；批量上限 50，防被当成全库导出接口。
+   * 状态迁移类语义不需要，但显式 200（Nest 的 POST 默认 201）。
+   */
+  @Post('targeted/answers')
+  @HttpCode(200)
+  async getTargetedAnswers(@Body() dto: { questionIds?: unknown }) {
+    const raw = dto?.questionIds;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      throw new BadRequestException('questionIds 不能为空');
+    }
+    if (raw.length > 50) {
+      throw new BadRequestException('questionIds 最多 50 个');
+    }
+    if (!raw.every((id) => Number.isInteger(id) && (id as number) > 0)) {
+      throw new BadRequestException('questionIds 须为正整数');
+    }
+    const questionIds = Array.from(new Set(raw as number[]));
+    const answers = await this.trainingService.getAnswers(questionIds);
+    return { answers };
+  }
+
   // ==================== 训练会话完成发分（乙类整批发分，2026-09-17） ====================
 
   /**

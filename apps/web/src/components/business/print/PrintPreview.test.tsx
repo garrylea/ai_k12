@@ -2,10 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PrintPreview } from './PrintPreview';
+import { fetchTargetedAnswers } from '@/services/api';
+
+vi.mock('@/services/api', () => ({ fetchTargetedAnswers: vi.fn() }));
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.resetAllMocks();
   document.body.classList.remove('print-open');
 });
 
@@ -35,5 +39,22 @@ describe('PrintPreview', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '导出 PDF' }));
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+  });
+
+  it('默认不显示「带答案」勾选（非专项页面的 n 不是题目 id）', () => {
+    render(<PrintPreview open questions={questions} onClose={() => {}} />);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('canIncludeAnswers 时勾选才拉答案，拉回后渲染答案页', async () => {
+    vi.mocked(fetchTargetedAnswers).mockResolvedValue([{ questionId: 1, answer: 'C' }]);
+    render(<PrintPreview open questions={questions} canIncludeAnswers onClose={() => {}} />);
+
+    expect(screen.queryByTestId('print-answers')).toBeNull();
+    await userEvent.click(screen.getByRole('checkbox', { name: /带答案/ }));
+
+    await waitFor(() => expect(fetchTargetedAnswers).toHaveBeenCalledWith([1]));
+    await waitFor(() => expect(screen.getByTestId('print-answers')).toBeTruthy());
+    expect(screen.getByTestId('print-answers').textContent).toContain('C');
   });
 });

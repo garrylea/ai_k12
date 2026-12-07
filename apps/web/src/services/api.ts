@@ -1647,6 +1647,23 @@ export function startTargetedPractice(payload: StartTargetedPayload): Promise<{
   });
 }
 
+/** 打印带答案：单题参考答案（`answer` 恒为字符串，库里为空时是空串）。 */
+export interface TargetedAnswer {
+  questionId: number;
+  answer: string;
+}
+
+/**
+ * 打印带答案：按题号批量取参考答案（仅打印预览勾选「带答案」时调用）。
+ * 与开练接口分离：作答过程中不提前下发答案。
+ */
+export function fetchTargetedAnswers(questionIds: number[]): Promise<TargetedAnswer[]> {
+  return fetchApi<{ answers: TargetedAnswer[] }>('/training/targeted/answers', {
+    method: 'POST',
+    body: JSON.stringify({ questionIds }),
+  }).then((r) => r.answers);
+}
+
 // --- 专项训练「不再展示」清单（2026-09-04） ---
 
 /** 不再展示清单条目：题面预览（80 字截断）+ 首个 primary kp 名 + 标记时间。 */

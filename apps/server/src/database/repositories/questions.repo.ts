@@ -124,6 +124,23 @@ export class QuestionsRepository {
     return (rows[0] as QuestionRow) ?? null;
   }
 
+  /**
+   * 打印带答案：按题号批量取参考答案（`questions.answer`）。
+   *
+   * 只服务「打印时勾选带答案」这一条路径，**不得**并入开练题单——开练序列化
+   * 刻意剥离 answer（防作答过程中泄露，见 `startTargetedPractice`）。这里用
+   * `pool.query` 而不是 execute：IN 的占位符数量随题数变化，值仍由 mysql2 转义。
+   */
+  async findAnswersByIds(ids: number[]): Promise<Array<{ id: number; answer: string }>> {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT id, answer FROM questions WHERE id IN (${placeholders}) AND is_active = 1`,
+      ids,
+    );
+    return rows.map((r) => ({ id: Number(r.id), answer: (r.answer as string | null) ?? '' }));
+  }
+
   /** 判错解析缓存：LLM 生成/长答案直写后回写 questions.explanation。 */
   async updateExplanation(id: number, explanation: string): Promise<void> {
     await this.pool.execute(

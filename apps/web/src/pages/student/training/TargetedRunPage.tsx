@@ -499,6 +499,7 @@ export default function TargetedRunPage() {
           open={printOpen}
           questions={questions}
           meta={{ subject: subjectName(subjectId) }}
+          canIncludeAnswers
           onClose={() => setPrintOpen(false)}
         />
         {/* 浏览器返回/路由跳转拦截（X 确认已同步置 guardRef.current=false 故不二次弹） */}

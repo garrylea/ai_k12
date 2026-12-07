@@ -129,4 +129,26 @@ describe('PrintPaper', () => {
     expect(screen.queryByText(/参考答案/)).toBeNull();
     expect(screen.queryByText(/解析/)).toBeNull();
   });
+
+  it('传入 answers 时另起答案区：标出题序+来源，空答案显示暂无答案', () => {
+    render(
+      <PrintPaper
+        questions={[
+          q({ n: '101', source: '北京市西城区九年级模拟测试试卷', questionNo: 12 }),
+          q({ n: '205' }),
+        ]}
+        answers={[
+          { questionId: 101, answer: 'C' },
+          { questionId: 205, answer: '' },
+        ]}
+      />,
+    );
+    const section = screen.getByTestId('print-answers');
+    expect(section.textContent).toContain('参考答案');
+    expect(section.textContent).toContain('第1题（来源：北京市西城区九年级模拟测试试卷 试卷第 12 题）');
+    expect(section.textContent).toContain('第2题');
+    expect(section.textContent).toContain('C');
+    expect(section.textContent).toContain('（暂无答案）');
+    expect(screen.getAllByTestId('print-answer')).toHaveLength(2);
+  });
 });

@@ -466,3 +466,34 @@ describe('QuestionsRepository.findAnsweredQuestionIds', () => {
     expect(pool.execute).not.toHaveBeenCalled();
   });
 });
+
+describe('QuestionsRepository.findAnswersByIds（打印带答案）', () => {
+  it('按题号批量取 answer，NULL 归空串；只取在用题', async () => {
+    const pool = mockPool([
+      { id: 11, answer: 'C' },
+      { id: 12, answer: null },
+      { id: 13, answer: '解：x=2' },
+    ]);
+    const repo = new QuestionsRepository(pool as any);
+
+    const rows = await repo.findAnswersByIds([11, 12, 13]);
+
+    expect(rows).toEqual([
+      { id: 11, answer: 'C' },
+      { id: 12, answer: '' },
+      { id: 13, answer: '解：x=2' },
+    ]);
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('SELECT id, answer FROM questions');
+    expect(sql).toContain('id IN (?,?,?)');
+    expect(sql).toContain('is_active = 1');
+    expect(params).toEqual([11, 12, 13]);
+  });
+
+  it('空入参不发 SQL', async () => {
+    const pool = mockPool([]);
+    const repo = new QuestionsRepository(pool as any);
+    expect(await repo.findAnswersByIds([])).toEqual([]);
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+});

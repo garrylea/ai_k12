@@ -6,6 +6,7 @@ import { DEFAULT_RULES } from '../points/default-rules.js';
 
 const defaultQuestionsRepo = {
   findById: vi.fn(),
+  findAnswersByIds: vi.fn().mockResolvedValue([]),
   findRandomByKpAndType: vi.fn().mockResolvedValue([]),
   findByIds: vi.fn().mockResolvedValue([]),
   findModelSpecialQuestions: vi.fn().mockResolvedValue([]),
@@ -1760,5 +1761,52 @@ describe('TrainingController.completeSpecialSession — 专项会话完成端点
     const res = await c.completeSpecialSession('uid-abc', user);
     expect(svc.completeSpecialSession).toHaveBeenCalledWith('uid-abc', 7);
     expect(res).toEqual({ completed: true });
+  });
+});
+
+describe('TrainingService.getAnswers — 打印带答案', () => {
+  it('每题恒回一条；库里缺失/空答案回空串', async () => {
+    const deps = mk({
+      questionsRepo: {
+        findAnswersByIds: vi.fn().mockResolvedValue([
+          { id: 11, answer: 'C' },
+          { id: 12, answer: '' },
+        ]),
+      },
+    });
+    const r = await mkSvc(deps).getAnswers([11, 12, 13]);
+    expect(r).toEqual([
+      { questionId: 11, answer: 'C' },
+      { questionId: 12, answer: '' },
+      { questionId: 13, answer: '' },
+    ]);
+    expect(deps.questionsRepo.findAnswersByIds).toHaveBeenCalledWith([11, 12, 13]);
+  });
+});
+
+describe('TrainingController.getTargetedAnswers — 打印带答案', () => {
+  const makeController = (answers: any[]) => {
+    const svc: any = { getAnswers: vi.fn().mockResolvedValue(answers) };
+    return {
+      controller: new TrainingController(svc, {} as never, {} as never, {} as never),
+      svc,
+    };
+  };
+
+  it('去重后透传题号，返回 { answers }', async () => {
+    const { controller, svc } = makeController([{ questionId: 11, answer: 'C' }]);
+    const r = await controller.getTargetedAnswers({ questionIds: [11, 11] });
+    expect(svc.getAnswers).toHaveBeenCalledWith([11]);
+    expect(r).toEqual({ answers: [{ questionId: 11, answer: 'C' }] });
+  });
+
+  it('空数组 / 非整数 / 超 50 个 → 400，且不调 service', async () => {
+    const { controller, svc } = makeController([]);
+    await expect(controller.getTargetedAnswers({ questionIds: [] })).rejects.toThrow('不能为空');
+    await expect(controller.getTargetedAnswers({ questionIds: [1, '2'] })).rejects.toThrow('正整数');
+    await expect(
+      controller.getTargetedAnswers({ questionIds: Array.from({ length: 51 }, (_, i) => i + 1) }),
+    ).rejects.toThrow('最多 50');
+    expect(svc.getAnswers).not.toHaveBeenCalled();
   });
 });

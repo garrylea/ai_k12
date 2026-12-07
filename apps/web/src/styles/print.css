@@ -30,7 +30,19 @@
   color: #4b5563;
 }
 
-.print-toolbar-actions { display: flex; gap: 8px; }
+.print-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+
+.print-answer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: #374151;
+  cursor: pointer;
+  user-select: none;
+}
+.print-answer-toggle input { width: 14px; height: 14px; cursor: pointer; }
+.print-answer-error { color: #b91c1c; }
 
 .print-btn {
   height: 34px;
@@ -119,6 +131,27 @@
 .print-answer-blank--medium { height: 40mm; }
 .print-answer-blank--long { height: 52mm; }
 
+/* 参考答案区：打印时另起一页；屏幕上用分隔线与题目区分 */
+.print-answers {
+  margin-top: 8mm;
+  padding-top: 5mm;
+  border-top: 1pt dashed #999;
+  break-before: page;
+}
+.print-answers-title {
+  margin: 0 0 4mm;
+  font-size: 12pt;
+  font-weight: 700;
+}
+.print-answer { margin: 0 0 4mm; break-inside: avoid; }
+.print-answer-label {
+  margin: 0 0 1.5mm;
+  font-size: 9pt;
+  font-weight: 600;
+  color: #555;
+}
+.print-answer-empty { margin: 0; font-size: 9pt; color: #999; }
+
 .print-sheet table { width: 100%; border-collapse: collapse; }
 .print-sheet th,
 .print-sheet td { border: 0.5pt solid #999; padding: 1mm 2mm; }
@@ -145,6 +178,13 @@ body.print-open { overflow: hidden; }
     margin: 0;
     padding: 0;
     box-shadow: none;
+  }
+
+  /* 答案页由 break-before 强制分页；纸面不再保留屏幕预览的分隔线 */
+  .print-answers {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
   }
 
   @page { size: A4; margin: 14mm 12mm; }

@@ -6551,6 +6551,38 @@ paths:
         '400':
           description: count 越界或 type 非法
 
+  /training/targeted/answers:
+    post:
+      tags: [Training]
+      summary: 打印带答案（按题号批量取参考答案）
+      description: >-
+        打印预览勾选「带答案」时调用（student JWT）。与开练题单刻意分离：
+        targeted/start 仍不下发答案，避免作答过程中从网络请求里看到答案。
+        questionIds 为正整数数组、去重后最多 50 个（空数组 / 非整数 / 超限 400）。
+        每题恒回一条；answer 恒为字符串，库里为空/NULL、题不存在或已停用均为空串。
+      operationId: getTargetedAnswers
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TargetedAnswersRequest'
+      responses:
+        '200':
+          description: 参考答案（按入参顺序，每题一条）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/TargetedAnswersResult'
+        '400':
+          description: questionIds 为空 / 非正整数 / 超过 50 个
+
   /training/paper-practice/status:
     get:
       tags: [Training]
@@ -12621,6 +12653,32 @@ components:
           minimum: 1
           maximum: 20
           description: 模型模式与试卷题号模式都必须是家长已开启的档位，且不超过可练数（模型模式为该模型可练数，试卷题号模式为该题号可练数）
+
+    TargetedAnswersRequest:
+      type: object
+      required: [questionIds]
+      properties:
+        questionIds:
+          type: array
+          items: { type: integer, minimum: 1 }
+          minItems: 1
+          maxItems: 50
+          description: 题目 id 列表；服务端去重后仍限 50 个
+
+    TargetedAnswersResult:
+      type: object
+      required: [answers]
+      properties:
+        answers:
+          type: array
+          items:
+            type: object
+            required: [questionId, answer]
+            properties:
+              questionId: { type: integer }
+              answer:
+                type: string
+                description: 参考答案；库里为空/NULL、题不存在或已停用为空串
 
     TargetedStartResult:
       type: object

@@ -8,7 +8,10 @@ import {
 } from '@/components/markdown';
 import { MaterialBlock } from '@/components/business/answer/MaterialBlock';
 import { materialSlots } from '@/components/business/answer/materialPlacement';
-import { formatQuestionSource } from '@/utils/questionSource';
+import {
+  formatPaperQuestionNo,
+  formatQuestionSource,
+} from '@/utils/questionSource';
 import type { RunnerQuestion } from '@/components/business/answer/types';
 
 export interface PrintMeta {
@@ -17,9 +20,17 @@ export interface PrintMeta {
   date?: string;
 }
 
+/** 参考答案：`questionId` 对应 RunnerQuestion 的 `n`（专项练习以题目 id 作 n）。 */
+export interface PrintAnswer {
+  questionId: number;
+  answer: string;
+}
+
 interface PrintPaperProps {
   questions: RunnerQuestion[];
   meta?: PrintMeta;
+  /** 勾选「带答案」时传入；null/缺省不印答案页。 */
+  answers?: PrintAnswer[] | null;
 }
 
 const CHOICE_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
@@ -53,13 +64,24 @@ function today(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** 答案页标题：题序 + 来源卷子 + 卷内题号，便于把答案对回题目。 */
+function answerLabel(q: RunnerQuestion, index: number): string {
+  const source = formatQuestionSource(q.source);
+  const paperNo = formatPaperQuestionNo(q.questionNo, q.subNo);
+  const origin = [source, paperNo].filter(Boolean).join(' ');
+  return origin ? `第${index + 1}题（来源：${origin}）` : `第${index + 1}题`;
+}
+
 export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function PrintPaper(
-  { questions, meta },
+  { questions, meta, answers },
   ref,
 ) {
   const subject = meta?.subject ?? '';
   const title = meta?.title ?? `${subject}专项 · ${questions.length} 题`;
   const date = meta?.date ?? today();
+
+  // 专项练习的 n 就是题目 id；按 n 对齐答案，缺题按空答案处理。
+  const answerByN = new Map((answers ?? []).map((a) => [String(a.questionId), a.answer]));
 
   let lastUrl: string | null = null;
   let lastText: string | null = null;
@@ -156,6 +178,34 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
           </section>
         );
       })}
+
+      {/* 参考答案：与题目分页（print.css 里 break-before: page），每题标出题序与来源 */}
+      {answers && (
+        <section className="print-answers" data-testid="print-answers">
+          <h2 className="print-answers-title">参考答案</h2>
+          {questions.map((q, i) => {
+            const answer = (answerByN.get(q.n) ?? '').trim();
+            return (
+              <div className="print-answer" data-testid="print-answer" key={`answer-${q.n}`}>
+                <p className="print-answer-label">{answerLabel(q, i)}</p>
+                {answer ? (
+                  <div className="md-prose">
+                    <ReactMarkdown
+                      remarkPlugins={markdownRemarkPlugins}
+                      rehypePlugins={markdownRehypePlugins}
+                      components={markdownComponents}
+                    >
+                      {preprocessMarkdown(answer)}
+                    </ReactMarkdown>
+                  </div>
+                ) : (
+                  <p className="print-answer-empty">（暂无答案）</p>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
     </div>
   );
 });

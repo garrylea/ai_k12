@@ -1199,6 +1199,18 @@ export class TrainingService {
     return { questions, sessionId };
   }
 
+  /**
+   * 打印带答案：按题号批量取参考答案。
+   *
+   * 每题恒回一条、`answer` 恒为字符串（库里为空/题不存在/已停用 → 空串），
+   * 前端按题号直接对齐；与开练题单分离，作答过程中不下发答案。
+   */
+  async getAnswers(questionIds: number[]): Promise<Array<{ questionId: number; answer: string }>> {
+    const rows = await this.questionsRepo.findAnswersByIds(questionIds);
+    const byId = new Map(rows.map((r) => [r.id, r.answer]));
+    return questionIds.map((id) => ({ questionId: id, answer: byId.get(id) ?? '' }));
+  }
+
   /** 标记某题「不再展示」：校验题目存在（避免标记已删题），再 INSERT IGNORE 幂等写入。 */
   async markHidden(studentId: number, subjectId: number, questionId: number): Promise<void> {
     const q = await this.questionsRepo.findById(questionId);

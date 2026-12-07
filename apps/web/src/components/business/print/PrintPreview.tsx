@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { PrintPaper, type PrintMeta } from './PrintPaper';
 import { usePdfPrint } from './usePrint';
 import { preloadMaterialDoc } from '@/hooks/useMaterialDoc';
+import { fetchTargetedAnswers, type TargetedAnswer } from '@/services/api';
 import type { RunnerQuestion } from '@/components/business/answer/types';
 
 interface PrintPreviewProps {
@@ -10,9 +11,20 @@ interface PrintPreviewProps {
   questions: RunnerQuestion[];
   meta?: PrintMeta;
   onClose: () => void;
+  /**
+   * 是否提供「带答案」选项。只有 q.n === questionId 的页面能开：
+   * 专项练习的 n 就是题目 id；错题页 n=errorBookId、变式页 n=variationId，开了会取错答案。
+   */
+  canIncludeAnswers?: boolean;
 }
 
-export function PrintPreview({ open, questions, meta, onClose }: PrintPreviewProps) {
+export function PrintPreview({
+  open,
+  questions,
+  meta,
+  onClose,
+  canIncludeAnswers = false,
+}: PrintPreviewProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const print = usePdfPrint();
 
@@ -31,6 +43,37 @@ export function PrintPreview({ open, questions, meta, onClose }: PrintPreviewPro
     return () => { alive = false; };
   }, [open, questions]);
 
+  // 带答案：勾选时才按题号拉取（作答过程中不下发答案，防从网络请求里直接看到）。
+  const [includeAnswers, setIncludeAnswers] = useState(false);
+  const [answers, setAnswers] = useState<TargetedAnswer[] | null>(null);
+  const [answersLoading, setAnswersLoading] = useState(false);
+  const [answersError, setAnswersError] = useState(false);
+
+  useEffect(() => {
+    if (!open || !canIncludeAnswers || !includeAnswers || answers !== null) return;
+    const ids = Array.from(
+      new Set(questions.map((q) => Number(q.n)).filter((id) => Number.isInteger(id) && id > 0)),
+    );
+    if (ids.length === 0) { setAnswers([]); return; }
+    let alive = true;
+    setAnswersLoading(true);
+    setAnswersError(false);
+    fetchTargetedAnswers(ids)
+      .then((rows) => { if (alive) setAnswers(rows); })
+      .catch(() => { if (alive) setAnswersError(true); })
+      .finally(() => { if (alive) setAnswersLoading(false); });
+    return () => { alive = false; };
+  }, [open, canIncludeAnswers, includeAnswers, answers, questions]);
+
+  useEffect(() => {
+    if (open) return;
+    // 关闭即清空，下次打开重新按勾选拉取，避免印出上一次的答案。
+    setIncludeAnswers(false);
+    setAnswers(null);
+    setAnswersError(false);
+    setAnswersLoading(false);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     document.body.classList.add('print-open');
@@ -46,15 +89,36 @@ export function PrintPreview({ open, questions, meta, onClose }: PrintPreviewPro
 
   if (!open) return null;
 
+  // 勾了带答案但还没拉到（加载中/失败）时不许导出，否则答案页会被漏印。
+  const answersNotReady =
+    canIncludeAnswers && includeAnswers && (answers === null || answersLoading || answersError);
+  const showAnswers = canIncludeAnswers && includeAnswers;
+
   return createPortal(
     <div className="print-portal" role="dialog" aria-modal="true" aria-label="打印预览">
       <div className="print-toolbar">
         <p className="print-toolbar-hint">在打印面板中选择「另存为 PDF」，并关闭「页眉和页脚」</p>
         <div className="print-toolbar-actions">
+          {canIncludeAnswers && (
+            <label className="print-answer-toggle">
+              <input
+                type="checkbox"
+                checked={includeAnswers}
+                onChange={(e) => setIncludeAnswers(e.target.checked)}
+              />
+              带答案（另起一页）
+            </label>
+          )}
+          {showAnswers && answersLoading && (
+            <span className="print-toolbar-hint">答案加载中…</span>
+          )}
+          {showAnswers && answersError && (
+            <span className="print-toolbar-hint print-answer-error">答案加载失败，取消勾选或重试</span>
+          )}
           <button
             type="button"
             className="print-btn print-btn--primary"
-            disabled={!docsReady}
+            disabled={!docsReady || answersNotReady}
             onClick={() => void print(sheetRef.current)}
           >
             导出 PDF
@@ -67,7 +131,12 @@ export function PrintPreview({ open, questions, meta, onClose }: PrintPreviewPro
 
       <div className="print-scroll">
         {docsReady ? (
-          <PrintPaper ref={sheetRef} questions={questions} meta={meta} />
+          <PrintPaper
+            ref={sheetRef}
+            questions={questions}
+            meta={meta}
+            answers={showAnswers ? answers : null}
+          />
         ) : (
           <p className="print-toolbar-hint">材料加载中…</p>
         )}
