@@ -34,4 +34,24 @@ describe('newDraftTextId / copyPlainTextToClipboard', () => {
     await expect(copyPlainTextToClipboard('x')).resolves.toBeUndefined();
     expect(document.querySelectorAll('textarea')).toHaveLength(before);
   });
+
+  it('execCommand 兜底复制后还原焦点与输入框里的选字位置', async () => {
+    vi.stubGlobal('navigator', { clipboard: undefined });
+    const exec = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: exec });
+    const answer = document.createElement('textarea');
+    answer.value = '我的作答';
+    document.body.appendChild(answer);
+    answer.focus();
+    answer.setSelectionRange(1, 3);
+
+    await copyPlainTextToClipboard('x');
+
+    expect(exec).toHaveBeenCalledWith('copy');
+    expect(document.activeElement).toBe(answer);
+    expect([answer.selectionStart, answer.selectionEnd]).toEqual([1, 3]);
+
+    answer.remove();
+    delete (document as unknown as { execCommand?: unknown }).execCommand;
+  });
 });

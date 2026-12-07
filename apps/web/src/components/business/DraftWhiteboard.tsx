@@ -78,6 +78,72 @@ function isExternalTextCopy(target: EventTarget | null, root: HTMLElement | null
   return !root.contains(sel.getRangeAt(0).commonAncestorContainer);
 }
 
+/** 取消草稿外的文字高亮。浏览器不会因为点画布/按钮就取消题干和答题框里的选字，
+ *  高亮会一直留着，导致之后在草稿里按 Ctrl/Cmd+C 被上面判成「复制外面的文字」，
+ *  笔迹/文本复制被静默吞掉（内部剪贴板还会被清空）。在草稿里落笔时顺手收掉外部选区，
+ *  恢复「点别处即取消选字」的常规行为。 */
+function clearExternalTextSelection(root: HTMLElement | null): void {
+  const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+  if (
+    active && (!root || !root.contains(active)) && isEditableTarget(active)
+    && typeof active.selectionStart === 'number'
+    && active.selectionStart !== active.selectionEnd
+  ) {
+    const caret = active.selectionEnd;
+    if (caret !== null) {
+      active.selectionStart = caret;
+      active.selectionEnd = caret;
+    }
+  }
+  const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  if (root && root.contains(sel.getRangeAt(0).commonAncestorContainer)) return;
+  sel.removeAllRanges();
+}
+
+/** 草稿内部剪贴板：笔迹点坐标 / 文本源码。系统剪贴板里只放一个标记（文本复制时放源码），
+ *  粘贴时校验系统剪贴板仍是这次复制的内容才用缓存 —— 截图或外部复制会覆盖剪贴板，旧缓存自然失效。
+ *  这样内外部共用同一个「最后一次复制生效」的语义。 */
+type InternalClipboard =
+  | { id: string; kind: 'strokes'; strokes: Stroke[] }
+  | { id: string; kind: 'text'; source: string; x: number; y: number };
+
+/** 标记用零宽字符包住：万一粘到别的应用里也看不见；前后缀固定，便于从剪贴板文本里认出来。 */
+const CLIP_MARK_HEAD = '\u200B\u200C';
+const CLIP_MARK_TAIL = '\u200C\u200B';
+const CLIP_MARK_TAG = 'draft-copy:';
+
+/** 这次内部复制写进系统剪贴板的文本：笔迹放零宽标记；文本放源码本身（外部应用粘到的是正常文字）。 */
+function internalClipboardText(payload: InternalClipboard): string {
+  if (payload.kind === 'text') return payload.source;
+  return `${CLIP_MARK_HEAD}${CLIP_MARK_TAG}${payload.id}${CLIP_MARK_TAIL}`;
+}
+
+/** 从系统剪贴板文本里认出内部笔迹标记；不是内部复制返回 null */
+function clipboardMarkerId(text: string): string | null {
+  if (!text.startsWith(CLIP_MARK_HEAD)) return null;
+  const end = text.indexOf(CLIP_MARK_TAIL, CLIP_MARK_HEAD.length);
+  if (end < 0) return null;
+  const tag = text.slice(CLIP_MARK_HEAD.length, end);
+  if (!tag.startsWith(CLIP_MARK_TAG)) return null;
+  return tag.slice(CLIP_MARK_TAG.length);
+}
+
+/** 去掉零宽标记，留下可当普通文本粘的内容（缓存失效时别把标记粘成文本） */
+function stripClipboardMarker(text: string): string {
+  if (!text.startsWith(CLIP_MARK_HEAD)) return text;
+  const end = text.indexOf(CLIP_MARK_TAIL, CLIP_MARK_HEAD.length);
+  if (end < 0) return text;
+  return text.slice(end + CLIP_MARK_TAIL.length);
+}
+
+/** 内部复制 id：crypto.randomUUID 仅安全上下文可用，局域网 HTTP 下退回随机串 */
+function newClipboardId(): string {
+  const c: Crypto | undefined = globalThis.crypto;
+  if (typeof c?.randomUUID === 'function') return c.randomUUID();
+  return `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /** 笔迹线宽（CSS px）：恒定线宽细线（钢笔感），属性条未调前的默认值 */
 const INK_WIDTH = 2;
 
@@ -790,13 +856,14 @@ export function DraftWhiteboard({
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [editing, setEditing] = useState<EditingText | null>(null);
   const editingRef = useRef<EditingText | null>(null);
-  /** 选中图形的复制快照；每次粘贴再深拷贝一份，连续粘贴按 10/20/30px 递增偏移 */
-  const strokeClipboardRef = useRef<Stroke[] | null>(null);
+  /** 草稿内部剪贴板缓存；只在系统剪贴板仍持有对应标记/源码时才生效 */
+  const internalClipboardRef = useRef<InternalClipboard | null>(null);
+  /** 本次 Ctrl/Cmd+C 要写的内部内容：keydown 先登记，copy 事件里写系统剪贴板 */
+  const pendingCopyRef = useRef<InternalClipboard | null>(null);
+  /** 笔迹连续粘贴按 10/20/30px 递增偏移 */
   const pasteGenerationRef = useRef(0);
-  /** 文本内部剪贴板：source + 复制瞬间的位置，连续粘贴按 20px 递增偏移 */
-  const textClipboardRef = useRef<{ source: string; x: number; y: number } | null>(null);
   const textPasteGenerationRef = useRef(0);
-  /** 正在用 Clipboard API / execCommand 把草稿文本写进系统剪贴板：其中的 copy 事件不算「草稿外复制」 */
+  /** 正在用 Clipboard API / execCommand 把草稿内容写进系统剪贴板：其中的 copy 事件不算「草稿外复制」 */
   const programmaticCopyRef = useRef(false);
   const selectGestureRef = useRef<
     | { kind: 'move'; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; pivotPick: { x: number; y: number } | null; origImages: Map<string, { x: number; y: number }>; origTexts: Map<string, { x: number; y: number }>; hitTextId: string | null; blankInside: boolean }
@@ -1008,9 +1075,12 @@ export function DraftWhiteboard({
   // 焦点在输入框时放行（正常粘贴文本），只拦图片文件
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      // 内部图形复制优先于旧图片；内部文本复制不与图片争用（图片文件优先，见统一粘贴监听）
-      const draftShapePaste = tool === 'select' && (strokeClipboardRef.current?.length ?? 0) > 0;
-      if (draftShapePaste) return;
+      // 系统剪贴板里仍是内部笔迹标记时才让统一粘贴监听处理；标记没了说明已被图片/外部复制覆盖
+      const markerId = clipboardMarkerId(e.clipboardData?.getData('text/plain') ?? '');
+      const cached = internalClipboardRef.current;
+      const internalStrokePaste = tool === 'select'
+        && !!markerId && cached?.kind === 'strokes' && cached.id === markerId;
+      if (internalStrokePaste) return;
       if (isEditableTarget(e.target)) return;
       const file = Array.from(e.clipboardData?.items ?? [])
         .find((it) => it.kind === 'file' && it.type.startsWith('image/'))
@@ -1347,7 +1417,23 @@ export function DraftWhiteboard({
     || compassRef.current.phase === 'drawing'
   ), []);
 
-  // Ctrl/Cmd+C：选中文本优先复制源码（并写系统剪贴板）；否则复制选中的笔迹/图形。
+  /** Safari 等浏览器在「没有 DOM 选区」时按 Cmd+C 可能不派发 copy 事件（草稿笔迹选中就是没有 DOM 选区）：
+   *  下一个宏任务还没等到 copy 事件，就自己把内部内容写进系统剪贴板，保证“最后一次复制生效”。 */
+  const schedulePendingCopyFallback = useCallback((pending: InternalClipboard) => {
+    window.setTimeout(() => {
+      if (pendingCopyRef.current !== pending) return; // copy 事件已处理
+      pendingCopyRef.current = null;
+      internalClipboardRef.current = pending;
+      programmaticCopyRef.current = true;
+      void copyPlainTextToClipboard(internalClipboardText(pending)).finally(() => {
+        programmaticCopyRef.current = false;
+      });
+    }, 0);
+  }, []);
+
+  // Ctrl/Cmd+C：选中文本优先复制源码；否则复制选中的笔迹/图形。
+  // 真正的“写系统剪贴板”发生在 copy 事件里（keydown 不 preventDefault）：
+  // 这样系统剪贴板永远只有一份内容，截图/外部复制会自然覆盖内部标记。
   // 文本输入框打开时保留原生复制；复制本身不占历史。
   useEffect(() => {
     if (tool !== 'select') return;
@@ -1360,100 +1446,125 @@ export function DraftWhiteboard({
       // 在草稿外选了字（题干/答题框）再按 Ctrl/Cmd+C：走浏览器原生复制，
       // 同时作废内部剪贴板，保证这次复制真正替换掉之前复制的图形/文本。
       if (isExternalTextCopy(e.target, wrapRef.current)) {
-        strokeClipboardRef.current = null;
-        textClipboardRef.current = null;
+        internalClipboardRef.current = null;
         return;
       }
 
       const textIds = selectedTextIdsRef.current;
       if (textIds.size > 0) {
         if (isEditableTarget(e.target)) return; // 输入框里复制原生文本
-        e.preventDefault();
         const selected = textsRef.current.filter((t) => textIds.has(t.id));
         const source = selected.map((t) => t.source).join('\n\n');
-        textClipboardRef.current = {
+        if (!source.trim()) return;
+        const pending: InternalClipboard = {
+          id: newClipboardId(),
+          kind: 'text',
           source,
           x: Math.min(...selected.map((t) => t.x)),
           y: Math.min(...selected.map((t) => t.y)),
         };
+        pendingCopyRef.current = pending;
         textPasteGenerationRef.current = 0;
-        strokeClipboardRef.current = null;
-        programmaticCopyRef.current = true;
-        void copyPlainTextToClipboard(source).finally(() => {
-          programmaticCopyRef.current = false;
-        });
+        schedulePendingCopyFallback(pending);
         return;
       }
 
       if (selectedStrokesRef.current.size === 0) return;
-      e.preventDefault();
-      strokeClipboardRef.current = Array.from(selectedStrokesRef.current).map(cloneStroke);
+      const pending: InternalClipboard = {
+        id: newClipboardId(),
+        kind: 'strokes',
+        strokes: Array.from(selectedStrokesRef.current).map(cloneStroke),
+      };
+      pendingCopyRef.current = pending;
       pasteGenerationRef.current = 0;
-      textClipboardRef.current = null;
-      textPasteGenerationRef.current = 0;
+      schedulePendingCopyFallback(pending);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [tool, gestureBusy]);
+  }, [tool, gestureBusy, schedulePendingCopyFallback]);
 
-  // 右键/菜单里的「复制」不经过上面的 keydown：只要复制发生在草稿外，同样作废内部剪贴板。
+  // copy 事件才是真正写系统剪贴板的时机：有本次 keydown 登记的内部内容就覆盖成草稿数据；
+  // 否则是用户在草稿外复制文字，内部缓存作废（系统剪贴板已经是新内容）。
   useEffect(() => {
     const onCopy = (e: ClipboardEvent) => {
-      if (programmaticCopyRef.current) return; // 草稿文本写入系统剪贴板时的 copy 事件
-      if (!isExternalTextCopy(e.target, wrapRef.current)) return;
-      strokeClipboardRef.current = null;
-      textClipboardRef.current = null;
+      if (programmaticCopyRef.current) return; // 兜底写入时自己触发的 copy 事件
+      const pending = pendingCopyRef.current;
+      if (pending) {
+        pendingCopyRef.current = null;
+        e.preventDefault();
+        internalClipboardRef.current = pending;
+        e.clipboardData?.setData('text/plain', internalClipboardText(pending));
+        return;
+      }
+      if (isExternalTextCopy(e.target, wrapRef.current)) {
+        internalClipboardRef.current = null;
+      }
     };
     document.addEventListener('copy', onCopy);
     return () => document.removeEventListener('copy', onCopy);
   }, []);
 
-  // 粘贴优先级：输入框原生 → 图片文件（图片监听）→ 内部文本 → 内部图形（仅选中工具）→ 系统纯文本。
+  // 粘贴优先级：内部笔迹（标记仍在系统剪贴板里）→ 输入框原生 → 图片文件 → 内部文本 → 系统纯文本。
   // 文本粘贴不限工具：拿着笔/图形工具也能把复制来的文字直接粘成文本元素。
+  // 内部内容只有在系统剪贴板仍持有对应标记/文本时才生效：截图或外部复制会覆盖剪贴板，旧内容自然失效。
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (gestureBusy()) return;
 
-      // 内部图形复制是用户在草稿里的显式操作：即使焦点还在答题输入框、系统剪贴板仍是旧图片，
-      // 也优先粘贴图形（与既有行为一致）。
-      if (tool === 'select') {
-        const copied = strokeClipboardRef.current;
-        if (copied && copied.length > 0) {
+      const plainRaw = e.clipboardData?.getData('text/plain') ?? '';
+      const markerId = clipboardMarkerId(plainRaw);
+      const cached = internalClipboardRef.current;
+
+      // 内部笔迹：即使焦点还在答题输入框，也优先粘贴图形（与既有行为一致）。
+      if (markerId) {
+        if (tool === 'select' && cached?.kind === 'strokes' && cached.id === markerId) {
           e.preventDefault();
           pasteGenerationRef.current += 1;
           const offset = pasteGenerationRef.current * 10;
-          const pasted = copied.map((s) => cloneStrokeOffset(s, offset, offset));
+          const pasted = cached.strokes.map((s) => cloneStrokeOffset(s, offset, offset));
           strokesRef.current = [...strokesRef.current, ...pasted];
           if (persist) setDraft(questionId, strokesRef.current);
           setSelection(new Set(pasted), new Set(), new Set());
           pushHistory();
           return;
         }
+        // 标记对不上（刷新/切题/缓存已被覆盖）：别把零宽字符当文本粘出来
+        internalClipboardRef.current = null;
+        if (!stripClipboardMarker(plainRaw).trim()) {
+          e.preventDefault();
+          return;
+        }
+      } else if (cached?.kind === 'strokes') {
+        internalClipboardRef.current = null; // 系统剪贴板已不是内部笔迹
       }
 
       if (isEditableTarget(e.target)) return; // 输入框/textarea 原生粘贴
 
       const items = Array.from(e.clipboardData?.items ?? []);
-      if (items.some((it) => it.kind === 'file' && it.type.startsWith('image/'))) return; // 图片监听处理
+      if (items.some((it) => it.kind === 'file' && it.type.startsWith('image/'))) {
+        internalClipboardRef.current = null; // 最后一次复制是图片，旧文本缓存作废
+        return; // 图片监听处理
+      }
 
-      const tc = textClipboardRef.current;
-      if (tc) {
+      // 内部文本：系统剪贴板里的文字仍是复制时的源码，才按内部文本（带 20px 偏移）粘。
+      if (cached?.kind === 'text' && plainRaw === cached.source && plainRaw.trim()) {
         e.preventDefault();
         textPasteGenerationRef.current += 1;
         const offset = textPasteGenerationRef.current * 20;
         const created: DraftText = {
           id: newDraftTextId(),
-          x: Math.max(0, tc.x + offset),
-          y: Math.max(0, tc.y + offset),
-          source: tc.source,
+          x: Math.max(0, cached.x + offset),
+          y: Math.max(0, cached.y + offset),
+          source: cached.source,
         };
         updateTexts((prev) => [...prev, created]);
         setSelection(new Set(), new Set(), new Set([created.id]));
         pushHistory();
         return;
       }
+      if (cached) internalClipboardRef.current = null; // 系统剪贴板已被外部内容覆盖
 
-      const plain = e.clipboardData?.getData('text/plain') ?? '';
+      const plain = markerId ? stripClipboardMarker(plainRaw) : plainRaw;
       if (!plain.trim()) return;
       e.preventDefault();
       const canvas = canvasRef.current;
@@ -1964,9 +2075,9 @@ export function DraftWhiteboard({
     textTapRef.current = null;
     closeEditing();
     selectGestureRef.current = null;
-    strokeClipboardRef.current = null;
+    internalClipboardRef.current = null;
+    pendingCopyRef.current = null;
     pasteGenerationRef.current = 0;
-    textClipboardRef.current = null;
     textPasteGenerationRef.current = 0;
     // 历史登记初始态：必须在任何 pushState 之前，否则第一笔会被当成初始态、撤销不到空板
     initHistory(questionId, {
@@ -2404,6 +2515,7 @@ export function DraftWhiteboard({
   return (
     <div
       className="h-full flex flex-col"
+      onPointerDownCapture={() => clearExternalTextSelection(wrapRef.current)}
       onDragOver={(e) => { e.preventDefault(); }}
       onDrop={(e) => {
         e.preventDefault();

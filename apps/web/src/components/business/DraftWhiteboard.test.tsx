@@ -630,19 +630,34 @@ describe('草稿白板：旋转', () => {
 });
 
 describe('草稿白板：复制粘贴选中图形', () => {
+  /** 模拟系统剪贴板：copy 写、paste 读；外部复制就是改 clipboardText */
+  let clipboardText = '';
+  beforeEach(() => { clipboardText = ''; });
+
   const selectRect = (container: Element, canvas: Element) => {
     pickTool(container, '选中');
     fireEvent.pointerDown(canvas, { pointerId: 51, pointerType: 'mouse', button: 0, clientX: 150, clientY: 130 });
     fireEvent.pointerUp(canvas, { pointerId: 51, pointerType: 'mouse', clientX: 150, clientY: 130 });
   };
 
-  const copy = () => fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+  /** Ctrl/Cmd+C：keydown 登记内部内容 → 浏览器派发 copy 事件 → 写系统剪贴板 */
+  const copy = (target: Element | Document = document) => {
+    fireEvent.keyDown(target, { key: 'c', ctrlKey: true });
+    const evt = new Event('copy', { bubbles: true, cancelable: true }) as Event & {
+      clipboardData?: unknown;
+    };
+    Object.defineProperty(evt, 'clipboardData', {
+      value: { setData: (_type: string, value: string) => { clipboardText = value; } },
+    });
+    fireEvent(document, evt);
+  };
 
   const paste = (
     target: EventTarget = document,
     items: Array<{ kind: string; type: string; getAsFile: () => File }> = [],
-    text = '',
+    text = clipboardText,
   ) => {
+    clipboardText = text; // 默认沿用系统剪贴板当前内容；传 text 即模拟外部复制
     const evt = new Event('paste', { bubbles: true, cancelable: true }) as Event & {
       clipboardData?: unknown;
     };
@@ -655,7 +670,7 @@ describe('草稿白板：复制粘贴选中图形', () => {
     rectShape(container, canvas);
     selectRect(container, canvas);
 
-    fireEvent.keyDown(document, { key: 'c', metaKey: true });
+    copy();
     paste();
 
     const [original, pasted] = getDraft('q1');
@@ -717,7 +732,7 @@ describe('草稿白板：复制粘贴选中图形', () => {
     const input = document.createElement('input');
     document.body.appendChild(input);
     input.focus();
-    fireEvent.keyDown(input, { key: 'c', metaKey: true });
+    copy(input);
     paste(input);
 
     expect(getDraft('q1')).toHaveLength(2);
@@ -725,18 +740,32 @@ describe('草稿白板：复制粘贴选中图形', () => {
     input.remove();
   });
 
-  it('已复制图形后系统剪贴板里仍有旧图片：不会同时走图片插入', () => {
+  it('复制图形后截图：系统剪贴板已被图片覆盖，粘贴应插入图片而不是旧图形', () => {
     const readAsDataURL = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(() => {});
     const { container, canvas } = setup();
     rectShape(container, canvas);
     selectRect(container, canvas);
     copy();
 
-    const oldImage = new File([new Uint8Array([1])], 'old.png', { type: 'image/png' });
-    paste(document, [{ kind: 'file', type: 'image/png', getAsFile: () => oldImage }]);
+    const shot = new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' });
+    // 截图后系统剪贴板里没有文本标记，只有图片
+    paste(document, [{ kind: 'file', type: 'image/png', getAsFile: () => shot }], '');
 
-    expect(getDraft('q1')).toHaveLength(2);
-    expect(readAsDataURL).not.toHaveBeenCalled();
+    expect(getDraft('q1')).toHaveLength(1);
+    expect(readAsDataURL).toHaveBeenCalled();
+  });
+
+  it('复制图形后外部复制文字：粘贴应粘文字，旧图形随剪贴板被覆盖', () => {
+    const { container, canvas } = setup();
+    rectShape(container, canvas);
+    selectRect(container, canvas);
+    copy();
+
+    paste(document, [], '外部文字');
+
+    expect(getDraft('q1')).toHaveLength(1);
+    expect(getDraftTexts('q1')).toHaveLength(1);
+    expect(getDraftTexts('q1')[0].source).toBe('外部文字');
   });
 
   it('草稿外选中题干文字再复制后粘贴：应粘文字，而不是上一条复制的图形', () => {
@@ -764,6 +793,53 @@ describe('草稿白板：复制粘贴选中图形', () => {
 
     sel.removeAllRanges();
     question.remove();
+  });
+
+  it('题干文字的高亮仍在时回草稿选中图形：再复制粘贴仍是图形，不是题干文字', () => {
+    const { container, canvas } = setup();
+    rectShape(container, canvas);
+
+    // 先在题干里选中文字并复制：复制不会取消高亮，选区会一直留在页面上
+    const question = document.createElement('p');
+    question.textContent = '题干文字';
+    document.body.appendChild(question);
+    const range = document.createRange();
+    range.selectNodeContents(question);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+
+    // 回草稿选中图形再复制：旧高亮不应把这次 Ctrl+C 判成「复制外面的文字」
+    selectRect(container, canvas);
+    copy();
+    paste(document); // 复制后系统剪贴板里应是笔迹标记，不是题干文字
+
+    expect(getDraft('q1')).toHaveLength(2);
+    expect(getDraftTexts('q1')).toHaveLength(0);
+
+    sel.removeAllRanges();
+    question.remove();
+  });
+
+  it('答题框里选中的字还在时，草稿内选中图形复制粘贴仍生效', () => {
+    const { container, canvas } = setup();
+    rectShape(container, canvas);
+
+    const answer = document.createElement('textarea');
+    answer.value = '我的作答';
+    document.body.appendChild(answer);
+    answer.focus();
+    answer.setSelectionRange(0, 2);
+
+    selectRect(container, canvas);
+    copy(answer);
+    paste(answer); // 复制后系统剪贴板里应是笔迹标记
+
+    expect(getDraft('q1')).toHaveLength(2);
+    expect(getDraftTexts('q1')).toHaveLength(0);
+
+    answer.remove();
   });
 });
 

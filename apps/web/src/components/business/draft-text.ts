@@ -42,6 +42,11 @@ export async function copyPlainTextToClipboard(text: string): Promise<void> {
     // 落到下面的兜底
   }
   if (typeof document.execCommand !== 'function') return;
+  // execCommand 兜底要临时聚焦 textarea；先记住焦点与选字位置，复制完原样还回去，
+  // 否则在答题框里复制后焦点会掉到 body，后续输入丢失。
+  const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+  const selStart = active && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+  const selEnd = active && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
   const ta = document.createElement('textarea');
   try {
     ta.value = text;
@@ -56,5 +61,15 @@ export async function copyPlainTextToClipboard(text: string): Promise<void> {
   } finally {
     // 无论 execCommand 是否可用都要移除，否则残留 textarea 会干扰后续查询/焦点
     ta.remove();
+    if (active && typeof active.focus === 'function') {
+      active.focus({ preventScroll: true });
+      if (selStart !== null && selEnd !== null && typeof active.setSelectionRange === 'function') {
+        try {
+          active.setSelectionRange(selStart, selEnd);
+        } catch {
+          // 非文本输入（或已脱离文档）不支持 setSelectionRange，忽略
+        }
+      }
+    }
   }
 }
