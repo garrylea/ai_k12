@@ -174,6 +174,7 @@ class ChineseStrategy:
         questions: list[AnswerQuestion],
         *,
         first_line_no: int,
+        allow_group_headers: bool = True,  # 语文走 legacy 解析器，此口径不适用
     ) -> AnswerParseResult:
         from legacy_answer_parser import legacy_parse_answer_lines
 

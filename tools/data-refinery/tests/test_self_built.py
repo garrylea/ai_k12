@@ -85,6 +85,67 @@ def test_split_gives_four_columns():
     assert "$|x| \\geq 0$" in (second.explanation or "")
 
 
+# 老师手写解析常用「一、二、三」分步（找对称点 / 列条件 / 联立）。这些行
+# 与正式卷的「一、选择题」大题标题长得一样，旧逻辑会在中途把该题解析截断，
+# 其余内容落进 unknown 块被丢弃（2026-12-04 初三上期末-代数综合压轴 Q2）。
+STRUCTURED_EXPLANATION = """## 试卷
+
+1. 求 $b$ 的值。
+
+2. 求 $m$ 的取值范围。
+
+## 参考答案
+
+1.
+### 答案
+$b=-2$
+### 思路
+代入求解。
+### 解析
+将点 $(2,3)$ 代入得 $b=-2$。
+
+2.
+### 答案
+$m\\le -2$ 或 $m>1$
+### 思路
+先求对称点。
+### 解析
+由第 1 问得抛物线 $y=x^{2}-2x+3$。
+
+一、找对称点
+
+设对称点为 $M'$，则 $x_{M'}=2-m$。
+
+二、列等价条件
+
+条件一：$M'$ 与 $M$ 不重合。
+
+三、联立
+
+去掉 $m=1$，得 $m\\le -2$ 或 $m>1$。
+"""
+
+
+def test_self_built_explanation_keeps_chinese_subheadings():
+    """自建卷解析里的「一、二、三」分步不能被当成大题标题截断。"""
+    text, _ = normalize_self_built_markdown(STRUCTURED_EXPLANATION)
+    result = split_page_result(
+        text, REL, strategy=get_strategy("math"), self_built=True,
+    )
+    assert len(result.questions) == 2
+
+    first, second = result.questions
+    assert first.answer.strip() == "$b=-2$"
+    explanation = second.explanation or ""
+    for marker in ("一、找对称点", "二、列等价条件", "三、联立"):
+        assert marker in explanation
+    assert "去掉 $m=1$" in explanation
+    assert not [
+        issue for issue in result.answer_result.issues
+        if issue.code == "answer_block_unparsed"
+    ]
+
+
 def test_build_meta_on_nonstandard_path():
     meta = build_self_built_meta(
         "数学/初中/自建题/自建专项题1.jsonl", SAMPLE,

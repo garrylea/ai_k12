@@ -75,11 +75,13 @@ class BlockAnswerMixin:
         questions: list[AnswerQuestion],
         *,
         first_line_no: int,
+        allow_group_headers: bool = True,
     ) -> AnswerParseResult:
         from answer_region import parse_answer_region
 
         return parse_answer_region(
             answer_lines, questions, first_line_no=first_line_no,
+            allow_group_headers=allow_group_headers,
         )
 
 

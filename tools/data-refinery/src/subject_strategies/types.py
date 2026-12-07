@@ -93,6 +93,7 @@ class QuestionStrategy(Protocol):
         questions: list["AnswerQuestion"],
         *,
         first_line_no: int,
+        allow_group_headers: bool = True,
     ) -> "AnswerParseResult":
         """把答案区行解析成结构化结果；各科决定使用块解析或兼容适配。"""
         ...

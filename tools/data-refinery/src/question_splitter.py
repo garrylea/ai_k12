@@ -1735,8 +1735,13 @@ def split_page_result(
     suppressed_ranges: list[tuple[int, int]] | None = None,
     suspects_out: list | None = None,
     stem_chain_result: object | None = None,
+    self_built: bool = False,
 ) -> SplitPageResult:
-    """切分题干后，把答案区整体交给策略的块级解析器。"""
+    """切分题干后，把答案区整体交给策略的块级解析器。
+
+    ``self_built``（自建专题卷）按题号平铺、解析正文自带「一、二、三」分步，
+    不能把这些中文序号当成正式卷的大题标题来切块。
+    """
     if strategy is None:
         from subject_strategies import get_strategy
         strategy = get_strategy("generic")
@@ -1786,6 +1791,7 @@ def split_page_result(
             answer_lines,
             answer_questions,
             first_line_no=first_line_no,
+            allow_group_headers=not self_built,
         )
         by_number: dict[int, list] = {}
         for fragment in answer_result.fragments:
@@ -1835,6 +1841,7 @@ def split_page(
     consumed_lines: set[int] | None = None,
     suppressed_ranges: list[tuple[int, int]] | None = None,
     suspects_out: list | None = None,
+    self_built: bool = False,
 ) -> list[RawQuestion]:
     return split_page_result(
         text,
@@ -1845,4 +1852,5 @@ def split_page(
         consumed_lines=consumed_lines,
         suppressed_ranges=suppressed_ranges,
         suspects_out=suspects_out,
+        self_built=self_built,
     ).questions

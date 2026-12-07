@@ -216,8 +216,15 @@ def _repair_missing_leading_number(
 def split_answer_blocks(
     lines: list[AnswerLine],
     questions: list[AnswerQuestion],
+    *,
+    allow_group_headers: bool = True,
 ) -> list[AnswerBlock]:
-    """把答案区切成互不重叠的版式块。"""
+    """把答案区切成互不重叠的版式块。
+
+    ``allow_group_headers=False``（自建专题卷）时，`一、选择题` 这类中文序号
+    不再当大题标题：自建卷是按题号的平铺结构，解析正文里的「一、找对称点」
+    分步若被当标题，会把该题解析从中间截断、后半段落进 unknown 而丢弃。
+    """
     expected = {question.no for question in questions}
     working_lines = _repair_missing_leading_number(list(lines), expected)
     blocks: list[AnswerBlock] = []
@@ -244,7 +251,10 @@ def split_answer_blocks(
             index += 1
             continue
 
-        header_group, tail = _split_group_header_with_tail(text)
+        if allow_group_headers:
+            header_group, tail = _split_group_header_with_tail(text)
+        else:
+            header_group, tail = None, text
         if header_group is not None:
             group_id = header_group
             if not tail:
@@ -277,7 +287,8 @@ def split_answer_blocks(
             end = index + 1
             while end < len(working_lines):
                 next_text = working_lines[end].text.strip()
-                if _split_group_header_with_tail(next_text)[0] is not None:
+                if allow_group_headers and \
+                        _split_group_header_with_tail(next_text)[0] is not None:
                     break
                 if next_text.startswith("<table") or re.fullmatch(
                     r"[A-Da-d](?:\s*[A-Da-d])+", next_text
@@ -298,7 +309,8 @@ def split_answer_blocks(
         end = index + 1
         while end < len(working_lines):
             next_text = working_lines[end].text.strip()
-            if _split_group_header_with_tail(next_text)[0] is not None:
+            if allow_group_headers and \
+                    _split_group_header_with_tail(next_text)[0] is not None:
                 break
             if next_text.startswith("<table") or re.fullmatch(
                 r"[A-Da-d](?:\s*[A-Da-d])+", next_text

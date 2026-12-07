@@ -174,13 +174,16 @@ def parse_answer_region(
     questions: list[AnswerQuestion],
     *,
     first_line_no: int,
+    allow_group_headers: bool = True,
 ) -> AnswerParseResult:
     """把答案区解析为每题首套答案，并为所有期望题号做覆盖校验。"""
     prepared = prepare_answer_lines(
         [line.text for line in lines],
         first_line_no=first_line_no,
     )
-    blocks = split_answer_blocks(prepared, questions)
+    blocks = split_answer_blocks(
+        prepared, questions, allow_group_headers=allow_group_headers,
+    )
     assigned: dict[int, str] = {}
     fragments: list[AnswerFragment] = []
     issues: list[AnswerIssue] = []

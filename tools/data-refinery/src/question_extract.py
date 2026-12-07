@@ -184,22 +184,33 @@ def _write_stem_chain_issues(
     return len(issues)
 
 
-def _split_paper_questions(text, md_path, strategy, llm, allow_local_llm):
-    """切题前串起全局题干链：能力关闭走旧裸题号兜底，能力开启走链选择。"""
+def _split_paper_questions(text, md_path, strategy, llm, allow_local_llm,
+                           *, self_built=False):
+    """切题前串起全局题干链：能力关闭走旧裸题号兜底，能力开启走链选择。
+
+    ``self_built`` 透传到切分器：自建专题卷解析里的「一、二、三」分步不能
+    被当成正式卷的大题标题切块。
+    """
     # 汇编/题集：原卷题号反复出现，题号链会把它当成「8→9/16→17 断链」，
     # 生成一整批假 gap（2026-12-02 综合题汇编实测）。这类卷直接走重编号切分。
     from compilation_split import looks_like_compilation
     if looks_like_compilation(text.split("\n"), strategy):
-        return split_page_result(text, md_path, strategy=strategy), []
+        return split_page_result(
+            text, md_path, strategy=strategy, self_built=self_built,
+        ), []
 
     if not supports_global_stem_chain(strategy):
         suspects: list[dict] = []
-        questions = split_page(text, md_path, strategy=strategy, suspects_out=suspects)
+        questions = split_page(
+            text, md_path, strategy=strategy, suspects_out=suspects,
+            self_built=self_built,
+        )
         if suspects and llm is not None:
             accepted = _judge_suspects(llm, suspects, md_path.stem)
             if accepted:
                 questions = split_page(
                     text, md_path, strategy=strategy, forced_stem_lines=accepted,
+                    self_built=self_built,
                 )
         return SplitPageResult(questions=questions, answer_result=None), []
 
@@ -279,6 +290,7 @@ def _split_paper_questions(text, md_path, strategy, llm, allow_local_llm):
         consumed_lines=set(collection.consumed_lines),
         suppressed_ranges=suppressed,
         stem_chain_result=final_chain,
+        self_built=self_built,
     )
     return result, issues
 
@@ -869,7 +881,8 @@ def preview_split_questions(source, *, self_built: bool = False,
     text = _load_prepared_text(md_path, self_built=self_built,
                                assets_root=assets_root)
     strategy = get_strategy(_subject_code_for(rel_parts))
-    questions = split_page(text, md_path, strategy=strategy)
+    questions = split_page(text, md_path, strategy=strategy,
+                           self_built=self_built)
     kept = [q for q in questions if not is_junk_question(q)]
     _split_inline_material(strategy, kept)
     return kept, strategy
@@ -925,6 +938,7 @@ def extract_questions_file(source, config, llm, fb_llm,
         strategy,
         llm,
         allow_local_llm=(getattr(config, "llm_provider", None) == "local"),
+        self_built=self_built,
     )
     questions = split_result.questions
     _write_stem_chain_issues(stem_issues_log, md_path.stem, stem_issues)
