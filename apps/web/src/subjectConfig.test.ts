@@ -19,14 +19,24 @@ describe('TRAINING_SUBJECTS', () => {
     expect(values(SUBJECT_POLITICS)).not.toContain('calculation');
   });
 
-  it('专项模式能力位：数学三项，其余五科知识点+试卷题号', () => {
+  it('专项模式能力位：数学四项，其余五科知识点+试卷题号+按题型', () => {
     const modes = (id: number) => getTrainingSubject(id)?.targetedModes;
-    expect(modes(SUBJECT_MATH)).toEqual(['kp', 'model', 'paper']);
+    expect(modes(SUBJECT_MATH)).toEqual(['kp', 'model', 'paper', 'type']);
     expect([
       SUBJECT_CHINESE, SUBJECT_ENGLISH, SUBJECT_PHYSICS, SUBJECT_CHEMISTRY, SUBJECT_POLITICS,
     ].map(modes)).toEqual([
-      ['kp', 'paper'], ['kp', 'paper'], ['kp', 'paper'], ['kp', 'paper'], ['kp', 'paper'],
+      ['kp', 'paper', 'type'], ['kp', 'paper', 'type'], ['kp', 'paper', 'type'],
+      ['kp', 'paper', 'type'], ['kp', 'paper', 'type'],
     ]);
+  });
+
+  it('物理多选 / 化学道法判断进入题型配置', () => {
+    const values = (id: number) => (getTrainingSubject(id)?.typeOptions ?? []).map((o) => o.value);
+    expect(values(SUBJECT_PHYSICS)).toEqual([
+      '', 'choice', 'multi_choice', 'fill_blank', 'short_answer', 'calculation',
+    ]);
+    expect(values(SUBJECT_CHEMISTRY)).toContain('true_false');
+    expect(values(SUBJECT_POLITICS)).toContain('true_false');
   });
 });
 

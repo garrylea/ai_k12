@@ -38,7 +38,7 @@ export interface SubjectTypeOption {
 }
 
 /** 专项配置页的选题方式；数组顺序 = Chip 显示顺序。默认模式由配置页状态决定（当前为知识点）。 */
-export type TargetedMode = 'kp' | 'model' | 'paper';
+export type TargetedMode = 'kp' | 'model' | 'paper' | 'type';
 
 export interface TrainingSubjectConfig {
   id: SubjectId;
@@ -99,6 +99,7 @@ const EN_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
 const PHYSICS_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
   ALL,
   { value: 'choice', label: '选择' },
+  { value: 'multi_choice', label: '多选' },
   { value: 'fill_blank', label: '填空' },
   { value: 'short_answer', label: '简答' },
   { value: 'calculation', label: '计算' },
@@ -107,6 +108,7 @@ const PHYSICS_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
 const HUMANITIES_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
   ALL,
   { value: 'choice', label: '选择' },
+  { value: 'true_false', label: '判断' },
   { value: 'fill_blank', label: '填空' },
   { value: 'short_answer', label: '简答' },
 ];
@@ -116,7 +118,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     id: SUBJECT_MATH, name: '数学', icon: 'math', desc: '考试 / 专项练习 / 错题练习',
     enabled: true, homePath: '/student/training/home',
     typeOptions: MATH_TYPE_OPTIONS, targetedTaskCode: 'math_targeted', isMathLike: true,
-    targetedModes: ['kp', 'model', 'paper'],
+    targetedModes: ['kp', 'model', 'paper', 'type'],
     supportsRemediation: true,
     supportsPaperPractice: true,
   },
@@ -124,7 +126,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     id: SUBJECT_CHINESE, name: '语文', icon: 'chinese', desc: '真题考试 / 专项练习 / 古诗文专项',
     enabled: true, homePath: '/student/training/chinese/special',
     typeOptions: CN_TYPE_OPTIONS, targetedTaskCode: 'cn_targeted', isMathLike: false,
-    targetedModes: ['kp', 'paper'],
+    targetedModes: ['kp', 'paper', 'type'],
     examListTitle: '语文 · 真题', errorPracticeTitle: '语文 · 错题',
   },
   {
@@ -132,7 +134,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     desc: '真题考试 / 专项练习 / 错题练习 / 薄弱点图谱',
     enabled: true, homePath: '/student/training/home?subjectId=3',
     typeOptions: EN_TYPE_OPTIONS, targetedTaskCode: 'en_targeted', isMathLike: false,
-    targetedModes: ['kp', 'paper'],
+    targetedModes: ['kp', 'paper', 'type'],
     targetedExtras: [{
       key: 'vocabulary', label: '背单词', cta: '进入',
       to: '/student/training/english/vocabulary?from=targeted',
@@ -144,20 +146,20 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     id: SUBJECT_PHYSICS, name: '物理', icon: 'physics', desc: '考试 / 专项练习 / 错题练习',
     enabled: true, homePath: '/student/training/home?subjectId=4',
     typeOptions: PHYSICS_TYPE_OPTIONS, targetedTaskCode: 'physics_targeted', isMathLike: true,
-    targetedModes: ['kp', 'paper'],
+    targetedModes: ['kp', 'paper', 'type'],
     supportsPaperPractice: true,
   },
   {
     id: SUBJECT_CHEMISTRY, name: '化学', icon: 'chemistry', desc: '考试 / 专项练习 / 错题练习',
     enabled: true, homePath: '/student/training/home?subjectId=5',
     typeOptions: HUMANITIES_TYPE_OPTIONS, targetedTaskCode: 'chemistry_targeted', isMathLike: true,
-    targetedModes: ['kp', 'paper'],
+    targetedModes: ['kp', 'paper', 'type'],
   },
   {
     id: SUBJECT_POLITICS, name: '道德与法治', icon: 'politics', desc: '考试 / 专项练习 / 错题练习',
     enabled: true, homePath: '/student/training/home?subjectId=9',
     typeOptions: HUMANITIES_TYPE_OPTIONS, targetedTaskCode: 'politics_targeted', isMathLike: false,
-    targetedModes: ['kp', 'paper'],
+    targetedModes: ['kp', 'paper', 'type'],
   },
 ];
 
