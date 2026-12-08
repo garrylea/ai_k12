@@ -65,6 +65,7 @@ import {
   paperExamTypeFilter,
   type PaperExamType,
 } from './paper-position.js';
+import { pickAwardTierKey } from './paper-type-tier.js';
 
 /** 试卷题号：一个「年级 + 学期」的卷面统计（题目清单接口与开练校验共用）。 */
 export interface PaperPositionOption {
@@ -1195,6 +1196,125 @@ export class TrainingService {
         );
       }
     }
+
+    return { questions, sessionId };
+  }
+
+  /** 按题型专项：可勾选的试卷清单（仓储 snake_case → 前端 camelCase）。 */
+  async listPaperTypePapers(studentId: number, subjectId: number) {
+    const rows = await this.questionsRepo.listPaperTypePapers(studentId, subjectId);
+    return {
+      papers: rows.map((r) => ({
+        id: Number(r.id),
+        title: r.title,
+        grade: r.grade,
+        semester: r.semester,
+        year: Number(r.year),
+        examType: r.exam_type,
+        district: r.district ?? null,
+        availableCount: Number(r.available_count),
+      })),
+    };
+  }
+
+  /** 按题型专项：指定试卷集合下各题型可练数。 */
+  async countPaperTypeQuestions(
+    studentId: number,
+    subjectId: number,
+    paperIds: number[],
+  ) {
+    const rows = await this.questionsRepo.countPaperTypeQuestions(studentId, subjectId, paperIds);
+    const counts: Record<string, number> = {};
+    let total = 0;
+    for (const row of rows) {
+      const n = Number(row.count);
+      counts[row.type] = n;
+      total += n;
+    }
+    return { counts, total };
+  }
+
+  /**
+   * 按题型专项开练（2026-12-08）。
+   *
+   * 题池 = 勾选试卷里选中题型的全部题（不区分做过/没做过）；同一题跨卷只留一次。
+   * 题单排序由仓储完成；这里只做去重、上限、档位与建会话。
+   * 会话建立失败只丢积分，不阻断作答（与 startTargetedPractice 同口径）。
+   */
+  async startPaperTypePractice(input: {
+    studentId: number;
+    subjectId: number;
+    paperIds: number[];
+    types: string[];
+    enabledTiers: string[];
+  }): Promise<{
+    questions: Array<{
+      questionId: number; text: string; type: string;
+      options: unknown[] | null; materialText: string | null; materialUrl: string | null;
+      subNo: number; materialPosition: string | null;
+      source: string | null; questionNo: number | null;
+    }>;
+    sessionId: number | null;
+  }> {
+    const existing = await this.questionsRepo.findExistingPaperIds(
+      input.subjectId, input.paperIds,
+    );
+    if (existing.length !== input.paperIds.length) {
+      throw new BadRequestException('paperIds 含无效试卷');
+    }
+
+    const raw = await this.questionsRepo.findPaperTypeQuestions(
+      input.studentId, input.subjectId, input.paperIds, input.types,
+    );
+    const seen = new Set<number>();
+    const rows = raw.filter((row) => {
+      const id = Number(row.id);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+
+    if (rows.length === 0) {
+      throw new BadRequestException('所选试卷与题型暂无可用题目');
+    }
+    if (rows.length > 300) {
+      throw new BadRequestException('本次题单超过 300 题，请缩小题型或试卷范围');
+    }
+
+    const tierKey = pickAwardTierKey(rows.length, input.enabledTiers);
+    if (tierKey == null) {
+      throw new BadRequestException('可练题数不足以匹配任何已开启档位');
+    }
+
+    let sessionId: number | null = null;
+    try {
+      sessionId = await this.trainingSessionsRepo.create({
+        student_id: input.studentId,
+        task_code: targetedTaskCode(input.subjectId),
+        subject_id: input.subjectId,
+        tier_key: tierKey,
+        expected_count: rows.length,
+        ref_type: 'paper_type',
+        ref_id: null,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `paper type session create failed (student=${input.studentId}, subject=${input.subjectId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    const questions = rows.map((q) => ({
+      questionId: q.id,
+      text: q.content,
+      type: q.type,
+      options: parseOptions(q.options),
+      materialText: q.material_text ?? null,
+      materialUrl: q.material_url ?? null,
+      subNo: Number(q.sub_no ?? 0),
+      materialPosition: materialPositionFor(q.subject_id ?? input.subjectId),
+      source: q.source ?? null,
+      questionNo: q.question_no ?? null,
+    }));
 
     return { questions, sessionId };
   }

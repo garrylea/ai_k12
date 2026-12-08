@@ -16,6 +16,10 @@ const defaultQuestionsRepo = {
   findPaperPositionUntriedQuestions: vi.fn().mockResolvedValue([]),
   findPaperPositionWrongQuestions: vi.fn().mockResolvedValue([]),
   findPaperPositionAnsweredQuestions: vi.fn().mockResolvedValue([]),
+  listPaperTypePapers: vi.fn().mockResolvedValue([]),
+  findExistingPaperIds: vi.fn().mockResolvedValue([]),
+  countPaperTypeQuestions: vi.fn().mockResolvedValue([]),
+  findPaperTypeQuestions: vi.fn().mockResolvedValue([]),
 };
 const mk = (overrides: any = {}) => ({
   mainErrorRepo: {
@@ -1808,5 +1812,125 @@ describe('TrainingController.getTargetedAnswers — 打印带答案', () => {
       controller.getTargetedAnswers({ questionIds: Array.from({ length: 51 }, (_, i) => i + 1) }),
     ).rejects.toThrow('最多 50');
     expect(svc.getAnswers).not.toHaveBeenCalled();
+  });
+});
+
+describe('TrainingService 按题型清单/计数', () => {
+  it('listPaperTypePapers 把仓储 snake_case 映射成前端 camelCase', async () => {
+    const deps = mk({
+      questionsRepo: {
+        listPaperTypePapers: vi.fn().mockResolvedValue([{
+          id: 433, title: '2026 海淀 初三 期中', grade: '初三', semester: 'first',
+          year: 2026, exam_type: '期中', district: '海淀', available_count: 30,
+        }]),
+      },
+    });
+    const res = await mkSvc(deps).listPaperTypePapers(7, 9);
+    expect(res.papers).toEqual([{
+      id: 433, title: '2026 海淀 初三 期中', grade: '初三', semester: 'first',
+      year: 2026, examType: '期中', district: '海淀', availableCount: 30,
+    }]);
+  });
+
+  it('countPaperTypeQuestions 汇总 total', async () => {
+    const deps = mk({
+      questionsRepo: {
+        countPaperTypeQuestions: vi.fn().mockResolvedValue([
+          { type: 'choice', count: 10 },
+          { type: 'true_false', count: 21 },
+        ]),
+      },
+    });
+    const res = await mkSvc(deps).countPaperTypeQuestions(7, 9, [433]);
+    expect(res).toEqual({ counts: { choice: 10, true_false: 21 }, total: 31 });
+  });
+});
+
+describe('TrainingService.startPaperTypePractice', () => {
+  const q = (id: number, over: Record<string, unknown> = {}) => ({
+    id, subject_id: 9, type: 'true_false', difficulty: 2, content: `题${id}`,
+    options: null, answer: '对', explanation: null, approach: null,
+    material_text: null, material_url: null, source: '2026 海淀 初三 期中',
+    is_active: 1, created_at: new Date(), question_no: id, sub_no: 0, ...over,
+  });
+
+  it('去重、按档位建 training_session（ref_type=paper_type），题单不带答案', async () => {
+    const rows = Array.from({ length: 21 }, (_, i) => q(i + 1));
+    rows.push(q(1)); // 跨卷重复
+    const deps = mk({
+      questionsRepo: {
+        findExistingPaperIds: vi.fn().mockResolvedValue([433, 862, 1096]),
+        findPaperTypeQuestions: vi.fn().mockResolvedValue(rows),
+      },
+    });
+    const res = await mkSvc(deps).startPaperTypePractice({
+      studentId: 7, subjectId: 9, paperIds: [433, 862, 1096],
+      types: ['true_false'], enabledTiers: ['1', '3', '5', '10'],
+    });
+
+    expect(res.questions).toHaveLength(21);
+    expect(res.sessionId).toBe(101);
+    expect((res.questions[0] as any).answer).toBeUndefined();
+    expect(deps.trainingSessionsRepo.create).toHaveBeenCalledWith({
+      student_id: 7, task_code: 'politics_targeted', subject_id: 9,
+      tier_key: '10', expected_count: 21, ref_type: 'paper_type', ref_id: null,
+    });
+  });
+
+  it('paperIds 不属于该学科 -> 400', async () => {
+    const deps = mk({
+      questionsRepo: { findExistingPaperIds: vi.fn().mockResolvedValue([433]) },
+    });
+    await expect(mkSvc(deps).startPaperTypePractice({
+      studentId: 7, subjectId: 9, paperIds: [433, 999],
+      types: ['true_false'], enabledTiers: ['1'],
+    })).rejects.toThrow('paperIds 含无效试卷');
+  });
+
+  it('0 题 / 超 300 题 / 无可用档位都 400', async () => {
+    const base = {
+      studentId: 7, subjectId: 9, paperIds: [433], types: ['true_false'],
+    };
+    const empty = mk({
+      questionsRepo: { findExistingPaperIds: vi.fn().mockResolvedValue([433]) },
+    });
+    await expect(mkSvc(empty).startPaperTypePractice({ ...base, enabledTiers: ['1'] }))
+      .rejects.toThrow('所选试卷与题型暂无可用题目');
+
+    const tooMany = mk({
+      questionsRepo: {
+        findExistingPaperIds: vi.fn().mockResolvedValue([433]),
+        findPaperTypeQuestions: vi.fn().mockResolvedValue(
+          Array.from({ length: 301 }, (_, i) => q(i + 1)),
+        ),
+      },
+    });
+    await expect(mkSvc(tooMany).startPaperTypePractice({ ...base, enabledTiers: ['1'] }))
+      .rejects.toThrow('本次题单超过 300 题');
+
+    const noTier = mk({
+      questionsRepo: {
+        findExistingPaperIds: vi.fn().mockResolvedValue([433]),
+        findPaperTypeQuestions: vi.fn().mockResolvedValue([q(1), q(2)]),
+      },
+    });
+    await expect(mkSvc(noTier).startPaperTypePractice({ ...base, enabledTiers: ['3', '5'] }))
+      .rejects.toThrow('可练题数不足以匹配任何已开启档位');
+  });
+
+  it('建会话失败不阻断：sessionId=null，题单照常返回', async () => {
+    const deps = mk({
+      questionsRepo: {
+        findExistingPaperIds: vi.fn().mockResolvedValue([433]),
+        findPaperTypeQuestions: vi.fn().mockResolvedValue([q(1)]),
+      },
+      trainingSessionsRepo: { create: vi.fn().mockRejectedValue(new Error('db down')) },
+    });
+    const res = await mkSvc(deps).startPaperTypePractice({
+      studentId: 7, subjectId: 9, paperIds: [433],
+      types: ['true_false'], enabledTiers: ['1'],
+    });
+    expect(res.sessionId).toBeNull();
+    expect(res.questions).toHaveLength(1);
   });
 });
