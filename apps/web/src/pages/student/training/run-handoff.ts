@@ -9,6 +9,14 @@
  */
 import type { TargetedPracticeQuestion, VocabularyQuestionItem } from '@/services/api';
 
+/** 按题型专项的分组大小；`'all'` = 整条一次做完。 */
+export type RunGroupSize = 1 | 3 | 5 | 'all';
+
+/** 合法值原样返回，其余（含数字字符串）一律 null，调用方按缺失处理。 */
+export function parseGroupSize(value: unknown): RunGroupSize | null {
+  return value === 1 || value === 3 || value === 5 || value === 'all' ? value : null;
+}
+
 export interface TargetedRunHandoff {
   sessionId: number | null;
   questions: TargetedPracticeQuestion[];
@@ -19,6 +27,8 @@ export interface TargetedRunHandoff {
   mode?: 'similar' | 'redo' | 'featured';
   /** featured 必填：服务端生成的专项会话 uid，运行器原样使用，不得自行生成。 */
   sessionUid?: string;
+  /** 按题型专项的分组大小；缺省 = 旧行为（整条一次做完）。 */
+  groupSize?: RunGroupSize;
 }
 
 export interface VocabularyRunHandoff {
@@ -44,19 +54,23 @@ export function parseRunHandoff<T>(
   mode?: 'similar' | 'redo' | 'featured';
   sessionUid?: string;
   fromWrongPool?: boolean;
+  groupSize?: RunGroupSize;
 } | null {
   if (!raw) return null;
   try {
     const value: unknown = JSON.parse(raw);
     if (value == null || typeof value !== 'object' || Array.isArray(value)) return null;
-    const { sessionId, questions, title, mode, sessionUid, fromWrongPool } = value as {
+    const { sessionId, questions, title, mode, sessionUid, fromWrongPool, groupSize } = value as {
       sessionId?: unknown;
       questions?: unknown;
       title?: unknown;
       mode?: unknown;
       sessionUid?: unknown;
       fromWrongPool?: unknown;
+      groupSize?: unknown;
     };
+    // groupSize 非法只当缺失，不整体判失败（旧入口不写它）。
+    const parsedGroupSize = parseGroupSize(groupSize);
     // sessionId 必须显式存在且为 number | null；缺字段视为形状不对
     if (sessionId !== null && typeof sessionId !== 'number') return null;
     if (!Array.isArray(questions)) return null;
@@ -75,6 +89,7 @@ export function parseRunHandoff<T>(
       ...(mode !== undefined ? { mode } : {}),
       ...(sessionUid !== undefined ? { sessionUid } : {}),
       ...(fromWrongPool !== undefined ? { fromWrongPool } : {}),
+      ...(parsedGroupSize != null ? { groupSize: parsedGroupSize } : {}),
     };
   } catch {
     return null;

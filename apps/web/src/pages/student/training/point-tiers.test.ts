@@ -5,6 +5,7 @@ import {
   MATH_TASK_CODE,
   MIN_PRACTICE_COUNT,
   TIER_LOAD_ERROR,
+  pickAwardTier,
   pickPracticeCount,
   tierStatus,
   usePointTiers,
@@ -186,5 +187,30 @@ describe('pickPracticeCount', () => {
 
   it('MATH_TASK_CODE 是 math_targeted（两页共用的真源，改名必须显式改这里）', () => {
     expect(MATH_TASK_CODE).toBe('math_targeted');
+  });
+});
+
+describe('pickAwardTier', () => {
+  // 局部 helper，签名与模块级 tier 不同，避免与上方档位工厂重名。
+  function tier(key: string, points: number, over: Partial<PointRuleTier> = {}): PointRuleTier {
+    return {
+      tierKey: key, tierLabel: `${key} 题`, points,
+      dailyLimit: null, completedToday: null, remainingToday: null, isActive: true,
+      ...over,
+    };
+  }
+
+  it('取 <= total 的最大启用档', () => {
+    const tiers = [tier('1', 2), tier('3', 8), tier('5', 15), tier('10', 35)];
+    expect(pickAwardTier(1, tiers)?.tierKey).toBe('1');
+    expect(pickAwardTier(4, tiers)?.tierKey).toBe('3');
+    expect(pickAwardTier(21, tiers)?.tierKey).toBe('10');
+    expect(pickAwardTier(2, tiers)?.tierKey).toBe('1');
+  });
+
+  it('停用档不参与；无可用档返回 null', () => {
+    const tiers = [tier('3', 8, { isActive: false }), tier('5', 15)];
+    expect(pickAwardTier(3, tiers)).toBeNull();
+    expect(pickAwardTier(0, tiers)).toBeNull();
   });
 });

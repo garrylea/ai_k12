@@ -104,3 +104,19 @@ export function pickPracticeCount(tiers: Array<{ tierKey: string }>): number | n
   if (usable.length > 0) return Math.min(...usable);
   return Math.max(...counts);
 }
+
+/** 按题型专项：取 <= total 的最大启用档；没有返回 null。 */
+export function pickAwardTier(
+  total: number,
+  tiers: PointRuleTier[],
+): PointRuleTier | null {
+  if (!Number.isInteger(total) || total < 1) return null;
+  let best: { tier: PointRuleTier; n: number } | null = null;
+  for (const tier of tiers) {
+    if (!tier.isActive) continue;
+    const n = Number(tier.tierKey);
+    if (!Number.isInteger(n) || n < 1 || n > total) continue;
+    if (best == null || n > best.n) best = { tier, n };
+  }
+  return best?.tier ?? null;
+}

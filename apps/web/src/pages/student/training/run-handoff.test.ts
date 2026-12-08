@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRunHandoff } from './run-handoff';
+import { parseGroupSize, parseRunHandoff } from './run-handoff';
 
 /**
  * 配置页 → run 页的 sessionStorage 交接体解析（计划 §3 Task 7b）。
@@ -85,5 +85,21 @@ describe('parseRunHandoff', () => {
     expect(parseRunHandoff(JSON.stringify({
       sessionId: null, questions: [], mode: 'featured', sessionUid: '',
     }))).toBeNull();
+  });
+});
+
+describe('groupSize 交接字段', () => {
+  it('1/3/5/all 合法，其它视为缺失', () => {
+    expect(parseGroupSize(1)).toBe(1);
+    expect(parseGroupSize(3)).toBe(3);
+    expect(parseGroupSize(5)).toBe(5);
+    expect(parseGroupSize('all')).toBe('all');
+    expect(parseGroupSize(2)).toBeNull();
+    expect(parseGroupSize('6')).toBeNull();
+  });
+
+  it('交接体带非法 groupSize 时按缺失处理，不整体判失败', () => {
+    const raw = JSON.stringify({ sessionId: 1, questions: [], groupSize: 2 });
+    expect(parseRunHandoff(raw)).toEqual({ sessionId: 1, questions: [] });
   });
 });
