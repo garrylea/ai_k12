@@ -1564,6 +1564,54 @@ export function getPaperPositions(
   );
 }
 
+/** 按题型专项的可勾选试卷。 */
+export interface TrainingPaperTypePaper {
+  id: number;
+  title: string;
+  grade: string;
+  semester: TrainingSemester;
+  year: number;
+  examType: TrainingPaperExamType;
+  district: string | null;
+  /** 该卷满足条件的去重可练题数（已排除隐藏/无答案）。 */
+  availableCount: number;
+}
+
+export function getPaperTypePapers(
+  subjectId: number,
+): Promise<{ papers: TrainingPaperTypePaper[] }> {
+  const qs = new URLSearchParams({ subjectId: String(subjectId) });
+  return fetchApi<{ papers: TrainingPaperTypePaper[] }>(
+    `/training/paper-types/options?${qs.toString()}`,
+  );
+}
+
+/** 指定试卷集合下各题型可练数；counts 缺失的题型按 0 处理。 */
+export function getPaperTypeCounts(
+  subjectId: number,
+  paperIds: number[],
+): Promise<{ counts: Record<string, number>; total: number }> {
+  const qs = new URLSearchParams({
+    subjectId: String(subjectId),
+    paperIds: paperIds.join(','),
+  });
+  return fetchApi<{ counts: Record<string, number>; total: number }>(
+    `/training/paper-types/counts?${qs.toString()}`,
+  );
+}
+
+/** 按题型专项开练：服务端返回整条题单；sessionId 可为 null（不发分）。 */
+export function startPaperTypePractice(payload: {
+  subjectId: number;
+  paperIds: number[];
+  types: string[];
+}): Promise<{ questions: TargetedPracticeQuestion[]; sessionId: number | null }> {
+  return fetchApi<{ questions: TargetedPracticeQuestion[]; sessionId: number | null }>(
+    '/training/paper-types/start',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
 /** 专项练习题单条目：白名单序列化（无 answer/explanation），options 为 JSON 数组（字符串选项）。 */
 export interface TargetedPracticeQuestion {
   questionId: number;
@@ -1659,11 +1707,20 @@ export interface TargetedAnswer {
  * 打印带答案：按题号批量取「答案 + 思路 + 解析」（仅打印预览勾选「带答案」时调用）。
  * 与开练接口分离：作答过程中不提前下发答案。
  */
-export function fetchTargetedAnswers(questionIds: number[]): Promise<TargetedAnswer[]> {
-  return fetchApi<{ answers: TargetedAnswer[] }>('/training/targeted/answers', {
-    method: 'POST',
-    body: JSON.stringify({ questionIds }),
-  }).then((r) => r.answers);
+export async function fetchTargetedAnswers(
+  questionIds: number[],
+): Promise<TargetedAnswer[]> {
+  const ids = [...new Set(questionIds.filter((x) => Number.isInteger(x) && x > 0))];
+  const answers: TargetedAnswer[] = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const res = await fetchApi<{ answers: TargetedAnswer[] }>('/training/targeted/answers', {
+      method: 'POST',
+      body: JSON.stringify({ questionIds: chunk }),
+    });
+    answers.push(...res.answers);
+  }
+  return answers;
 }
 
 // --- 专项训练「不再展示」清单（2026-09-04） ---
