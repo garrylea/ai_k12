@@ -6506,13 +6506,109 @@ paths:
         '400':
           description: grade 与 semester 只给一个 / semester 或 examType 非法 / 组合不存在
 
+  /training/paper-types/options:
+    get:
+      tags: [Training]
+      summary: 按题型专项可勾选试卷
+      description: >-
+        student JWT。subjectId 支持 1/2/3/4/5/9。只返回可练题 >0 的卷；
+        排序年份从新到旧、阶段 模拟二/模拟一/零模/期末/期中；排除该生「不再展示」与无答案题。
+      operationId: listPaperTypeOptions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: subjectId
+          required: true
+          schema: { type: integer, enum: [1, 2, 3, 4, 5, 9] }
+      responses:
+        '200':
+          description: 可勾选试卷清单
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaperTypeOptions'
+        '400':
+          description: subjectId 非法
+
+  /training/paper-types/counts:
+    get:
+      tags: [Training]
+      summary: 按题型专项各题型可练数
+      description: >-
+        student JWT。指定试卷集合下各题型可练数；paperIds 去重后 1-200；
+        含跨学科 / 不存在卷 400。
+      operationId: getPaperTypeCounts
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: subjectId
+          required: true
+          schema: { type: integer, enum: [1, 2, 3, 4, 5, 9] }
+        - in: query
+          name: paperIds
+          required: true
+          description: 逗号分隔的试卷 id 列表（去重后 1-200）
+          schema: { type: string }
+      responses:
+        '200':
+          description: 各题型可练数与总数
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaperTypeCounts'
+        '400':
+          description: subjectId 非法 / paperIds 为空或超限 / 含跨学科或不存在卷
+
+  /training/paper-types/start:
+    post:
+      tags: [Training]
+      summary: 按题型专项开练
+      description: >-
+        student JWT。请求 {subjectId,paperIds,types}；题池=勾选卷的选中题型全部题
+        （不区分做过/没做过，跨卷去重），排序同上；0 题 / >300 题 / 无可用档位 400
+        （错误细节见 spec docs/superpowers/specs/2026-12-08-paper-type-targeted-practice-design.md §5.6）。
+        创建 training_sessions（ref_type='paper_type'，tier_key 为不超过题数的最大启用档，
+        expected_count=总题数）；返回 {questions,sessionId(nullable)}，题单白名单剥离答案/解析。
+      operationId: startPaperTypePractice
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaperTypeStartRequest'
+      responses:
+        '201':
+          description: 题单（白名单序列化，answer/explanation 剥离）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/TargetedStartResult'
+        '400':
+          description: 0 题 / >300 题 / 无可用档位 / paperIds 含无效试卷 / 参数非法
+
   /training/targeted/start:
     post:
       tags: [Training]
       summary: 专项练习开练（按知识点、中考模型或试卷题号抽题）
       description: >-
         专项练习配置完成后开练（student JWT）。KP 模式 count 限 1-20、type 白名单
-        choice|fill_blank|true_false|short_answer|proof|calculation 或 null（不限题型，
+        choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation 或 null（不限题型，
         非法 400）；模型/试卷题号模式 count 必须是家长已开启档位且不超过可练数
         （可练数不足时对应档位不可选）。题单白名单序列化：只出 questionId/text/type/options，
         answer/explanation 等字段一律剥离（防答案泄露）；options 为 JSON 字符串
@@ -12628,6 +12724,50 @@ components:
               wrongCount: { type: integer }
               untriedCount: { type: integer }
 
+    PaperTypePaper:
+      type: object
+      required: [id, title, grade, semester, year, examType, availableCount]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        grade: { type: string }
+        semester: { type: string, enum: [first, second] }
+        year: { type: integer }
+        examType: { type: string }
+        district: { type: string, nullable: true }
+        availableCount: { type: integer }
+    PaperTypeOptions:
+      type: object
+      required: [papers]
+      properties:
+        papers:
+          type: array
+          items: { $ref: '#/components/schemas/PaperTypePaper' }
+    PaperTypeCounts:
+      type: object
+      required: [counts, total]
+      properties:
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+        total: { type: integer }
+    PaperTypeStartRequest:
+      type: object
+      required: [subjectId, paperIds, types]
+      properties:
+        subjectId: { type: integer, enum: [1, 2, 3, 4, 5, 9] }
+        paperIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { type: integer, minimum: 1 }
+        types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [choice, multi_choice, fill_blank, true_false, short_answer, proof, calculation]
+
     TargetedStartRequest:
       type: object
       required: [subjectId, type, count]
@@ -12647,7 +12787,7 @@ components:
         type:
           type: string
           nullable: true
-          enum: [choice, fill_blank, true_false, short_answer, proof, calculation]
+          enum: [choice, multi_choice, fill_blank, true_false, short_answer, proof, calculation]
           description: 题型过滤；模型模式与试卷题号模式必须 null
         count:
           type: integer
