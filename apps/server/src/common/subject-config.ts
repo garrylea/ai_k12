@@ -40,6 +40,13 @@ const SELF_ASSESS_SUBJECTS = new Set<number>([
 const OBJECTIVE_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 const NEW_SUBJECT_SKIP_JUDGE_TYPES = new Set(['short_answer', 'proof']);
 
+/** 训练轨已开放专项的学科（1/2/3/4/5/9）。 */
+const TARGETED_SUBJECTS = new Set<number>(Object.keys(TARGETED_TASK_CODE).map(Number));
+
+export function isTargetedSubject(subjectId: number): boolean {
+  return TARGETED_SUBJECTS.has(Number(subjectId));
+}
+
 export function targetedTaskCode(subjectId: number): string {
   return TARGETED_TASK_CODE[Number(subjectId)] ?? 'math_targeted';
 }

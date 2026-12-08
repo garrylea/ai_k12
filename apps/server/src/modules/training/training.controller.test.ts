@@ -221,3 +221,89 @@ describe('TrainingController.judge — paper_practice 来源', () => {
     }));
   });
 });
+
+describe('TrainingController 按题型专项', () => {
+  function make() {
+    const service = {
+      listPaperTypePapers: vi.fn().mockResolvedValue({ papers: [] }),
+      countPaperTypeQuestions: vi.fn().mockResolvedValue({ counts: {}, total: 0 }),
+      startPaperTypePractice: vi.fn().mockResolvedValue({ questions: [], sessionId: null }),
+    };
+    const pointRulesService = { listTierKeys: vi.fn().mockResolvedValue(['1', '3', '5', '10']) };
+    const controller = new TrainingController(
+      service as never, {} as never, {} as never, pointRulesService as never,
+    );
+    return { controller, service, pointRulesService };
+  }
+
+  it('options/counts 透传 subjectId 与解析后的 paperIds', async () => {
+    const { controller, service } = make();
+    await controller.getPaperTypeOptions(9, USER);
+    expect(service.listPaperTypePapers).toHaveBeenCalledWith(7, 9);
+
+    await controller.getPaperTypeCounts(9, '433,862', USER);
+    expect(service.countPaperTypeQuestions).toHaveBeenCalledWith(7, 9, [433, 862]);
+  });
+
+  it('counts 的 paperIds 空 / 非整数 / 超 200 都 400', async () => {
+    const { controller } = make();
+    await expect(controller.getPaperTypeCounts(9, '', USER)).rejects.toThrow('paperIds 不能为空');
+    await expect(controller.getPaperTypeCounts(9, '433,x', USER)).rejects.toThrow('paperIds 格式错误');
+    const many = Array.from({ length: 201 }, (_, i) => String(i + 1)).join(',');
+    await expect(controller.getPaperTypeCounts(9, many, USER)).rejects.toThrow('paperIds 最多 200 个');
+  });
+
+  it('start：按学科取档位并传给 service', async () => {
+    const { controller, service, pointRulesService } = make();
+    await controller.startPaperTypePractice(
+      { subjectId: 9, paperIds: [433, 862], types: ['true_false'] }, USER,
+    );
+    expect(pointRulesService.listTierKeys).toHaveBeenCalledWith(7, 'politics_targeted');
+    expect(service.startPaperTypePractice).toHaveBeenCalledWith({
+      studentId: 7, subjectId: 9, paperIds: [433, 862],
+      types: ['true_false'], enabledTiers: ['1', '3', '5', '10'],
+    });
+  });
+
+  it('start：学科 / paperIds / types 非法都 400', async () => {
+    const { controller } = make();
+    await expect(controller.startPaperTypePractice(
+      { subjectId: 6, paperIds: [1], types: ['choice'] }, USER,
+    )).rejects.toThrow('subjectId 仅支持');
+
+    await expect(controller.startPaperTypePractice(
+      { subjectId: 9, paperIds: [], types: ['choice'] }, USER,
+    )).rejects.toThrow('paperIds 不能为空');
+
+    await expect(controller.startPaperTypePractice(
+      { subjectId: 9, paperIds: [1], types: ['essay'] }, USER,
+    )).rejects.toThrow('types 含非法题型');
+  });
+
+  it('start：家长未开启任何档位 -> 400', async () => {
+    const service = { startPaperTypePractice: vi.fn() };
+    const pointRulesService = { listTierKeys: vi.fn().mockResolvedValue([]) };
+    const controller = new TrainingController(
+      service as never, {} as never, {} as never, pointRulesService as never,
+    );
+    await expect(controller.startPaperTypePractice(
+      { subjectId: 9, paperIds: [433], types: ['true_false'] }, USER,
+    )).rejects.toThrow('家长未开启本学科专项档位');
+    expect(service.startPaperTypePractice).not.toHaveBeenCalled();
+  });
+
+  it('KP 模式白名单包含 multi_choice（物理多选可筛）', async () => {
+    // startTargetedPractice 走既有路径：给 kpId + type=multi_choice 不应 400
+    const service = { startTargetedPractice: vi.fn().mockResolvedValue({ questions: [], sessionId: null }) };
+    const pointRulesService = { listTierKeys: vi.fn().mockResolvedValue(['1', '3', '5']) };
+    const c = new TrainingController(
+      service as never, {} as never, {} as never, pointRulesService as never,
+    );
+    await c.startTargetedPractice(
+      { subjectId: 4, kpId: 900, type: 'multi_choice', count: 3 }, USER,
+    );
+    expect(service.startTargetedPractice).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'multi_choice' }),
+    );
+  });
+});

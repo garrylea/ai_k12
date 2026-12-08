@@ -12,7 +12,8 @@ import { CurrentUser } from '../../common/decorators/current-user.js';
 import type { ErrorBookQueryDto } from './dto/error-book-query.dto.js';
 import type { JudgeTrainingDto } from './dto/judge-training.dto.js';
 import type { SelfAssessTrainingDto } from './dto/self-assess.dto.js';
-import { targetedTaskCode, SUBJECT_MATH } from '../../common/subject-config.js';
+import { targetedTaskCode, SUBJECT_MATH, isTargetedSubject } from '../../common/subject-config.js';
+import { QUESTION_TYPES, isQuestionType } from '../../common/question-types.js';
 import { findModelSpecial } from './model-specials.js';
 import { PaperPracticeService } from './paper-practice.service.js';
 import { isPaperExamType, PAPER_EXAM_TYPES, type PaperExamType } from './paper-position.js';
@@ -33,9 +34,6 @@ export class TrainingController {
     /** 分段练习归属校验。@Optional 保持既有测试构造兼容；真实模块始终提供。 */
     @Optional() private readonly paperPractice?: PaperPracticeService,
   ) {}
-
-  /** 专项练习允许的题型白名单（null = 不过滤题型）。 */
-  private static readonly TARGETED_TYPES = ['choice', 'fill_blank', 'true_false', 'short_answer', 'proof', 'calculation'] as const;
 
   /** 错题练习筛选列表：subjectId 必填；from/to/type 可选 string，kpId 可选 number。 */
   @Get('error-book')
@@ -217,6 +215,57 @@ export class TrainingController {
     );
   }
 
+  /** 按题型专项：该生可勾选的试卷 + 每卷可练数。 */
+  @Get('paper-types/options')
+  async getPaperTypeOptions(
+    @Query('subjectId', ParseIntPipe) subjectId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (!isTargetedSubject(subjectId)) {
+      throw new BadRequestException('subjectId 仅支持 1/2/3/4/5/9');
+    }
+    return this.trainingService.listPaperTypePapers(user.sub, subjectId);
+  }
+
+  /** 按题型专项：指定试卷集合下各题型可练数。 */
+  @Get('paper-types/counts')
+  async getPaperTypeCounts(
+    @Query('subjectId', ParseIntPipe) subjectId: number,
+    @Query('paperIds') paperIds: string | undefined,
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (!isTargetedSubject(subjectId)) {
+      throw new BadRequestException('subjectId 仅支持 1/2/3/4/5/9');
+    }
+    return this.trainingService.countPaperTypeQuestions(
+      user.sub, subjectId, parsePaperIdsQuery(paperIds),
+    );
+  }
+
+  /** 按题型专项开练：服务端按真实题池算题数与积分档位，不信任前端预览。 */
+  @Post('paper-types/start')
+  async startPaperTypePractice(
+    @Body() dto: { subjectId?: unknown; paperIds?: unknown; types?: unknown },
+    @CurrentUser() user: JwtUser,
+  ) {
+    const subjectId = Number(dto?.subjectId);
+    if (!Number.isInteger(subjectId) || !isTargetedSubject(subjectId)) {
+      throw new BadRequestException('subjectId 仅支持 1/2/3/4/5/9');
+    }
+    const paperIds = parsePaperIdList(dto?.paperIds);
+    const types = parseTypeList(dto?.types);
+
+    const taskCode = targetedTaskCode(subjectId);
+    const enabledTiers = await this.pointRulesService.listTierKeys(user.sub, taskCode);
+    if (enabledTiers.length === 0) {
+      throw new BadRequestException('家长未开启本学科专项档位');
+    }
+
+    return this.trainingService.startPaperTypePractice({
+      studentId: user.sub, subjectId, paperIds, types, enabledTiers,
+    });
+  }
+
   /** 模型微专题清单：白名单模型 + 该生可练题数（非数学返回空）。 */
   @Get('model-specials')
   async listModelSpecials(
@@ -314,9 +363,9 @@ export class TrainingController {
     }
 
     const type = dto.type ?? null;
-    if (type !== null && !(TrainingController.TARGETED_TYPES as readonly string[]).includes(type)) {
+    if (type !== null && !isQuestionType(type)) {
       throw new BadRequestException(
-        'type 仅允许 choice | fill_blank | true_false | short_answer | proof | calculation 或 null',
+        `type 仅允许 ${QUESTION_TYPES.join(' | ')} 或 null`,
       );
     }
 
@@ -643,4 +692,55 @@ export class TrainingController {
   async unmarkAllHidden(@CurrentUser() user: JwtUser) {
     await this.trainingService.unmarkAllHidden(user.sub);
   }
+}
+
+const MAX_PAPER_TYPE_PAPERS = 200;
+
+function parsePaperIdList(raw: unknown): number[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new BadRequestException('paperIds 不能为空');
+  }
+  const ids: number[] = [];
+  for (const value of raw) {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+      throw new BadRequestException('paperIds 格式错误');
+    }
+    if (!ids.includes(value)) ids.push(value);
+  }
+  if (ids.length > MAX_PAPER_TYPE_PAPERS) {
+    throw new BadRequestException(`paperIds 最多 ${MAX_PAPER_TYPE_PAPERS} 个`);
+  }
+  return ids;
+}
+
+function parsePaperIdsQuery(raw: string | undefined): number[] {
+  if (raw == null || raw.trim() === '') {
+    throw new BadRequestException('paperIds 不能为空');
+  }
+  const ids: number[] = [];
+  for (const part of raw.split(',')) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 1) {
+      throw new BadRequestException('paperIds 格式错误');
+    }
+    if (!ids.includes(n)) ids.push(n);
+  }
+  if (ids.length > MAX_PAPER_TYPE_PAPERS) {
+    throw new BadRequestException(`paperIds 最多 ${MAX_PAPER_TYPE_PAPERS} 个`);
+  }
+  return ids;
+}
+
+function parseTypeList(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new BadRequestException('types 不能为空');
+  }
+  const types: string[] = [];
+  for (const value of raw) {
+    if (!isQuestionType(value)) {
+      throw new BadRequestException('types 含非法题型');
+    }
+    if (!types.includes(value)) types.push(value);
+  }
+  return types;
 }
