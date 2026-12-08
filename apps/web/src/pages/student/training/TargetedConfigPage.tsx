@@ -17,6 +17,8 @@ import {
 import { MATH_TASK_CODE, pickPracticeCount, tierStatus, usePointTiers } from './point-tiers';
 import { ModelSpecialPanel } from './ModelSpecialPanel';
 import { PaperPositionPanel, SEMESTER_LABELS } from './PaperPositionPanel';
+import { PaperTypePanel } from './PaperTypePanel';
+import { usePaperTypeMode } from './usePaperTypeMode';
 import { TierChip } from './TierChip';
 import type { TargetedRunHandoff } from './run-handoff';
 import {
@@ -65,6 +67,7 @@ const MODE_LABELS: Record<TargetedMode, string> = {
   kp: '知识点',
   model: '中考模型',
   paper: '试卷题号',
+  type: '按题型',
 };
 
 /** 二级知识点列表项（单选）。count=0 的考点没有可抽题，置灰不可选。 */
@@ -143,8 +146,10 @@ export default function TargetedConfigPage() {
   const [startError, setStartError] = useState<string | null>(null);
   const [emptyHint, setEmptyHint] = useState(false);
 
-  // 专项模式：知识点（原行为）/ 中考模型 / 试卷题号
-  const [mode, setMode] = useState<'kp' | 'model' | 'paper'>('kp');
+  // 专项模式：知识点（原行为）/ 中考模型 / 试卷题号 / 按题型
+  const [mode, setMode] = useState<TargetedMode>('kp');
+  // 按题型：hook 必须无条件调用（切走时 active=false，只停请求不丢已选状态）
+  const paperType = usePaperTypeMode(subjectId, mode === 'type', tiers);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [modelError, setModelError] = useState<string | null>(null);
   const [modelSpecials, setModelSpecials] = useState<TrainingModelSpecial[]>([]);
@@ -360,7 +365,7 @@ export default function TargetedConfigPage() {
     setEmptyHint(false);
   };
 
-  const selectMode = (next: 'kp' | 'model' | 'paper') => {
+  const selectMode = (next: TargetedMode) => {
     setMode(next);
     setStartError(null);
     setEmptyHint(false);
@@ -449,6 +454,14 @@ export default function TargetedConfigPage() {
     } finally {
       setStarting(false);
     }
+  };
+
+  // 按题型：题单 + 会话 id + 标题 + 分组由 hook 一并产出，页面只负责交接与跳转
+  const startPaperType = async () => {
+    const handoff = await paperType.start();
+    if (!handoff) return;
+    sessionStorage.setItem('training:targeted', JSON.stringify(handoff));
+    navigate(`/student/training/targeted/run${subjectQuery}`);
   };
 
   // 平铺列表 -> 一级 / 当前一级的二级
@@ -767,6 +780,15 @@ export default function TargetedConfigPage() {
               onRetryTiers={() => void loadTiers()}
               onSelectTier={(k) => { setPaperTierKey(k); setEmptyHint(false); }}
               onStart={() => void startPaperPractice()}
+            />
+          )}
+          {mode === 'type' && (
+            <PaperTypePanel
+              {...paperType}
+              tiers={tiers}
+              tiersError={tiersError}
+              reloadTiers={() => void loadTiers()}
+              onStart={() => void startPaperType()}
             />
           )}
         </div>

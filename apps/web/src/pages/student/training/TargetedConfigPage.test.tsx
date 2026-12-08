@@ -7,6 +7,9 @@ import {
   getModelSpecials,
   getMyPointRules,
   getPaperPositions,
+  getPaperTypeCounts,
+  getPaperTypePapers,
+  startPaperTypePractice,
   startTargetedPractice,
   type MyPointRules,
   type PointRuleTier,
@@ -36,6 +39,9 @@ vi.mock('@/services/api', async (importOriginal) => {
     getMyPointRules: vi.fn(),
     getModelSpecials: vi.fn(),
     getPaperPositions: vi.fn(),
+    getPaperTypePapers: vi.fn(),
+    getPaperTypeCounts: vi.fn(),
+    startPaperTypePractice: vi.fn(),
     startTargetedPractice: vi.fn(),
   };
 });
@@ -44,6 +50,9 @@ const getKpsMock = vi.mocked(getKnowledgePoints);
 const getRulesMock = vi.mocked(getMyPointRules);
 const getModelSpecialsMock = vi.mocked(getModelSpecials);
 const getPaperPositionsMock = vi.mocked(getPaperPositions);
+const getPaperTypePapersMock = vi.mocked(getPaperTypePapers);
+const getPaperTypeCountsMock = vi.mocked(getPaperTypeCounts);
+const startPaperTypeMock = vi.mocked(startPaperTypePractice);
 const startMock = vi.mocked(startTargetedPractice);
 
 /** 中考模型：倍长中线（2 题）与手拉手（5 题）。 */
@@ -834,5 +843,73 @@ describe('TargetedConfigPage 学科扩展入口', () => {
 
     expect(screen.queryByText('背单词')).toBeNull();
     expect(screen.queryByRole('button', { name: '进入' })).toBeNull();
+  });
+});
+
+describe('按题型模式', () => {
+  const PAPER = {
+    id: 433,
+    title: '2026 海淀 初三 期中',
+    grade: '初三',
+    semester: 'first' as const,
+    year: 2026,
+    examType: '期中' as const,
+    district: '海淀',
+    availableCount: 30,
+  };
+
+  beforeEach(() => {
+    getKpsMock.mockReset();
+    getRulesMock.mockReset();
+    startMock.mockReset();
+    getPaperTypePapersMock.mockReset();
+    getPaperTypeCountsMock.mockReset();
+    startPaperTypeMock.mockReset();
+    getKpsMock.mockResolvedValue(KPS);
+    getRulesMock.mockResolvedValue(rulesOf(MATH_TIERS));
+    getPaperTypePapersMock.mockResolvedValue({ papers: [PAPER] });
+    getPaperTypeCountsMock.mockResolvedValue({ counts: { true_false: 21 }, total: 21 });
+  });
+
+  it('数学出现第四个 Chip，选卷后开练写 handoff 并跳转', async () => {
+    startPaperTypeMock.mockResolvedValue({
+      sessionId: 88,
+      questions: [{
+        questionId: 1, text: '题', type: 'true_false',
+        options: null, materialText: null, materialUrl: null,
+      }],
+    });
+
+    await renderPage('/student/training/targeted?subjectId=1');
+    fireEvent.click(screen.getByRole('button', { name: '按题型' }));
+    await screen.findByText('2026 海淀 初三 期中');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /2026 海淀/ }));
+    await waitFor(() => expect(getPaperTypeCountsMock).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: /判断/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '开始练习' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: '开始练习' }));
+
+    await waitFor(() => expect(startPaperTypeMock).toHaveBeenCalledWith({
+      subjectId: 1, paperIds: [433], types: ['true_false'],
+    }));
+    await waitFor(() => expect(sessionStorage.getItem('training:targeted')).not.toBeNull());
+    const handoff = JSON.parse(sessionStorage.getItem('training:targeted')!);
+    expect(handoff).toMatchObject({ sessionId: 88, groupSize: 3 });
+    expect(handoff.title).toContain('判断');
+  });
+
+  it('切走再切回，已勾选试卷保留（hook 不卸载）', async () => {
+    getPaperTypeCountsMock.mockResolvedValue({ counts: {}, total: 0 });
+
+    await renderPage('/student/training/targeted?subjectId=1');
+    fireEvent.click(screen.getByRole('button', { name: '按题型' }));
+    await screen.findByText('2026 海淀 初三 期中');
+    fireEvent.click(screen.getByRole('checkbox', { name: /2026 海淀/ }));
+    fireEvent.click(screen.getByRole('button', { name: '知识点' }));
+    fireEvent.click(screen.getByRole('button', { name: '按题型' }));
+    expect(screen.getByRole('checkbox', { name: /2026 海淀/ }))
+      .toHaveAttribute('aria-checked', 'true');
   });
 });
