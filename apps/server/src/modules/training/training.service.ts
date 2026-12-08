@@ -1223,7 +1223,12 @@ export class TrainingService {
     subjectId: number,
     paperIds: number[],
   ) {
-    const rows = await this.questionsRepo.countPaperTypeQuestions(studentId, subjectId, paperIds);
+    const unique = [...new Set(paperIds)];
+    const existing = await this.questionsRepo.findExistingPaperIds(subjectId, unique);
+    if (existing.length !== unique.length) {
+      throw new BadRequestException('paperIds 含无效试卷');
+    }
+    const rows = await this.questionsRepo.countPaperTypeQuestions(studentId, subjectId, unique);
     const counts: Record<string, number> = {};
     let total = 0;
     for (const row of rows) {

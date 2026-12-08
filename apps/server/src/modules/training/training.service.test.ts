@@ -1835,6 +1835,7 @@ describe('TrainingService 按题型清单/计数', () => {
   it('countPaperTypeQuestions 汇总 total', async () => {
     const deps = mk({
       questionsRepo: {
+        findExistingPaperIds: vi.fn().mockResolvedValue([433]),
         countPaperTypeQuestions: vi.fn().mockResolvedValue([
           { type: 'choice', count: 10 },
           { type: 'true_false', count: 21 },
@@ -1843,6 +1844,18 @@ describe('TrainingService 按题型清单/计数', () => {
     });
     const res = await mkSvc(deps).countPaperTypeQuestions(7, 9, [433]);
     expect(res).toEqual({ counts: { choice: 10, true_false: 21 }, total: 31 });
+  });
+
+  it('countPaperTypeQuestions 含无效试卷 -> 400，且不跑计数查询', async () => {
+    const deps = mk({
+      questionsRepo: {
+        findExistingPaperIds: vi.fn().mockResolvedValue([433]),
+        countPaperTypeQuestions: vi.fn().mockResolvedValue([]),
+      },
+    });
+    await expect(mkSvc(deps).countPaperTypeQuestions(7, 9, [433, 999]))
+      .rejects.toThrow('paperIds 含无效试卷');
+    expect(deps.questionsRepo.countPaperTypeQuestions).not.toHaveBeenCalled();
   });
 });
 
