@@ -189,7 +189,7 @@ export function isMathLikeSubject(subjectId: number): boolean {
   return getTrainingSubject(subjectId)?.isMathLike ?? false;
 }
 
-const OBJECTIVE_TYPES = new Set(['choice', 'true_false']);
+const OBJECTIVE_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 
 /**
  * 闸门③：前端是否要「同步等判题 + 弹自评视图」。

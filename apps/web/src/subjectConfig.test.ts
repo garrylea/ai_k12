@@ -85,8 +85,13 @@ describe('selfAssessEligible（闸门③）', () => {
   it('客观题任何学科都不自评', () => {
     for (const id of [1, 2, 3, 4, 5, 9]) {
       expect(selfAssessEligible(id, 'choice')).toBe(false);
+      expect(selfAssessEligible(id, 'multi_choice')).toBe(false);
       expect(selfAssessEligible(id, 'true_false')).toBe(false);
     }
+  });
+
+  it('物理多选走客观题闸门，不弹自评', () => {
+    expect(selfAssessEligible(SUBJECT_PHYSICS, 'multi_choice')).toBe(false);
   });
 });
 
