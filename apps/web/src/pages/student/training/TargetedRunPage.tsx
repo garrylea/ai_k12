@@ -24,7 +24,7 @@ import {
 } from '@/services/api';
 import { toast } from '@/components/base/Toast';
 import { normalizeOptions } from './normalizeOptions';
-import { parseRunHandoff } from './run-handoff';
+import { parseRunHandoff, parseGroupSize, type RunGroupSize } from './run-handoff';
 import { useSessionPointsCompletion } from './session-completion';
 import { newSessionUid } from '@/utils/sessionUid';
 import { SessionPointsRetryNotice } from './SessionPointsRetryNotice';
@@ -33,7 +33,7 @@ import { getTrainingSubject, parseSubjectId, subjectName } from '@/constants';
 /** 配置页写入的题单键（读后即删，防止刷新后重复进入旧题单）。 */
 const SESSION_KEY = 'training:targeted';
 
-type Phase = 'answering' | 'result';
+type Phase = 'answering' | 'group_result' | 'result';
 
 export default function TargetedRunPage() {
   const navigate = useNavigate();
@@ -56,6 +56,17 @@ export default function TargetedRunPage() {
   const remediationSupported = getTrainingSubject(subjectId)?.supportsRemediation === true;
 
   const [phase, setPhase] = useState<Phase>('answering');
+  // 按题型分组作答（Task 10）：groupSize 只对 similar 模式生效；缺省/非法 = 旧行为（整条一次做完）。
+  const [grouped, setGrouped] = useState(false);
+  const [groupStart, setGroupStart] = useState(0);
+  const [currentChunkSize, setCurrentChunkSize] = useState(0);
+  const [nextChunkSize, setNextChunkSize] = useState<RunGroupSize>(3);
+  // 已完成分组的累计作答结果（key = q.n），最后一组收尾时与当前组结果合并
+  const [groupAccum, setGroupAccum] = useState<Record<string, RunnerAnswerRecord>>({});
+  // 组结果页锚定的区间与当前组作答（start/end 是题单 0-based 切片）
+  const [groupResult, setGroupResult] = useState<{
+    start: number; end: number; answers: Record<string, RunnerAnswerRecord>;
+  } | null>(null);
   const [hints, setHints] = useState<Record<string, string>>({});
   const [finalResults, setFinalResults] = useState<Record<string, RunnerAnswerRecord> | null>(null);
   // 「讲一讲」抽屉：打开时锚定当时题面（DiscussDrawer training 模式只需题面文本）
@@ -77,6 +88,8 @@ export default function TargetedRunPage() {
   const [approaches, setApproaches] = useState<Record<string, string | null>>({});
   // X 确认后放行导航（同步置 ref.current=false 再 navigate，绕开 RunExitGuard 二次拦截——ref 是同步生效的）
   const guardRef = useRef(true);
+  // 题单占位行只在本次会话第一次判题时发送（长题单不能每题都重写 N 行占位）
+  const plannedSentRef = useRef(false);
   // null = mount 读取中（本页无异步请求，仅同步解析 sessionStorage 后立即落值）
   const [entries, setEntries] = useState<TargetedPracticeQuestion[] | null>(null);
   // 配置页交接来的会话 id：收尾发分的唯一凭据；null = 会话 INSERT 降级（不发分）
@@ -114,6 +127,15 @@ export default function TargetedRunPage() {
     setSessionId(handoff?.sessionId ?? null);
     setMode(handoff?.mode ?? 'similar');
     setRunTitle(handoff?.title ?? null);
+    // 按题型分组：只有 similar 模式认 groupSize；旧入口不写它 → 整条一次做完（无分组 UI）。
+    const qs = handoff?.questions ?? [];
+    const gs = parseGroupSize(handoff?.groupSize);
+    const isGrouped = (handoff?.mode ?? 'similar') === 'similar' && gs != null;
+    setGrouped(isGrouped);
+    setNextChunkSize(gs ?? 'all');
+    setCurrentChunkSize(
+      isGrouped ? (gs === 'all' ? qs.length : Math.min(gs, qs.length)) : qs.length,
+    );
     // featured 的 uid 来自服务端（openFeaturedSet），原样沿用；普通/重做入口不带这个字段，
     // 继续用 mount 时生成的 uid。交接体解析失败时也不会走到这里（entries 空 → 踢回来源页）。
     if (handoff?.sessionUid) setSessionUid(handoff.sessionUid);
@@ -157,6 +179,15 @@ export default function TargetedRunPage() {
     [entries],
   );
 
+  // 当前分组 = 本组要交给 QuestionRunner 的题目切片；未分组时就是整条题单。
+  const visibleQuestions = useMemo(() => {
+    if (!grouped) return questions;
+    return questions.slice(
+      groupStart,
+      Math.min(groupStart + currentChunkSize, questions.length),
+    );
+  }, [grouped, questions, groupStart, currentChunkSize]);
+
   // AnswerResultList 的题目输入（n/text 与 RunnerQuestion 一致，共用 questionId 键）
   const resultQuestions: PracticeQuestion[] = useMemo(
     () => (entries ?? []).map((e) => ({
@@ -196,7 +227,7 @@ export default function TargetedRunPage() {
       if (!entry) {
         throw new Error('题单条目缺失，无法判题');
       }
-      return judgeTraining({
+      const res = await judgeTraining({
         questionId: entry.questionId,
         subjectId,
         studentAnswer: answer,
@@ -212,11 +243,16 @@ export default function TargetedRunPage() {
               sessionUid,
               title: runTitle ?? `${subjectName(subjectId)}专项练习`,
               questionCount: questions.length,
-              plannedQuestionIds: (entries ?? []).map((e) => e.questionId),
+              // 题单占位行只在第一次判题时写：长题单（300 题）不能每题都重写 N 行占位
+              ...(plannedSentRef.current
+                ? {}
+                : { plannedQuestionIds: (entries ?? []).map((e) => e.questionId) }),
               ...(mode === 'featured' ? { suppressErrorFixPoints: true } : {}),
             }),
         questionOrder: orderByQuestionId.get(q.n) ?? 1,
       });
+      if (mode !== 'redo') plannedSentRef.current = true;
+      return res;
     },
     [entryByN, sessionId, subjectId, sessionUid, mode, runTitle, questions.length, entries, orderByQuestionId],
   );
@@ -234,6 +270,38 @@ export default function TargetedRunPage() {
     },
     [entryByN],
   );
+
+  // 批量拉取解析/思路并合并进结果页缓存（整单收尾与组结果页共用）。
+  // 解析只影响结果页展示，失败不阻断；先渲染结果页再后台补拉（见 handleFinish 注释）。
+  const applyExplanations = useCallback(async (
+    list: RunnerQuestion[],
+    results: Record<string, RunnerAnswerRecord>,
+  ) => {
+    const wrongIds: number[] = [];
+    for (const q of list) {
+      const qid = entryByN.get(q.n)?.questionId;
+      const r = results[q.n];
+      if (qid == null || !r || r.failed) continue;
+      // 客观题答错 + 主观题（self_assess，无论自评对错）都要解析
+      if (!r.isCorrect || r.method === 'self_assess') wrongIds.push(qid);
+    }
+    if (wrongIds.length === 0) return;
+    try {
+      const { explanations: expls, approaches: approachMap } =
+        await getTrainingExplanations(wrongIds);
+      const byN: Record<string, string | null> = {};
+      const approachByN: Record<string, string | null> = {};
+      for (const q of list) {
+        const qid = entryByN.get(q.n)?.questionId;
+        if (qid != null && expls[qid]) byN[q.n] = expls[qid];
+        if (qid != null && approachMap[qid]) approachByN[q.n] = approachMap[qid];
+      }
+      setExplanations((prev) => ({ ...prev, ...byN }));
+      setApproaches((prev) => ({ ...prev, ...approachByN }));
+    } catch {
+      // 解析只影响结果页展示，失败不阻断
+    }
+  }, [entryByN]);
 
   const handleFinish = useCallback(async (results: Record<string, RunnerAnswerRecord>) => {
     setFinalResults(results);
@@ -260,36 +328,25 @@ export default function TargetedRunPage() {
     // 拉取结果到了再合并。以前把 `await getTrainingExplanations` 放在 setPhase 之前，
     // 加上后端当时会等在途生成，末题会停在「判题中」满 60 秒（2026-11-28 用户实测）。
     setPhase('result');
+    void applyExplanations(questions, results);
+  }, [questions, completeSession, mode, sessionUid, applyExplanations]);
 
-    // 末题判题完成后：收集需要解析的 questionId 后台批量拉取，到达后合并进结果页
-    // （AnswerResultList 只合并非空值；思路/解析都缺的题显示「解析生成中…」）。
-    // 解析为题级公开数据，题单条目必来自题库（questionId 非空）。
-    const wrongIds: number[] = [];
-    for (const q of questions ?? []) {
-      const qid = entryByN.get(q.n)?.questionId;
-      const r = results[q.n];
-      if (qid == null || !r || r.failed) continue;
-      // 客观题答错 + 主观题（self_assess，无论自评对错）都要解析
-      if (!r.isCorrect || r.method === 'self_assess') wrongIds.push(qid);
+  // 一组题答完：非最后一组进组结果页（不发分），最后一组/未分组走整单收尾。
+  const handleGroupFinish = useCallback((results: Record<string, RunnerAnswerRecord>) => {
+    const merged = { ...groupAccum, ...results };
+    const end = Math.min(groupStart + visibleQuestions.length, questions.length);
+    if (!grouped || end >= questions.length) {
+      void handleFinish(merged);
+      return;
     }
-    if (wrongIds.length > 0) {
-      void getTrainingExplanations(wrongIds)
-        .then(({ explanations: expls, approaches: approachMap }) => {
-          const byN: Record<string, string | null> = {};
-          const approachByN: Record<string, string | null> = {};
-          for (const q of questions ?? []) {
-            const qid = entryByN.get(q.n)?.questionId;
-            if (qid != null && expls[qid]) byN[q.n] = expls[qid];
-            if (qid != null && approachMap[qid]) approachByN[q.n] = approachMap[qid];
-          }
-          setExplanations(byN);
-          setApproaches(approachByN);
-        })
-        .catch(() => {
-          // 拉取失败只影响解析入口，不阻断结果页
-        });
-    }
-  }, [entryByN, questions, completeSession, mode, sessionUid]);
+    setGroupAccum(merged);
+    setGroupResult({ start: groupStart, end, answers: results });
+    setPhase('group_result');
+    void applyExplanations(visibleQuestions, results);
+  }, [
+    groupAccum, groupStart, visibleQuestions, questions,
+    grouped, handleFinish, applyExplanations,
+  ]);
 
   const confirmMarkHidden = useCallback(async () => {
     if (markConfirm.questionId == null) return;
@@ -311,7 +368,60 @@ export default function TargetedRunPage() {
   return (
     <div className="student-theme-container" data-theme="student-day" data-school="junior">
       <div className="relative h-screen flex flex-col p-4 sm:p-6 bg-[var(--bg-page)] text-[var(--text-primary)]">
-        {phase === 'result' ? (
+        {phase === 'group_result' && groupResult ? (
+          <AnswerResultList
+            questions={resultQuestions.slice(groupResult.start, groupResult.end)}
+            answers={groupResult.answers}
+            initialExplanations={explanations}
+            initialApproaches={approaches}
+            headerExtra={(
+              <div className="flex flex-wrap items-center gap-4 px-5 py-3 text-sm text-[var(--text-secondary)]">
+                <span>已完成 {groupResult.end}/{questions.length} 题</span>
+                <label className="flex items-center gap-2">
+                  下一组题数
+                  <select
+                    aria-label="下一组题数"
+                    value={String(nextChunkSize)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setNextChunkSize(v === 'all' ? 'all' : Number(v) as 1 | 3 | 5);
+                    }}
+                    className="h-8 px-2 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] text-[var(--learn-text-primary)]"
+                  >
+                    <option value="1">1 题</option>
+                    <option value="3">3 题</option>
+                    <option value="5">5 题</option>
+                    <option value="all">全部</option>
+                  </select>
+                </label>
+              </div>
+            )}
+            footerExtra={(
+              <button
+                type="button"
+                onClick={() => {
+                  guardRef.current = false;
+                  navigate(exitTarget, { replace: true });
+                }}
+                className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                今天到这里
+              </button>
+            )}
+            onClose={() => {
+              const end = groupResult.end;
+              const remaining = questions.length - end;
+              if (remaining <= 0) return;
+              setGroupStart(end);
+              setCurrentChunkSize(
+                nextChunkSize === 'all' ? remaining : Math.min(nextChunkSize, remaining),
+              );
+              setGroupResult(null);
+              setPhase('answering');
+            }}
+            primaryLabel="继续下一组"
+          />
+        ) : phase === 'result' ? (
           <AnswerResultList
             questions={resultQuestions}
             answers={finalResults ?? {}}
@@ -346,12 +456,14 @@ export default function TargetedRunPage() {
               ) : undefined
             }
             footerExtra={
-              <div data-testid="recommend-featured-slot">
-                <RecommendFeaturedSetButton
-                  questionIds={(entries ?? []).map((q) => q.questionId)}
-                  iconOnly
-                />
-              </div>
+              (entries ?? []).length <= 20 ? (
+                <div data-testid="recommend-featured-slot">
+                  <RecommendFeaturedSetButton
+                    questionIds={(entries ?? []).map((q) => q.questionId)}
+                    iconOnly
+                  />
+                </div>
+              ) : undefined
             }
             onClose={() => navigate(exitTarget)}
             onExport={() => setPrintOpen(true)}
@@ -362,7 +474,14 @@ export default function TargetedRunPage() {
             <div className="flex-1 min-h-0 flex">
               <div className="relative flex-1 min-w-0 min-h-0 flex flex-col">
                 <QuestionRunner
-                  questions={questions}
+                  key={`group-${groupStart}`}
+                  questions={visibleQuestions}
+                  headerExtra={grouped ? (
+                    <span className="text-sm text-[var(--text-secondary)]">
+                      本组第 {groupStart + 1}–{Math.min(groupStart + visibleQuestions.length, questions.length)} 题
+                      {' · '}已完成 {groupStart}/{questions.length}
+                    </span>
+                  ) : undefined}
                   subjectId={subjectId}
                   draftKeyPrefix="tp"
                   variant="embedded"
@@ -409,7 +528,7 @@ export default function TargetedRunPage() {
                       suppressErrorFixPoints: mode === 'redo' || mode === 'featured',
                     });
                   }}
-                  onFinish={handleFinish}
+                  onFinish={grouped ? handleGroupFinish : handleFinish}
                   onQuestionChange={setCurrentQ}
                   onClose={(answered) => setExitConfirm({ open: true, answered })}
                 />
@@ -443,7 +562,7 @@ export default function TargetedRunPage() {
         {exitConfirm.open && (
           <Modal open onClose={() => setExitConfirm({ open: false, answered: 0 })} title="退出练习">
             <p className="text-sm text-[var(--text-secondary)]">
-              已答 {exitConfirm.answered}/{questions.length} 题，退出后未作答的题目不再保留。确定退出吗？
+              已答 {Math.min(groupStart + exitConfirm.answered, questions.length)}/{questions.length} 题，退出后未作答的题目不再保留。确定退出吗？
             </p>
             <div className="mt-6 flex justify-end gap-3">
               <button

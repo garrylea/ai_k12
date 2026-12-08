@@ -94,6 +94,8 @@ function renderPage(url = '/') {
   const router = createMemoryRouter(
     [
       { path: '/', element: <TargetedRunPage /> },
+      // 真实运行路径（交接体写入后跳到这里）；分组用例按真实 URL 进入
+      { path: '/student/training/targeted/run', element: <TargetedRunPage /> },
       { path: '/student/training/targeted', element: <div>已回到配置页</div> },
       { path: '/student/practice-history/exam/9', element: <div>已回到详情页</div> },
       { path: '/student/featured-sets', element: <div>已回到精选题单</div> },
@@ -702,5 +704,122 @@ describe('TargetedRunPage featured 模式', () => {
 
     const slot = screen.getByTestId('recommend-featured-slot');
     expect(slot.closest('[data-testid="answer-result-footer"]')).not.toBeNull();
+  });
+});
+
+/** 按题型分组作答（Task 10）：groupSize 来自交接体，缺省/非法 = 旧行为（整条一次做完）。 */
+function seedGrouped() {
+  const qs = [1, 2, 3, 4, 5].map((id) => ({
+    ...QUESTION, questionId: id, text: `题目 ${id}`,
+  }));
+  sessionStorage.setItem(KEY, JSON.stringify({
+    sessionId: 1, questions: qs, groupSize: 3,
+  }));
+}
+
+async function answerCurrentChoice() {
+  fireEvent.click(screen.getAllByRole('radio')[1]);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '提交' }));
+  });
+}
+
+describe('按题型分组作答', () => {
+  beforeEach(() => {
+    judgeMock.mockReset();
+    completeMock.mockReset();
+    completeSpecialMock.mockReset();
+    explanationsMock.mockReset();
+    recommendMock.mockReset();
+    selfAssessMock.mockReset();
+    explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    completeMock.mockResolvedValue({ pointsAwarded: 0, balance: 600, totalEarned: 600, levelUp: null });
+    completeSpecialMock.mockResolvedValue({ completed: true });
+    recommendMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
+    selfAssessMock.mockResolvedValue({});
+  });
+
+  it('第一组 3 题完成后出现组结果页，不发分；最后一组完成才发分', async () => {
+    judgeMock.mockResolvedValue(JUDGED);
+    seedGrouped();
+    renderPage('/student/training/targeted/run?subjectId=1');
+
+    await screen.findByText('题目 1');
+    await answerCurrentChoice();
+    await screen.findByText('题目 2');
+    await answerCurrentChoice();
+    await screen.findByText('题目 3');
+    await answerCurrentChoice();
+
+    const next = await screen.findByRole('button', { name: '继续下一组' });
+    expect(completeMock).not.toHaveBeenCalled();
+    expect(completeSpecialMock).not.toHaveBeenCalled();
+
+    // 默认下一组仍按 3 题切；剩余只有 2 题，自动截断
+    fireEvent.change(screen.getByLabelText('下一组题数'), { target: { value: 'all' } });
+    fireEvent.click(next);
+    await screen.findByText('题目 4');
+    await answerCurrentChoice();
+    await screen.findByText('题目 5');
+    await answerCurrentChoice();
+
+    await screen.findByText('答题结果');
+    expect(completeMock).toHaveBeenCalledTimes(1);
+    expect(completeSpecialMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('长题单 plannedQuestionIds 只在第一次判题发送', async () => {
+    judgeMock.mockResolvedValue(JUDGED);
+    seedGrouped();
+    renderPage('/student/training/targeted/run?subjectId=1');
+    await screen.findByText('题目 1');
+    await answerCurrentChoice();
+    await screen.findByText('题目 2');
+    await answerCurrentChoice();
+    await screen.findByText('题目 3');
+    await answerCurrentChoice();
+
+    expect(judgeMock.mock.calls[0][0].plannedQuestionIds).toHaveLength(5);
+    expect(judgeMock.mock.calls[1][0].plannedQuestionIds).toBeUndefined();
+  });
+
+  it('不带 groupSize 的旧 handoff 行为不变：一次做完直接进结果页', async () => {
+    judgeMock.mockResolvedValue(JUDGED);
+    seed(1);
+    await answerOnlyQuestion();
+    expect(completeMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: '继续下一组' })).toBeNull();
+  });
+
+  it('组结果页可「今天到这里」退出且不发分', async () => {
+    judgeMock.mockResolvedValue(JUDGED);
+    seedGrouped();
+    renderPage('/student/training/targeted/run?subjectId=1');
+    await screen.findByText('题目 1');
+    await answerCurrentChoice();
+    await screen.findByText('题目 2');
+    await answerCurrentChoice();
+    await screen.findByText('题目 3');
+    await answerCurrentChoice();
+    fireEvent.click(await screen.findByRole('button', { name: '今天到这里' }));
+    await waitFor(() => expect(completeMock).not.toHaveBeenCalled());
+  });
+
+  it('题单超过 20 题不渲染推荐精选题入口（后端 recommend 上限 20）', async () => {
+    const qs = Array.from({ length: 21 }, (_, i) => ({
+      ...QUESTION, questionId: i + 1, text: `题目 ${i + 1}`,
+    }));
+    sessionStorage.setItem(KEY, JSON.stringify({
+      sessionId: 1, questions: qs, groupSize: 'all',
+    }));
+    judgeMock.mockResolvedValue(JUDGED);
+    renderPage('/student/training/targeted/run?subjectId=1');
+
+    for (let i = 1; i <= 21; i += 1) {
+      await screen.findByText(`题目 ${i}`);
+      await answerCurrentChoice();
+    }
+    await screen.findByText('答题结果');
+    expect(screen.queryByTestId('recommend-featured-slot')).toBeNull();
   });
 });
