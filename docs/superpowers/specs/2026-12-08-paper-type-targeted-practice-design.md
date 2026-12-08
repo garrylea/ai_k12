@@ -247,7 +247,7 @@ ORDER BY FIELD(q.type, :typesOrder),
   - `source='targeted'`；
   - `sessionUid` 由前端生成；
   - `questionOrder` 用**整单 1-based 序号**；
-  - `plannedQuestionIds` 传整条题单；
+  - `plannedQuestionIds` 传整条题单，但**只在本会话第一次判题时发送**：占位行写一次即可，300 题的长题单不能每题都重写 300 行占位（现有 10 题专项不受影响）；
   - `questionCount` 传整单题数。
 - 完成时调现有两个端点：
   - `POST /api/training/sessions/:id/complete`（按 `tier_key` 发一次分）；
@@ -421,12 +421,13 @@ const visibleQuestions = questions.slice(groupStart, Math.min(groupStart + curre
 6. 退出确认：`已答 ${groupStart + answered}/${total} 题`（`answered` 由 `QuestionRunner` 给）。
 7. 最后一组完成后仍走现有整单结果页：所有题、所有组答案、积分反馈、错题补偿（数学）、打印。
 8. 组结果页与最终结果页都不显示「按组发分」之类文案；积分只在整单结果页出现。
+9. 整单结果页的「推荐精选题」按钮只在题单 **≤20 题**时渲染（后端 recommend 上限 20）；超过 20 题不显示该入口，避免点了必 400。
 
 **不做**：组结果页不写入独立练习记录，不调用 `complete` / `completeSpecialSession`；只在最后一组完成后调用一次。
 
 ### 6.5 打印带答案分片
 
-现有 `POST /api/training/targeted/answers` 单次最多 50 题。新题单可能 300 题，前端 `getTargetedAnswers` 改为**按 50 个一批串行请求并合并**：
+现有 `POST /api/training/targeted/answers` 单次最多 50 题。新题单可能 300 题，前端 `fetchTargetedAnswers` 改为**按 50 个一批串行请求并合并**：
 
 - 顺序保持入参顺序；
 - 任一批失败 → 整体失败，`PrintPreview` 显示「答案加载失败」（现有行为），不印半份答案；
@@ -479,7 +480,7 @@ const visibleQuestions = questions.slice(groupStart, Math.min(groupStart + curre
    - 组结果页不调用完成端点；
    - 不带 `groupSize` 的旧 handoff 行为完全不变；
    - 退出确认显示整单已答数。
-4. API 层：`getTargetedAnswers` 超过 50 时分片并按顺序合并。
+4. API 层：`fetchTargetedAnswers` 超过 50 时分片并按顺序合并。
 
 ### 7.3 测试基线
 
