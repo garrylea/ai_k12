@@ -251,6 +251,7 @@ describe('TrainingHomePage 新精选题单 Banner', () => {
 
     expect(await screen.findByText('有 2 个新精选题单')).toBeInTheDocument();
     expect(screen.getByText('最新：七年级数学精选')).toBeInTheDocument();
+    expect(getFeaturedUnreadSummary).toHaveBeenCalledWith(1);
     fireEvent.click(screen.getByRole('button', { name: '查看' }));
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/student/training/targeted/run'),
@@ -264,8 +265,16 @@ describe('TrainingHomePage 新精选题单 Banner', () => {
     expect(router.state.location.search).toContain('returnTo=%2Fstudent%2Ffeatured-sets');
   });
 
-  it('count=0 时静默，不显示 Banner', async () => {
-    await renderSettled();
+  it('未读数按当前学科请求：语文页传 subjectId=2，数学投递不串页', async () => {
+    getFeaturedUnreadSummary.mockResolvedValue({ count: 0, latest: null });
+
+    const { router } = renderAt('/student/training/home?subjectId=2');
+    await waitFor(() => expect(getFeaturedUnreadSummary).toHaveBeenCalledWith(2));
+    expect(router.state.location.pathname).toBe('/student/training/home');
+    expect(screen.queryByText(/新精选题单/)).toBeNull();
+  });
+
+  it('count=0 时静默，不显示 Banner', async () => {    await renderSettled();
 
     expect(screen.queryByText(/新精选题单/)).toBeNull();
     expect(screen.getByRole('button', { name: '进入专项练习' })).toBeInTheDocument();

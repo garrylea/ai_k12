@@ -4488,8 +4488,11 @@ export function listFeaturedSets(page = 1): Promise<FeaturedSetPage> {
   return fetchApi<FeaturedSetPage>(`/student/featured-sets?${qs.toString()}`);
 }
 
-export function getFeaturedUnreadSummary(): Promise<FeaturedUnreadSummary> {
-  return fetchApi<FeaturedUnreadSummary>('/student/featured-sets/unread-count');
+export function getFeaturedUnreadSummary(subjectId?: number): Promise<FeaturedUnreadSummary> {
+  const qs = subjectId === undefined
+    ? ''
+    : `?${new URLSearchParams({ subjectId: String(subjectId) }).toString()}`;
+  return fetchApi<FeaturedUnreadSummary>(`/student/featured-sets/unread-count${qs}`);
 }
 
 /** 开练：`@Post` 显式 200；服务端生成 sessionUid（运行器不得自行生成）。 */

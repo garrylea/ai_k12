@@ -9129,9 +9129,20 @@ paths:
     get:
       tags: [StudentFeaturedSets]
       summary: 精选题单未读摘要（学生，训练首页 Banner）
-      description: 口径与列表一致；无未读时 count=0、latest=null。
+      description: >-
+        口径与列表一致；无未读时 count=0、latest=null。
+        训练首页是分学科落地页：传 subjectId 时只统计该学科，避免数学投递显示在其它学科页；
+        不传保持全学科口径（供全局角标）。
       operationId: getStudentFeaturedSetUnreadCount
       security: [{ bearerAuth: [] }]
+      parameters:
+        - name: subjectId
+          in: query
+          required: false
+          description: 可选学科 ID；传值时只统计该学科，非正整数返回 400/code=1001
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '200':
           description: OK
@@ -9144,6 +9155,7 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/StudentFeaturedSetUnreadSummary'
+        '400': { description: subjectId 非正整数（code=1001） }
         '401': { description: 未登录 / token 失效（code=1003） }
         '403': { description: 非 student（code=1005）/ 订阅过期（code=2001） }
   /student/featured-sets/recommend:

@@ -138,10 +138,13 @@ export default function TrainingHomePage() {
 
   // 未读数：挂载 + 窗口重新聚焦时刷新（无定时器）。失败静默，不阻塞三卡。
   // 关闭只改本页 state，不写存储、不持久屏蔽。
+  // 按当前学科过滤：训练首页是分学科落地页，数学投递不在语文/英语页弹 Banner。
   useEffect(() => {
     let cancelled = false;
+    setFeaturedUnread(null);
+    setFeaturedBismissed(false);
     const refresh = () => {
-      getFeaturedUnreadSummary()
+      getFeaturedUnreadSummary(subjectId)
         .then((summary) => {
           if (!cancelled) setFeaturedUnread(summary);
         })
@@ -155,7 +158,7 @@ export default function TrainingHomePage() {
       cancelled = true;
       window.removeEventListener('focus', refresh);
     };
-  }, []);
+  }, [subjectId]);
 
   const errorCountText =
     unclearedCount == null

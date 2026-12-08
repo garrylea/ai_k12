@@ -25,8 +25,13 @@ export class StudentFeaturedSetsController {
 
   // 必须先于 publications/:id/open 等带参路由声明，避免被当成 :id。
   @Get('unread-count')
-  unreadCount(@CurrentUser() user: JwtUser) {
-    return this.delivery.unreadSummary(user.sub);
+  unreadCount(
+    @Query('subjectId') subjectId: string | undefined,
+    @CurrentUser() user: JwtUser,
+  ) {
+    // 缺省/空串 = 不按学科过滤（供全局角标使用）；非法值交给 service 统一报 1001。
+    const parsed = subjectId === undefined || subjectId === '' ? undefined : Number(subjectId);
+    return this.delivery.unreadSummary(user.sub, parsed);
   }
 
   // 成功 201（Nest 默认），幂等重复推荐返回 alreadyRecommended=true。

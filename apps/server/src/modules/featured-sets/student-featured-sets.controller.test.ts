@@ -35,9 +35,12 @@ describe('StudentFeaturedSetsController', () => {
       items: [], page: 3, pageSize: 20, total: 0,
     });
     expect(delivery.list).toHaveBeenCalledWith(7, '3');
-    await expect(controller.unreadCount({ sub: 7 } as never)).resolves
+    await expect(controller.unreadCount(undefined, { sub: 7 } as never)).resolves
       .toEqual({ count: 2, latest: { publicationId: 12, title: 'T' } });
-    expect(delivery.unreadSummary).toHaveBeenCalledWith(7);
+    expect(delivery.unreadSummary).toHaveBeenCalledWith(7, undefined);
+    await expect(controller.unreadCount('1', { sub: 7 } as never)).resolves
+      .toEqual({ count: 2, latest: { publicationId: 12, title: 'T' } });
+    expect(delivery.unreadSummary).toHaveBeenLastCalledWith(7, 1);
     await expect(controller.open(22, { sub: 7 } as never)).resolves.toEqual({ mode: 'featured', sessionUid: 'u' });
     expect(delivery.open).toHaveBeenCalledWith(7, 22);
   });

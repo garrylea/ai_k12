@@ -55,13 +55,14 @@ export interface PaperTypePanelProps {
   onStart: () => void;
 }
 
-function CheckIcon({ checked }: { checked: boolean }) {
+function CheckIcon({ checked, mixed = false }: { checked: boolean; mixed?: boolean }) {
+  const active = checked || mixed;
   return (
     <span
       aria-hidden="true"
       className={
         'w-4 h-4 shrink-0 rounded-[4px] border flex items-center justify-center ' +
-        (checked
+        (active
           ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
           : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)]')
       }
@@ -72,6 +73,7 @@ function CheckIcon({ checked }: { checked: boolean }) {
           <polyline points="20 6 9 17 4 12" />
         </svg>
       )}
+      {mixed && <span className="h-[2px] w-2 rounded-full bg-current" />}
     </span>
   );
 }
@@ -127,6 +129,10 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
     ? `${typeLabels.join('/')} ${total} 题`
     : '未选题型';
 
+  // 表头全选：与行内勾选同款方块，部分选中显示横线（indeterminate）
+  const someFilteredSelected = !allFilteredSelected
+    && filteredPapers.some((p) => selectedPaperIds.has(p.id));
+
   return (
     <Card className="mt-6 space-y-6 bg-[var(--learn-card-bg)] border border-[var(--learn-card-border)]">
       <div className="flex flex-wrap items-end gap-4">
@@ -174,10 +180,18 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
           <h2 className="text-sm font-semibold text-[var(--learn-text-secondary)]">
             试卷 <span className="font-normal">已选 {selectedPaperIds.size} 张</span>
           </h2>
-          <Button variant="secondary" size="sm" onClick={selectAllFiltered}
-            disabled={filteredPapers.length === 0}>
-            {allFilteredSelected ? '取消全选当前筛选' : `全选当前 ${filteredPapers.length} 张`}
-          </Button>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={allFilteredSelected ? true : someFilteredSelected ? 'mixed' : false}
+            aria-label="全选当前筛选的试卷"
+            disabled={filteredPapers.length === 0}
+            onClick={selectAllFiltered}
+            className="flex items-center gap-2 h-8 px-2 -mr-2 rounded-[var(--radius-button)] text-sm text-[var(--learn-text-secondary)] transition-colors hover:bg-[var(--bg-base)] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <CheckIcon checked={allFilteredSelected} mixed={someFilteredSelected} />
+            <span>全选</span>
+          </button>
         </div>
         <div className="max-h-72 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--learn-card-border)]">
           {filteredPapers.length === 0 ? (

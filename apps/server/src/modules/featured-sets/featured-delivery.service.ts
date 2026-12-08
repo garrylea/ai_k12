@@ -54,8 +54,12 @@ export class FeaturedDeliveryService {
     return { items, page: p, pageSize: 20, total };
   }
 
-  async unreadSummary(studentId: number): Promise<FeaturedUnreadSummary> {
-    return this.repository.unreadSummary(studentId, await this.gradeCode(studentId));
+  async unreadSummary(studentId: number, subjectId?: number): Promise<FeaturedUnreadSummary> {
+    // 训练首页是分学科的落地页：Banner 只提示当前学科的精选题单，跨学科内容留在「精选题单」Tab。
+    if (subjectId !== undefined && (!Number.isInteger(subjectId) || subjectId < 1)) {
+      throw new BadRequestException({ code: 1001, message: '学科参数不合法' });
+    }
+    return this.repository.unreadSummary(studentId, await this.gradeCode(studentId), subjectId);
   }
 
   /** 年级统一走 grade_N code，不把 students.grade 原始标签透传给仓储。 */

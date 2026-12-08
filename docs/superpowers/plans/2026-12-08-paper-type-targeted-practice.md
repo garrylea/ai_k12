@@ -2032,10 +2032,18 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
           <h2 className="text-sm font-semibold text-[var(--learn-text-secondary)]">
             试卷 <span className="font-normal">已选 {selectedPaperIds.size} 张</span>
           </h2>
-          <Button variant="secondary" size="sm" onClick={selectAllFiltered}
-            disabled={filteredPapers.length === 0}>
-            {allFilteredSelected ? '取消全选当前筛选' : `全选当前 ${filteredPapers.length} 张`}
-          </Button>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={allFilteredSelected ? true : someFilteredSelected ? 'mixed' : false}
+            aria-label="全选当前筛选的试卷"
+            disabled={filteredPapers.length === 0}
+            onClick={selectAllFiltered}
+            className="flex items-center gap-2 h-8 px-2 -mr-2 rounded-[var(--radius-button)] text-sm text-[var(--learn-text-secondary)] transition-colors hover:bg-[var(--bg-base)] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <CheckIcon checked={allFilteredSelected} mixed={someFilteredSelected} />
+            <span>全选</span>
+          </button>
         </div>
         <div className="max-h-72 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--learn-card-border)]">
           {filteredPapers.length === 0 ? (

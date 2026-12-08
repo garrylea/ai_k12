@@ -538,19 +538,36 @@ export class FeaturedQuestionSetsRepository {
     };
   }
 
-  /** 未读数与最新一条；口径与学生列表一致（published / 目标年级 / 在架 / 未读）。 */
-  async unreadSummary(studentId: number, gradeCode: string): Promise<FeaturedUnreadSummary> {
+  /**
+   * 未读数与最新一条；口径与学生列表一致（published / 目标年级 / 在架 / 未读）。
+   * subjectId 可选：训练首页 Banner 按当前学科过滤，避免数学投递出现在其它学科页。
+   */
+  async unreadSummary(
+    studentId: number,
+    gradeCode: string,
+    subjectId?: number,
+  ): Promise<FeaturedUnreadSummary> {
+    const subjectSql = subjectId === undefined
+      ? ''
+      : ` AND EXISTS (
+            SELECT 1 FROM featured_question_sets fs
+             WHERE fs.id = p.set_id AND fs.subject_id = ?
+          )`;
+    const params = subjectId === undefined
+      ? [gradeCode, studentId]
+      : [gradeCode, subjectId, studentId];
+
     const [countRows] = await this.pool.execute<(RowDataPacket & { c: number | string })[]>(
       `SELECT COUNT(*) AS c FROM (
          SELECT p.id, ${AVAILABLE_COUNT_SQL} AS available_count
            FROM featured_question_set_publications p
-          WHERE p.withdrawn_at IS NULL AND p.grade_code = ?
+          WHERE p.withdrawn_at IS NULL AND p.grade_code = ?${subjectSql}
             AND NOT EXISTS (
               SELECT 1 FROM featured_question_set_reads r
                WHERE r.publication_id = p.id AND r.student_id = ?
             )
        ) t WHERE t.available_count > 0`,
-      [gradeCode, studentId],
+      params,
     );
 
     const [latestRows] = await this.pool.execute<(RowDataPacket & {
@@ -559,7 +576,7 @@ export class FeaturedQuestionSetsRepository {
     })[]>(
       `SELECT p.id AS publicationId, p.title
          FROM featured_question_set_publications p
-        WHERE p.withdrawn_at IS NULL AND p.grade_code = ?
+        WHERE p.withdrawn_at IS NULL AND p.grade_code = ?${subjectSql}
           AND NOT EXISTS (
             SELECT 1 FROM featured_question_set_reads r
              WHERE r.publication_id = p.id AND r.student_id = ?
@@ -567,7 +584,7 @@ export class FeaturedQuestionSetsRepository {
           AND ${AVAILABLE_COUNT_SQL} > 0
         ORDER BY p.published_at DESC
         LIMIT 1`,
-      [gradeCode, studentId],
+      params,
     );
 
     const latest = latestRows[0];

@@ -93,7 +93,18 @@ describe('FeaturedDeliveryService', () => {
 
   it('unreadSummary 同样用 grade_N code', async () => {
     await expect(service.unreadSummary(9)).resolves.toEqual({ count: 0, latest: null });
-    expect(repository.unreadSummary).toHaveBeenCalledWith(9, 'grade_7');
+    expect(repository.unreadSummary).toHaveBeenCalledWith(9, 'grade_7', undefined);
+  });
+
+  it('unreadSummary 传 subjectId 时透传给仓储（训练首页按学科过滤）', async () => {
+    await expect(service.unreadSummary(9, 1)).resolves.toEqual({ count: 0, latest: null });
+    expect(repository.unreadSummary).toHaveBeenCalledWith(9, 'grade_7', 1);
+  });
+
+  it('unreadSummary 非法 subjectId -> 1001，且不查仓储', async () => {
+    await expect(service.unreadSummary(9, 0)).rejects.toMatchObject({ response: { code: 1001 } });
+    await expect(service.unreadSummary(9, 1.5)).rejects.toMatchObject({ response: { code: 1001 } });
+    expect(repository.unreadSummary).not.toHaveBeenCalled();
   });
 
   it('list / unreadSummary 学生不存在或年级无法解析 -> 1001，且不查仓储', async () => {

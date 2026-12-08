@@ -77,6 +77,20 @@ describe('PaperTypePanel', () => {
     expect(p.setGroupSize).toHaveBeenCalledWith('all');
   });
 
+  it('试卷表头是「全选」勾选组件，半选显示 indeterminate', () => {
+    const p = props({ selectedPaperIds: new Set([433]) });
+    const { rerender } = render(<PaperTypePanel {...p} />);
+
+    const selectAll = screen.getByRole('checkbox', { name: '全选当前筛选的试卷' });
+    expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
+    fireEvent.click(selectAll);
+    expect(p.selectAllFiltered).toHaveBeenCalledTimes(1);
+
+    rerender(<PaperTypePanel {...p} allFilteredSelected selectedPaperIds={new Set([433, 862])} />);
+    expect(screen.getByRole('checkbox', { name: '全选当前筛选的试卷' }))
+      .toHaveAttribute('aria-checked', 'true');
+  });
+
   it('总数/积分/开始按钮联动', () => {
     const p = props({
       selectedPaperIds: new Set([433]),

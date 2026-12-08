@@ -2,6 +2,14 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-08 精选题单 Banner 按学科 + 按题型「全选」改为勾选组件
+
+- **精选题单串科**：`TrainingHomePage` 是分学科落地页，但未读 Banner 调 `unread-count` 未带学科，数学投递会出现在语文/英语页。现在 `getFeaturedUnreadSummary(subjectId)` 带上当前学科，服务端 `unreadSummary` 可选按 `featured_question_sets.subject_id` 过滤；不传仍为全学科口径（全局角标）。跨学科列表仍只在「精选题单」Tab。
+- **按题型全选**：试卷区右上角由文字按钮改为与行内同款的「全选」勾选方块，部分选中显示横线（`aria-checked="mixed"`），点击切换当前筛选下全部试卷。
+- 同步 PRD §7.16、API 文档/openapi、按题型 spec 与 `docs/constraints/专项子系统.md`。
+
+**验证**：server featured 70 条、web `PaperTypePanel`/`TrainingHomePage` 25 条通过；前后端类型检查与 lint 通过。
+
 ## 2026-12-08 按题型专项训练
 
 - 六科专项新增「按题型」：多卷 + 多题型合并题单，1/3/5/全部分组，整单完成发一次分。

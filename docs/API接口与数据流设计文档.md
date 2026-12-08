@@ -997,7 +997,7 @@ Body（可选）：`{olderThanHours?: number}`，缺省 24，范围 1–720，�
 | 方法 | 路径 | HTTP | 说明 |
 |---|---|---|---|
 | GET | `/api/student/featured-sets?page=1` | 200 | 完整列表（当前年级 / published / 至少一题在架） |
-| GET | `/api/student/featured-sets/unread-count` | 200 | 未读摘要（角标与 Banner） |
+| GET | `/api/student/featured-sets/unread-count?subjectId=` | 200 | 未读摘要（角标与 Banner）；`subjectId` 可选，指定时只统计该学科 |
 | POST | `/api/student/featured-sets/recommend` | **201** | 推荐题集（Nest `@Post` 默认） |
 | POST | `/api/student/featured-sets/publications/{id}/open` | **200** | 打开题单（显式 `@HttpCode(200)`） |
 
@@ -1012,6 +1012,8 @@ Query：`page`（正整数，缺省 1，非法 1001）；`pageSize` 固定 20。
 `questionCount` = 当前在架且可展示题数（不是发布时快照）；全部下架的 publication 不出现在列表、不计入未读。
 
 **2. `GET /api/student/featured-sets/unread-count`（200）**
+
+Query：`subjectId`（可选；正整数，非法 1001）。传值时只统计该学科的在架未读 publication —— 训练首页是分学科落地页，Banner 不得把数学投递显示到语文/英语页；不传保持全学科口径（供全局角标）。
 
 口径与列表一致，返回（`StudentFeaturedSetUnreadSummary`）：
 
@@ -2616,7 +2618,7 @@ judge/stream（HTTP 200，text/event-stream）
       → 锁题集、禁用 rejected；有效同年级只改标题，否则新增 publication（独立标题 + reach_count 快照）、置 approved
       → 200 {publicationId}
   → 学生 GET /api/student/featured-sets → 当前 grade_N / published / 至少一题在架的完整列表
-    学生 GET /api/student/featured-sets/unread-count → {count, latest}（训练首页 Banner）
+    学生 GET /api/student/featured-sets/unread-count?subjectId= → {count, latest}（训练首页 Banner，按当前学科）
   → POST /api/student/featured-sets/publications/{id}/open
       → 事务：FOR UPDATE 锁 publication → 校验年级/状态/在架 → 建服务端 session
         （写 special_practice_sessions.featured_publication_id）→ 幂等标已读 → 返回 {mode:'featured', sessionUid, ...}
@@ -2674,7 +2676,7 @@ judge/stream（HTTP 200，text/event-stream）
 | **P7.1 订阅中心** | `/parent/subscription` | **已实现（2026-09-30）**：`GET /api/quota/subscription`, `GET /api/quota/plans`, `GET /api/quota/usage`, `POST /api/billing/orders`(201), `GET /api/billing/orders/{orderNo}`（支付弹层 3s 轮询）, `POST .../cancel`(200), `POST .../confirm-paid`(200)。订单历史内嵌本页折叠列表（无独立 P7.2 页）；无优惠码（本期不做） |
 | ~~P7.2 订单管理~~ | ~~`/parent/orders`~~ | **页面未实现**：订单历史并入 P7.1 订阅中心折叠列表（`GET /api/billing/orders`, 就地取消 pending 单），无独立路由 |
 | ~~P7.3 优惠券~~ | ~~`/parent/coupons`~~ | **页面未实现**：优惠券/优惠码本期不做（用户裁决，spec §9；表已预留，下期立项） |
-| 训练首页未读 Banner（2026-11-28） | `/student/training/home?subjectId=` | `GET /api/student/featured-sets/unread-count`；「查看」跳 `/student/profile`（§4.32） |
+| 训练首页未读 Banner（2026-11-28） | `/student/training/home?subjectId=` | `GET /api/student/featured-sets/unread-count?subjectId=`（只提示当前学科）；「查看」直接打开最新未读题单 `/student/training/targeted/run`（§4.32） |
 | 教研精选题单审核页（2026-11-28） | `/research/featured-sets` | `GET /api/research/featured-sets/pending-count`、`GET /api/research/featured-sets`、`GET /api/research/featured-sets/{id}`、`POST .../{id}/publish`、`POST .../{id}/reject`、`POST .../{id}/reopen`、`POST .../publications/{id}/withdraw`（§4.33） |
 
 ---

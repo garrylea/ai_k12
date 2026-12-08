@@ -402,6 +402,23 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
     expect(sqlOf(execute.mock.calls[1])).toContain('LIMIT 1');
   });
 
+  it('unreadSummary 传 subjectId 时按学科过滤', async () => {
+    const { repo, execute } = repoWithPool();
+    execute
+      .mockResolvedValueOnce([[{ c: 1 }], []])
+      .mockResolvedValueOnce([[{ publicationId: 3, title: '语文精选' }], []]);
+
+    await expect(repo.unreadSummary(9, 'grade_7', 2)).resolves.toEqual({
+      count: 1,
+      latest: { publicationId: 3, title: '语文精选' },
+    });
+
+    expect(sqlOf(execute.mock.calls[0])).toContain('fs.subject_id = ?');
+    expect(paramsOf(execute.mock.calls[0])).toEqual(['grade_7', 2, 9]);
+    expect(sqlOf(execute.mock.calls[1])).toContain('fs.subject_id = ?');
+    expect(paramsOf(execute.mock.calls[1])).toEqual(['grade_7', 2, 9]);
+  });
+
   it('unreadSummary 无未读时 latest 为 null', async () => {
     const { repo, execute } = repoWithPool();
     execute
