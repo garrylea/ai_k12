@@ -94,10 +94,33 @@ describe('PaperTypePanel', () => {
     expect(p.onStart).toHaveBeenCalled();
   });
 
-  it('计数为 0 的题型置灰；无试卷时提示先勾选', () => {
+  it('未勾选试卷时提示先勾选', () => {
     const p = props({ selectedPaperIds: new Set() });
     render(<PaperTypePanel {...p} />);
     expect(screen.getByText('先勾选试卷')).toBeTruthy();
+  });
+
+  it('计数为 0 的题型置灰禁用', () => {
+    const p = props({
+      selectedPaperIds: new Set([433]),
+      counts: { choice: 10 },
+      countsStatus: 'ok',
+      total: 0,
+    });
+    render(<PaperTypePanel {...p} />);
+    expect(screen.getByRole('button', { name: /简答/ })).toBeDisabled();
+  });
+
+  it('超 200 张卷时无题型选择也提示缩减试卷', () => {
+    const p = props({
+      selectedPaperIds: new Set(Array.from({ length: 201 }, (_, i) => i + 1)),
+      tooManyPapers: true,
+      total: 0,
+      canStart: false,
+    });
+    render(<PaperTypePanel {...p} />);
+    expect(screen.getByText('一次最多勾选 200 张卷，请减少试卷')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '开始练习' })).toBeDisabled();
   });
 
   it('超 300 题显示上限文案且按钮禁用', () => {

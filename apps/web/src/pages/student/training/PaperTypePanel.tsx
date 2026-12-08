@@ -291,13 +291,13 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
             <p className="text-sm text-[var(--learn-text-secondary)]">{tiersError}</p>
             <Button variant="secondary" size="sm" onClick={reloadTiers}>重试</Button>
           </div>
+        ) : tooManyPapers ? (
+          <p className="text-sm text-[var(--error)]">一次最多勾选 200 张卷，请减少试卷</p>
         ) : total > 0 ? (
           tiers == null ? (
             <Skeleton width={140} height={20} />
           ) : capError ? (
             <p className="text-sm text-[var(--error)]">本次最多 300 题，请缩小题型或试卷范围</p>
-          ) : tooManyPapers ? (
-            <p className="text-sm text-[var(--error)]">一次最多勾选 200 张卷，请减少试卷</p>
           ) : awardTier == null ? (
             <p className="text-sm text-[var(--learn-text-secondary)]">
               {tiers.length === 0
