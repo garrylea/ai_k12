@@ -497,3 +497,65 @@ describe('QuestionsRepository.findAnswersByIds（打印带答案）', () => {
     expect(pool.query).not.toHaveBeenCalled();
   });
 });
+
+describe('QuestionsRepository 按题型专项', () => {
+  it('listPaperTypePapers：只在用/有答案/未隐藏的题计入，按年份从新到旧 + 阶段顺序', async () => {
+    const pool = mockPool([]);
+    const repo = new QuestionsRepository(pool as any);
+    await repo.listPaperTypePapers(7, 9);
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('FROM exam_papers p');
+    expect(sql).toContain('COUNT(DISTINCT q.id) AS available_count');
+    expect(sql).toContain('q.is_active = 1');
+    expect(sql).toContain("q.answer <> ''");
+    expect(sql).toContain('student_hidden_questions');
+    expect(sql).toContain('HAVING available_count > 0');
+    expect(sql).toContain("FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中')");
+    expect(sql).toContain('p.year DESC');
+    expect(params).toEqual([9, 7, 9]);
+  });
+
+  it('findExistingPaperIds：空数组不查库；非空按学科 + id 过滤', async () => {
+    const pool = mockPool([{ id: 433 }, { id: 862 }]);
+    const repo = new QuestionsRepository(pool as any);
+    expect(await repo.findExistingPaperIds(9, [])).toEqual([]);
+    expect(pool.query).not.toHaveBeenCalled();
+
+    expect(await repo.findExistingPaperIds(9, [433, 862])).toEqual([433, 862]);
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('WHERE subject_id = ? AND id IN (?,?)');
+    expect(params).toEqual([9, 433, 862]);
+  });
+
+  it('countPaperTypeQuestions：按题型 DISTINCT 计数，排除隐藏/无答案', async () => {
+    const pool = mockPool([{ type: 'true_false', count: 21 }]);
+    const repo = new QuestionsRepository(pool as any);
+    const rows = await repo.countPaperTypeQuestions(7, 9, [433, 862]);
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('COUNT(DISTINCT q.id) AS count');
+    expect(sql).toContain('GROUP BY q.type');
+    expect(sql).toContain("q.answer <> ''");
+    expect(sql).toContain('student_hidden_questions');
+    expect(params).toEqual([9, 433, 862, 7, 9]);
+    expect(rows).toEqual([{ type: 'true_false', count: 21 }]);
+  });
+
+  it('findPaperTypeQuestions：题型字段 + 年份/阶段/卷/题号排序，不 LIMIT、不在 SQL 去重', async () => {
+    const pool = mockPool([]);
+    const repo = new QuestionsRepository(pool as any);
+    await repo.findPaperTypeQuestions(7, 9, [433, 862], ['true_false', 'choice']);
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('ORDER BY FIELD(q.type, ?, ?)');
+    expect(sql).toContain('p.year DESC');
+    expect(sql).toContain("FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中')");
+    expect(sql).toContain('pq.question_no ASC');
+    expect(sql).toContain('q.sub_no ASC');
+    expect(sql).not.toContain('GROUP BY q.id');
+    expect(sql).not.toContain('LIMIT');
+    // 参数：subjectId、paperIds、types(IN)、types(FIELD)、studentId、subjectId
+    expect(params).toEqual([9, 433, 862, 'true_false', 'choice', 'true_false', 'choice', 7, 9]);
+  });
+});

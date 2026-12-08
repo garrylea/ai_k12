@@ -77,6 +77,22 @@ export interface PaperPositionCountRow extends RowDataPacket {
   untried_count: number;
 }
 
+export interface PaperTypePaperRow extends RowDataPacket {
+  id: number;
+  title: string;
+  grade: string;
+  semester: string;
+  year: number;
+  exam_type: string;
+  district: string | null;
+  available_count: number;
+}
+
+export interface PaperTypeCountRow extends RowDataPacket {
+  type: string;
+  count: number;
+}
+
 @Injectable()
 export class QuestionsRepository {
   constructor(@Inject('DATABASE_POOL') private readonly pool: Pool) {}
@@ -437,6 +453,101 @@ export class QuestionsRepository {
         subjectId, grade, semester, ...(examType ? [examType] : []), studentId, subjectId],
     );
     return rows as PaperPositionCountRow[];
+  }
+
+  /** 按题型专项：该生可勾选的试卷（只保留可练题 > 0）。 */
+  async listPaperTypePapers(studentId: number, subjectId: number): Promise<PaperTypePaperRow[]> {
+    const sql = `SELECT p.id, p.title, p.grade, p.semester, p.year, p.exam_type, p.district,
+        COUNT(DISTINCT q.id) AS available_count
+      FROM exam_papers p
+      JOIN paper_questions pq ON pq.paper_id = p.id
+      JOIN questions q ON q.id = pq.question_id
+      WHERE p.subject_id = ?
+        AND p.semester IN ('first', 'second')
+        AND p.grade IS NOT NULL AND p.year IS NOT NULL AND p.exam_type IS NOT NULL
+        AND q.is_active = 1 AND q.answer <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM student_hidden_questions shq
+          WHERE shq.student_id = ? AND shq.subject_id = ? AND shq.question_id = q.id
+        )
+      GROUP BY p.id, p.title, p.grade, p.semester, p.year, p.exam_type, p.district
+      HAVING available_count > 0
+      ORDER BY p.year DESC,
+        FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中'),
+        p.id ASC`;
+    const [rows] = await this.pool.query<RowDataPacket[]>(sql, [subjectId, studentId, subjectId]);
+    return rows as PaperTypePaperRow[];
+  }
+
+  /** 校验前端传来的 paperIds 全部属于该学科。 */
+  async findExistingPaperIds(subjectId: number, paperIds: number[]): Promise<number[]> {
+    if (paperIds.length === 0) return [];
+    const placeholders = paperIds.map(() => '?').join(',');
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT id FROM exam_papers WHERE subject_id = ? AND id IN (${placeholders})`,
+      [subjectId, ...paperIds],
+    );
+    return rows.map((r) => Number(r.id));
+  }
+
+  /** 指定试卷集合下各题型的可练题数（去重、排除隐藏/无答案）。 */
+  async countPaperTypeQuestions(
+    studentId: number,
+    subjectId: number,
+    paperIds: number[],
+  ): Promise<PaperTypeCountRow[]> {
+    const placeholders = paperIds.map(() => '?').join(',');
+    const sql = `SELECT q.type, COUNT(DISTINCT q.id) AS count
+      FROM paper_questions pq
+      JOIN exam_papers p ON p.id = pq.paper_id
+      JOIN questions q ON q.id = pq.question_id
+      WHERE p.subject_id = ? AND pq.paper_id IN (${placeholders})
+        AND q.is_active = 1 AND q.answer <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM student_hidden_questions shq
+          WHERE shq.student_id = ? AND shq.subject_id = ? AND shq.question_id = q.id
+        )
+      GROUP BY q.type`;
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      sql,
+      [subjectId, ...paperIds, studentId, subjectId],
+    );
+    return rows as PaperTypeCountRow[];
+  }
+
+  /**
+   * 按题型取整条题单（不 LIMIT）。同一题跨多张勾选卷会返回多行，
+   * 由 service 按 q.id 保留第一行（排序最靠前的那张卷）。
+   */
+  async findPaperTypeQuestions(
+    studentId: number,
+    subjectId: number,
+    paperIds: number[],
+    types: string[],
+  ): Promise<QuestionRow[]> {
+    const paperPh = paperIds.map(() => '?').join(',');
+    const typePh = types.map(() => '?').join(', ');
+    const sql = `SELECT q.*, pq.question_no AS question_no
+      FROM paper_questions pq
+      JOIN exam_papers p ON p.id = pq.paper_id
+      JOIN questions q ON q.id = pq.question_id
+      WHERE p.subject_id = ? AND pq.paper_id IN (${paperPh}) AND q.type IN (${typePh})
+        AND q.is_active = 1 AND q.answer <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM student_hidden_questions shq
+          WHERE shq.student_id = ? AND shq.subject_id = ? AND shq.question_id = q.id
+        )
+      ORDER BY FIELD(q.type, ${typePh}),
+        p.year DESC,
+        FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中'),
+        p.id ASC,
+        pq.question_no ASC,
+        q.sub_no ASC,
+        q.id ASC`;
+    const [rows] = await this.pool.query<RowDataPacket[]>(sql, [
+      subjectId, ...paperIds, ...types, ...types, studentId, subjectId,
+    ]);
+    return rows as QuestionRow[];
   }
 
   /** 错题优先池：未清错题本中的同题号题，level 高→低、同级别最近答错在前。 */
