@@ -14061,6 +14061,9 @@ components:
         sessionId:
           type: integer
           description: 考试会话 id
+        paperTitle:
+          type: string
+          description: 试卷标题（exam_papers.title），打印页眉展示试卷来源
         status:
           type: string
           enum: [in_progress, submitted]
@@ -14077,7 +14080,7 @@ components:
           description: 题单（白名单，无 answer/explanation）
           items:
             $ref: '#/components/schemas/ExamQuestionMeta'
-      required: [sessionId, deadlineAt, remainingSeconds, questions]
+      required: [sessionId, paperTitle, deadlineAt, remainingSeconds, questions]
 
     ExamSubmitAnswerRequest:
       type: object
@@ -14106,6 +14109,9 @@ components:
         sessionId:
           type: integer
           description: 考试会话 id
+        paperTitle:
+          type: string
+          description: 试卷标题（exam_papers.title），打印页眉展示试卷来源
         status:
           type: string
           enum: [in_progress, submitted]
@@ -14132,7 +14138,7 @@ components:
                 type: string
                 nullable: true
                 description: 学生作答文本（无判题字段，不泄露对错）
-      required: [sessionId, status, deadlineAt, remainingSeconds, questions, answered]
+      required: [sessionId, paperTitle, status, deadlineAt, remainingSeconds, questions, answered]
 
     ExamSummary:
       type: object

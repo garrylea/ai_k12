@@ -41,6 +41,8 @@ export interface SessionQuestionDto {
  *  （前端据此直接踢结果页）；新建/正常续考缺省（前端视为 in_progress）。 */
 export interface SessionCreatedDto {
   sessionId: number;
+  /** 试卷标题（exam_papers.title）；打印页眉展示试卷来源用。 */
+  paperTitle: string;
   status?: 'in_progress' | 'submitted';
   deadlineAt: Date;
   remainingSeconds: number;
@@ -50,6 +52,8 @@ export interface SessionCreatedDto {
 /** GET /api/exams/sessions/:id 响应（answered 只含 answerText，不泄露对错）。 */
 export interface SessionStateDto {
   sessionId: number;
+  /** 试卷标题（exam_papers.title）；打印页眉展示试卷来源用。 */
+  paperTitle: string;
   status: 'in_progress' | 'submitted';
   /** 服务端权威绝对截止时间；前端用它重算倒计时，避免 setInterval 被节流后计时漂移。 */
   deadlineAt: Date;

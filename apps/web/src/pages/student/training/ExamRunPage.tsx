@@ -4,6 +4,8 @@ import { paperQuestionKey } from '@/utils/questionSource';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
 import { RunExitGuard } from '@/components/business/answer/RunExitGuard';
 import { DraftPanel, DraftIconButton } from '@/components/business/DraftPanel';
+import { PrintIconButton } from '@/components/business/print/PrintIconButton';
+import { PrintPreview } from '@/components/business/print/PrintPreview';
 import type { RunnerQuestion } from '@/components/business/answer/types';
 import {
   ApiError,
@@ -14,7 +16,7 @@ import {
   type JudgeResult,
 } from '@/services/api';
 import { normalizeOptions } from './normalizeOptions';
-import { parseSubjectId } from '@/constants';
+import { parseSubjectId, subjectName } from '@/constants';
 import { BackButton } from '@/components/base';
 import { useParentUnlocked } from '@/kiosk/parentUnlockContext';
 
@@ -73,6 +75,8 @@ export default function ExamRunPage() {
   const [answeredNs, setAnsweredNs] = useState<Set<string>>(new Set());
   // 页面级草稿抽屉：考试中始终可见图标；交卷后（currentQ 不再更新）不渲染抽屉
   const [draftOpen, setDraftOpen] = useState(false);
+  // 导出 PDF：考试中可打印整卷题干（不带答案，避免开考时泄题）
+  const [printOpen, setPrintOpen] = useState(false);
   const [currentQ, setCurrentQ] = useState<RunnerQuestion | null>(null);
   const deadlineAnchorRef = useRef<DeadlineAnchor | null>(null);
   /** 交卷去重：倒计时归零与 onFinish 可能并发触发。 */
@@ -293,6 +297,11 @@ export default function ExamRunPage() {
   }
 
   const remaining = remainingSeconds ?? 0;
+  // 页眉带上试卷来源（exam_papers.title）；老会话没有该字段时退回只印学科与题数
+  const paperSource = session.paperTitle?.trim();
+  const printTitle = paperSource
+    ? `${subjectName(subjectId)}考试 · ${paperSource}（${questions.length} 题）`
+    : `${subjectName(subjectId)}考试 · ${questions.length} 题`;
 
   return (
     <div className="student-theme-container" data-theme="student-day" data-school="junior">
@@ -353,15 +362,24 @@ export default function ExamRunPage() {
           )}
         </div>
 
-        {/* 草稿入口：页面背景层右上角 absolute 定位，仅面板收起时显示（展开时面板头部自带收起按钮）；
-            考试无「讲一讲」，仅本图标 + 倒计时在顶栏。DOM 顺序：DraftPanel 内里的 canvas 是 absolute，
-            同层 z-index:auto 的定位元素按 DOM 序绘制，故草稿这行排在最前，交卷失败层（fixed z-[60]）等
-            浮层才能盖住它。 */}
-        {!draftOpen && (
-          <div className="absolute top-4 right-4">
-            <DraftIconButton onClick={() => setDraftOpen(true)} />
-          </div>
-        )}
+        {/* 导出常驻；草稿按钮随面板开合。页面背景层右上角 absolute 定位（居中答题列之外），
+            仅面板收起时显示草稿入口（展开时面板头部自带收起按钮）。
+            DOM 顺序：草稿这行排在最前，交卷失败层（fixed z-[60]）等浮层才能盖住它。 */}
+        <div className="absolute top-4 right-4 flex items-center gap-2">
+          <PrintIconButton onClick={() => setPrintOpen(true)} />
+          {!draftOpen && <DraftIconButton onClick={() => setDraftOpen(true)} />}
+        </div>
+
+        {/* 打印预览：整卷题干与选项，不带答案（考试中不泄露答案） */}
+        <PrintPreview
+          open={printOpen}
+          questions={questions}
+          meta={{
+            subject: subjectName(subjectId),
+            title: printTitle,
+          }}
+          onClose={() => setPrintOpen(false)}
+        />
 
         {/* 常规无页内退出；家长解锁后标题行有返回入口。拦截浏览器返回/刷新（计时不停，可续考） */}
         <RunExitGuard

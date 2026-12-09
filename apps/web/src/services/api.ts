@@ -2453,6 +2453,8 @@ export interface ExamPaperDetail {
  */
 export interface ExamSessionInfo {
   sessionId: number;
+  /** 试卷标题（exam_papers.title）；打印页眉展示试卷来源用。 */
+  paperTitle?: string;
   status?: 'in_progress' | 'submitted';
   deadlineAt: string;
   remainingSeconds: number;

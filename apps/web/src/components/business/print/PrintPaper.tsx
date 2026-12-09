@@ -39,6 +39,27 @@ interface PrintPaperProps {
 
 const CHOICE_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 
+/**
+ * Chromium 支持 @page margin box（Safari/Firefox 不支持）。支持时页眉改由 @page 每页重复，
+ * 打印时隐藏正文里的 .print-head，避免第 1 页标题位置与其他页不一致。
+ */
+let marginBoxSupport: boolean | null = null;
+function supportsPageMarginBox(): boolean {
+  if (marginBoxSupport !== null) return marginBoxSupport;
+  marginBoxSupport = false;
+  try {
+    const style = document.createElement('style');
+    style.textContent = '@page { @top-left { content: "x"; } }';
+    document.head.appendChild(style);
+    const text = style.sheet?.cssRules[0]?.cssText ?? '';
+    marginBoxSupport = text.includes('@top-left');
+    style.remove();
+  } catch {
+    // 解析器不支持时保持 false，退回第 1 页正文标题
+  }
+  return marginBoxSupport;
+}
+
 /** 选择题只印选项；填空题留短空白；主观题留长空白；未知题型按中等留白。 */
 function answerSpaceClass(type?: string): string | null {
   if (!type) return 'print-answer-blank--medium';
@@ -106,7 +127,14 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
   let lastText: string | null = null;
 
   return (
-    <div ref={ref} className="print-sheet" data-testid="print-sheet">
+    <div
+      ref={ref}
+      className={`print-sheet${supportsPageMarginBox() ? ' print-sheet--running-head' : ''}`}
+      data-testid="print-sheet"
+    >
+      {/* 打印时每页重复页眉（纸张上边距，不占正文）；支持 margin box 的浏览器会隐藏正文
+          标题，让第 1 页与后续页的页眉位置一致。页脚页码在 print.css 的 @page 里。 */}
+      <style>{`@page { @top-left { content: ${JSON.stringify(title)}; } @top-right { content: ${JSON.stringify(date)}; } }`}</style>
       <div className="print-head">
         <span>{title}</span>
         <span>{date}</span>

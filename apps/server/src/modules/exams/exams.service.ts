@@ -122,6 +122,7 @@ export class ExamsService {
         await this.finalizeSession(existing);
         return {
           sessionId: existing.id,
+          paperTitle: paper.title,
           status: 'submitted',
           deadlineAt: existing.deadline_at,
           remainingSeconds: 0,
@@ -131,6 +132,7 @@ export class ExamsService {
       // 续考：返回既有会话（deadline 不变）
       return {
         sessionId: existing.id,
+        paperTitle: paper.title,
         deadlineAt: existing.deadline_at,
         remainingSeconds: this.remainingSeconds(existing),
         questions: await this.loadQuestions(existing.paper_id),
@@ -147,6 +149,7 @@ export class ExamsService {
     });
     return {
       sessionId,
+      paperTitle: paper.title,
       deadlineAt,
       remainingSeconds: this.remainingSeconds({ deadline_at: deadlineAt }),
       questions: await this.loadQuestions(dto.paperId),
@@ -156,12 +159,15 @@ export class ExamsService {
   /** 会话状态（进行中）：题单 + 已答 map（只有 answerText，不泄露对错）+ 剩余秒数。超时自动收卷。 */
   async getSession(studentId: number, sessionId: number): Promise<SessionStateDto> {
     const session = await this.loadOwnedSession(studentId, sessionId);
+    const paper = await this.examPapersRepo.findById(session.paper_id);
+    const paperTitle = paper?.title ?? '';
     const questions = await this.loadQuestions(session.paper_id);
 
     if (session.status === 'submitted') {
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
       return {
         sessionId,
+        paperTitle,
         status: 'submitted',
         deadlineAt: session.deadline_at,
         remainingSeconds: 0,
@@ -176,6 +182,7 @@ export class ExamsService {
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
       return {
         sessionId,
+        paperTitle,
         status: 'submitted',
         deadlineAt: session.deadline_at,
         remainingSeconds: 0,
@@ -187,6 +194,7 @@ export class ExamsService {
     const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
     return {
       sessionId,
+      paperTitle,
       status: 'in_progress',
       deadlineAt: session.deadline_at,
       remainingSeconds: this.remainingSeconds(session),

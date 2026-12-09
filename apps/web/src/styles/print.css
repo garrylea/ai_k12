@@ -77,7 +77,7 @@
   width: 210mm;
   min-height: 297mm;
   margin: 0 auto;
-  padding: 14mm 12mm;
+  padding: 16mm 12mm 18mm;
   background: #fff;
   color: var(--text-primary);
   font-size: 10.5pt;
@@ -86,7 +86,16 @@
 }
 
 .print-sheet .md-prose { color: var(--text-primary); }
-.print-sheet .md-prose img { max-width: 100%; height: auto; break-inside: avoid; }
+/* 配图统一按试卷惯例的尺寸：高 30mm（约 3cm）为目标，小图放大、大图缩小，保持原比例；
+   4:3 约 40×30mm，2:1 的函数图象约 60×30mm；过宽的图再受栏宽 55% 约束。
+   只写 max-* 会让小图仍是原尺寸。 */
+.print-sheet .md-prose img {
+  height: 30mm;
+  width: auto;
+  max-width: 55%;
+  object-fit: contain;
+  break-inside: avoid;
+}
 
 .print-head {
   display: flex;
@@ -97,7 +106,7 @@
   margin-bottom: 5mm;
   border-bottom: 0.5pt solid #999;
   font-size: 9pt;
-  color: #333;
+  color: #4b5563;
 }
 
 .print-q { margin: 0 0 6mm; break-inside: avoid; }
@@ -194,5 +203,56 @@ body.print-open { overflow: hidden; }
     border-top: none;
   }
 
-  @page { size: A4; margin: 14mm 12mm; }
+  /* 支持 @page margin box 的浏览器：正文标题隐藏，页眉统一由 @page 每页重复（位置一致）；
+     不支持的浏览器保留正文标题，至少第 1 页有标题。 */
+  .print-sheet--running-head .print-head { display: none; }
+
+  /* 每页页脚页码。@page margin box 需 Chromium 支持（Safari 会忽略，不影响正文）。
+     页眉文案由 PrintPaper 内联 @page 提供（标题 + 日期）；三段 margin box 各带下边框，
+     拼成与预览一致的整条横线。 */
+  /* 顶边距 = 预览纸面的 16mm 内边距 + 页眉块高度（9pt×1.75 行高 + 2mm padding + 5mm margin），
+     让 PDF 里标题、横线、第一题的位置与预览逐毫米对齐（约 28.6mm）。 */
+  @page {
+    size: A4;
+    margin: 28.6mm 12mm 18mm;
+    /* 页眉文案由 PrintPaper 内联 @page 提供，这里只统一样式。
+       margin box 默认被拉满整个上边距，必须 bottom 对齐 + margin-bottom，
+       否则文字留在上边、边框被推到内容顶部，出现「标题—空白—横线—题目」的错序。 */
+    @top-left {
+      font-family: Inter, system-ui, -apple-system, 'PingFang SC', 'PingFang HK',
+        'Hiragino Sans GB', 'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans SC', sans-serif;
+      font-size: 9pt;
+      line-height: 1.75;
+      color: #4b5563;
+      padding-bottom: 2mm;
+      margin-bottom: 5mm;
+      vertical-align: bottom;
+      border-bottom: 0.5pt solid #999;
+    }
+    /* 空内容但保留边框，补上左右两段之间的横线 */
+    @top-center {
+      content: "";
+      margin-bottom: 5mm;
+      vertical-align: bottom;
+      border-bottom: 0.5pt solid #999;
+    }
+    @top-right {
+      font-family: Inter, system-ui, -apple-system, 'PingFang SC', 'PingFang HK',
+        'Hiragino Sans GB', 'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans SC', sans-serif;
+      font-size: 9pt;
+      line-height: 1.75;
+      color: #4b5563;
+      padding-bottom: 2mm;
+      margin-bottom: 5mm;
+      vertical-align: bottom;
+      border-bottom: 0.5pt solid #999;
+    }
+    @bottom-center {
+      content: "第 " counter(page) " 页 / 共 " counter(pages) " 页";
+      font-family: Inter, system-ui, -apple-system, 'PingFang SC', 'PingFang HK',
+        'Hiragino Sans GB', 'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans SC', sans-serif;
+      font-size: 9pt;
+      color: #4b5563;
+    }
+  }
 }

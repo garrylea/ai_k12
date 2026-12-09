@@ -41,6 +41,7 @@ const submitMock = vi.mocked(submitExamSession);
 
 const SESSION: ExamSessionInfo = {
   sessionId: 77,
+  paperTitle: '2025 年期末卷',
   status: 'in_progress',
   deadlineAt: new Date(Date.now() + 600000).toISOString(),
   remainingSeconds: 600,
@@ -159,6 +160,20 @@ describe('ExamRunPage 交卷发分交接', () => {
     // 必须显示"第 3 题"（卷内题号），而不是顺序位的"第 1/1 题"
     await waitFor(() => expect(screen.getByText('第 3 题')).toBeTruthy());
     expect(screen.queryByText('第 1/1 题')).toBeNull();
+  });
+
+  it('右上角「导出 PDF」打开打印预览：印整卷题干，且不提供「带答案」', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText('第 1 题')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText('导出 PDF'));
+
+    expect(await screen.findByRole('dialog', { name: '打印预览' })).toBeInTheDocument();
+    const sheet = await screen.findByTestId('print-sheet');
+    expect(sheet).toHaveTextContent('数学考试 · 2025 年期末卷（1 题）');
+    expect(sheet).toHaveTextContent('1 + 1 = ?');
+    // 考试中打印不泄露答案：没有「带答案」勾选
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
   it('切后台后回到前台：倒计时按 deadlineAt 校正，不按 interval tick 数漂移', async () => {

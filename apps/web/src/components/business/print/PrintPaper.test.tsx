@@ -24,6 +24,15 @@ describe('PrintPaper', () => {
     expect(screen.getByText('2026-11-18')).toBeTruthy();
   });
 
+  it('打印时每页重复页眉：内联 @page 写入标题与日期', () => {
+    render(<PrintPaper meta={{ subject: '数学', date: '2026-11-18' }} questions={[q({})]} />);
+    const css = document.querySelector('.print-sheet style')?.textContent ?? '';
+    expect(css).toContain('@page');
+    expect(css).toContain('@top-left');
+    expect(css).toContain('"数学专项 · 1 题"');
+    expect(css).toContain('"2026-11-18"');
+  });
+
   it('相邻同材料只印一次，不相邻同材料各印一次', () => {
     render(
       <PrintPaper

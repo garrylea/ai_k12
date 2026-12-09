@@ -252,6 +252,7 @@ describe('ExamsService.createSession', () => {
     expect(arg).toMatchObject({ studentId: 1, paperId: 5, subjectId: 1, durationMinutes: 30 });
     expect(arg.deadlineAt.getTime()).toBeGreaterThan(Date.now() + 29 * 60000);
     expect(r.sessionId).toBe(1);
+    expect(r.paperTitle).toBe('2025 年期末卷');
     expect(r.questions).toHaveLength(3);
     expect(r.questions[0]).toEqual({ questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, materialPosition: null });
     expect(r.remainingSeconds).toBeGreaterThanOrEqual(1790);
@@ -936,6 +937,7 @@ describe('ExamsService.getSession', () => {
     });
     const r = await mkSvc(deps).getSession(1, 77);
     expect(r.status).toBe('in_progress');
+    expect(r.paperTitle).toBe('2025 年期末卷');
     expect(r.deadlineAt).toEqual(deadlineAt);
     expect(r.remainingSeconds).toBeGreaterThan(0);
     expect(r.questions).toHaveLength(3);

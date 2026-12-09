@@ -97,7 +97,9 @@ export function PrintPreview({
   return createPortal(
     <div className="print-portal" role="dialog" aria-modal="true" aria-label="打印预览">
       <div className="print-toolbar">
-        <p className="print-toolbar-hint">在打印面板中选择「另存为 PDF」，并关闭「页眉和页脚」</p>
+        <p className="print-toolbar-hint">
+          在打印面板左侧「更多设置」里取消勾选「页眉和页脚」，再选「另存为 PDF」；否则浏览器会多印网址和日期
+        </p>
         <div className="print-toolbar-actions">
           {canIncludeAnswers && (
             <label className="print-answer-toggle">
