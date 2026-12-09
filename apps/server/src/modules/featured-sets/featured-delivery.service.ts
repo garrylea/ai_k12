@@ -83,8 +83,8 @@ export class FeaturedDeliveryService {
       await conn.beginTransaction();
 
       // FOR UPDATE 只在传入事务连接时真正锁行；连接必须透传到下面三次仓储调用。
-      const pub = await this.repository.findOpenPublication(publicationId, gradeCode, conn);
-      // 年级不匹配 / 已撤回 / 全部下架同口径 1002，不泄露 publication 是否存在、不写已读。
+      const pub = await this.repository.findOpenPublication(publicationId, gradeCode, studentId, conn);
+      // 年级不匹配 / 已撤回 / 全部下架 / 本人推荐同口径 1002，不泄露 publication 是否存在、不写已读。
       if (!pub) {
         throw new NotFoundException({ code: 1002, message: '精选内容不存在或已下架' });
       }

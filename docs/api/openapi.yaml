@@ -9104,8 +9104,8 @@ paths:
       tags: [StudentFeaturedSets]
       summary: 精选题单完整列表（学生）
       description: >-
-        当前年级（resolveGradeInfo 的 grade_N code）+ published + 至少一题在架的完整列表，按 published_at DESC。
-        pageSize 固定 20；studentId 只取 JWT sub。
+        当前年级（resolveGradeInfo 的 grade_N code）+ published + 至少一题在架 + 非本人推荐的完整列表，
+        按 published_at DESC。pageSize 固定 20；studentId 只取 JWT sub。
       operationId: listStudentFeaturedSets
       security: [{ bearerAuth: [] }]
       parameters:
@@ -9206,9 +9206,9 @@ paths:
       tags: [StudentFeaturedSets]
       summary: 打开精选题单（建服务端 session + 幂等标已读）
       description: >-
-        单事务：FOR UPDATE 锁 publication → 校验 withdrawn_at IS NULL、学生当前年级匹配、至少一题在架
-        → 服务端生成 sessionUid 建 special_practice_sessions（写 featured_publication_id）→ 幂等标已读。
-        年级不符/已撤回/全部下架均 404/1002，不泄露 publication 是否存在、不写已读。
+        单事务：FOR UPDATE 锁 publication → 校验 withdrawn_at IS NULL、学生当前年级匹配、至少一题在架、
+        本人未推荐过该题集 → 服务端生成 sessionUid 建 special_practice_sessions（写 featured_publication_id）
+        → 幂等标已读。年级不符/已撤回/全部下架/本人推荐均 404/1002，不泄露 publication 是否存在、不写已读。
         显式 @HttpCode(200)。
       operationId: openStudentFeaturedSetPublication
       security: [{ bearerAuth: [] }]
@@ -9226,7 +9226,7 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/StudentFeaturedSetOpenResponse'
-        '404': { description: 年级不符 / 已撤回 / 全部下架（code=1002） }
+        '404': { description: 年级不符 / 已撤回 / 全部下架 / 本人推荐（code=1002） }
         '403': { description: 非 student（code=1005）/ 订阅过期（code=2001） }
 
   # Research Featured Sets（教研精选题单，2026-11-28）

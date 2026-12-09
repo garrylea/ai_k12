@@ -2,6 +2,14 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-08 精选题单不再投递给推荐者本人
+
+**问题**：学生把做过的题推荐给教研员，审核发布后，该生自己也会在「精选题单」Tab 和训练首页 Banner 收到这套题。推荐的前提就是本人已做过，再投回给本人没有意义。
+
+**修复**：学生列表 `listStudentPublications`、未读摘要 `unreadSummary`（计数与 latest 两条）、打开 `findOpenPublication` 三处统一增加 `NOT EXISTS (featured_question_set_recommendations WHERE set_id = p.set_id AND student_id = ?)`；`findOpenPublication` 新增 `studentId` 入参，推荐者强行 open 与年级不符/已撤回/全部下架同口径 404/1002，不写已读。推荐票仍保留用于教研端的推荐人数与年级分布聚合。
+
+**验证**：真实库验证 4 条 SQL 语法通过；server 全量 232 文件 / 3143 条通过；`tsc --noEmit` 通过。
+
 ## 2026-12-08 精选题单 Banner 按学科 + 按题型「全选」改为勾选组件
 
 - **精选题单串科**：`TrainingHomePage` 是分学科落地页，但未读 Banner 调 `unread-count` 未带学科，数学投递会出现在语文/英语页。现在 `getFeaturedUnreadSummary(subjectId)` 带上当前学科，服务端 `unreadSummary` 可选按 `featured_question_sets.subject_id` 过滤；不传仍为全学科口径（全局角标）。跨学科列表仍只在「精选题单」Tab。

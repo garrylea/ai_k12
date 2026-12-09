@@ -151,7 +151,7 @@ describe('FeaturedDeliveryService', () => {
     expect(pool.getConnection).toHaveBeenCalledTimes(1);
     expect(conn.beginTransaction).toHaveBeenCalledTimes(1);
     expect(pool.execute).not.toHaveBeenCalled();
-    expect(repository.findOpenPublication).toHaveBeenCalledWith(22, 'grade_7', conn);
+    expect(repository.findOpenPublication).toHaveBeenCalledWith(22, 'grade_7', 9, conn);
     expect(specialSessions.upsertSession).toHaveBeenCalledWith(expect.anything(), conn);
     expect(repository.markRead).toHaveBeenCalledWith(22, 9, conn);
     expect(repository.markRead.mock.invocationCallOrder[0])

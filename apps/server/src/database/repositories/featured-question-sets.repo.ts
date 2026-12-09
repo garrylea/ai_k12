@@ -474,7 +474,10 @@ export class FeaturedQuestionSetsRepository {
     }
   }
 
-  /** 学生完整列表：目标年级 + published + 至少一题在架；questionCount 取当前在架题数。 */
+  /**
+   * 学生完整列表：目标年级 + published + 至少一题在架 + 该生未推荐过本题集。
+   * questionCount 取当前在架题数。
+   */
   async listStudentPublications(
     studentId: number,
     gradeCode: string,
@@ -486,8 +489,12 @@ export class FeaturedQuestionSetsRepository {
          SELECT p.id, ${AVAILABLE_COUNT_SQL} AS available_count
            FROM featured_question_set_publications p
            WHERE p.withdrawn_at IS NULL AND p.grade_code = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM featured_question_set_recommendations fr
+                WHERE fr.set_id = p.set_id AND fr.student_id = ?
+             )
        ) t WHERE t.available_count > 0`,
-      [gradeCode],
+      [gradeCode, studentId],
     );
     const total = Number(countRows[0]?.cnt ?? 0);
     const offset = Math.max(0, (page - 1) * pageSize);
@@ -514,13 +521,17 @@ export class FeaturedQuestionSetsRepository {
              JOIN featured_question_sets s ON s.id = p.set_id
              JOIN subjects subj ON subj.id = s.subject_id
             WHERE p.withdrawn_at IS NULL AND p.grade_code = ?
+              AND NOT EXISTS (
+                SELECT 1 FROM featured_question_set_recommendations fr
+                 WHERE fr.set_id = p.set_id AND fr.student_id = ?
+              )
          ) t
          LEFT JOIN featured_question_set_reads r
                 ON r.publication_id = t.publication_id AND r.student_id = ?
         WHERE t.available_count > 0
         ORDER BY t.published_at DESC
         LIMIT ? OFFSET ?`,
-      [gradeCode, studentId, pageSize, offset],
+      [gradeCode, studentId, studentId, pageSize, offset],
     );
 
     return {
@@ -539,7 +550,7 @@ export class FeaturedQuestionSetsRepository {
   }
 
   /**
-   * 未读数与最新一条；口径与学生列表一致（published / 目标年级 / 在架 / 未读）。
+   * 未读数与最新一条；口径与学生列表一致（published / 目标年级 / 在架 / 未读 / 非本人推荐）。
    * subjectId 可选：训练首页 Banner 按当前学科过滤，避免数学投递出现在其它学科页。
    */
   async unreadSummary(
@@ -553,15 +564,20 @@ export class FeaturedQuestionSetsRepository {
             SELECT 1 FROM featured_question_sets fs
              WHERE fs.id = p.set_id AND fs.subject_id = ?
           )`;
+    // 推荐者已做过这套题，不再作为接收人（与列表、open 同口径）。
     const params = subjectId === undefined
-      ? [gradeCode, studentId]
-      : [gradeCode, subjectId, studentId];
+      ? [gradeCode, studentId, studentId]
+      : [gradeCode, subjectId, studentId, studentId];
 
     const [countRows] = await this.pool.execute<(RowDataPacket & { c: number | string })[]>(
       `SELECT COUNT(*) AS c FROM (
          SELECT p.id, ${AVAILABLE_COUNT_SQL} AS available_count
            FROM featured_question_set_publications p
           WHERE p.withdrawn_at IS NULL AND p.grade_code = ?${subjectSql}
+            AND NOT EXISTS (
+              SELECT 1 FROM featured_question_set_recommendations fr
+               WHERE fr.set_id = p.set_id AND fr.student_id = ?
+            )
             AND NOT EXISTS (
               SELECT 1 FROM featured_question_set_reads r
                WHERE r.publication_id = p.id AND r.student_id = ?
@@ -577,6 +593,10 @@ export class FeaturedQuestionSetsRepository {
       `SELECT p.id AS publicationId, p.title
          FROM featured_question_set_publications p
         WHERE p.withdrawn_at IS NULL AND p.grade_code = ?${subjectSql}
+          AND NOT EXISTS (
+            SELECT 1 FROM featured_question_set_recommendations fr
+             WHERE fr.set_id = p.set_id AND fr.student_id = ?
+          )
           AND NOT EXISTS (
             SELECT 1 FROM featured_question_set_reads r
              WHERE r.publication_id = p.id AND r.student_id = ?
@@ -604,6 +624,7 @@ export class FeaturedQuestionSetsRepository {
   async findOpenPublication(
     publicationId: number,
     gradeCode: string,
+    studentId: number,
     executor?: PoolConnection,
   ): Promise<OpenPublicationResult | null> {
     const db = executor ?? this.pool;
@@ -617,8 +638,12 @@ export class FeaturedQuestionSetsRepository {
          FROM featured_question_set_publications p
          JOIN featured_question_sets s ON s.id = p.set_id
         WHERE p.id = ? AND p.grade_code = ? AND p.withdrawn_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM featured_question_set_recommendations fr
+             WHERE fr.set_id = p.set_id AND fr.student_id = ?
+          )
         FOR UPDATE`,
-      [publicationId, gradeCode],
+      [publicationId, gradeCode, studentId],
     );
     const pub = pubRows[0];
     if (!pub) return null;

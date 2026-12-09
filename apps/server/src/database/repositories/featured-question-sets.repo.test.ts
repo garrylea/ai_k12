@@ -339,7 +339,7 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
     available_count: 5,
   };
 
-  it('listStudentPublications 只查目标年级、published 且至少一题在架（分页走 pool.query）', async () => {
+  it('listStudentPublications 只查目标年级、published、至少一题在架且排除本人推荐（分页走 pool.query）', async () => {
     const { repo, execute, query } = repoWithPool();
     execute.mockResolvedValueOnce([[{ cnt: 1 }], []]); // 总数
     query.mockResolvedValueOnce([[pubRow], []]);        // 分页列表
@@ -367,7 +367,11 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
     expect(sqlOf(listCall)).toContain('withdrawn_at IS NULL');
     expect(sqlOf(listCall)).toContain('grade_code = ?');
     expect(sqlOf(listCall)).toContain('available_count > 0');
-    expect(paramsOf(listCall)).toEqual(['grade_7', 9, 20, 0]);
+    expect(sqlOf(listCall)).toContain('featured_question_set_recommendations');
+    expect(paramsOf(listCall)).toEqual(['grade_7', 9, 9, 20, 0]);
+    // 总数查询同样排除本人推荐：先 grade、再 studentId。
+    expect(sqlOf(execute.mock.calls[0])).toContain('featured_question_set_recommendations');
+    expect(paramsOf(execute.mock.calls[0])).toEqual(['grade_7', 9]);
     expect(execute).toHaveBeenCalledTimes(1); // LIMIT ? 绝不走 execute
   });
 
@@ -380,7 +384,7 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
 
     expect(out.items).toEqual([]);
     expect(out.total).toBe(1);
-    expect(paramsOf(query.mock.calls[0])).toEqual(['grade_7', 9, 20, 1960]);
+    expect(paramsOf(query.mock.calls[0])).toEqual(['grade_7', 9, 9, 20, 1960]);
   });
 
   it('unreadSummary 返回 count 与最新未读 publication', async () => {
@@ -396,9 +400,11 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
 
     expect(sqlOf(execute.mock.calls[0])).toContain('withdrawn_at IS NULL');
     expect(sqlOf(execute.mock.calls[0])).toContain('available_count > 0');
-    expect(paramsOf(execute.mock.calls[0])).toEqual(['grade_7', 9]);
+    expect(sqlOf(execute.mock.calls[0])).toContain('featured_question_set_recommendations');
+    expect(paramsOf(execute.mock.calls[0])).toEqual(['grade_7', 9, 9]);
     expect(sqlOf(execute.mock.calls[1])).toContain('withdrawn_at IS NULL');
-    expect(paramsOf(execute.mock.calls[1])).toEqual(['grade_7', 9]);
+    expect(sqlOf(execute.mock.calls[1])).toContain('featured_question_set_recommendations');
+    expect(paramsOf(execute.mock.calls[1])).toEqual(['grade_7', 9, 9]);
     expect(sqlOf(execute.mock.calls[1])).toContain('LIMIT 1');
   });
 
@@ -414,9 +420,9 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
     });
 
     expect(sqlOf(execute.mock.calls[0])).toContain('fs.subject_id = ?');
-    expect(paramsOf(execute.mock.calls[0])).toEqual(['grade_7', 2, 9]);
+    expect(paramsOf(execute.mock.calls[0])).toEqual(['grade_7', 2, 9, 9]);
     expect(sqlOf(execute.mock.calls[1])).toContain('fs.subject_id = ?');
-    expect(paramsOf(execute.mock.calls[1])).toEqual(['grade_7', 2, 9]);
+    expect(paramsOf(execute.mock.calls[1])).toEqual(['grade_7', 2, 9, 9]);
   });
 
   it('unreadSummary 无未读时 latest 为 null', async () => {
@@ -441,7 +447,7 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
       ], []]);
     const { repo } = repoWithConn(conn);
 
-    const out = await repo.findOpenPublication(22, 'grade_7', conn as never);
+    const out = await repo.findOpenPublication(22, 'grade_7', 9, conn as never);
 
     expect(out).toEqual({
       publicationId: 22,
@@ -460,7 +466,8 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
     expect(sqlOf(conn.execute.mock.calls[0])).toContain('p.grade_code = ?');
     // 设计 §6.1 步骤 1：open 事务内先锁 publication，避免并发撤回/重发读到旧题单。
     expect(sqlOf(conn.execute.mock.calls[0])).toContain('FOR UPDATE');
-    expect(paramsOf(conn.execute.mock.calls[0])).toEqual([22, 'grade_7']);
+    expect(sqlOf(conn.execute.mock.calls[0])).toContain('featured_question_set_recommendations');
+    expect(paramsOf(conn.execute.mock.calls[0])).toEqual([22, 'grade_7', 9]);
     expect(sqlOf(conn.execute.mock.calls[1])).toContain('ORDER BY fqsi.sort_order, q.sub_no');
     expect(sqlOf(conn.execute.mock.calls[1])).toContain('q.is_active = 1');
     expect(paramsOf(conn.execute.mock.calls[1])).toEqual([7]);
@@ -470,7 +477,7 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
     const { repo, execute } = repoWithPool();
     execute.mockResolvedValueOnce([[], []]);
 
-    await expect(repo.findOpenPublication(22, 'grade_7')).resolves.toBeNull();
+    await expect(repo.findOpenPublication(22, 'grade_7', 9)).resolves.toBeNull();
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
@@ -480,7 +487,7 @@ describe('FeaturedQuestionSetsRepository — 学生投递', () => {
       .mockResolvedValueOnce([[{ publication_id: 22, set_id: 7, title: '旧题单', subject_id: 1 }], []])
       .mockResolvedValueOnce([[], []]); // 无任何在架题
 
-    await expect(repo.findOpenPublication(22, 'grade_7')).resolves.toBeNull();
+    await expect(repo.findOpenPublication(22, 'grade_7', 9)).resolves.toBeNull();
     expect(execute).toHaveBeenCalledTimes(2);
   });
 

@@ -996,14 +996,14 @@ Body（可选）：`{olderThanHours?: number}`，缺省 24，范围 1–720，�
 
 | 方法 | 路径 | HTTP | 说明 |
 |---|---|---|---|
-| GET | `/api/student/featured-sets?page=1` | 200 | 完整列表（当前年级 / published / 至少一题在架） |
+| GET | `/api/student/featured-sets?page=1` | 200 | 完整列表（当前年级 / published / 至少一题在架 / 非本人推荐） |
 | GET | `/api/student/featured-sets/unread-count?subjectId=` | 200 | 未读摘要（角标与 Banner）；`subjectId` 可选，指定时只统计该学科 |
 | POST | `/api/student/featured-sets/recommend` | **201** | 推荐题集（Nest `@Post` 默认） |
 | POST | `/api/student/featured-sets/publications/{id}/open` | **200** | 打开题单（显式 `@HttpCode(200)`） |
 
 **1. `GET /api/student/featured-sets`（200）**
 
-Query：`page`（正整数，缺省 1，非法 1001）；`pageSize` 固定 20。年级取 `resolveGradeInfo(student.grade)?.code`（`grade_N`），解析失败 1001。只返回 `withdrawn_at IS NULL` 且 `grade_code` 匹配且当前至少 1 道在架题的 publication，按 `published_at DESC` 分页。返回（`StudentFeaturedSetListResponse`）：
+Query：`page`（正整数，缺省 1，非法 1001）；`pageSize` 固定 20。年级取 `resolveGradeInfo(student.grade)?.code`（`grade_N`），解析失败 1001。只返回 `withdrawn_at IS NULL` 且 `grade_code` 匹配且当前至少 1 道在架题、且该生未推荐过该题集（`featured_question_set_recommendations` 无票）的 publication，按 `published_at DESC` 分页。返回（`StudentFeaturedSetListResponse`）：
 
 ```json
 {"items":[{"publicationId":12,"setId":7,"title":"七年级数学期末高频错题","subjectId":1,"subjectName":"数学","questionCount":8,"publishedAt":"2026-11-28T10:00:00.000Z","isRead":false}],"page":1,"pageSize":20,"total":3}
@@ -1035,7 +1035,7 @@ Body：`{questionIds: number[]}`。校验顺序固定：① 去重后 1～20 且
 
 **4. `POST /api/student/featured-sets/publications/{id}/open`（200）**
 
-单连接事务内：① `SELECT ... FOR UPDATE` 锁 publication；② 校验 `withdrawn_at IS NULL`、学生当前 `grade_N = grade_code`、至少 1 道在架题，任一不满足 → 404/1002（**不泄露 publication 是否存在、不写已读**）；③ 服务端生成 `sessionUid` 并建 `special_practice_sessions`（写 `featured_publication_id`）；④ 幂等写 `featured_question_set_reads`；⑤ 提交后返回（`StudentFeaturedSetOpenResponse`）：
+单连接事务内：① `SELECT ... FOR UPDATE` 锁 publication；② 校验 `withdrawn_at IS NULL`、学生当前 `grade_N = grade_code`、至少 1 道在架题、该生未推荐过该题集，任一不满足 → 404/1002（**不泄露 publication 是否存在、不写已读**）；③ 服务端生成 `sessionUid` 并建 `special_practice_sessions`（写 `featured_publication_id`）；④ 幂等写 `featured_question_set_reads`；⑤ 提交后返回（`StudentFeaturedSetOpenResponse`）：
 
 ```json
 {"mode":"featured","sessionUid":"9b92...","subjectId":1,"title":"七年级数学期末高频错题","questions":[{"questionId":101,"text":"...","type":"choice","options":[{"label":"A","text":"..."}],"materialText":null,"materialUrl":null,"subNo":1,"materialPosition":null,"source":"bank","questionNo":3}]}
@@ -2617,7 +2617,7 @@ judge/stream（HTTP 200，text/event-stream）
   → POST /api/research/featured-sets/{id}/publish {title, gradeCode}
       → 锁题集、禁用 rejected；有效同年级只改标题，否则新增 publication（独立标题 + reach_count 快照）、置 approved
       → 200 {publicationId}
-  → 学生 GET /api/student/featured-sets → 当前 grade_N / published / 至少一题在架的完整列表
+  → 学生 GET /api/student/featured-sets → 当前 grade_N / published / 至少一题在架 / 非本人推荐的完整列表
     学生 GET /api/student/featured-sets/unread-count?subjectId= → {count, latest}（训练首页 Banner，按当前学科）
   → POST /api/student/featured-sets/publications/{id}/open
       → 事务：FOR UPDATE 锁 publication → 校验年级/状态/在架 → 建服务端 session
