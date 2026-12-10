@@ -44,20 +44,27 @@ const PEN_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   + '</svg>',
 )}") 3 21, crosshair`;
 
-/** 橡皮光标：空心圆圈（用光标形状提示「擦到哪儿」），白色打底保证深色/浅色画板上都看得见；
+/** 橡皮光标：空心圆圈（用光标形状提示「擦到哪儿」），直径跟随属性条的橡皮大小 —— 圆圈就是实际擦除范围，
+ *  调大调小在画布上立刻看得见；白色打底保证深色/浅色画板上都看得见；
  *  热点在圆心，与笔形光标一样带 crosshair 兜底 */
-const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">'
-  + '<circle cx="14" cy="14" r="10" fill="none" stroke="#ffffff" stroke-width="4"/>'
-  + '<circle cx="14" cy="14" r="10" fill="none" stroke="#1f2937" stroke-width="1.6"/>'
-  + '</svg>',
-)}") 14 14, crosshair`;
+function eraserCursor(size: number): string {
+  const r = Math.max(1, size / 2);
+  const pad = 3; // 描边留白：不留的话圆环会被光标图裁掉半边
+  const box = Math.ceil(2 * (r + pad));
+  const c = box / 2;
+  return `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${box}" height="${box}" viewBox="0 0 ${box} ${box}">`
+    + `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="#ffffff" stroke-width="4"/>`
+    + `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="#1f2937" stroke-width="1.6"/>`
+    + '</svg>',
+  )}") ${c} ${c}, crosshair`;
+}
 
 /** 各工具的画布光标（手写笔用笔形光标，橡皮用圆圈圈出擦除范围，其余绘制工具用十字准星对齐落点） */
-function cursorForTool(t: Tool): string {
+function cursorForTool(t: Tool, eraserSize: number): string {
   if (t === 'select') return 'default';
   if (t === 'text') return 'text';
-  if (t === 'eraser') return ERASER_CURSOR;
+  if (t === 'eraser') return eraserCursor(eraserSize);
   if (t === 'pen') return PEN_CURSOR;
   return 'crosshair';
 }
@@ -152,6 +159,13 @@ const LINE_WIDTH_MIN = 1;
 const LINE_WIDTH_MAX = 8;
 const LINE_WIDTH_STEP = 0.5;
 
+/** 橡皮直径范围（CSS px）：选中橡皮时线宽滑杆改调它（同一个滑杆，标签/读数跟着换）。
+ *  小橡皮（6）擦密集笔画不误伤，大橡皮（60）擦大面积不用来回蹭；默认 20 ≈ 原来的手感（2px 笔迹外扩 10px）。 */
+const ERASER_SIZE_MIN = 6;
+const ERASER_SIZE_MAX = 60;
+const ERASER_SIZE_STEP = 2;
+const ERASER_SIZE_DEFAULT = 20;
+
 /** 属性条墨色。`value = null` = 不写死颜色、跟随主题墨色（日间深 / 夜间浅，永远看得见）；
  *  其余为固定色，日夜主题下都保持原色（判题快照是白底，也照原色导出）。 */
 const INK_COLORS: ReadonlyArray<{ key: string; label: string; value: string | null; swatch: string }> = [
@@ -189,9 +203,8 @@ const CENTER_DOT_R = 3;
 /** 「点」工具直径（CSS px）：落点是一根单点笔迹，渲染半径 = DOT_SIZE / 2（drawStroke 对单点笔迹按 size/2 画实心圆） */
 const DOT_SIZE = 10;
 
-/** 橡皮命中容差（CSS px）：笔迹基准线宽之外再放宽 8px（沿用原 `size + 8`，宽松好擦）。
- *  注意：这是「够不够得着」的擦除手感，不要拿它当选中起手的容差，见下。 */
-const ERASER_HIT_SLOP = 8;
+/** 橡皮的擦除半径 = 橡皮直径 / 2（属性条可调），再加笔迹半宽：圆圈光标压到哪条笔迹，哪条就整条擦掉。
+ *  不要再退回「固定外扩 8px」——那样橡皮手感与大小无关，小笔画密集处一擦就误伤。 */
 
 /** 选中工具的起手命中容差（CSS px）：从墨迹边缘只外扩 3px（手写笔线宽 2px → 共 4px 判定）。
  *  起手判定要严格：手写笔迹短促密集，容差一宽（曾与橡皮共用 10px），贴着笔画拖框会被判成
@@ -213,7 +226,7 @@ function distToSegmentSq(px: number, py: number, x1: number, y1: number, x2: num
 
 /** 是否命中某条笔迹：点到笔迹中心线的最近距离 ≤ threshold。
  *  容差由调用方给，两处语义不同：
- *  - 橡皮：`stroke.size + ERASER_HIT_SLOP`（宽松，好擦）；
+ *  - 橡皮：`橡皮直径 / 2 + stroke.size / 2`（按可见圆圈，见上）；
  *  - 选中起手（点选/起手拖框）：`stroke.size / 2 + SELECT_HIT_SLOP`（严格，见常量注释）。 */
 function hitStroke(stroke: Stroke, x: number, y: number, threshold: number): boolean {
   const pts = stroke.points;
@@ -808,6 +821,9 @@ export function DraftWhiteboard({
   const [inkColor, setInkColor] = useState<string | null>(DEFAULT_INK_STYLE.color);
   const [lineWidth, setLineWidth] = useState<number>(DEFAULT_INK_STYLE.width);
   const [lineDashed, setLineDashed] = useState<boolean>(DEFAULT_INK_STYLE.dashed);
+  // 橡皮直径：与笔迹线宽各存一份，滑杆按工具切换绑定（见属性条）；ref 供 dep-free 的擦除手势读取
+  const [eraserSize, setEraserSize] = useState<number>(ERASER_SIZE_DEFAULT);
+  const eraserSizeRef = useRef(ERASER_SIZE_DEFAULT);
   const styleRef = useRef<InkStyle>(DEFAULT_INK_STYLE);
   const strokesRef = useRef<Stroke[]>([]);
   const drawingRef = useRef(false);
@@ -2104,6 +2120,11 @@ export function DraftWhiteboard({
     redraw();
   }, [inkColor, lineWidth, lineDashed, redraw]);
 
+  // 橡皮大小只影响擦除命中与光标（不需要重绘），指针手势经 ref 读取
+  useEffect(() => {
+    eraserSizeRef.current = eraserSize;
+  }, [eraserSize]);
+
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
@@ -2114,14 +2135,17 @@ export function DraftWhiteboard({
   };
 
   const eraseAt = (x: number, y: number) => {
+    // 命中半径 = 橡皮半径 + 笔迹半宽：与圆圈光标的可见范围一致，调小才真的能避让密集笔画
+    const r = eraserSizeRef.current / 2;
     const strokesBefore = strokesRef.current.length;
-    strokesRef.current = strokesRef.current.filter((s) => !hitStroke(s, x, y, s.size + ERASER_HIT_SLOP));
+    strokesRef.current = strokesRef.current.filter((s) => !hitStroke(s, x, y, r + s.size / 2));
     const strokesChanged = strokesRef.current.length !== strokesBefore;
-    // 文本按可见包围盒整段擦除；4px 与选中/点选一致，让字形边缘也好擦。
+    // 文本按可见包围盒整段擦除；下限沿用原来的 4px，小橡皮也能擦到字形边缘
+    const textSlop = Math.max(4, r);
     const hitTextIds = new Set<string>();
     for (const t of textsRef.current) {
       const b = textBounds(t);
-      if (x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4) {
+      if (x >= b.x - textSlop && x <= b.x + b.w + textSlop && y >= b.y - textSlop && y <= b.y + b.h + textSlop) {
         hitTextIds.add(t.id);
       }
     }
@@ -2477,7 +2501,7 @@ export function DraftWhiteboard({
       className="absolute inset-0 w-full h-full"
       // 所有工具 canvas 都接管指针（贴图本体穿透，选中/拖动/缩放控制点由各自层接事件）；
       // scroll-y 两指平移走 canvas 指针逻辑（touch-action:none 拦截原生手势）
-      style={{ touchAction: 'none', pointerEvents: 'auto', cursor: cursorForTool(tool) }}
+      style={{ touchAction: 'none', pointerEvents: 'auto', cursor: cursorForTool(tool, eraserSize) }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -2564,7 +2588,7 @@ export function DraftWhiteboard({
         </button>
       </div>
       {/* 属性条：墨色（黑/红/绿/蓝）+ 线型（实线/虚线）+ 线宽滑杆。
-          只作用于之后新画的笔迹，已画的不改；橡皮/选中/贴图与它无关（没有禁用态，避免多一种状态）。
+          只作用于之后新画的笔迹，已画的不改；选中橡皮时滑杆改调橡皮大小（标签/读数跟着换）。
           flex-wrap：25% 窄宽度下折行，不把画布挤出去。 */}
       <div className="shrink-0 flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-1.5 border-b border-[var(--bg-subtle)]">
         <div className="flex items-center gap-1" role="group" aria-label="笔迹颜色">
@@ -2610,18 +2634,18 @@ export function DraftWhiteboard({
         </div>
         <span className="w-px h-4 bg-[var(--bg-subtle)]" aria-hidden="true" />
         <label className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
-          <span className="shrink-0">线宽</span>
+          <span className="shrink-0">{tool === 'eraser' ? '橡皮' : '线宽'}</span>
           <input
             type="range"
-            min={LINE_WIDTH_MIN}
-            max={LINE_WIDTH_MAX}
-            step={LINE_WIDTH_STEP}
-            value={lineWidth}
-            onChange={(e) => setLineWidth(Number(e.target.value))}
-            aria-label="线宽"
+            min={tool === 'eraser' ? ERASER_SIZE_MIN : LINE_WIDTH_MIN}
+            max={tool === 'eraser' ? ERASER_SIZE_MAX : LINE_WIDTH_MAX}
+            step={tool === 'eraser' ? ERASER_SIZE_STEP : LINE_WIDTH_STEP}
+            value={tool === 'eraser' ? eraserSize : lineWidth}
+            onChange={(e) => (tool === 'eraser' ? setEraserSize(Number(e.target.value)) : setLineWidth(Number(e.target.value)))}
+            aria-label={tool === 'eraser' ? '橡皮大小' : '线宽'}
             className="w-20 accent-[var(--brand-500)]"
           />
-          <span className="w-6 shrink-0 text-right tabular-nums">{lineWidth}</span>
+          <span className="w-6 shrink-0 text-right tabular-nums">{tool === 'eraser' ? eraserSize : lineWidth}</span>
         </label>
       </div>
       {/* 画布区：相对定位容器——圆规/三角形的状态提示与操作以浮条压在其顶部。

@@ -1048,6 +1048,65 @@ describe('草稿白板：属性条（墨色 / 线型 / 线宽）', () => {
   });
 });
 
+describe('草稿白板：橡皮大小（选中橡皮后滑杆改调橡皮直径）', () => {
+  const eraserSlider = (c: Element) => c.querySelector('input[aria-label="橡皮大小"]') as HTMLInputElement;
+  const setEraserSize = (c: Element, value: string) => {
+    fireEvent.change(eraserSlider(c), { target: { value } });
+  };
+  const tapEraser = (canvas: Element, x: number, y: number) => {
+    fireEvent.pointerDown(canvas, { pointerId: 61, pointerType: 'mouse', button: 0, clientX: x, clientY: y });
+    fireEvent.pointerUp(canvas, { pointerId: 61, pointerType: 'mouse', clientX: x, clientY: y });
+  };
+
+  it('选中橡皮时滑杆改调橡皮大小，切回手写笔恢复线宽，两者互不影响', () => {
+    const { container } = setup();
+    expect(container.querySelector('input[aria-label="线宽"]')).toBeTruthy();
+
+    pickTool(container, '橡皮');
+    expect(container.querySelector('input[aria-label="线宽"]')).toBeNull();
+    expect(eraserSlider(container).value).toBe('20');
+
+    setEraserSize(container, '44');
+    expect(eraserSlider(container).value).toBe('44');
+
+    pickTool(container, '手写笔');
+    const width = container.querySelector('input[aria-label="线宽"]') as HTMLInputElement;
+    expect(width.value).toBe('2'); // 笔迹线宽没被橡皮大小带跑
+
+    // 橡皮大小也保留：再切回橡皮还是 44
+    pickTool(container, '橡皮');
+    expect(eraserSlider(container).value).toBe('44');
+  });
+
+  it('小橡皮擦不到 8px 外的笔画，调大后同一位置一次擦掉两条', () => {
+    const { container, canvas } = setup();
+    penLine(canvas, 100);
+    penLine(canvas, 160);
+    pickTool(container, '橡皮');
+
+    setEraserSize(container, '6'); // 半径 3 + 笔迹半宽 1 = 4px，够不着 8px 外
+    tapEraser(canvas, 150, 108);
+    expect(getDraft('q1')).toHaveLength(2);
+
+    setEraserSize(container, '60'); // 半径 30 + 1 = 31px，两条都在圈内
+    tapEraser(canvas, 150, 130);
+    expect(getDraft('q1')).toHaveLength(0);
+  });
+
+  it('橡皮光标圆圈跟着大小变（调大后光标图也变大）', () => {
+    const { container, canvas } = setup();
+    pickTool(container, '橡皮');
+    const small = canvas.style.cursor;
+
+    setEraserSize(container, '60');
+    const big = canvas.style.cursor;
+
+    expect(small).toContain('data:image/svg+xml');
+    expect(big).toContain('data:image/svg+xml');
+    expect(big).not.toBe(small);
+  });
+});
+
 describe('草稿白板：手势进行中切工具（触屏第二指/手掌点到工具条）', () => {
   it('手写按下后切走工具再抬手：这一笔照样收尾落盘，撤销不被门闩挡住', () => {
     const { container, canvas } = setup();
