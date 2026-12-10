@@ -1438,6 +1438,16 @@ def _split_questions_only(text: str, md_path: Path,
         if is_sub_stem(line):
             if current is not None:
                 current.content += "\n" + line
+            elif policy.attach and not scope_has_stem:
+                # 材料区的 (N) 段号与小问号同形：语文阅读文章正文常以 (1)(2)…
+                # 编段，题号还没出现时它们属于共享材料，不能当小问丢弃——否则
+                # 整篇文章被剥空只剩标题和「（取材于…）」行（顺义 2026 语文
+                # Q20-23《黄河的味道》、Q24-26《说“闲”道“忙”》实测）。
+                scope_pending.append(line)
+            elif policy.attach:
+                # 本节已出题却没有开着的题：无处归属，丢弃但必须留痕。
+                print(f"[WARN] {md_path.stem}: 第 {i + 1} 行小问形态行无题干可归属，"
+                      f"已丢弃：{line.strip()[:40]}", flush=True)
             continue
 
         # 两题之间的独立文段（语文综合运用/阅读常见）：上一题选项已完整，

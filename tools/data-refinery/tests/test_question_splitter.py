@@ -2482,3 +2482,51 @@ def test_inline_solution_stops_at_assembly_section_header():
     assert "新题" not in (by_no[1].approach or "")
     assert "第三题" not in (by_no[1].approach or "")
     assert by_no[3].approach == "第三题解析"
+
+
+def test_material_numbered_paragraphs_before_first_stem_kept():
+    """文章正文的 (1)(2)… 是段号不是小问号：题号出现前材料区的段落要进共享材料。
+
+    顺义 2026 语文 Q20-23《黄河的味道》实测：9 个 (N) 形态段落全被 is_sub_stem
+    分支丢弃，共享材料被剥得只剩标题和「（取材于…）」两行。
+    """
+    text = (
+        "## 四、现代文阅读（共 16 分）\n"
+        "19. 上一题题干\n"
+        "\n"
+        "## 黄河的味道\n"
+        "\n"
+        "(1)站在壶口瀑布前,黄土在水花里翻滚成金黄绸布。\n"
+        "\n"
+        "(2)黄河支脉指引我们走近村庄,羊群如云朵撒满山冈。\n"
+        "\n"
+        "(取材于《光明日报》胡奂美同名文章)\n"
+        "\n"
+        "20. 本文以作者在黄河沿线的探寻为线索,根据提示完成表格。(2 分)\n"
+        "21. 文章第(2)段画线句的描写生动传神,请分析其表达效果。(3分)\n"
+    )
+    result = split_page(text, Path("test.md"), strategy=get_strategy("chinese"))
+    by_order = {q.group_order: q for q in result}
+    assert "站在壶口瀑布前" in by_order[20].material_text
+    assert "黄河支脉指引我们走近村庄" in by_order[20].material_text
+    assert "取材于《光明日报》胡奂美同名文章" in by_order[20].material_text
+    assert "黄河的味道" in by_order[20].material_text
+    assert by_order[21].material_text == by_order[20].material_text
+    # 材料不能混进题干
+    assert "站在壶口瀑布前" not in by_order[20].content
+
+
+def test_sub_stem_line_dropped_in_stem_scope_warns(capsys):
+    """attach 学科里小问形态行无处归属被丢弃时，必须 WARN，不许静默。"""
+    text = (
+        "## 四、现代文阅读（共 10 分）\n"
+        "19. 上一题题干\n"
+        "## 第二部分 非选择题\n"
+        "(1)孤儿小问形态行\n"
+        "20. 下一题题干\n"
+    )
+    result = split_page(text, Path("test.md"), strategy=get_strategy("chinese"))
+    by_order = {q.group_order: q for q in result}
+    assert 20 in by_order
+    out = capsys.readouterr().out
+    assert "WARN" in out and "孤儿小问形态行" in out

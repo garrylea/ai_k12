@@ -202,13 +202,27 @@ def _norm_for_compare(text: str) -> str:
     return normalize_for_group(text or "").replace("#", "")
 
 
+# 进程内比较缓存：一次保存会拿同一篇新正文与多份旧正文反复比对（兄弟题匹配 +
+# extracted 同步），重复对完全相同命中。键含阈值；超限整体清空（长驻 worker 防泄漏）。
+_SAME_ARTICLE_CACHE: dict[tuple, bool] = {}
+
+
 def same_article(text: str | None, doc_body: str | None, *,
                  threshold: float = 0.85) -> bool:
     """判断两段文字是否为「同一篇文章」（忽略标注/空白/图片/标题，容忍个别错字）。
 
     依次比「原文」与「去首行标题」两种形态：文档常带 `## 标题`、题内素材常不带；
     纯子串判不出「只改了错字」，再用相似度兜底（Q5 事故）。
+
+    性能（2026-12-10）：difflib 是 O(n²)，一次保存曾跑 228 次 ratio 占 0.4s。
+    两道护栏：① 长度预筛——ratio ≥ 阈值要求长度比 ≤ (2-阈值)/阈值，超了直接用
+    ratio 数学上界排除；② 按文本内容缓存结果。
     """
+    key = (hash(text or ""), hash(doc_body or ""), threshold)
+    cached = _SAME_ARTICLE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    result = False
     for a_src in (text or "", _drop_first_heading(text or "")):
         a = _norm_for_compare(a_src)
         if not a:
@@ -218,10 +232,21 @@ def same_article(text: str | None, doc_body: str | None, *,
             if not b:
                 continue
             if a in b or b in a:
-                return True
+                result = True
+                break
+            # ratio 的理论上界 = 2·min/(la+lb)；达不到阈值就不必跑 O(n²) 比对
+            la, lb = len(a), len(b)
+            if 2 * min(la, lb) < threshold * (la + lb):
+                continue
             if difflib.SequenceMatcher(None, a, b).ratio() >= threshold:
-                return True
-    return False
+                result = True
+                break
+        if result:
+            break
+    if len(_SAME_ARTICLE_CACHE) > 4096:
+        _SAME_ARTICLE_CACHE.clear()
+    _SAME_ARTICLE_CACHE[key] = result
+    return result
 
 
 def doc_key(body: str, image_hashes: list[str], *,
