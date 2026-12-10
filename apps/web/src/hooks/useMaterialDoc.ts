@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { resolveAsset } from '@/components/markdown';
 
 // 文章文档（Markdown）按 URL 取文并缓存：同 URL 只请求一次，多个组件共享同一 Promise。
@@ -9,6 +9,18 @@ const resolved = new Map<string, string>();
 export function getCachedMaterialDoc(url: string | null | undefined): string | null {
   if (!url) return null;
   return resolved.get(resolveAsset(url)) ?? null;
+}
+
+/**
+ * 写盘后清缓存（2026-12-10 事故）：纯标记修改（加点字/波浪线）不换 doc_key，
+ * 管线原地重写**同一个 URL** 的 content.md。缓存不失效时，保存后预览仍是旧文，
+ * 再次编辑从旧底稿起步，保存即覆盖上一次修改（《说"闲"道"忙"》19:06→19:08 实测）。
+ */
+export function invalidateMaterialDoc(url: string | null | undefined): void {
+  if (!url) return;
+  const key = resolveAsset(url);
+  resolved.delete(key);
+  pending.delete(key);
 }
 
 export function preloadMaterialDoc(url: string): Promise<string> {
@@ -39,6 +51,8 @@ export type MaterialDocState = {
   text: string | null;
   status: 'idle' | 'loading' | 'ready' | 'error';
   retry: () => void;
+  /** 文档被写过之后调用：清缓存并强制重拉（URL 不变时缓存会陈旧） */
+  refresh: () => void;
 };
 
 export function useMaterialDoc(url: string | null | undefined): MaterialDocState {
@@ -64,5 +78,12 @@ export function useMaterialDoc(url: string | null | undefined): MaterialDocState
     return () => { alive = false; };
   }, [url, nonce]);
 
-  return { text, status, retry: () => setNonce((n) => n + 1) };
+  const retry = useCallback(() => setNonce((n) => n + 1), []);
+  // 写盘后刷新：先清缓存再 bump nonce，effect 才会真正重新 fetch（不清缓存会命中旧正文）
+  const refresh = useCallback(() => {
+    invalidateMaterialDoc(url);
+    setNonce((n) => n + 1);
+  }, [url]);
+
+  return { text, status, retry, refresh };
 }

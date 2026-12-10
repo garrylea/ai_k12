@@ -236,6 +236,29 @@ describe('ResearchPapersService.detail', () => {
     expect(res.questions[0].approach).toBe('思路');
   });
 
+  it('detail 下发共享材料字段：material_url/material_text → materialUrl/materialText', async () => {
+    const repo = mkRepo({
+      findPaperDetail: vi.fn().mockResolvedValue({
+        paper: { id: 1, title: '卷A' },
+        questions: [
+          detailQuestion({
+            material_url: 'materials/chinese/abc123/content.md',
+            material_text: null,
+          }),
+          detailQuestion({ id: 10, question_no: 2, material_url: null, material_text: '题内素材' }),
+        ],
+      }),
+    });
+    const { svc } = mkSvc(repo);
+
+    const res = await svc.detail(1);
+
+    expect(res.questions[0].materialUrl).toBe('materials/chinese/abc123/content.md');
+    expect(res.questions[0].materialText).toBe(null);
+    expect(res.questions[1].materialUrl).toBe(null);
+    expect(res.questions[1].materialText).toBe('题内素材');
+  });
+
   it('字段名映射 camelCase：questionNo/sourceYear/answerVerified/isActive，且不泄漏原始行', async () => {
     const repo = mkRepo({
       findPaperDetail: vi.fn().mockResolvedValue({
@@ -266,6 +289,8 @@ describe('ResearchPapersService.detail', () => {
       approach: '思路',
       source: '汇文',
       sourceYear: 2026,
+      materialUrl: null,
+      materialText: null,
       answerVerified: true,
       isActive: true,
     });

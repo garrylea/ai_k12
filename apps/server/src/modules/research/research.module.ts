@@ -7,6 +7,8 @@ import { ResearchPapersController } from './research-papers.controller.js';
 import { ResearchPapersService } from './research-papers.service.js';
 import { ResearchQuestionsController } from './research-questions.controller.js';
 import { ResearchQuestionsService } from './research-questions.service.js';
+import { ResearchMaterialsController } from './research-materials.controller.js';
+import { ResearchMaterialsService } from './research-materials.service.js';
 import { ResearchImagesService } from './research-images.service.js';
 import { ResearchImagesController } from './research-images.controller.js';
 import { ResearchAuditController } from './research-audit.controller.js';
@@ -21,7 +23,7 @@ import { FilesModule } from '../files/files.module.js';
   imports: [FilesModule],
   controllers: [
     ResearchPapersController, ResearchQuestionsController, ResearchImagesController,
-    ResearchAuditController,
+    ResearchAuditController, ResearchMaterialsController,
   ],
   providers: [
     ResearchPapersRepository,
@@ -32,6 +34,7 @@ import { FilesModule } from '../files/files.module.js';
     ResearchQuestionsService,
     ResearchImagesService,
     ResearchAuditService,
+    ResearchMaterialsService,
   ],
 })
 export class ResearchModule {}

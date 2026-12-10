@@ -1,12 +1,15 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
   MarkdownImg,
   markdownComponents,
   markdownRehypePlugins,
+  markdownRemarkPlugins,
   markdownRemarkPluginsWithBreaks,
   preprocessMarkdown,
+  preprocessMaterialMarkdown,
 } from '@/components/markdown';
+import { invalidateMaterialDoc, useMaterialDoc } from '@/hooks/useMaterialDoc';
 import { ConfirmDialog } from '@/components/base/ConfirmDialog';
 import { toast } from '@/components/base/Toast';
 import { DraftWhiteboard } from '@/components/business/DraftWhiteboard';
@@ -14,6 +17,7 @@ import { ensureJpeg } from '@/utils/image-convert';
 import { compressImageFile, MAX_IMAGE_BYTES } from '@/utils/image-compress';
 import {
   deleteResearchImages,
+  updateResearchMaterial,
   updateResearchQuestion,
   uploadResearchImage,
   type ResearchQuestionDetail,
@@ -34,10 +38,18 @@ export interface ResearchQuestionEditDrawerProps {
   question: ResearchQuestionDetail; // 五字段原值，勿剥离
   onClose: () => void;
   onSaved: () => void;
+  /** 所属试卷 id：共享材料保存时随请求下发（管线按卷同步兄弟题、审计锚到卷） */
+  paperId: number;
+  /** 学科名（`subjects.name`，如 数学/语文）：非理科不默认展开草稿 */
+  subjectName: string;
+  /** 与本题共享同一 materialUrl 的其它题号（详情页算好传入），用于共享材料的影响面提示 */
+  sharedWith?: number[];
+  /** 共享材料保存成功：详情页据此更新本题 materialUrl 并重拉列表 */
+  onMaterialSaved?: (newUrl: string) => void;
 }
 
-type FieldKey = 'content' | 'options' | 'answer' | 'explanation' | 'approach';
-const FIELD_KEYS: readonly FieldKey[] = ['content', 'options', 'answer', 'explanation', 'approach'];
+type FieldKey = 'content' | 'options' | 'materialText' | 'answer' | 'explanation' | 'approach';
+const FIELD_KEYS: readonly FieldKey[] = ['content', 'options', 'materialText', 'answer', 'explanation', 'approach'];
 type Drafts = Record<FieldKey, string>;
 
 /**
@@ -51,6 +63,7 @@ type Status = 'editing' | 'uploading' | 'validating' | 'saving' | 'saved' | 'err
 const FIELD_LABEL: Record<FieldKey, string> = {
   content: '题干',
   options: '选项',
+  materialText: '私有资料',
   answer: '标准答案',
   explanation: '解析',
   approach: '思路',
@@ -70,10 +83,39 @@ const TYPE_VALUES: ReadonlySet<string> = new Set(TYPE_OPTIONS.map((o) => o.value
 /** 既是 Markdown 预览域，也是唯一允许贴图的域：选项（JSON 文本域）不在其中，
  *  给它上传按钮会把 `![图N](url)` 写进 JSON，直接把题目变成不可保存状态。 */
 const MARKDOWN_FIELDS: ReadonlySet<FieldKey> = new Set<FieldKey>([
-  'content', 'answer', 'explanation', 'approach',
+  'content', 'materialText', 'answer', 'explanation', 'approach',
 ]);
 
 const NOTICE = '本次修正仅影响之后的判题，不会修改已有作答记录、错题本、积分与掌握度。';
+/** 理科：草稿白板默认展开（画图/演算对照）。文科类（语文/英语/政史地）默认收起。 */
+const SCIENCE_SUBJECTS: ReadonlySet<string> = new Set(['数学', '物理', '化学', '生物']);
+/** 共享材料标记写法（与管线注入 + 前端渲染口径一致，见 pdf_emphasis.py / global.css）。 */
+const MATERIAL_MARKUP_HELP: ReadonlyArray<{
+  label: string;
+  demo: React.ReactNode;
+  code: string;
+}> = [
+  {
+    label: '波浪线',
+    demo: <span style={{ textDecoration: 'underline wavy', textUnderlineOffset: '4px' }}>水稻种植史</span>,
+    code: '<span style="text-decoration: underline wavy; text-underline-offset: 4px;">水稻种植史</span>',
+  },
+  {
+    label: '加点字',
+    demo: <><span className="cn-emphasis-dot">高</span><span className="cn-emphasis-dot">涨</span></>,
+    code: '<span class="cn-emphasis-dot">高</span><span class="cn-emphasis-dot">涨</span>',
+  },
+  {
+    label: '下划线',
+    demo: <u>嘉年华</u>,
+    code: '<u>嘉年华</u>',
+  },
+  {
+    label: '加粗字',
+    demo: <strong>加粗文字</strong>,
+    code: '**加粗文字**',
+  },
+];
 const failedToken = (n: number) => `［图${n} 上传失败］`;
 /** 失败标记由本组件生成，预览里补一层标红 span；rehype-raw 会把内联 HTML 渲染成真实元素。 */
 const FAILED_TOKEN_RE = /［图\d+ 上传失败］/g;
@@ -90,6 +132,8 @@ function initialDrafts(q: ResearchQuestionDetail): Drafts {
     content: q.content,
     // 无选项题（填空/简答/证明）后端 parse 出 null：留空而不是写出 "null" 字面量。
     options: q.options === null ? '' : JSON.stringify(q.options, null, 2),
+    // 私有资料：没有材料就是空框，保存时空串按 null 落库。
+    materialText: q.materialText ?? '',
     answer: q.answer,
     explanation: q.explanation ?? '',
     approach: q.approach ?? '',
@@ -142,6 +186,35 @@ function toggleAnswer(
  *  上传失败占位（spec §6.1「标红失败图」）在预览中染成错误色。
  *  插件与运行态一致（含 remarkBreaks）：学生看到的换行/公式/HTML/SVG 与这里预览相同。
  *  `dragToDraft`：题干预览里的图可拖进右侧草稿（Pointer 事件，鼠标/触屏都能拖，同题面图口径）。 */
+function MaterialMarkupHelp({ testId }: { testId: string }) {
+  return (
+    <div
+      data-testid={testId}
+      className="mb-2 rounded-lg border border-gray-200 px-3 py-2 text-xs leading-relaxed"
+      style={{ color: 'var(--text-secondary)', background: 'var(--bg-base)' }}
+    >
+      <p className="mb-2 font-semibold" style={{ color: 'var(--text-primary)' }}>
+        材料标记写法（直接写进正文源码，保存后按效果显示）
+      </p>
+      <div className="space-y-2">
+        {MATERIAL_MARKUP_HELP.map((item) => (
+          <div key={item.label}>
+            <div>
+              {item.label}：{item.demo}
+            </div>
+            <code
+              className="mt-0.5 block break-all rounded bg-gray-50 px-1.5 py-1"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {item.code}
+            </code>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function MarkdownBlock({ text, dragToDraft = false }: { text: string; dragToDraft?: boolean }) {
   const decorated = text.replace(
     FAILED_TOKEN_RE,
@@ -315,10 +388,26 @@ export default function ResearchQuestionEditDrawer({
   question,
   onClose,
   onSaved,
+  paperId,
+  subjectName,
+  sharedWith,
+  onMaterialSaved,
 }: ResearchQuestionEditDrawerProps) {
   const [drafts, setDrafts] = useState<Drafts>(() => initialDrafts(question));
   // 题型单独成 state：可纠正管线误判（如 short_answer 被识别成 true_false）。
   const [typeDraft, setTypeDraft] = useState(question.type);
+  // 共享材料：双击预览进编辑；点区块外触发「确认修改」；保存走管线 CLI 真实落盘。
+  const materialDoc = useMaterialDoc(question.materialUrl);
+  const [materialEditing, setMaterialEditing] = useState(false);
+  const [materialDraft, setMaterialDraft] = useState<string | null>(null);
+  const [materialConfirm, setMaterialConfirm] = useState(false);
+  const [materialSaving, setMaterialSaving] = useState(false);
+  // 材料标记写法帮助（波浪线/加点字/下划线/加粗）开合
+  const [materialHelpOpen, setMaterialHelpOpen] = useState(false);
+  const materialSectionRef = useRef<HTMLDivElement>(null);
+  //  outside-click 监听不随每次击键重挂：草稿最新值走 ref 镜像
+  const materialDraftRef = useRef<string | null>(null);
+  const materialOriginalRef = useRef('');
   const initialTypeRef = useRef(question.type);
   // 与 LatexEditor 的 valueRef 同口径：异步上传 await 期间也能拿到最新文本，
   // 避免旧快照覆盖老师在占位之后继续敲的内容。
@@ -335,8 +424,8 @@ export default function ResearchQuestionEditDrawer({
   const [note, setNote] = useState('');
   const [uploadCount, setUploadCount] = useState(0);
   // 草稿白板开合：复用现成的手写白板组件；persist=false，关抽屉即卸载清空。
-  // 默认展开：教研员改题时绝大多数都要对照草稿，免去每次手动点开。
-  const [draftOpen, setDraftOpen] = useState(true);
+  // 理科默认展开（对照演算/画图）；非理科默认收起，不占编辑区（2026-12-10 用户要求）。
+  const [draftOpen, setDraftOpen] = useState(() => SCIENCE_SUBJECTS.has(subjectName));
   const [draftWidthPct, setDraftWidthPct] = useState<number>(() =>
     lastDraftWidthPct === null
       ? DRAFT_W_DEFAULT_PCT
@@ -493,10 +582,86 @@ export default function ResearchQuestionEditDrawer({
     setUploadCount(0);
     setStatus('editing');
     setTypeDraft(question.type);
+    setMaterialEditing(false);
+    setMaterialDraft(null);
+    setMaterialConfirm(false);
+    setMaterialSaving(false);
+    setMaterialHelpOpen(false);
+    materialDraftRef.current = null;
     initialTypeRef.current = question.type;
     pendingCaretsRef.current.clear();
     sessionUrlsRef.current.clear();
   }, [question, abortAllUploads]);
+
+  /** 双击预览进入编辑：草稿与「进入编辑时的原文」都记下来，退出时比对是否脏。 */
+  const enterMaterialEdit = useCallback(() => {
+    if (materialDoc.status !== 'ready' || materialDoc.text == null) return;
+    materialOriginalRef.current = materialDoc.text;
+    materialDraftRef.current = materialDoc.text;
+    setMaterialDraft(materialDoc.text);
+    setMaterialEditing(true);
+  }, [materialDoc.status, materialDoc.text]);
+
+  /** 保存共享材料：走管线 CLI（doc_key 重算 + 同卷共享题同步 + override 防冲掉）。 */
+  const saveMaterial = useCallback(async () => {
+    const content = materialDraftRef.current;
+    if (!question.materialUrl || content == null || materialSaving) return;
+    if (!confirmedSource) {
+      toast('error', '请先勾选「已对照原卷」再保存共享资料');
+      setMaterialConfirm(false);
+      return;
+    }
+    setMaterialSaving(true);
+    try {
+      const res = await updateResearchMaterial({
+        url: question.materialUrl,
+        content,
+        paperId,
+        confirmedSource: true,
+        note: note.trim() || undefined,
+      });
+      toast('success', '共享资料已保存，共用该资料的题目已同步');
+      setMaterialConfirm(false);
+      setMaterialEditing(false);
+      setMaterialDraft(null);
+      materialDraftRef.current = null;
+      // 纯标记修改不换 doc_key → 同一 URL 原地重写；必须清缓存并重拉，
+      // 否则预览显示旧文、再次编辑基于旧底稿，保存会覆盖上一次修改（2026-12-10 事故）
+      invalidateMaterialDoc(res.newUrl);
+      onMaterialSaved?.(res.newUrl);
+      materialDoc.refresh();
+    } catch (err) {
+      // 保存失败留在编辑态，草稿不丢
+      setMaterialConfirm(false);
+      toast('error', err instanceof Error ? err.message : '共享资料保存失败');
+    } finally {
+      setMaterialSaving(false);
+    }
+  }, [question.materialUrl, paperId, confirmedSource, note, onMaterialSaved, materialSaving, materialDoc]);
+
+  /** 点区块外：内容没变静默退出；变了弹「确认修改」。确认弹窗/保存中不重复触发。 */
+  const requestMaterialExit = useCallback(() => {
+    if (materialConfirm || materialSaving) return;
+    const dirty = (materialDraftRef.current ?? '') !== materialOriginalRef.current;
+    if (!dirty) {
+      setMaterialEditing(false);
+      setMaterialDraft(null);
+      materialDraftRef.current = null;
+      return;
+    }
+    setMaterialConfirm(true);
+  }, [materialConfirm, materialSaving]);
+
+  useEffect(() => {
+    if (!materialEditing) return;
+    const onDown = (e: MouseEvent) => {
+      const el = materialSectionRef.current;
+      if (el && !el.contains(e.target as Node)) requestMaterialExit();
+    };
+    // 同步挂载即可：触发编辑的是 dblclick，其前的 mousedown 已经发生，不会误伤
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [materialEditing, requestMaterialExit]);
 
   useEffect(() => () => abortAllUploads(), [abortAllUploads]);
 
@@ -591,6 +756,23 @@ export default function ResearchQuestionEditDrawer({
     !dirty || !confirmedSource || uploadCount > 0 ||
     busy || status === 'closing';
 
+  /** 六字段共用同一套编辑/预览/传图接线；渲染顺序在 JSX 里显式排列。 */
+  const fieldNode = (key: FieldKey) => (
+    <EditField
+      key={`${question.id}-${key}`}
+      fieldKey={key}
+      value={drafts[key]}
+      markdown={MARKDOWN_FIELDS.has(key)}
+      busy={busy}
+      onChange={(v) => setField(key, v)}
+      onFiles={(files, caret) => handleFiles(key, files, caret)}
+      registerTextarea={(el) => {
+        if (el) textareaRefs.current.set(key, el);
+        else textareaRefs.current.delete(key);
+      }}
+    />
+  );
+
   const handleSave = async () => {
     if (saveDisabled) return;
     setStatus('validating');
@@ -628,6 +810,10 @@ export default function ResearchQuestionEditDrawer({
     if (drafts.content !== initial.content) body.content = drafts.content;
     // 选项未改就完全不带该 key：null 选项永不被后端重写成 "null" 或假数组。
     if (drafts.options !== initial.options) body.options = options;
+    // 私有资料与题干同口径编辑；空串 = 清空（后端落 NULL）
+    if (drafts.materialText !== initial.materialText) {
+      body.materialText = drafts.materialText.trim() ? drafts.materialText : null;
+    }
     if (drafts.answer !== initial.answer) body.answer = drafts.answer;
     if (drafts.explanation !== initial.explanation) body.explanation = drafts.explanation;
     if (drafts.approach !== initial.approach) body.approach = drafts.approach;
@@ -786,9 +972,9 @@ export default function ResearchQuestionEditDrawer({
             </select>
           </div>
 
-          {FIELD_KEYS.map((key) => (
-        <Fragment key={key}>
-          {key === 'options' && choiceOptions && (
+          {/* 材料位置固定在题干/选项之后、答案之前（用户 2026-12-10 要求） */}
+          {fieldNode('content')}
+          {choiceOptions && (
             <ChoiceOptionCards
               options={choiceOptions}
               answer={drafts.answer}
@@ -797,21 +983,95 @@ export default function ResearchQuestionEditDrawer({
               onSelect={(next) => setField('answer', next)}
             />
           )}
-          <EditField
-            key={`${question.id}-${key}`}
-            fieldKey={key}
-            value={drafts[key]}
-            markdown={MARKDOWN_FIELDS.has(key)}
-            busy={busy}
-            onChange={(v) => setField(key, v)}
-            onFiles={(files, caret) => handleFiles(key, files, caret)}
-            registerTextarea={(el) => {
-              if (el) textareaRefs.current.set(key, el);
-              else textareaRefs.current.delete(key);
-            }}
-          />
-        </Fragment>
-      ))}
+          {fieldNode('options')}
+
+          {/* 共享材料：外置文章按 materialUrl 拉取。双击预览进编辑（源码态），
+              点区块外触发「确认修改」；保存走管线 CLI——doc_key 重算、同卷共享题
+              material_url/content_hash 同步、override 防下次 publish 冲掉。 */}
+          {question.materialUrl && (
+            <div data-field="shared-material" ref={materialSectionRef} className="mt-4">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    共享资料
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="材料标记帮助"
+                    title="材料标记帮助"
+                    onClick={() => setMaterialHelpOpen((v) => !v)}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-gray-200"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none"
+                      stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                      <circle cx="8" cy="8" r="6.4" />
+                      <path d="M6.1 6.2a1.9 1.9 0 1 1 2.7 1.75c-.55.28-.9.62-.9 1.2v.2"
+                        strokeLinecap="round" />
+                      <circle cx="8" cy="11.4" r="0.75" fill="currentColor" stroke="none" />
+                    </svg>
+                  </button>
+                </div>
+                {!materialEditing && materialDoc.status === 'ready' && (
+                  <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                    双击正文编辑
+                  </span>
+                )}
+              </div>
+              {materialHelpOpen && <MaterialMarkupHelp testId="material-help" />}
+              {materialEditing && sharedWith && sharedWith.length > 0 && (
+                <p className="mb-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                  {`与第 ${sharedWith.join('、')} 题共享，保存将同时影响 ${sharedWith.length + 1} 题`}
+                </p>
+              )}
+              {materialEditing ? (
+                <textarea
+                  aria-label="共享资料源码"
+                  autoFocus
+                  value={materialDraft ?? ''}
+                  onChange={(e) => {
+                    materialDraftRef.current = e.target.value;
+                    setMaterialDraft(e.target.value);
+                  }}
+                  className="w-full min-h-[16rem] p-2 rounded-lg border border-gray-200 bg-transparent text-sm font-mono resize-y outline-none"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+              ) : materialDoc.status === 'loading' ? (
+                <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>材料加载中…</p>
+              ) : materialDoc.status === 'error' && !materialDoc.text ? (
+                <button
+                  type="button"
+                  onClick={materialDoc.retry}
+                  className="text-xs text-[var(--brand-500)] underline"
+                >
+                  材料加载失败，点击重试
+                </button>
+              ) : materialDoc.text ? (
+                <div
+                  data-testid="material-preview"
+                  onDoubleClick={enterMaterialEdit}
+                  className="md-prose max-h-[40vh] overflow-y-auto rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm leading-[1.7]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <ReactMarkdown
+                    remarkPlugins={markdownRemarkPlugins}
+                    rehypePlugins={markdownRehypePlugins}
+                    components={markdownComponents}
+                  >
+                    {preprocessMaterialMarkdown(materialDoc.text)}
+                  </ReactMarkdown>
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {/* 私有资料（material_text）：只属本题，与共享资料可同时存在；
+              与题干同口径的文本框——没有材料时就是空框，可直接补录。 */}
+          {fieldNode('materialText')}
+
+          {fieldNode('answer')}
+          {fieldNode('explanation')}
+          {fieldNode('approach')}
 
       <div className="mt-4">
         <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-primary)' }}>
@@ -896,6 +1156,23 @@ export default function ResearchQuestionEditDrawer({
         message="丢弃未保存的修改？"
         onCancel={() => setStatus('editing')}
         onConfirm={() => void discard()}
+      />
+      <ConfirmDialog
+        open={materialConfirm}
+        title="确认修改："
+        message={
+          sharedWith && sharedWith.length > 0
+            ? `保存共享资料的修改？第 ${sharedWith.join('、')} 题与本题共用该资料，将一并更新。`
+            : '保存共享资料的修改？'
+        }
+        onCancel={() => {
+          // 放弃修改：丢弃草稿回预览
+          setMaterialConfirm(false);
+          setMaterialEditing(false);
+          setMaterialDraft(null);
+          materialDraftRef.current = null;
+        }}
+        onConfirm={() => void saveMaterial()}
       />
       </div>{/* flex-col 外壳结束 */}
     </aside>

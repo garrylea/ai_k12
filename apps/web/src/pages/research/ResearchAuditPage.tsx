@@ -8,8 +8,8 @@ import { Pagination, Skeleton } from '@/components/base';
 
 const PAGE_SIZE = 20;
 
-type ActionValue = 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete';
-type TargetTypeValue = 'paper' | 'question' | 'image';
+type ActionValue = 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete' | 'material.update';
+type TargetTypeValue = 'paper' | 'question' | 'image' | 'material';
 
 const ACTION_OPTIONS: Array<{ value: ActionValue | ''; label: string }> = [
   { value: '', label: '全部动作' },
@@ -17,6 +17,7 @@ const ACTION_OPTIONS: Array<{ value: ActionValue | ''; label: string }> = [
   { value: 'paper.update', label: '修改试卷名' },
   { value: 'question.update', label: '更正题目' },
   { value: 'image.delete', label: '删除图片' },
+  { value: 'material.update', label: '修改共享资料' },
 ];
 
 const TARGET_TYPE_OPTIONS: Array<{ value: TargetTypeValue | ''; label: string }> = [
@@ -24,6 +25,7 @@ const TARGET_TYPE_OPTIONS: Array<{ value: TargetTypeValue | ''; label: string }>
   { value: 'paper', label: '试卷' },
   { value: 'question', label: '题目' },
   { value: 'image', label: '图片' },
+  { value: 'material', label: '共享资料' },
 ];
 
 interface FilterDraft {

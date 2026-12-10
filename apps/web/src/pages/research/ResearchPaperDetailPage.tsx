@@ -458,9 +458,23 @@ export default function ResearchPaperDetailPage() {
       {editingQuestion && (
         <ResearchQuestionEditDrawer
           question={editingQuestion}
+          paperId={paperId}
+          subjectName={data?.paper.subjectName ?? ''}
+          sharedWith={[...new Set(
+            (data?.questions ?? [])
+              .filter((x) => editingQuestion.materialUrl
+                && x.materialUrl === editingQuestion.materialUrl
+                && x.questionNo !== editingQuestion.questionNo)
+              .map((x) => x.questionNo),
+          )]}
           onClose={() => setEditingQuestion(null)}
           onSaved={() => {
             setEditingQuestion(null);
+            load();
+          }}
+          onMaterialSaved={(newUrl) => {
+            // 材料保存成功：抽屉内即时切到新文档预览，列表数据同步重拉
+            setEditingQuestion((prev) => (prev ? { ...prev, materialUrl: newUrl } : prev));
             load();
           }}
         />

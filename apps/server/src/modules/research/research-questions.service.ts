@@ -8,7 +8,7 @@ import type { AuditActor, AuditEntry } from '../../database/repositories/content
 import { QUESTION_TYPES } from '../../common/question-types.js';
 import { ResearchImagesService } from './research-images.service.js';
 
-/** 可更正字段：题型 + 五字段（spec §7.5 / brief Step 4）。confirmedSource 必须勾 true。 */
+/** 可更正字段：题型 + 五字段 + 私有资料（spec §7.5 / brief Step 4）。confirmedSource 必须勾 true。 */
 export const UpdateQuestionSchema = z.object({
   // 补正管线误判的题型（如 short_answer 被识别成 true_false），只认题库白名单。
   type: z.enum(QUESTION_TYPES).optional(),
@@ -23,6 +23,9 @@ export const UpdateQuestionSchema = z.object({
   approach: z.string().max(20000).optional()
     .refine((s) => !/!\[[^\]]*\]\((?!\/uploads\/|https?:\/\/|data:)[^)]+\)/i.test(s ?? ''),
       { message: 'approach 不允许相对路径图片' }),
+  // 私有资料（material_text）：只属本题，不做同卷同步；null / 空白 = 清空。
+  // 上限 20000 对齐其它正文字段，避免超出 questions.material_text TEXT 列容量。
+  materialText: z.union([z.string().max(20000), z.null()]).optional(),
   confirmedSource: z.literal(true),
   note: z.string().max(255).optional(),
 });
@@ -105,14 +108,29 @@ export class ResearchQuestionsService {
         changed.options = serialized;
       }
     }
+    if (dto.materialText !== undefined) {
+      // null / 全空白都落 SQL NULL：清空私有资料不应该留下只有空格的行。
+      const next = dto.materialText?.trim() ? dto.materialText : null;
+      if (next !== (old.material_text ?? null)) {
+        changed.material_text = next;
+      }
+    }
     const changedFields = Object.keys(changed);
     if (changedFields.length === 0) {
       throw new BadRequestException({ code: 1001, message: '无变更字段' });
     }
 
-    // 2. 图片差集：旧五字段 URL − 新五字段 URL（新值取 changed，未改字段取旧值）。
-    const oldUrls = new Set(FIVE_FIELDS.flatMap((k) => collectUrls(old[k])));
-    const newUrls = new Set(FIVE_FIELDS.flatMap((k) => collectUrls(changed[k] ?? old[k])));
+    // 2. 图片差集：旧五字段 + 私有资料 URL − 新五字段 + 私有资料 URL
+    //    （私有资料里也可能有教研上传的图，删字时必须能触发清理）。
+    const oldUrls = new Set([
+      ...FIVE_FIELDS.flatMap((k) => collectUrls(old[k])),
+      ...collectUrls(old.material_text),
+    ]);
+    const nextMaterialText = changed.material_text !== undefined ? changed.material_text : old.material_text;
+    const newUrls = new Set([
+      ...FIVE_FIELDS.flatMap((k) => collectUrls(changed[k] ?? old[k])),
+      ...collectUrls(nextMaterialText),
+    ]);
     const removedUrls = [...oldUrls].filter((url) => !newUrls.has(url));
 
     // 3. 审计条目（在事务内随 UPDATE 一起写）。

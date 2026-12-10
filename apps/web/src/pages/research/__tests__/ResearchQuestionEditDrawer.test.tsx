@@ -9,6 +9,7 @@ import ResearchQuestionEditDrawer from '../ResearchQuestionEditDrawer';
 import { beginImageDrag } from '@/components/business/draft-image-drag';
 import {
   deleteResearchImages,
+  updateResearchMaterial,
   updateResearchQuestion,
   uploadResearchImage,
   type ResearchQuestionDetail,
@@ -21,6 +22,7 @@ vi.mock('@/services/api', async (importOriginal) => {
   return {
     ...actual,
     updateResearchQuestion: vi.fn(),
+    updateResearchMaterial: vi.fn(),
     uploadResearchImage: vi.fn(),
     deleteResearchImages: vi.fn(),
   };
@@ -43,9 +45,12 @@ vi.mock('@/components/business/DraftWhiteboard', () => ({
 }));
 
 const updateMock = vi.mocked(updateResearchQuestion);
+const materialMock = vi.mocked(updateResearchMaterial);
 const uploadMock = vi.mocked(uploadResearchImage);
 const deleteMock = vi.mocked(deleteResearchImages);
 const toastMock = vi.mocked(toast);
+
+const NEW_MATERIAL_URL = 'materials/chinese/newkey123456/content.md';
 
 const FIXED_URL = '/uploads/research/a1b2.png';
 
@@ -61,14 +66,32 @@ function q(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionDetail {
     approach: '思路原文',
     source: '某校',
     sourceYear: 2026,
+    materialUrl: null,
+    materialText: null,
     answerVerified: true,
     isActive: true,
     ...over,
   };
 }
 
-function renderDrawer(question = q(), onClose = vi.fn(), onSaved = vi.fn()) {
-  return { onClose, onSaved, ...render(<ResearchQuestionEditDrawer question={question} onClose={onClose} onSaved={onSaved} />) };
+function renderDrawer(
+  question = q(), onClose = vi.fn(), onSaved = vi.fn(),
+  sharedWith?: number[], onMaterialSaved = vi.fn(),
+) {
+  return {
+    onClose, onSaved, onMaterialSaved,
+    ...render(
+      <ResearchQuestionEditDrawer
+        question={question}
+        onClose={onClose}
+        onSaved={onSaved}
+        paperId={7}
+        subjectName="数学"
+        sharedWith={sharedWith}
+        onMaterialSaved={onMaterialSaved}
+      />,
+    ),
+  };
 }
 
 const field = (label: string) => screen.getByLabelText(label) as HTMLTextAreaElement;
@@ -103,6 +126,11 @@ function confirmDialog() {
 
 beforeEach(() => {
   uploadMock.mockReset().mockResolvedValue({ fileId: 1, url: FIXED_URL });
+  materialMock.mockReset().mockResolvedValue({
+    oldUrl: 'materials/chinese/oldkey123456/content.md',
+    newUrl: NEW_MATERIAL_URL,
+    note: 'doc_key old→new',
+  });
   updateMock.mockReset().mockResolvedValue({
     question: { id: 42, answerVerified: true },
     changedFields: ['answer'],
@@ -302,12 +330,12 @@ describe('ResearchQuestionEditDrawer 五字段 token 隔离', () => {
       signals.push(signal as AbortSignal);
       (signal as AbortSignal).addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
     }));
-    const { rerender } = render(<ResearchQuestionEditDrawer question={q()} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const { rerender } = render(<ResearchQuestionEditDrawer question={q()} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />);
 
     uploadInto('解析', [imageFile()]);
     await waitFor(() => expect(signals).toHaveLength(1));
 
-    rerender(<ResearchQuestionEditDrawer question={q({ id: 43, explanation: '新题解析' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    rerender(<ResearchQuestionEditDrawer question={q({ id: 43, explanation: '新题解析' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />);
     await waitFor(() => expect(signals[0].aborted).toBe(true));
     expect(field('解析').value).toBe('新题解析');
     expect(field('解析').value).not.toContain('__UPLOAD_');
@@ -439,6 +467,8 @@ describe('ResearchQuestionEditDrawer review 回归', () => {
         question={q({ id: 1, content: '旧题题干', answer: '旧答案', explanation: '旧解析', approach: '旧思路' })}
         onClose={vi.fn()}
         onSaved={vi.fn()}
+        paperId={7}
+        subjectName="数学"
       />,
     );
     // 旧题有在途上传：切题时占位清理的 updater 会真正干活，是 ref 被回写的最危险路径
@@ -450,6 +480,8 @@ describe('ResearchQuestionEditDrawer review 回归', () => {
         question={q({ id: 2, content: '新题题干', answer: '新答案', explanation: '新解析', approach: '新思路' })}
         onClose={vi.fn()}
         onSaved={vi.fn()}
+        paperId={7}
+        subjectName="数学"
       />,
     );
     await waitFor(() => expect(field('解析').value).toBe('新解析'));
@@ -677,6 +709,21 @@ describe('ResearchQuestionEditDrawer 草稿白板', () => {
     expect(field('题干')).toBeInTheDocument();
   });
 
+  it('非理科（语文）默认收起草稿：不挂白板，可手动展开', () => {
+    render(
+      <ResearchQuestionEditDrawer
+        question={q()}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        paperId={7}
+        subjectName="语文"
+      />,
+    );
+    expect(screen.queryByTestId('whiteboard-stub')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开草稿' }));
+    expect(screen.getByTestId('whiteboard-stub')).toBeInTheDocument();
+  });
+
   it('点「收起草稿」→ 白板卸载；再点「展开草稿」→ 重新挂载（关闭即清空）', () => {
     renderDrawer();
     expect(screen.getByTestId('whiteboard-stub')).toBeInTheDocument();
@@ -766,13 +813,263 @@ describe('ResearchQuestionEditDrawer 题型可改', () => {
 
   it('切题时题型草稿重置为新题题型', () => {
     const { rerender } = render(
-      <ResearchQuestionEditDrawer question={q({ id: 1, type: 'true_false' })} onClose={vi.fn()} onSaved={vi.fn()} />,
+      <ResearchQuestionEditDrawer question={q({ id: 1, type: 'true_false' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />,
     );
     fireEvent.change(screen.getByLabelText('题型'), { target: { value: 'short_answer' } });
 
     rerender(
-      <ResearchQuestionEditDrawer question={q({ id: 2, type: 'fill_blank' })} onClose={vi.fn()} onSaved={vi.fn()} />,
+      <ResearchQuestionEditDrawer question={q({ id: 2, type: 'fill_blank' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />,
     );
     expect((screen.getByLabelText('题型') as HTMLSelectElement).value).toBe('fill_blank');
+  });
+});
+
+// ---- 共享资料（正式版：双击编辑、点区块外确认修改、保存走管线 CLI 真实落盘）----
+// useMaterialDoc 有模块级 URL 缓存：各用例用不同 URL，避免相互串数据。
+const MATERIAL_MD = '## 黄河的味道\n\n(1)站在壶口瀑布前,正文段落一。\n';
+const EDITED_MD = '## 黄河的味道\n\n(1)修订后的正文。\n';
+
+function stubMaterialFetch() {
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: true,
+    text: async () => MATERIAL_MD,
+  })) as unknown as typeof fetch);
+}
+
+/** 双击预览进入编辑态，返回源码 textarea。调用前需等材料加载完成。 */
+async function enterEdit(): Promise<HTMLTextAreaElement> {
+  await waitFor(() => expect(screen.getByText('黄河的味道')).toBeInTheDocument());
+  fireEvent.doubleClick(screen.getByTestId('material-preview'));
+  return screen.getByLabelText('共享资料源码') as HTMLTextAreaElement;
+}
+
+describe('共享资料编辑（正式保存）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('有 materialUrl 时渲染共享资料预览：正文来自外置文档拉取', async () => {
+    stubMaterialFetch();
+    renderDrawer(q({ materialUrl: 'materials/chinese/mat-a/content.md' }));
+    expect(screen.getByText('共享资料')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('黄河的味道')).toBeInTheDocument());
+    expect(screen.getByText('(1)站在壶口瀑布前,正文段落一。')).toBeInTheDocument();
+  });
+
+  it('无 materialUrl（数学题等）不渲染共享资料区块', () => {
+    renderDrawer(q());
+    expect(screen.queryByText('共享资料')).not.toBeInTheDocument();
+  });
+
+  it('共享资料旁有帮助按钮：点开显示波浪线/加点字/下划线/加粗写法，再点收起', async () => {
+    stubMaterialFetch();
+    renderDrawer(q({ materialUrl: 'materials/chinese/mat-g/content.md' }));
+    expect(screen.queryByTestId('material-help')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '材料标记帮助' }));
+    const help = screen.getByTestId('material-help');
+    expect(help).toHaveTextContent('波浪线');
+    expect(help).toHaveTextContent(
+      '<span style="text-decoration: underline wavy; text-underline-offset: 4px;">水稻种植史</span>',
+    );
+    expect(help).toHaveTextContent('加点字');
+    expect(help).toHaveTextContent('<span class="cn-emphasis-dot">');
+    expect(help).toHaveTextContent('下划线');
+    expect(help).toHaveTextContent('<u>嘉年华</u>');
+    expect(help).toHaveTextContent('加粗字');
+    expect(help).toHaveTextContent('**加粗文字**');
+
+    fireEvent.click(screen.getByRole('button', { name: '材料标记帮助' }));
+    expect(screen.queryByTestId('material-help')).not.toBeInTheDocument();
+  });
+
+  it('双击预览进入编辑态：textarea 是文档原文，并提示共享题号', async () => {
+    stubMaterialFetch();
+    renderDrawer(q({ materialUrl: 'materials/chinese/mat-b/content.md' }), vi.fn(), vi.fn(), [21, 22, 23]);
+    const ta = await enterEdit();
+    expect(ta.value).toBe(MATERIAL_MD);
+    expect(
+      screen.getByText('与第 21、22、23 题共享，保存将同时影响 4 题'),
+    ).toBeInTheDocument();
+  });
+
+  it('内容未变时点区块外：静默退出编辑，不弹确认、不调接口', async () => {
+    stubMaterialFetch();
+    renderDrawer(q({ materialUrl: 'materials/chinese/mat-c/content.md' }));
+    await enterEdit();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByLabelText('共享资料源码')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认' })).not.toBeInTheDocument();
+    expect(materialMock).not.toHaveBeenCalled();
+  });
+
+  it('改动后点区块外弹确认：确认→调接口、成功 Toast、回传新 URL 并退出编辑', async () => {
+    stubMaterialFetch();
+    const { onMaterialSaved } = renderDrawer(
+      q({ materialUrl: 'materials/chinese/mat-d/content.md' }),
+      vi.fn(), vi.fn(), [21, 22, 23],
+    );
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+
+    // 确认弹窗带影响面说明
+    expect(
+      screen.getByText(/第 21、22、23 题与本题共用该资料，将一并更新/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(materialMock).toHaveBeenCalledWith({
+      url: 'materials/chinese/mat-d/content.md',
+      content: EDITED_MD,
+      paperId: 7,
+      confirmedSource: true,
+      note: undefined,
+    }));
+    await waitFor(() => expect(onMaterialSaved).toHaveBeenCalledWith(NEW_MATERIAL_URL));
+    expect(toastMock).toHaveBeenCalledWith(
+      'success', '共享资料已保存，共用该资料的题目已同步');
+    await waitFor(() =>
+      expect(screen.queryByLabelText('共享资料源码')).not.toBeInTheDocument());
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('确认弹窗点取消：丢弃草稿回预览，不调接口', async () => {
+    stubMaterialFetch();
+    renderDrawer(q({ materialUrl: 'materials/chinese/mat-e/content.md' }));
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+    // 抽屉本身和 ConfirmDialog 都带 role=dialog，且确认框嵌在抽屉内：取最内层
+    const dialogs = screen.getAllByRole('dialog')
+      .filter((el) => el.textContent?.includes('保存共享资料的修改'));
+    const dialog = dialogs[dialogs.length - 1];
+    expect(dialog).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(materialMock).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('共享资料源码')).not.toBeInTheDocument();
+  });
+
+  it('接口失败：错误 Toast，留在编辑态草稿不丢', async () => {
+    stubMaterialFetch();
+    materialMock.mockRejectedValueOnce(new Error('材料写入失败（CLI 退出 2）'));
+    renderDrawer(q({ materialUrl: 'materials/chinese/mat-f/content.md' }));
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(
+      'error', '材料写入失败（CLI 退出 2）'));
+    const stillEditing = screen.getByLabelText('共享资料源码') as HTMLTextAreaElement;
+    expect(stillEditing.value).toBe(EDITED_MD);
+  });
+});
+
+// 2026-12-10 事故回归：纯标记修改不换 doc_key → 原地重写同一 URL；
+// useMaterialDoc 的模块缓存若不失效，保存后预览还是旧文，再次编辑从旧底稿起步，
+// 保存即覆盖上次修改（《说"闲"道"忙"》19:06 的内容被 19:08 覆盖）。
+describe('共享资料原地保存（URL 不变）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('保存后预览刷新为新正文，再次编辑从新正文起步', async () => {
+    const URL = 'materials/chinese/mat-h/content.md';
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      text: async () => (calls++ === 0 ? 'v1原文' : 'v2正文'),
+    })) as unknown as typeof fetch);
+    materialMock.mockResolvedValueOnce({ oldUrl: URL, newUrl: URL, note: 'doc_key 不变' });
+
+    renderDrawer(q({ materialUrl: URL }));
+    await waitFor(() => expect(screen.getByText('v1原文')).toBeInTheDocument());
+
+    fireEvent.doubleClick(screen.getByTestId('material-preview'));
+    fireEvent.change(screen.getByLabelText('共享资料源码'), { target: { value: 'v2正文' } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(materialMock).toHaveBeenCalledTimes(1));
+    // 缓存必须失效并重拉：预览显示保存后的新正文
+    await waitFor(() => expect(screen.getByText('v2正文')).toBeInTheDocument());
+    // 再次编辑的起点是新正文，不是缓存里的旧底稿
+    fireEvent.doubleClick(screen.getByTestId('material-preview'));
+    expect((screen.getByLabelText('共享资料源码') as HTMLTextAreaElement).value).toBe('v2正文');
+  });
+});
+
+// 私有资料（material_text）：只属本题，保存走题目 PATCH，不触发共享资料的 worker。
+// 私有资料（material_text）：与题干同口径的常驻文本框；没有材料时为空框，直接补录。
+// 位置固定在题干/选项之后、答案之前。
+describe('私有资料编辑', () => {
+  const PRIVATE = '私有资料第一段\n\n私有资料第二段';
+
+  it('始终渲染文本框：有值显示原文，无值是空框（没有额外入口按钮）', () => {
+    const { unmount } = renderDrawer(q({ materialText: PRIVATE }));
+    expect(field('私有资料').value).toBe(PRIVATE);
+    unmount();
+
+    renderDrawer(q());
+    expect(field('私有资料').value).toBe('');
+    expect(screen.queryByTestId('private-material-add')).not.toBeInTheDocument();
+  });
+
+  it('与共享资料可同时存在，顺序为 题干 → 选项 → 共享资料 → 私有资料 → 答案', async () => {
+    stubMaterialFetch();
+    renderDrawer(q({
+      materialUrl: 'materials/chinese/mat-private/content.md',
+      materialText: PRIVATE,
+    }));
+    await waitFor(() => expect(screen.getByText('黄河的味道')).toBeInTheDocument());
+
+    const order = ['content', 'options', 'shared-material', 'materialText', 'answer']
+      .map((key) => document.querySelector(`[data-field="${key}"]`));
+    expect(order.every(Boolean)).toBe(true);
+    for (let i = 1; i < order.length; i += 1) {
+      expect(
+        order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it('修改后点底部保存：随五字段一起 PATCH materialText', async () => {
+    renderDrawer(q({ materialText: PRIVATE }));
+    fireEvent.change(field('私有资料'), { target: { value: '修订后的私有资料' } });
+    expect(saveButton()).toBeEnabled();
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+      materialText: '修订后的私有资料',
+      confirmedSource: true,
+    }));
+    expect(materialMock).not.toHaveBeenCalled();
+  });
+
+  it('原本没有私有资料：空框直接输入后保存，materialText 从 null 补上', async () => {
+    renderDrawer(q());
+    fireEvent.change(field('私有资料'), { target: { value: '新补的私有资料' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+      materialText: '新补的私有资料',
+      confirmedSource: true,
+    }));
+  });
+
+  it('清空后保存 → materialText 传 null（后端写 SQL NULL）', async () => {
+    renderDrawer(q({ materialText: PRIVATE }));
+    fireEvent.change(field('私有资料'), { target: { value: '   ' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42,
+      expect.objectContaining({ materialText: null })));
+  });
+
+  it('未改动时保存按钮保持禁用（不会因空私有资料误判为 dirty）', () => {
+    renderDrawer(q());
+    expect(field('私有资料').value).toBe('');
+    expect(saveButton()).toBeDisabled();
   });
 });

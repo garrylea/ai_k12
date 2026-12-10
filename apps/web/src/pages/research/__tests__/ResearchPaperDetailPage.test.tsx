@@ -24,12 +24,27 @@ vi.mock('@/pages/research/ResearchQuestionEditDrawer', () => ({
     question,
     onClose,
     onSaved,
+    paperId,
+    subjectName,
+    sharedWith,
+    onMaterialSaved,
   }: {
     question: ResearchQuestionDetail;
     onClose: () => void;
     onSaved: () => void;
+    paperId: number;
+    subjectName: string;
+    sharedWith?: number[];
+    onMaterialSaved?: (newUrl: string) => void;
   }) => (
     <div role="dialog" data-testid="drawer-stub">
+      <span data-testid="drawer-paper-id">{paperId}</span>
+      <span data-testid="drawer-subject">{subjectName}</span>
+      <span data-testid="drawer-shared-with">{JSON.stringify(sharedWith ?? null)}</span>
+      <span data-testid="drawer-material-url">{question.materialUrl ?? ''}</span>
+      <button onClick={() => onMaterialSaved?.('materials/chinese/newkey123456/content.md')}>
+        材料已保存
+      </button>
       <span data-testid="drawer-content">{question.content}</span>
       <span data-testid="drawer-options">{JSON.stringify(question.options)}</span>
       <span data-testid="drawer-answer">{question.answer}</span>
@@ -56,6 +71,8 @@ function question(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionD
     approach: '排除法',
     source: '汇文中学',
     sourceYear: 2026,
+    materialUrl: null,
+    materialText: null,
     answerVerified: true,
     isActive: true,
     ...over,
@@ -350,6 +367,47 @@ describe('ResearchPaperDetailPage 编辑入口契约', () => {
     expect(screen.getByTestId('drawer-explanation')).toHaveTextContent('乙正确');
     expect(screen.getByTestId('drawer-approach')).toHaveTextContent('排除法');
     expect(within(drawer).getByRole('button', { name: '关闭抽屉' })).toBeInTheDocument();
+  });
+
+  it('把 sharedWith 交给抽屉：同 materialUrl 的其它题号（去重、不含本题号）', async () => {
+    detailMock.mockResolvedValueOnce(detail({
+      questions: [
+        question({ id: 91, questionNo: 20, materialUrl: 'materials/chinese/m1/content.md' }),
+        question({ id: 92, questionNo: 21, materialUrl: 'materials/chinese/m1/content.md' }),
+        question({ id: 93, questionNo: 22, materialUrl: 'materials/chinese/m2/content.md' }),
+        question({ id: 94, questionNo: 23, materialUrl: null }),
+      ],
+    }));
+
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    fireEvent.click(within(table).getByTestId('question-edit-91'));
+
+    await screen.findByTestId('drawer-stub');
+    expect(screen.getByTestId('drawer-shared-with')).toHaveTextContent('[21]');
+    // 学科随试卷下发：抽屉据此决定草稿默认开合（非理科默认收起）
+    expect(screen.getByTestId('drawer-subject')).toHaveTextContent('数学');
+  });
+
+  it('材料保存回调：抽屉内 materialUrl 切到新文档并重拉详情', async () => {
+    detailMock.mockResolvedValueOnce(detail({
+      questions: [question({ id: 91, questionNo: 20, materialUrl: 'materials/chinese/old/content.md' })],
+    }));
+
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    fireEvent.click(within(table).getByTestId('question-edit-91'));
+    expect(await screen.findByTestId('drawer-material-url'))
+      .toHaveTextContent('materials/chinese/old/content.md');
+    expect(screen.getByTestId('drawer-paper-id')).toHaveTextContent('7');
+    expect(detailMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '材料已保存' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('drawer-material-url'))
+        .toHaveTextContent('materials/chinese/newkey123456/content.md'));
+    await waitFor(() => expect(detailMock).toHaveBeenCalledTimes(2));
   });
 
   it('关闭抽屉 → 抽屉消失', async () => {

@@ -1191,6 +1191,10 @@ export interface ResearchQuestionDetail {
   approach: string | null;
   source: string | null;
   sourceYear: number | null;
+  /** 共享文章外置文档（materials/chinese/{doc_key}/content.md，经 /assets/* 静态服务取正文）；无外置文章为 null */
+  materialUrl: string | null;
+  /** 题内素材（题目自带的小段材料原文）；外置文章题为 null */
+  materialText: string | null;
   answerVerified: boolean;
   isActive: boolean;
 }
@@ -1284,10 +1288,32 @@ export function updateResearchQuestion(id: number, body: {
   options?: Array<{ label: string; text: string }> | null;
   explanation?: string;
   approach?: string;
+  /** 私有资料（只属本题的补充语段）。不传 = 保持原值；null = 清空。 */
+  materialText?: string | null;
   confirmedSource: true;
   note?: string;
 }): Promise<ResearchQuestionUpdateResult> {
   return fetchApi(`/research/questions/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export interface ResearchMaterialUpdateResult {
+  oldUrl: string;
+  newUrl: string;
+  note: string | null;
+}
+
+/**
+ * 修改共享材料（外置文章文档）：server 走管线 edit_material_cli，
+ * doc_key 变化时所有共享该材料的题目一并同步到新文档。
+ */
+export function updateResearchMaterial(body: {
+  url: string;
+  content: string;
+  paperId: number;
+  confirmedSource: true;
+  note?: string;
+}): Promise<ResearchMaterialUpdateResult> {
+  return fetchApi('/research/materials', { method: 'PUT', body: JSON.stringify(body) });
 }
 
 /** multipart 上传：fetchApi 写死 Content-Type: application/json 会冲掉 boundary，必须走裸 fetch。 */
@@ -1317,8 +1343,8 @@ export function gcResearchImages(olderThanHours = 24): Promise<ResearchImageGcRe
 
 export function listResearchAudit(params: {
   actorId?: number;
-  action?: 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete';
-  targetType?: 'paper' | 'question' | 'image';
+  action?: 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete' | 'material.update';
+  targetType?: 'paper' | 'question' | 'image' | 'material';
   targetId?: number;
   from?: string;
   to?: string;

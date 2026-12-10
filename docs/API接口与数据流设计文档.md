@@ -154,7 +154,7 @@
 | DeviceControl | `/api/student/learning-sessions`、`/api/student/device-commands`、`/api/parent/students/{studentId}/*` | PC App 学习管控：单次学习锁定（学生端取或建 / 结束 / 轮询兼心跳）与家长解除命令 | DeviceControl Service |
 | Dev | `/api/dev/handwriting` | 手写汉字识别率调研（dev-only：模型清单 + 图片转写；不落库、无埋点、限 admin） | ai-core（`modules/dev`） |
 | Freeform | `/api/freeform` | 做题入口：题图/文字识别切题 + 判题 SSE（freeform 题隔离，不发分/不写练习记录/不更新掌握度） | Freeform Service |
-| Research | `/api/research` | 教研（researcher）：试卷列表/明细/改名/删卷、题目五字段纠错、图片上传/清理/GC、内容审计日志；改答案不回填历史数据 | Research Service（`modules/research`） |
+| Research | `/api/research` | 教研（researcher）：试卷列表/明细/改名/删卷、题目五字段纠错、共享资料与私有资料修改、图片上传/清理/GC、内容审计日志；改答案不回填历史数据 | Research Service（`modules/research`） |
 | StudentFeaturedSets | `/api/student/featured-sets` | 学生精选题单：推荐、完整列表、未读摘要、打开题单（内容与年级分发，不发积分） | FeaturedSets Service（`modules/featured-sets`） |
 | ResearchFeaturedSets | `/api/research/featured-sets` | 教研精选题单：审核列表/详情/角标、按年级发布、拒绝、重新审核、撤回；只看推荐票聚合 | FeaturedSets Service（`modules/featured-sets`） |
 
@@ -935,17 +935,18 @@ SSE 事件（HTTP 恒为 **200**；`data: {json}\n\n`）：
 | 方法 | 路径 | 说明 | 阶段 |
 |---|---|---|---|
 | GET | `/api/research/papers` | 试卷列表（迁移） | MVP |
-| GET | `/api/research/papers/{id}` | 试卷详情 + 题目五字段当前值（新增） | MVP |
+| GET | `/api/research/papers/{id}` | 试卷详情 + 题目五字段当前值 + 材料字段（新增） | MVP |
 | PATCH | `/api/research/papers/{id}` | 修改试卷名称（新增） | MVP |
 | GET | `/api/research/papers/{id}/delete-preview` | 删除影响面预览（迁移，只读） | MVP |
 | DELETE | `/api/research/papers/{id}` | 删除套卷 + 图片清理（迁移） | MVP |
-| PATCH | `/api/research/questions/{id}` | 题目可编辑字段纠错（题型 + 五字段，新增，核心） | MVP |
+| PATCH | `/api/research/questions/{id}` | 题目可编辑字段纠错（题型 + 五字段 + 私有资料，新增，核心） | MVP |
+| PUT | `/api/research/materials` | 修改共享资料（外置文章文档，new doc_key + 同卷共享题同步，新增） | MVP |
 | GET | `/api/research/audit` | 内容审计日志（新增） | MVP |
 | POST | `/api/research/images` | 上传教研图片（新增，multipart） | MVP |
 | DELETE | `/api/research/images` | 取消编辑时清理未引用图片（新增） | MVP |
 | POST | `/api/research/images/gc` | 孤儿图片 GC 兜底（新增） | MVP |
 
-题目可编辑字段 = `type`（题型）/ `answer`（答案）/ `content`（题干）/ `options`（选项）/ `explanation`（解析）/ `approach`（思路）。`type` 用于补正数据管线误判的题型（如 `short_answer` 被识别成 `true_false`），只收 `choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`。详情/纠错接口只涉及这些可编辑字段，不查、不返回任何其它历史或页面位置字段。
+题目可编辑字段 = `type`（题型）/ `answer`（答案）/ `content`（题干）/ `options`（选项）/ `explanation`（解析）/ `approach`（思路）/ `materialText`（私有资料）。`type` 用于补正数据管线误判的题型（如 `short_answer` 被识别成 `true_false`），只收 `choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`。**材料分两类，语义不可混**：共享资料 = 多题共用的文章（`material_url` 外置文档，只有 `PUT /api/research/materials` 能改）；私有资料 = 只属本题的补充语段（`material_text`，只由本题 `PATCH` 改）。两者可同时存在。详情/纠错接口只涉及这些可编辑字段与材料字段，不查、不返回任何其它历史或页面位置字段。
 
 **1. `GET /api/research/papers`（迁移）**
 
@@ -953,7 +954,7 @@ Query（zod 校验，空串视为未填）：`subjectId?`（正整数）/ `year?
 
 **2. `GET /api/research/papers/{id}`（新增）**
 
-路径参数 `id` 必须正整数 → 1001；卷不存在 → 404。查 `exam_papers JOIN subjects` 取试卷元信息；查 `paper_questions JOIN questions ORDER BY question_no`，取五字段原值 + `type/difficulty/full_score/source/source_year/answer_verified/is_active`。**与学生端相反，`answer/explanation/approach` 不剥离**——教研必须看到当前值。选项经 `parse-options.util.ts` 解析但保留可编辑结构（剥离 `isCorrect`）。返回 `{paper: {...}, questions: [{id, questionNo, type, content, options, answer, explanation, approach, source, sourceYear, answerVerified, isActive}]}`（题目单元只含以上字段）。错误：1001、1003、1005、404。
+路径参数 `id` 必须正整数 → 1001；卷不存在 → 404。查 `exam_papers JOIN subjects` 取试卷元信息；查 `paper_questions JOIN questions ORDER BY question_no`，取五字段原值 + `type/difficulty/full_score/source/source_year/answer_verified/is_active`。**与学生端相反，`answer/explanation/approach` 不剥离**——教研必须看到当前值。选项经 `parse-options.util.ts` 解析但保留可编辑结构（剥离 `isCorrect`）。返回 `{paper: {...}, questions: [{id, questionNo, type, content, options, answer, explanation, approach, source, sourceYear, materialUrl, materialText, answerVerified, isActive}]}`（题目单元只含以上字段；`materialUrl/materialText` 为 2026-12-10 新增——教研共享材料编辑的数据前提）。错误：1001、1003、1005、404。
 
 **2.1 `PATCH /api/research/papers/{id}`（新增，改名）**
 
@@ -969,15 +970,19 @@ Body（zod）：`title`（去首尾空格后 1–200 字，对齐 `exam_papers.t
 
 **5. `PATCH /api/research/questions/{id}`（新增，核心）**
 
-Body（zod）：`type?`（`choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`，用于补正管线误判的题型）/ `answer?`（非空字符串，≤20000）/ `content?`（非空，≤20000）/ `options?`（`[{label:string,text:string}]`，长度 ≤10，透传前剥 `isCorrect`；**可为 null = 显式清空选项**，填空/简答/证明等无选项题保持 null 不被重写；未传 = 保持原值）/ `explanation?`（允许空串=清空，≤20000）/ `approach?`（允许空串，≤20000；出现 `![...](...)` 必须以 `/uploads/`、`http(s)://`、`data:` 开头，禁止相对路径图）/ `confirmedSource`（**必须为 true**，否则 1001）/ `note?`（≤255，写审计）。
+Body（zod）：`type?`（`choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`，用于补正管线误判的题型）/ `answer?`（非空字符串，≤20000）/ `content?`（非空，≤20000）/ `options?`（`[{label:string,text:string}]`，长度 ≤10，透传前剥 `isCorrect`；**可为 null = 显式清空选项**，填空/简答/证明等无选项题保持 null 不被重写；未传 = 保持原值）/ `explanation?`（允许空串=清空，≤20000）/ `approach?`（允许空串，≤20000；出现 `![...](...)` 必须以 `/uploads/`、`http(s)://`、`data:` 开头，禁止相对路径图）/ `materialText?`（私有资料，≤20000；**null 或全空白 = 清空地**，未传 = 保持原值）/ `confirmedSource`（**必须为 true**，否则 1001）/ `note?`（≤255，写审计）。
 
-逐步逻辑：① 校验 body；字段全缺省或无实际变更 → 400/1001。② 事务内按 id 查 `questions`（不存在 → 404）。③ 记录 `before`（仅本次涉及的字段旧值；`options` 快照记 parse 后的数组/null，与 after 同形状）。④ `UPDATE questions SET <changed fields>, answer_verified=1 WHERE id=?`——`options` 显式传 null 时写 SQL NULL（不是字符串 `"null"`）；**不更新 `content_hash`**，`updated_at` 由列级 `ON UPDATE` 自动维护；`answer_verified=1` **只在本次改了 `answer` 时置位**，只改题型/解析/思路/题干/选项则保持原值（避免把管线导入未核验的题误标为已核验）。⑤ 计算图片差集：旧五字段 URL − 新五字段 URL = 待清理 research 图列表。⑥ 写 `content_audit_logs`：`action='question.update'`, `target_type='question'`, `target_id=id`, `paper_id`（由 `:id` 反查任一 `paper_questions`，无则 null）, `before_json/after_json`（只含变更字段）, `note`；审计失败 → 整个操作回滚。⑦ 提交事务，commit 后删磁盘文件。返回 `{question: {id, <changed fields 新值>, answerVerified: <本次改了 answer 则为 true，否则保持原值>}, changedFields: string[], deletedImages: number}`。
+逐步逻辑：① 校验 body；字段全缺省或无实际变更 → 400/1001。② 事务内按 id 查 `questions`（不存在 → 404）。③ 记录 `before`（仅本次涉及的字段旧值；`options` 快照记 parse 后的数组/null，与 after 同形状）。④ `UPDATE questions SET <changed fields>, answer_verified=1 WHERE id=?`——`options` 显式传 null 时写 SQL NULL（不是字符串 `"null"`）；`materialText` 同理写 `material_text = NULL`；**不更新 `content_hash`**，`updated_at` 由列级 `ON UPDATE` 自动维护；`answer_verified=1` **只在本次改了 `answer` 时置位**，只改题型/解析/思路/题干/选项/私有资料则保持原值（避免把管线导入未核验的题误标为已核验）。⑤ 计算图片差集：旧（五字段 + 私有资料）URL − 新（五字段 + 私有资料）URL = 待清理 research 图列表。⑥ 写 `content_audit_logs`：`action='question.update'`, `target_type='question'`, `target_id=id`, `paper_id`（由 `:id` 反查任一 `paper_questions`，无则 null）, `before_json/after_json`（只含变更字段，`materialText` 键名落 `material_text`）, `note`；审计失败 → 整个操作回滚。⑦ 提交事务，commit 后删磁盘文件。返回 `{question: {id, <changed fields 新值>, answerVerified: <本次改了 answer 则为 true，否则保持原值>}, changedFields: string[], deletedImages: number}`。**私有资料只属本题**：不同步同卷其它题，也不触碰 `material_url` / `content_hash`。
 
 边界：并发两人同改一题 → 后写覆盖先写（本期不做乐观锁，靠审计追溯）；图片差集只对 `source='research'` 的 URL 生效。**不回填**：不写学生作答/错题本/积分/掌握度。
 
+**5.1 `PUT /api/research/materials`（新增，共享资料）**
+
+Body（zod）：`url`（必须匹配 `^materials/{subject}/{12位hex}/content\.md$`，挡路径穿越）/ `content`（trim 后非空，≤200000；清空材料不走这里）/ `paperId`（正整数）/ `confirmedSource`（**必须 true**，否则 1001）/ `note?`（≤255，写审计）。服务端把正文写临时文件后 spawn `tools/data-refinery/src/edit_material_cli.py --url <旧URL> --body-file <临时文件> --paper-id <id>`，复用管线 `apply_fixes._correct_article_doc`：按「卷 + 正文」重算 doc_key（变了就写新 `content.md`）、**同卷共享旧 URL 的题一并改挂新 URL 并重算 `content_hash`**（两阶段更新避开 UNIQUE 中间态）、写 `material_doc_overrides.jsonl` 防下次 publish 冲掉。CLI 退出非 0 / 无 `__RESULT__` 行 → 500/5000（消息带 stderr 摘要），此时不写审计。成功写 `content_audit_logs`（`action='material.update'`, `target_type='material'`, `target_id=paperId`, `paper_id=paperId`, `before_json={url}`, `after_json={url: 新URL}`）。返回 `{oldUrl, newUrl, note}`。学生端经 `/assets/*` 静态服务**立即**读到新正文，无需重跑管线。错误：1001、1003、1005、5000（CLI 失败）。
+
 **6. `GET /api/research/audit`（新增）**
 
-Query：`actorId? / action? / targetType? / targetId? / from?(ISO) / to?(ISO) / page=1 / pageSize=20(1-100)`。按 `created_at DESC` 分页；时间区间用 `BETWEEN`，非法时间 → 1001。返回 `{items: [{id, actorId, actorRole, actorName, action, targetType, targetId, paperId, beforeJson, afterJson, note, createdAt}], total, page, pageSize}`。`action` 枚举 `paper.delete / paper.update / question.update / image.delete`。错误：1001、1003、1005。
+Query：`actorId? / action? / targetType? / targetId? / from?(ISO) / to?(ISO) / page=1 / pageSize=20(1-100)`。按 `created_at DESC` 分页；时间区间用 `BETWEEN`，非法时间 → 1001。返回 `{items: [{id, actorId, actorRole, actorName, action, targetType, targetId, paperId, beforeJson, afterJson, note, createdAt}], total, page, pageSize}`。`action` 枚举 `paper.delete / paper.update / question.update / image.delete / material.update`（`targetType` 相应含 `material`）。错误：1001、1003、1005。
 
 **7. `POST /api/research/images`（新增，上传）**
 
@@ -2843,6 +2848,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.49 | 2026-12-10 | **教研可改私有资料（materialText）**：`PATCH /api/research/questions/{id}` 的 body 新增可选 `materialText`（≤20000；null/全空白 = 清空 `material_text`，未传 = 保持原值），与共享资料（`PUT /api/research/materials`）互不影响、可同时存在；图片差集扩到私有资料，审计记 `material_text` 前后值。明确材料语义：共享资料 = 多题共用文章（`material_url` 外置文档），私有资料 = 只属本题的补充语段（`material_text`）。openapi.yaml 同步。 |
 | v4.48 | 2026-12-10 | **教研题目纠错补题型 + 试卷改名**：① `PATCH /api/research/questions/{id}` 的 body 新增可选 `type`（7 种题库白名单），用于补正数据管线误判的题型；`answer_verified` 仍只在改 `answer` 时置位。② 新增 `PATCH /api/research/papers/{id}`（`{title}`，去空格 1–200 字；无实际变更 400/1001），单事务写 `paper.update` 审计；审计查询 `action` 枚举同步加 `paper.update`。openapi.yaml 同步（2 path operation + `RenamePaperBody`/`RenamePaperResult`）。 |
 | v4.47 | 2026-12-07 | **专项练习打印带答案（答案 + 思路 + 解析）**：新增 `POST /api/training/targeted/answers`（请求 `{questionIds}`，去重后最多 50 个；响应 `{answers:[{questionId, answer, approach, explanation}]}`，`answer` 恒为字符串、缺失为空串，思路/解析缺失为 `null`）。与开练题单分离——`targeted/start` 仍不下发答案/解析，仅在打印预览勾选「带答案」时按题号拉取。前端打印预览新增勾选，答案/思路/解析另起一页，每题标「第N题（来源：卷子名 第X题）」。openapi.yaml 同步。 |
 | v4.46 | 2026-12-06 | **试卷题号增加考试阶段**：`GET /api/training/paper-positions` 新增可选 `examType`（`全部/期中/期末/模拟一/模拟二/零模`），响应选项平铺为年级+学期+考试阶段并返回阶段化卷长与题号统计；`POST /api/training/targeted/start` 的试卷题号模式新增 `examType`，统计和「未做→错题→做过最久」三个抽题池统一按考试阶段过滤。前端配置页新增考试阶段选择，切换后清空旧题号/档位并重拉；开练标题带阶段。旧数据中的「自建专题」已归入期末，「月考」导入时要求选择期中或期末。openapi.yaml 同步。 |

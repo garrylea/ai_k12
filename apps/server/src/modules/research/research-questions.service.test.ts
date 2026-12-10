@@ -15,6 +15,7 @@ function fullRow(over: Record<string, unknown> = {}) {
     options: '[{"label":"A","text":"甲"}]',
     explanation: '旧解析',
     approach: '旧思路',
+    material_text: null,
     ...over,
   };
 }
@@ -190,6 +191,66 @@ describe('ResearchQuestionsService.update', () => {
     const { svc } = mkSvc();
     await expect(svc.update(9, { confirmedSource: true }, USER))
       .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('只改私有资料：写 material_text、审计记前后值，不置 answer_verified', async () => {
+    const { svc, repo } = mkSvc(mkRepo({
+      findById: vi.fn().mockResolvedValue(fullRow({ material_text: '旧私有资料' })),
+    }));
+    const res = await svc.update(9, { materialText: '新私有资料', confirmedSource: true }, USER);
+
+    expect(repo.updateWithAudit).toHaveBeenCalledWith(9,
+      { material_text: '新私有资料' }, false,
+      expect.objectContaining({
+        beforeJson: { material_text: '旧私有资料' },
+        afterJson: { material_text: '新私有资料' },
+      }));
+    expect(res.question.answerVerified).toBe(false);
+  });
+
+  it('私有资料传 null 或全空白 → 写 SQL NULL 清空', async () => {
+    for (const materialText of [null, '   \n  ']) {
+      const { svc, repo } = mkSvc(mkRepo({
+        findById: vi.fn().mockResolvedValue(fullRow({ material_text: '旧私有资料' })),
+      }));
+      await svc.update(9, { materialText, confirmedSource: true }, USER);
+      expect(repo.updateWithAudit).toHaveBeenCalledWith(9,
+        { material_text: null }, false, expect.anything());
+    }
+  });
+
+  it('私有资料原本为空也可补录：null → 文本', async () => {
+    const { svc, repo } = mkSvc();
+    await svc.update(9, { materialText: '补录的私有资料', confirmedSource: true }, USER);
+    expect(repo.updateWithAudit).toHaveBeenCalledWith(9,
+      { material_text: '补录的私有资料' }, false,
+      expect.objectContaining({
+        beforeJson: { material_text: null },
+        afterJson: { material_text: '补录的私有资料' },
+      }));
+  });
+
+  it('私有资料与旧值相同 → 无变更，400/1001', async () => {
+    const { svc } = mkSvc(mkRepo({
+      findById: vi.fn().mockResolvedValue(fullRow({ material_text: '同一段' })),
+    }));
+    await expect(svc.update(9, { materialText: '同一段', confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('私有资料里移除的教研图进清理批次；其它字段的图不受影响', async () => {
+    const images = mkImages();
+    const repo = mkRepo({
+      findById: vi.fn().mockResolvedValue(fullRow({
+        material_text: '私有 ![a](/uploads/research/private.png)',
+        content: '题干 ![b](/uploads/research/stem.png)',
+      })),
+    });
+    const { svc } = mkSvc(repo, images);
+
+    await svc.update(9, { materialText: '私有', confirmedSource: true }, USER);
+
+    expect(images.cleanupUnreferenced).toHaveBeenCalledWith(['/uploads/research/private.png'], USER);
   });
 
   it('可改题型：type 进变更集与审计，answer_verified 保持原值', async () => {

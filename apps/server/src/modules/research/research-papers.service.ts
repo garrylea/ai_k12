@@ -67,6 +67,10 @@ export interface ResearchQuestionDetail {
   approach: string | null;
   source: string | null;
   sourceYear: number | null;
+  /** 共享文章外置文档（materials/chinese/{doc_key}/content.md，经 /assets/* 静态服务取正文） */
+  materialUrl: string | null;
+  /** 题内素材原文（语文材料题自带的小段材料） */
+  materialText: string | null;
   answerVerified: boolean;
   isActive: boolean;
 }
@@ -112,6 +116,8 @@ function toQuestionDetail(row: Record<string, unknown>): ResearchQuestionDetail 
     approach: nullableStr(row.approach),
     source: nullableStr(row.source),
     sourceYear: nullableNum(row.source_year),
+    materialUrl: nullableStr(row.material_url),
+    materialText: nullableStr(row.material_text),
     answerVerified: Number(row.answer_verified) === 1,
     isActive: Number(row.is_active) === 1,
   };

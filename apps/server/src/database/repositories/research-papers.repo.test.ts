@@ -69,6 +69,21 @@ describe('ResearchPapersRepository.findPapers', () => {
   });
 });
 
+describe('ResearchPapersRepository.findPaperDetail', () => {
+  it('题目查询下发 material_url / material_text（共享材料编辑样例的数据前提）', async () => {
+    const pool = {
+      execute: vi.fn()
+        .mockResolvedValueOnce([[{ id: 1, title: '卷A' }], []])
+        .mockResolvedValueOnce([[], []]),
+    };
+    const repo = mkRepo(pool);
+    await repo.findPaperDetail(1);
+    const questionSql = pool.execute.mock.calls[1][0] as string;
+    expect(questionSql).toContain('q.material_url');
+    expect(questionSql).toContain('q.material_text');
+  });
+});
+
 describe('ResearchPapersRepository.countImpact', () => {
   it('独占 = 卷内题 - 共享；被引用题从可删里扣除', async () => {
     const pool = {

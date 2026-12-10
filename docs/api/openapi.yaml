@@ -65,7 +65,7 @@ tags:
   - name: Freeform
     description: 做题入口（自由做题）：题图/文字识别切题 + 判题 SSE
   - name: Research
-    description: 教研角色（researcher）：试卷管理迁移 + 题目五字段纠错 + 图片生命周期 + 内容审计；改答案不回填历史数据
+    description: 教研角色（researcher）：试卷管理迁移 + 题目五字段纠错 + 共享资料/私有资料修改 + 图片生命周期 + 内容审计；改答案不回填历史数据
   - name: StudentFeaturedSets
     description: 学生精选题单（student）：推荐、完整列表、未读摘要、打开作答（内容分发，不发积分）
   - name: ResearchFeaturedSets
@@ -8982,11 +8982,13 @@ paths:
   /research/questions/{id}:
     patch:
       tags: [Research]
-      summary: 题目可编辑字段纠错（题型 + 五字段，教研核心）
+      summary: 题目可编辑字段纠错（题型 + 五字段 + 私有资料，教研核心）
       operationId: updateResearchQuestion
       description: >-
-        改 type/answer/content/options/explanation/approach，须 confirmedSource=true。
+        改 type/answer/content/options/explanation/approach/materialText，须 confirmedSource=true。
         type 只收题库白名单（补正管线误判的题型，如 short_answer 被识别成 true_false）。
+        materialText 是私有资料（只属本题的补充语段），与共享资料（material_url 外置文档）互不影响；
+        传 null 或全空白表示清空。
         answer_verified 仅在本次改了 answer 时置 1；content_hash 不重算；改答案不回填历史判题/错题/积分/掌握度。
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -9011,6 +9013,38 @@ paths:
         '400': { description: 入参 / 无实际变更 / approach 相对路径图 / confirmedSource 非 true（code=1001） }
         '404': { description: 题目不存在 }
         '403': { description: 非 researcher（code=1005） }
+  /research/materials:
+    put:
+      tags: [Research]
+      summary: 修改共享资料（外置文章文档）
+      operationId: updateResearchMaterial
+      description: >-
+        服务端 spawn data-refinery edit_material_cli，复用 apply_fixes._correct_article_doc：
+        按「卷 + 正文」重算 doc_key（变了写新 content.md）、同卷共享旧 URL 的题一并改挂新 URL
+        并重算 content_hash、写 material_doc_overrides.jsonl 防下次 publish 冲掉。
+        共享资料 = 多题共用的文章；本题私有资料（material_text）走 PATCH /research/questions/{id}。
+        学生端经 /assets/* 静态服务立即读到新正文，无需重跑管线。成功写 material.update 审计。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMaterialBody'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/UpdateMaterialResult'
+        '400': { description: 入参（url 形态 / 空正文 / confirmedSource 非 true，code=1001） }
+        '403': { description: 非 researcher（code=1005） }
+        '500': { description: CLI 退出非 0 / 无结果行（code=5000） }
   /research/audit:
     get:
       tags: [Research]
@@ -9018,8 +9052,8 @@ paths:
       operationId: listResearchAudit
       parameters:
         - { name: actorId, in: query, schema: { type: integer, minimum: 1 } }
-        - { name: action, in: query, schema: { type: string, enum: [paper.delete, paper.update, question.update, image.delete] } }
-        - { name: targetType, in: query, schema: { type: string, enum: [paper, question, image] } }
+        - { name: action, in: query, schema: { type: string, enum: [paper.delete, paper.update, question.update, image.delete, material.update] } }
+        - { name: targetType, in: query, schema: { type: string, enum: [paper, question, image, material] } }
         - { name: targetId, in: query, schema: { type: integer, minimum: 1 } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
@@ -10038,6 +10072,14 @@ components:
         approach: { type: string, nullable: true }
         source: { type: string, nullable: true }
         sourceYear: { type: integer, nullable: true }
+        materialUrl:
+          type: string
+          nullable: true
+          description: 共享文章外置文档（materials/chinese/{doc_key}/content.md）；无外置文章为 null
+        materialText:
+          type: string
+          nullable: true
+          description: 题内素材原文；外置文章题为 null
         answerVerified: { type: boolean }
         isActive: { type: boolean }
     ResearchPaperDetail:
@@ -10106,6 +10148,13 @@ components:
           type: string
           maxLength: 20000
           description: "禁止相对路径图片（须 /uploads/、http(s)://、data: 开头）"
+        materialText:
+          type: string
+          nullable: true
+          maxLength: 20000
+          description: >-
+            私有资料（questions.material_text，只属本题的补充语段）。
+            不传 = 保持原值；null 或全空白 = 清空。与共享资料（material_url）独立，可同时存在。
         confirmedSource: { type: boolean, enum: [true], description: "必须为 true，否则 400/1001" }
         note: { type: string, maxLength: 255, description: 写入审计 }
     UpdateQuestionResult:
@@ -10124,6 +10173,25 @@ components:
           type: array
           items: { type: string }
         deletedImages: { type: integer }
+    UpdateMaterialBody:
+      type: object
+      required: [url, content, paperId, confirmedSource]
+      properties:
+        url:
+          type: string
+          pattern: '^materials/[a-z]+/[0-9a-f]{12}/content\.md$'
+          description: 旧 material_url；不符形态 400/1001（挡路径穿越）
+        content: { type: string, minLength: 1, maxLength: 200000, description: trim 后非空 }
+        paperId: { type: integer, minimum: 1, description: 所属试卷 id；同卷共享题一并同步 }
+        confirmedSource: { type: boolean, enum: [true], description: "必须为 true，否则 400/1001" }
+        note: { type: string, maxLength: 255, description: 写入审计 }
+    UpdateMaterialResult:
+      type: object
+      required: [oldUrl, newUrl]
+      properties:
+        oldUrl: { type: string }
+        newUrl: { type: string, description: 新 doc_key 文档 URL（key 不变时为同一 URL） }
+        note: { type: string, nullable: true, description: 管线返回的变更说明（如同步了几道题） }
     ResearchAuditItem:
       type: object
       required: [id, actorId, actorRole, action, targetType, targetId, createdAt]
