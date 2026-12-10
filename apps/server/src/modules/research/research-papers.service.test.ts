@@ -39,6 +39,7 @@ function mkRepo(over: Record<string, any> = {}) {
       deletedSessions: 1, deletedAnswers: 5,
     }),
     findResearchImageUrlsByPaper: vi.fn().mockResolvedValue([]),
+    updateTitleWithAudit: vi.fn().mockResolvedValue(undefined),
     ...over,
   };
 }
@@ -296,5 +297,44 @@ describe('ResearchPapersService.detail', () => {
   it('id 非正数 → 400', async () => {
     const { svc } = mkSvc();
     await expect(svc.detail(0)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('ResearchPapersService.rename', () => {
+  it('去首尾空格后写库，并写 paper.update 审计（before/after 都带标题）', async () => {
+    const { svc, repo } = mkSvc();
+    const res = await svc.rename(446, { title: '  2026 汇文初三期中  ' }, ACTOR);
+
+    expect(res).toEqual({ id: 446, title: '2026 汇文初三期中' });
+    expect(repo.updateTitleWithAudit).toHaveBeenCalledWith(446, '2026 汇文初三期中',
+      expect.objectContaining({
+        action: 'paper.update', targetType: 'paper', targetId: 446, paperId: 446,
+        actorId: 7, actorRole: 'researcher', actorName: '教研员',
+        beforeJson: { title: '汇文卷' }, afterJson: { title: '2026 汇文初三期中' },
+      }));
+  });
+
+  it('名称无实际变更（仅空格差异）→ 400/1001，不写库', async () => {
+    const { svc, repo } = mkSvc();
+    await expect(svc.rename(446, { title: '  汇文卷 ' }, ACTOR))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(repo.updateTitleWithAudit).not.toHaveBeenCalled();
+  });
+
+  it('空名称 / 超过 200 字 → 400/1001', async () => {
+    const { svc } = mkSvc();
+    await expect(svc.rename(446, { title: '   ' }, ACTOR))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(svc.rename(446, { title: 'x'.repeat(201) }, ACTOR))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('试卷不存在 → 404；id 非正数 → 400', async () => {
+    const repo = mkRepo({ findPaper: vi.fn().mockResolvedValue(null) });
+    const { svc } = mkSvc(repo);
+    await expect(svc.rename(999, { title: '新名字' }, ACTOR))
+      .rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.rename(0, { title: '新名字' }, ACTOR))
+      .rejects.toBeInstanceOf(BadRequestException);
   });
 });

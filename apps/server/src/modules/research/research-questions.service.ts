@@ -5,10 +5,13 @@ import {
   type QuestionRow,
 } from '../../database/repositories/research-questions.repo.js';
 import type { AuditActor, AuditEntry } from '../../database/repositories/content-audit.repo.js';
+import { QUESTION_TYPES } from '../../common/question-types.js';
 import { ResearchImagesService } from './research-images.service.js';
 
-/** 五字段更正入参（spec §7.5 / brief Step 4）。confirmedSource 必须勾 true。 */
+/** 可更正字段：题型 + 五字段（spec §7.5 / brief Step 4）。confirmedSource 必须勾 true。 */
 export const UpdateQuestionSchema = z.object({
+  // 补正管线误判的题型（如 short_answer 被识别成 true_false），只认题库白名单。
+  type: z.enum(QUESTION_TYPES).optional(),
   answer: z.string().min(1).max(20000).optional(),
   content: z.string().min(1).max(20000).optional(),
   // 未传 = 保持原值；显式 null = 清空选项（无选项题）。两端都收，避免把 null 选项重写成假数组。
@@ -65,7 +68,7 @@ export interface UpdateQuestionResult {
 }
 
 /**
- * 教研题目更正：只改五字段 + 按需置 answer_verified=1，审计同事务，绝不回填历史数据。
+ * 教研题目更正：只改题型 + 五字段 + 按需置 answer_verified=1，审计同事务，绝不回填历史数据。
  * 图片文件删除在 DB commit 之后，失败只记日志（spec §8.5 第 4 步）。
  */
 @Injectable()
@@ -90,7 +93,7 @@ export class ResearchQuestionsService {
     // 1. 仅保留与旧值不同的字段；options 序列化后比较（DB 里是 JSON 字符串，剥 isCorrect）。
     //    null 落库为 SQL NULL 而不是字符串 "null"；未传时整个字段不进 changed。
     const changed: Record<string, string | null> = {};
-    for (const k of ['answer', 'content', 'explanation', 'approach'] as const) {
+    for (const k of ['type', 'answer', 'content', 'explanation', 'approach'] as const) {
       const next = dto[k];
       if (next !== undefined && next !== (old[k] ?? undefined)) {
         changed[k] = next;
@@ -118,7 +121,7 @@ export class ResearchQuestionsService {
     for (const k of changedFields) {
       beforeJson[k] = k === 'options'
         ? parseStoredOptions(old.options)
-        : (old[k as (typeof FIVE_FIELDS)[number]] ?? null);
+        : ((old as unknown as Record<string, unknown>)[k] ?? null);
       afterJson[k] = k === 'options' ? dto.options : changed[k];
     }
     const markVerified = Object.prototype.hasOwnProperty.call(changed, 'answer');

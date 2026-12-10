@@ -35,13 +35,14 @@ function mkRepo(pool: unknown, audit = mockAudit()) {
 }
 
 describe('ResearchQuestionsRepository.findById / findPaperIdByQuestion', () => {
-  it('findById 取五字段 + answer_verified/content_hash，不存在返回 null', async () => {
-    const row = { id: 9, answer: 'D', answer_verified: 0, content: 'x', options: null, explanation: null, approach: null, content_hash: 'abc' };
+  it('findById 取题型 + 五字段 + answer_verified/content_hash，不存在返回 null', async () => {
+    const row = { id: 9, type: 'choice', answer: 'D', answer_verified: 0, content: 'x', options: null, explanation: null, approach: null, content_hash: 'abc' };
     const pool = { execute: vi.fn().mockResolvedValue([[row], []]) };
     const repo = mkRepo(pool);
 
     expect(await repo.findById(9)).toEqual(row);
     expect(pool.execute.mock.calls[0][0]).toContain('WHERE id = ?');
+    expect(pool.execute.mock.calls[0][0]).toContain('type');
     pool.execute.mockResolvedValueOnce([[], []]);
     expect(await repo.findById(999)).toBeNull();
   });

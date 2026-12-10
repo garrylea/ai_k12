@@ -688,3 +688,91 @@ describe('ResearchQuestionEditDrawer 草稿白板', () => {
     expect(screen.getByTestId('whiteboard-stub')).toBeInTheDocument();
   });
 });
+
+// 2026-12-10：图片要落在光标处。此前追加到字段末尾，教研补图时得再手动剪切粘贴。
+describe('ResearchQuestionEditDrawer 图片按光标插入', () => {
+  it('粘贴图片落光标处，不追加到字段末尾', async () => {
+    renderDrawer(q({ explanation: '甲乙丙' }));
+    const el = field('解析');
+    el.setSelectionRange(1, 1); // 光标在「甲」后
+
+    fireEvent.paste(el, {
+      clipboardData: {
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => imageFile() }],
+      },
+    });
+
+    await waitFor(() => expect(el.value).toContain(FIXED_URL));
+    expect(el.value).toBe(`甲\n![图1](${FIXED_URL})\n乙丙`);
+  });
+
+  it('上传按钮同样按当前光标插入', async () => {
+    renderDrawer(q({ explanation: '甲乙丙' }));
+    const el = field('解析');
+    el.setSelectionRange(2, 2); // 光标在「乙」后
+    fireEvent.focus(el); // 模拟教研先点进字段（上传按钮会夺走焦点，靠这次焦点记下光标）
+
+    uploadInto('解析', [imageFile()]);
+
+    await waitFor(() => expect(el.value).toContain(FIXED_URL));
+    expect(el.value).toBe(`甲乙\n![图1](${FIXED_URL})\n丙`);
+  });
+
+  it('光标在末尾时行为与原来一致（追加到末尾）', async () => {
+    const { onSaved } = renderDrawer(q({ explanation: '解析原文' }));
+    const el = field('解析');
+    el.setSelectionRange(el.value.length, el.value.length);
+
+    uploadInto('解析', [imageFile()]);
+
+    await waitFor(() => expect(el.value).toBe(`解析原文\n![图1](${FIXED_URL})`));
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+});
+
+// 2026-12-10：管线把 short_answer 误识别成 true_false 时，只能在库里改；现在抽屉可改题型。
+describe('ResearchQuestionEditDrawer 题型可改', () => {
+  it('下拉显示当前题型；改题型本身算变更并随保存提交', async () => {
+    renderDrawer(q({ type: 'true_false', options: null, answer: '正确' }));
+    const select = screen.getByLabelText('题型') as HTMLSelectElement;
+    expect(select.value).toBe('true_false');
+    expect(saveButton()).toBeDisabled();
+
+    fireEvent.change(select, { target: { value: 'short_answer' } });
+    expect(saveButton()).toBeEnabled();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+      type: 'short_answer', confirmedSource: true,
+    }));
+  });
+
+  it('改题型即时切换选项卡片（判断/选择/多选 ↔ 简答）', () => {
+    renderDrawer(q({ type: 'true_false' }));
+    expect(screen.getByTestId('choice-options')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('题型'), { target: { value: 'short_answer' } });
+    expect(screen.queryByTestId('choice-options')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('题型'), { target: { value: 'multi_choice' } });
+    expect(screen.getByTestId('choice-options')).toBeInTheDocument();
+  });
+
+  it('卡住的是白名单外的旧题型时，下拉仍显示原值而不是空白', () => {
+    renderDrawer(q({ type: 'essay' }));
+    const select = screen.getByLabelText('题型') as HTMLSelectElement;
+    expect(select.value).toBe('essay');
+  });
+
+  it('切题时题型草稿重置为新题题型', () => {
+    const { rerender } = render(
+      <ResearchQuestionEditDrawer question={q({ id: 1, type: 'true_false' })} onClose={vi.fn()} onSaved={vi.fn()} />,
+    );
+    fireEvent.change(screen.getByLabelText('题型'), { target: { value: 'short_answer' } });
+
+    rerender(
+      <ResearchQuestionEditDrawer question={q({ id: 2, type: 'fill_blank' })} onClose={vi.fn()} onSaved={vi.fn()} />,
+    );
+    expect((screen.getByLabelText('题型') as HTMLSelectElement).value).toBe('fill_blank');
+  });
+});

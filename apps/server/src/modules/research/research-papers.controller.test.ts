@@ -17,6 +17,7 @@ function makeController() {
     detail: vi.fn().mockResolvedValue({ paper: { id: 1 }, questions: [] }),
     preview: vi.fn().mockResolvedValue({ paperId: 1 }),
     remove: vi.fn().mockResolvedValue({ paperId: 1 }),
+    rename: vi.fn().mockResolvedValue({ id: 1, title: '新卷名' }),
   };
   return { controller: new ResearchPapersController(service as unknown as ResearchPapersService), service };
 }
@@ -36,6 +37,8 @@ describe('ResearchPapersController 路由形状', () => {
     expect(Reflect.getMetadata(METHOD_METADATA, ResearchPapersController.prototype.preview)).toBe(RequestMethod.GET);
     expect(Reflect.getMetadata(PATH_METADATA, ResearchPapersController.prototype.remove)).toBe(':id');
     expect(Reflect.getMetadata(METHOD_METADATA, ResearchPapersController.prototype.remove)).toBe(RequestMethod.DELETE);
+    expect(Reflect.getMetadata(PATH_METADATA, ResearchPapersController.prototype.rename)).toBe(':id');
+    expect(Reflect.getMetadata(METHOD_METADATA, ResearchPapersController.prototype.rename)).toBe(RequestMethod.PATCH);
   });
 
   it('详情路由是 GET :id，且声明在 :id/delete-preview 之后（否则 preview 被当 id 解析）', async () => {
@@ -48,6 +51,13 @@ describe('ResearchPapersController 路由形状', () => {
     const { controller, service } = makeController();
     await controller.detail(42);
     expect(service.detail).toHaveBeenCalledWith(42);
+  });
+
+  it('改名是 PATCH :id，原始 body 与当前用户透传给 service', async () => {
+    const { controller, service } = makeController();
+    const user = { sub: 7, role: 'researcher' } as any;
+    await controller.rename(42, { title: '新卷名' }, user);
+    expect(service.rename).toHaveBeenCalledWith(42, { title: '新卷名' }, user);
   });
 });
 

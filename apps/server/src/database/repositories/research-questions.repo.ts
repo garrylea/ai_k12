@@ -2,9 +2,10 @@ import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common'
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { ContentAuditRepository, type AuditEntry } from './content-audit.repo.js';
 
-/** 题目更正所需的最小行：五字段 + 核验标记 + 去重哈希（只比对，不更新）。 */
+/** 题目更正所需的最小行：题型 + 五字段 + 核验标记 + 去重哈希（只比对，不更新）。 */
 export interface QuestionRow extends RowDataPacket {
   id: number;
+  type: string;
   answer: string;
   answer_verified: number;
   content_hash: string | null;
@@ -35,7 +36,7 @@ export class ResearchQuestionsRepository {
 
   async findById(id: number): Promise<QuestionRow | null> {
     const [rows] = await this.pool.execute<QuestionRow[]>(
-      `SELECT id, answer, answer_verified, content_hash, content, options, explanation, approach
+      `SELECT id, type, answer, answer_verified, content_hash, content, options, explanation, approach
          FROM questions WHERE id = ?`,
       [id],
     );

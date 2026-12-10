@@ -10,10 +10,11 @@ import {
 } from '@/components/markdown';
 import {
   getResearchPaper,
+  renameResearchPaper,
   type ResearchPaperDetailResult,
   type ResearchQuestionDetail,
 } from '@/services/api';
-import { Skeleton } from '@/components/base';
+import { Skeleton, toast } from '@/components/base';
 import ResearchQuestionEditDrawer from './ResearchQuestionEditDrawer';
 
 function errMessage(err: unknown): string {
@@ -33,6 +34,103 @@ function MarkdownBody({ text }: { text: string }) {
   );
 }
 
+type HoverAnchor = { left: number; top: number; bottom: number };
+
+/**
+ * 悬停浮层的公共状态：120ms 延迟收起（鼠标从文字移到浮层时不闪）、
+ * 表格滚动/窗口变化时立即收起（浮层会跟丢），但浮层内部滚动不算。
+ */
+function useHoverPreview() {
+  const [anchor, setAnchor] = useState<HoverAnchor | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closeTimer = useRef<number | null>(null);
+
+  const cancelHide = useCallback(() => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+
+  const scheduleHide = useCallback(() => {
+    cancelHide();
+    closeTimer.current = window.setTimeout(() => {
+      setAnchor(null);
+      closeTimer.current = null;
+    }, 120);
+  }, [cancelHide]);
+
+  useEffect(() => cancelHide, [cancelHide]);
+
+  const openAt = useCallback((el: HTMLElement) => {
+    cancelHide();
+    const rect = el.getBoundingClientRect();
+    setAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom });
+  }, [cancelHide]);
+
+  useEffect(() => {
+    if (!anchor) return;
+    const hide = (event: Event) => {
+      if (panelRef.current?.contains(event.target as Node)) return;
+      setAnchor(null);
+    };
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [anchor]);
+
+  return { anchor, panelRef, openAt, cancelHide, scheduleHide };
+}
+
+/** 固定定位的悬停浮层：夹在视口内，空间够就放下方，否则放上方。 */
+function HoverPreviewPanel({
+  anchor, panelRef, label, onMouseEnter, onMouseLeave, children,
+}: {
+  anchor: HoverAnchor | null;
+  panelRef: React.MutableRefObject<HTMLDivElement | null>;
+  label: string;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  children: React.ReactNode;
+}) {
+  if (!anchor) return null;
+  const width = Math.min(440, window.innerWidth - 24);
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+  const below = window.innerHeight - anchor.bottom - 14;
+  const above = anchor.top - 14;
+  const placeBelow = below >= 200 || below >= above;
+  const maxHeight = Math.max(160, Math.min(window.innerHeight * 0.6, placeBelow ? below : above));
+  return createPortal(
+    <div
+      ref={panelRef}
+      role="tooltip"
+      data-testid="markdown-hover-preview"
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      className="overflow-auto rounded-xl border border-gray-200 bg-white p-3 text-xs shadow-xl"
+      style={{
+        position: 'fixed',
+        left,
+        width,
+        maxHeight,
+        zIndex: 60,
+        ...(placeBelow
+          ? { top: anchor.bottom + 6 }
+          : { bottom: window.innerHeight - anchor.top + 6 }),
+      }}
+    >
+      <div className="mb-1 text-[11px] font-medium" style={{ color: 'var(--text-tertiary)' }}>
+        {label}
+      </div>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 /**
  * 表格里的答案 / 解析 / 思路单元格：内容铺满整个单元格（宽高随格子），
  * 超出可视区域时末尾补「……」；悬停用浮层展示完整富文本（表格列宽固定，全展开会把行撑得非常高）。
@@ -40,10 +138,8 @@ function MarkdownBody({ text }: { text: string }) {
 function MarkdownPreviewCell({ text, label }: { text: string | null; label: string }) {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const closeTimer = useRef<number | null>(null);
   const [clipped, setClipped] = useState(false);
-  const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number } | null>(null);
+  const { anchor, panelRef, openAt, cancelHide, scheduleHide } = useHoverPreview();
 
   const measure = useCallback(() => {
     const el = bodyRef.current;
@@ -63,38 +159,6 @@ function MarkdownPreviewCell({ text, label }: { text: string | null; label: stri
     return () => observer.disconnect();
   }, [measure, text]);
 
-  const cancelHide = useCallback(() => {
-    if (closeTimer.current !== null) {
-      window.clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-  }, []);
-
-  const scheduleHide = useCallback(() => {
-    cancelHide();
-    closeTimer.current = window.setTimeout(() => {
-      setAnchor(null);
-      closeTimer.current = null;
-    }, 120);
-  }, [cancelHide]);
-
-  useEffect(() => cancelHide, [cancelHide]);
-
-  // 表格横向滚动 / 窗口变化时浮层会跟丢，直接收起；浮层内部滚动不算（要能滚着读长解析）
-  useEffect(() => {
-    if (!anchor) return;
-    const hide = (event: Event) => {
-      if (panelRef.current?.contains(event.target as Node)) return;
-      setAnchor(null);
-    };
-    window.addEventListener('scroll', hide, true);
-    window.addEventListener('resize', hide);
-    return () => {
-      window.removeEventListener('scroll', hide, true);
-      window.removeEventListener('resize', hide);
-    };
-  }, [anchor]);
-
   if (!text || !text.trim()) {
     return (
       <span className="block px-4 py-3" style={{ color: 'var(--text-tertiary)' }}>
@@ -106,44 +170,21 @@ function MarkdownPreviewCell({ text, label }: { text: string | null; label: stri
 
   const handleEnter = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!clipped) return;
-    cancelHide();
-    const rect = event.currentTarget.getBoundingClientRect();
-    setAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom });
+    openAt(event.currentTarget);
   };
 
   const panel = (() => {
     if (!anchor) return null;
-    const width = Math.min(440, window.innerWidth - 24);
-    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
-    const below = window.innerHeight - anchor.bottom - 14;
-    const above = anchor.top - 14;
-    const placeBelow = below >= 200 || below >= above;
-    const maxHeight = Math.max(160, Math.min(window.innerHeight * 0.6, placeBelow ? below : above));
-    return createPortal(
-      <div
-        ref={panelRef}
-        role="tooltip"
-        data-testid="markdown-hover-preview"
+    return (
+      <HoverPreviewPanel
+        anchor={anchor}
+        panelRef={panelRef}
+        label={label}
         onMouseEnter={cancelHide}
         onMouseLeave={scheduleHide}
-        className="overflow-auto rounded-xl border border-gray-200 bg-white p-3 text-xs shadow-xl"
-        style={{
-          position: 'fixed',
-          left,
-          width,
-          maxHeight,
-          zIndex: 60,
-          ...(placeBelow
-            ? { top: anchor.bottom + 6 }
-            : { bottom: window.innerHeight - anchor.top + 6 }),
-        }}
       >
-        <div className="mb-1 text-[11px] font-medium" style={{ color: 'var(--text-tertiary)' }}>
-          {label}
-        </div>
         <MarkdownBody text={body} />
-      </div>,
-      document.body,
+      </HoverPreviewPanel>
     );
   })();
 
@@ -181,6 +222,46 @@ function MarkdownPreviewCell({ text, label }: { text: string | null; label: stri
 }
 
 /**
+ * 来源列：单行截断，悬停用浮层展示完整来源。
+ * 原生 title 在触屏 / 部分环境不弹、延迟也高；教研反馈截断后看不出处（2026-12-10）。
+ */
+function SourcePreviewCell({ text }: { text: string }) {
+  const { anchor, panelRef, openAt, cancelHide, scheduleHide } = useHoverPreview();
+
+  if (!text) {
+    return <span style={{ color: 'var(--text-tertiary)' }}>—</span>;
+  }
+
+  return (
+    <>
+      <div
+        data-testid="source-preview-text"
+        className="max-w-[9rem] truncate"
+        onMouseEnter={(event) => {
+          const el = event.currentTarget;
+          // 只有真的被截断才弹，没截断时信息已完整可见
+          if (el.scrollWidth > el.clientWidth) openAt(el);
+        }}
+        onMouseLeave={scheduleHide}
+      >
+        {text}
+      </div>
+      <HoverPreviewPanel
+        anchor={anchor}
+        panelRef={panelRef}
+        label="来源"
+        onMouseEnter={cancelHide}
+        onMouseLeave={scheduleHide}
+      >
+        <div className="whitespace-pre-wrap break-words" style={{ color: 'var(--text-primary)' }}>
+          {text}
+        </div>
+      </HoverPreviewPanel>
+    </>
+  );
+}
+
+/**
  * 教研试卷详情：按路由 id 拉题目明细，表格给出每题的编辑入口。
  * 点击「编辑」把完整 question（含五字段原值）交给抽屉；抽屉实现属 Task 10，
  * 通过 ResearchQuestionEditDrawer 的 props 契约挂载。
@@ -191,6 +272,10 @@ export default function ResearchPaperDetailPage() {
   const [data, setData] = useState<ResearchPaperDetailResult | null>(null);
   const [error, setError] = useState('');
   const [editingQuestion, setEditingQuestion] = useState<ResearchQuestionDetail | null>(null);
+  // 卷名可纠正（管线按文件/目录合成标题，常有错字）：内联编辑，保存后重拉详情。
+  const [titleDraft, setTitleDraft] = useState('');
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [savingTitle, setSavingTitle] = useState(false);
 
   const load = useCallback(() => {
     if (!Number.isInteger(paperId) || paperId <= 0) {
@@ -211,11 +296,81 @@ export default function ResearchPaperDetailPage() {
     load();
   }, [load]);
 
+  const startEditTitle = () => {
+    if (!data) return;
+    setTitleDraft(data.paper.title);
+    setEditingTitle(true);
+  };
+
+  const saveTitle = async () => {
+    if (!data || savingTitle) return;
+    const next = titleDraft.trim();
+    if (!next || next === data.paper.title) return;
+    setSavingTitle(true);
+    try {
+      await renameResearchPaper(data.paper.id, next);
+      setEditingTitle(false);
+      toast('success', '试卷名称已更新');
+      load();
+    } catch (err) {
+      toast('error', errMessage(err));
+    } finally {
+      setSavingTitle(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-black tracking-tight" style={{ color: 'var(--text-primary)' }}>
-        {data ? data.paper.title : '试卷题目明细'}
-      </h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-black tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          {data ? data.paper.title : '试卷题目明细'}
+        </h1>
+        {data && !editingTitle && (
+          <button
+            type="button"
+            data-testid="paper-title-edit"
+            onClick={startEditTitle}
+            className="px-2.5 py-1 rounded-lg border border-gray-200 text-xs"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            编辑名称
+          </button>
+        )}
+      </div>
+
+      {data && editingTitle && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            aria-label="试卷名称"
+            value={titleDraft}
+            maxLength={200}
+            disabled={savingTitle}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setEditingTitle(false);
+              if (e.key === 'Enter') void saveTitle();
+            }}
+            className="min-w-[20rem] flex-1 px-3 py-2 rounded-lg border border-gray-200 text-sm"
+            style={{ color: 'var(--text-primary)' }}
+          />
+          <button
+            type="button"
+            disabled={savingTitle || !titleDraft.trim() || titleDraft.trim() === data.paper.title}
+            onClick={() => void saveTitle()}
+            className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--brand-500)] text-white disabled:opacity-50"
+          >
+            保存
+          </button>
+          <button
+            type="button"
+            disabled={savingTitle}
+            onClick={() => setEditingTitle(false)}
+            className="px-4 py-2 rounded-lg border border-gray-200 text-sm hover:bg-gray-50"
+          >
+            取消
+          </button>
+        </div>
+      )}
 
       {error ? (
         <div data-testid="detail-error" className="bg-white rounded-2xl border border-dashed border-gray-200 p-10 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
@@ -278,12 +433,9 @@ export default function ResearchPaperDetailPage() {
                     <MarkdownPreviewCell text={q.approach} label="思路" />
                   </td>
                   <td className="px-4 py-3">
-                    <div
-                      className="max-w-[9rem] truncate"
-                      title={q.source ? `${q.source}${q.sourceYear ? ` ${q.sourceYear}` : ''}` : ''}
-                    >
-                      {q.source ? `${q.source}${q.sourceYear ? ` ${q.sourceYear}` : ''}` : '—'}
-                    </div>
+                    <SourcePreviewCell
+                      text={q.source ? `${q.source}${q.sourceYear ? ` ${q.sourceYear}` : ''}` : ''}
+                    />
                   </td>
                   {/* whitespace-nowrap + 最小宽度：列被挤压时「编辑」不再竖排折行，也留得下 4 个字的按钮 */}
                   <td className="px-4 py-3 text-right whitespace-nowrap min-w-[6.5rem]">

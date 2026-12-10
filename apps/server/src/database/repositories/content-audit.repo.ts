@@ -3,7 +3,7 @@ import type { Pool, RowDataPacket } from 'mysql2/promise';
 
 export interface AuditEntry {
   actorId: number; actorRole: string; actorName: string | null;
-  action: 'paper.delete' | 'question.update' | 'image.delete';
+  action: 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete';
   targetType: 'paper' | 'question' | 'image'; targetId: number;
   paperId?: number | null; beforeJson?: unknown; afterJson?: unknown; note?: string | null;
 }

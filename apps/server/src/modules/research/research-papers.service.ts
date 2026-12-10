@@ -1,4 +1,5 @@
 import { BadRequestException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { z } from 'zod';
 import {
   ResearchPapersRepository,
   type AdminPaperListRow,
@@ -7,6 +8,12 @@ import {
 import type { AuditActor } from '../../database/repositories/content-audit.repo.js';
 import { parseOptions } from '../../common/utils/parse-options.util.js';
 import { ResearchImagesService } from './research-images.service.js';
+import { parseBody } from './research-questions.service.js';
+
+/** 试卷改名入参：只改 name，长度对齐 exam_papers.title VARCHAR(200)。 */
+export const RenamePaperSchema = z.object({
+  title: z.string().trim().min(1, '试卷名称不能为空').max(200, '试卷名称最多 200 字'),
+});
 
 export interface AdminPaperQuery {
   subjectId?: number;
@@ -215,6 +222,31 @@ export class ResearchPapersService {
       deletedAnswers: outcome.deletedAnswers,
       deletedImages,
     };
+  }
+
+  /** 改卷名：只更新 title，同事务写 paper.update 审计；无实际变更 → 400/1001。 */
+  async rename(id: number, raw: unknown, actor: AuditActor): Promise<{ id: number; title: string }> {
+    this.assertId(id);
+    const { title } = parseBody(RenamePaperSchema, raw);
+    const paper = await this.repo.findPaper(id);
+    if (!paper) {
+      throw new NotFoundException(`试卷不存在：${id}`);
+    }
+    if (paper.title === title) {
+      throw new BadRequestException({ code: 1001, message: '无变更字段' });
+    }
+    await this.repo.updateTitleWithAudit(id, title, {
+      actorId: actor.sub,
+      actorRole: actor.role,
+      actorName: actor.name ?? null,
+      action: 'paper.update',
+      targetType: 'paper',
+      targetId: id,
+      paperId: id,
+      beforeJson: { title: paper.title },
+      afterJson: { title },
+    });
+    return { id, title };
   }
 
   private assertId(id: number): void {

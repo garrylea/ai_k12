@@ -1261,6 +1261,11 @@ export function getResearchPaper(id: number): Promise<ResearchPaperDetailResult>
   return fetchApi(`/research/papers/${id}`);
 }
 
+/** 改试卷名称：只改 title；无实际变更时后端返回 1001。 */
+export function renameResearchPaper(id: number, title: string): Promise<{ id: number; title: string }> {
+  return fetchApi(`/research/papers/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+}
+
 export function getResearchPaperDeletePreview(id: number): Promise<ResearchPaperDeletePreview> {
   return fetchApi(`/research/papers/${id}/delete-preview`);
 }
@@ -1269,8 +1274,10 @@ export function deleteResearchPaper(id: number): Promise<ResearchPaperDeleteResu
   return fetchApi(`/research/papers/${id}`, { method: 'DELETE' });
 }
 
-/** 题目五字段更正：confirmedSource 必须由调用方显式确认；无变更字段时后端返回 1001。 */
+/** 题目可编辑字段更正：题型 + 五字段；confirmedSource 必须由调用方显式确认；无变更字段时后端返回 1001。 */
 export function updateResearchQuestion(id: number, body: {
+  /** 补正管线误判的题型（如 short_answer 被识别成 true_false）。 */
+  type?: string;
   answer?: string;
   content?: string;
   /** 不传 = 保持原值；显式 null = 清空选项（无选项题保持 null 不被重写）。 */
@@ -1310,7 +1317,7 @@ export function gcResearchImages(olderThanHours = 24): Promise<ResearchImageGcRe
 
 export function listResearchAudit(params: {
   actorId?: number;
-  action?: 'paper.delete' | 'question.update' | 'image.delete';
+  action?: 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete';
   targetType?: 'paper' | 'question' | 'image';
   targetId?: number;
   from?: string;

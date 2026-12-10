@@ -365,3 +365,38 @@ describe('ResearchPapersRepository.findResearchImageUrlsByPaper', () => {
     expect(pool.execute).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ResearchPapersRepository.updateTitleWithAudit', () => {
+  const AUDIT_ENTRY = {
+    actorId: 7, actorRole: 'researcher', actorName: '教研员',
+    action: 'paper.update' as const, targetType: 'paper' as const, targetId: 446, paperId: 446,
+    beforeJson: { title: '汇文卷' }, afterJson: { title: '新卷名' },
+  };
+
+  it('UPDATE title 用 [新名, id] 参数；审计写在同 conn 且先于 commit', async () => {
+    const { pool, conn, calls } = mockConn();
+    const audit = mockAudit();
+    const repo = mkRepo(pool, audit);
+
+    await repo.updateTitleWithAudit(446, '新卷名', AUDIT_ENTRY);
+
+    const update = calls.find((c) => c.sql === 'UPDATE exam_papers SET title = ? WHERE id = ?');
+    expect(update?.params).toEqual(['新卷名', 446]);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, AUDIT_ENTRY);
+    expect(audit.appendOnConnection.mock.invocationCallOrder[0])
+      .toBeLessThan(conn.commit.mock.invocationCallOrder[0]);
+    expect(conn.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('审计失败 → 整笔回滚、不 commit，标题不变', async () => {
+    const { pool, conn } = mockConn();
+    const audit = mockAudit({ fail: true });
+    const repo = mkRepo(pool, audit);
+
+    await expect(repo.updateTitleWithAudit(446, '新卷名', AUDIT_ENTRY))
+      .rejects.toThrow('audit insert failed');
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+    expect(conn.release).toHaveBeenCalledTimes(1);
+  });
+});

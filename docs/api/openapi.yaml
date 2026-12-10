@@ -8904,6 +8904,34 @@ paths:
         '400': { description: id 非正整数（code=1001） }
         '404': { description: 试卷不存在 }
         '403': { description: 非 researcher（code=1005） }
+    patch:
+      tags: [Research]
+      summary: 修改试卷名称（教研）
+      operationId: renameResearchPaper
+      description: 只改 exam_papers.title（长度 ≤200，去首尾空格且非空）；同一事务写 paper.update 审计；无实际变更 → 400/1001。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenamePaperBody'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RenamePaperResult'
+        '400': { description: 入参 / 名称无实际变更（code=1001） }
+        '404': { description: 试卷不存在 }
+        '403': { description: 非 researcher（code=1005） }
     delete:
       tags: [Research]
       summary: 删除套卷（教研，迁移自 admin，新增图片清理）
@@ -8954,10 +8982,11 @@ paths:
   /research/questions/{id}:
     patch:
       tags: [Research]
-      summary: 题目五字段纠错（教研核心）
+      summary: 题目可编辑字段纠错（题型 + 五字段，教研核心）
       operationId: updateResearchQuestion
       description: >-
-        改 answer/content/options/explanation/approach 五字段，须 confirmedSource=true。
+        改 type/answer/content/options/explanation/approach，须 confirmedSource=true。
+        type 只收题库白名单（补正管线误判的题型，如 short_answer 被识别成 true_false）。
         answer_verified 仅在本次改了 answer 时置 1；content_hash 不重算；改答案不回填历史判题/错题/积分/掌握度。
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -8989,7 +9018,7 @@ paths:
       operationId: listResearchAudit
       parameters:
         - { name: actorId, in: query, schema: { type: integer, minimum: 1 } }
-        - { name: action, in: query, schema: { type: string, enum: [paper.delete, question.update, image.delete] } }
+        - { name: action, in: query, schema: { type: string, enum: [paper.delete, paper.update, question.update, image.delete] } }
         - { name: targetType, in: query, schema: { type: string, enum: [paper, question, image] } }
         - { name: targetId, in: query, schema: { type: integer, minimum: 1 } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
@@ -10045,10 +10074,25 @@ components:
         deletedSessions: { type: integer }
         deletedAnswers: { type: integer }
         deletedImages: { type: integer }
+    RenamePaperBody:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200, description: 去首尾空格后不能为空；无实际变更 → 400/1001 }
+    RenamePaperResult:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: integer }
+        title: { type: string }
     UpdateQuestionBody:
       type: object
       required: [confirmedSource]
       properties:
+        type:
+          type: string
+          enum: [choice, multi_choice, fill_blank, true_false, short_answer, proof, calculation]
+          description: 题型；用于补正管线识别错误（如 short_answer 被识别成 true_false）
         answer: { type: string, minLength: 1, maxLength: 20000 }
         content: { type: string, minLength: 1, maxLength: 20000 }
         options:
@@ -10088,7 +10132,7 @@ components:
         actorId: { type: integer }
         actorRole: { type: string }
         actorName: { type: string, nullable: true }
-        action: { type: string, enum: [paper.delete, question.update, image.delete] }
+        action: { type: string, enum: [paper.delete, paper.update, question.update, image.delete] }
         targetType: { type: string, enum: [paper, question, image] }
         targetId: { type: integer }
         paperId: { type: integer, nullable: true }

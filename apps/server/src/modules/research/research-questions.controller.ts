@@ -7,7 +7,7 @@ import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { Roles } from '../../common/decorators/roles.js';
 import { CurrentUser } from '../../common/decorators/current-user.js';
 
-/** 题目五字段更正：仅 researcher 可访问，confirmedSource 由 zod 闸门强制。 */
+/** 题目可编辑字段更正（题型 + 五字段）：仅 researcher 可访问，confirmedSource 由 zod 闸门强制。 */
 @Controller('api/research/questions')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('researcher')

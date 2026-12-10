@@ -7,6 +7,7 @@ const USER = { sub: 7, role: 'researcher', name: '教研员' } as any;
 function fullRow(over: Record<string, unknown> = {}) {
   return {
     id: 9,
+    type: 'choice',
     answer: 'D',
     answer_verified: 0,
     content_hash: 'abc',
@@ -191,6 +192,32 @@ describe('ResearchQuestionsService.update', () => {
       .rejects.toMatchObject({ status: 400 });
   });
 
+  it('可改题型：type 进变更集与审计，answer_verified 保持原值', async () => {
+    const { svc, repo } = mkSvc(mkRepo({
+      findById: vi.fn().mockResolvedValue(fullRow({ type: 'true_false', answer_verified: 1 })),
+    }));
+    const res = await svc.update(9, { type: 'short_answer', confirmedSource: true }, USER);
+
+    expect(repo.updateWithAudit).toHaveBeenCalledWith(9, { type: 'short_answer' }, false,
+      expect.objectContaining({
+        beforeJson: { type: 'true_false' }, afterJson: { type: 'short_answer' },
+      }));
+    expect(res.changedFields).toEqual(['type']);
+    expect(res.question.answerVerified).toBe(true);
+  });
+
+  it('题型没变 → 不进变更集（与旧值相同即无变更）', async () => {
+    const { svc } = mkSvc();
+    await expect(svc.update(9, { type: 'choice', confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('白名单外题型 → 400/1001', async () => {
+    const { svc } = mkSvc();
+    await expect(svc.update(9, { type: 'essay', confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
   it('题目不存在 → 404', async () => {
     const { svc } = mkSvc(mkRepo({ findById: vi.fn().mockResolvedValue(null) }));
     await expect(svc.update(9, dto, USER)).rejects.toMatchObject({ status: 404 });
@@ -249,6 +276,13 @@ describe('ResearchQuestionsService.update', () => {
 });
 
 describe('UpdateQuestionSchema (parseBody)', () => {
+  it('type 只收题库白名单', () => {
+    expect(parseBody(UpdateQuestionSchema, { type: 'short_answer', confirmedSource: true }).type)
+      .toBe('short_answer');
+    expect(() => parseBody(UpdateQuestionSchema, { type: 'essay', confirmedSource: true }))
+      .toThrow(BadRequestException);
+  });
+
   it('confirmedSource=false 被 zod 拒绝 → 400/1001', () => {
     expect(() => parseBody(UpdateQuestionSchema, { answer: 'C', confirmedSource: false }))
       .toThrow(BadRequestException);

@@ -8,12 +8,13 @@ import { Pagination, Skeleton } from '@/components/base';
 
 const PAGE_SIZE = 20;
 
-type ActionValue = 'paper.delete' | 'question.update' | 'image.delete';
+type ActionValue = 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete';
 type TargetTypeValue = 'paper' | 'question' | 'image';
 
 const ACTION_OPTIONS: Array<{ value: ActionValue | ''; label: string }> = [
   { value: '', label: '全部动作' },
   { value: 'paper.delete', label: '删除试卷' },
+  { value: 'paper.update', label: '修改试卷名' },
   { value: 'question.update', label: '更正题目' },
   { value: 'image.delete', label: '删除图片' },
 ];

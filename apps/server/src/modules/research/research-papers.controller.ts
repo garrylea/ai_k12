@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Delete, Get, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Query, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { ResearchPapersService } from './research-papers.service.js';
 import { JwtAuthGuard, type JwtUser } from '../../common/guards/jwt-auth.guard.js';
@@ -62,6 +62,12 @@ export class ResearchPapersController {
   @Get(':id/delete-preview')
   preview(@Param('id', ParseIntPipe) id: number) {
     return this.service.preview(id);
+  }
+
+  /** 修改试卷名称：只改 title，写 paper.update 审计；无变更 → 400/1001。 */
+  @Patch(':id')
+  rename(@Param('id', ParseIntPipe) id: number, @Body() body: unknown, @CurrentUser() user: JwtUser) {
+    return this.service.rename(id, body, user);
   }
 
   /** 删除套卷：独占题 + 考试会话 + 逐题作答，单事务；成功后写 paper.delete 审计。 */

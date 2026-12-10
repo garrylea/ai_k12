@@ -55,6 +55,18 @@ const FIELD_LABEL: Record<FieldKey, string> = {
   explanation: '解析',
   approach: '思路',
 };
+
+/** 可纠正的题型全集（题库白名单）：管线把 short_answer 误识别成 true_false 时在这里改回。 */
+const TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'choice', label: '单选' },
+  { value: 'multi_choice', label: '多选' },
+  { value: 'true_false', label: '判断' },
+  { value: 'fill_blank', label: '填空' },
+  { value: 'short_answer', label: '简答' },
+  { value: 'proof', label: '证明' },
+  { value: 'calculation', label: '计算' },
+];
+const TYPE_VALUES: ReadonlySet<string> = new Set(TYPE_OPTIONS.map((o) => o.value));
 /** 既是 Markdown 预览域，也是唯一允许贴图的域：选项（JSON 文本域）不在其中，
  *  给它上传按钮会把 `![图N](url)` 写进 JSON，直接把题目变成不可保存状态。 */
 const MARKDOWN_FIELDS: ReadonlySet<FieldKey> = new Set<FieldKey>([
@@ -185,14 +197,32 @@ interface EditFieldProps {
   markdown: boolean;
   busy: boolean;
   onChange: (v: string) => void;
-  onFiles: (files: File[]) => void;
+  /** caret = 触发时的光标/选区起点；父组件据此把图片占位插到光标处而不是字段末尾。 */
+  onFiles: (files: File[], caret: number | null) => void;
+  /** 把 textarea 元素交给父组件，供插入后回填光标、异步替换占位时平移光标。 */
+  registerTextarea: (el: HTMLTextAreaElement | null) => void;
 }
 
 /** 每个字段一个实例：上传控件、token 桶、draft 写入都由 fieldKey 路由，互不串字段。 */
-function EditField({ fieldKey, value, markdown, busy, onChange, onFiles }: EditFieldProps) {
+function EditField({
+  fieldKey, value, markdown, busy, onChange, onFiles, registerTextarea,
+}: EditFieldProps) {
   const label = FIELD_LABEL[fieldKey];
   const id = `research-field-${fieldKey}`;
   const fileRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // 上传按钮走系统文件选择框：按钮自身会把焦点从 textarea 带走，
+  // 所以记下最近一次真实光标；从未进过这个字段时为 null → 父组件按末尾处理（与旧行为一致）。
+  const lastCaretRef = useRef<number | null>(null);
+
+  /** 同时保留本地 ref（拿 selectionStart）并上报给父组件（插入后回填光标）。 */
+  const attachTextarea = (el: HTMLTextAreaElement | null) => {
+    textareaRef.current = el;
+    registerTextarea(el);
+  };
+  const rememberCaret = (el: HTMLTextAreaElement) => {
+    lastCaretRef.current = el.selectionStart;
+  };
 
   return (
     <div data-field={fieldKey} className="mt-4">
@@ -212,7 +242,7 @@ function EditField({ fieldKey, value, markdown, busy, onChange, onFiles }: EditF
               onChange={(e) => {
                 const files = Array.from(e.target.files ?? []);
                 e.target.value = ''; // 同一文件可重复选
-                if (files.length > 0) onFiles(files);
+                if (files.length > 0) onFiles(files, lastCaretRef.current);
               }}
             />
             <button
@@ -229,10 +259,14 @@ function EditField({ fieldKey, value, markdown, busy, onChange, onFiles }: EditF
       </div>
       <textarea
         id={id}
+        ref={attachTextarea}
         aria-label={label}
         value={value}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={(e) => rememberCaret(e.currentTarget)}
+        onClick={(e) => rememberCaret(e.currentTarget)}
+        onKeyUp={(e) => rememberCaret(e.currentTarget)}
         onPaste={(e) => {
           if (!markdown) return; // JSON 域不接图，保持原生文本粘贴
           const files: File[] = [];
@@ -244,7 +278,7 @@ function EditField({ fieldKey, value, markdown, busy, onChange, onFiles }: EditF
           }
           if (files.length === 0) return; // 纯文本走浏览器原生粘贴
           e.preventDefault();
-          onFiles(files);
+          onFiles(files, e.currentTarget.selectionStart ?? null);
         }}
         onDrop={(e) => {
           if (!markdown) {
@@ -258,7 +292,7 @@ function EditField({ fieldKey, value, markdown, busy, onChange, onFiles }: EditF
             return;
           }
           e.preventDefault();
-          onFiles(files);
+          onFiles(files, e.currentTarget.selectionStart ?? null);
         }}
         onDragOver={(e) => {
           if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) e.preventDefault();
@@ -283,11 +317,18 @@ export default function ResearchQuestionEditDrawer({
   onSaved,
 }: ResearchQuestionEditDrawerProps) {
   const [drafts, setDrafts] = useState<Drafts>(() => initialDrafts(question));
+  // 题型单独成 state：可纠正管线误判（如 short_answer 被识别成 true_false）。
+  const [typeDraft, setTypeDraft] = useState(question.type);
+  const initialTypeRef = useRef(question.type);
   // 与 LatexEditor 的 valueRef 同口径：异步上传 await 期间也能拿到最新文本，
   // 避免旧快照覆盖老师在占位之后继续敲的内容。
   const draftsRef = useRef(drafts);
   const initialRef = useRef<Drafts>(initialDrafts(question));
   const questionIdRef = useRef(question.id);
+  // 各字段 textarea：插入图片后回填光标、异步替换占位时平移光标。
+  const textareaRefs = useRef<Map<FieldKey, HTMLTextAreaElement>>(new Map());
+  // 插入后待落的光标位：上传完成会替换占位串（长度变化），rAF 落光标前先按替换长度修正。
+  const pendingCaretsRef = useRef<Map<FieldKey, number>>(new Map());
   const [status, setStatus] = useState<Status>('editing');
   // 「已对照原卷」默认勾选：教研员改题前通常已核对原卷，免去每次手动勾选。
   const [confirmedSource, setConfirmedSource] = useState(true);
@@ -336,8 +377,8 @@ export default function ResearchQuestionEditDrawer({
     lastDraftWidthPct = draftWidthRef.current;
   };
 
-  /** 选项卡片数据：从实时 JSON 派生，改 JSON 即时更新；非选择题/非法 JSON → null。 */
-  const choiceOptions = parseChoiceOptions(question.type, drafts.options);
+  /** 选项卡片数据：从实时 JSON + 当前题型派生，改题型/JSON 即时更新；非选择题/非法 JSON → null。 */
+  const choiceOptions = parseChoiceOptions(typeDraft, drafts.options);
 
   const [widthPx, setWidthPx] = useState<number | null>(() =>
     lastWidthPx === null ? null : Math.min(WIDTH_MAX_PX(), Math.max(WIDTH_MIN_PX(), lastWidthPx)),
@@ -395,7 +436,22 @@ export default function ResearchQuestionEditDrawer({
     const cur = draftsRef.current[key];
     const idx = cur.indexOf(token);
     if (idx < 0) return;
+    const el = textareaRefs.current.get(key) ?? null;
+    const focused = el !== null && document.activeElement === el;
+    const selStart = el && focused ? el.selectionStart : null;
+    const selEnd = el && focused ? el.selectionEnd : null;
     setField(key, cur.slice(0, idx) + replacement + cur.slice(idx + token.length));
+    // 光标在占位之后时随替换长度平移，别让异步上传把正在输入的光标拽走。
+    const shift = (p: number) =>
+      p <= idx ? p : p <= idx + token.length ? idx + replacement.length : p + replacement.length - token.length;
+    const pending = pendingCaretsRef.current.get(key);
+    if (pending !== undefined) pendingCaretsRef.current.set(key, shift(pending));
+    if (!focused || selStart === null || selEnd === null) return;
+    requestAnimationFrame(() => {
+      const node = textareaRefs.current.get(key);
+      if (!node || document.activeElement !== node) return;
+      node.setSelectionRange(shift(selStart), shift(selEnd));
+    });
   }, [setField]);
 
   /** 切题/关闭时按「发起时归属」失效在途上传：abort + 清占位。
@@ -436,6 +492,9 @@ export default function ResearchQuestionEditDrawer({
     setNote('');
     setUploadCount(0);
     setStatus('editing');
+    setTypeDraft(question.type);
+    initialTypeRef.current = question.type;
+    pendingCaretsRef.current.clear();
     sessionUrlsRef.current.clear();
   }, [question, abortAllUploads]);
 
@@ -449,7 +508,7 @@ export default function ResearchQuestionEditDrawer({
     }
   }, [uploadCount, status]);
 
-  const handleFiles = useCallback((key: FieldKey, files: File[]) => {
+  const handleFiles = useCallback((key: FieldKey, files: File[], caret: number | null) => {
     const accepted: File[] = [];
     for (const file of files) {
       if (!file.type.startsWith('image/')) continue;
@@ -472,9 +531,27 @@ export default function ResearchQuestionEditDrawer({
     });
     const bucket = tokensRef.current.get(key) as Set<string>;
     planned.forEach(({ token }) => bucket.add(token));
-    const sep = current && !current.endsWith('\n') ? '\n' : '';
-    setField(key, current + sep + planned.map(({ token }) => token).join('\n'));
+
+    // 批量占位一次插入：落在光标处，而不是永远追加到字段末尾。
+    // 前后补换行保证 markdown 图片独占一行；多张图按选择顺序竖排。
+    const at = caret === null ? current.length : Math.max(0, Math.min(caret, current.length));
+    const needsLead = at > 0 && current[at - 1] !== '\n';
+    const needsTail = at < current.length && current[at] !== '\n';
+    const block = `${needsLead ? '\n' : ''}${planned.map(({ token }) => token).join('\n')}${needsTail ? '\n' : ''}`;
+    setField(key, current.slice(0, at) + block + current.slice(at));
     setUploadCount((count) => count + accepted.length);
+
+    // 受控 textarea 整体换值会把光标甩到末尾：算好的落点插完再摆回去。
+    // 若上传先完成并替换了占位，replaceToken 会把这里记下的目标位一起按新长度平移。
+    pendingCaretsRef.current.set(key, at + block.length);
+    requestAnimationFrame(() => {
+      const node = textareaRefs.current.get(key);
+      const pos = pendingCaretsRef.current.get(key);
+      pendingCaretsRef.current.delete(key);
+      if (!node || pos === undefined) return;
+      node.focus();
+      node.setSelectionRange(pos, pos);
+    });
 
     void (async () => {
       for (let i = 0; i < accepted.length; i += 1) {
@@ -505,7 +582,9 @@ export default function ResearchQuestionEditDrawer({
     })();
   }, [replaceToken, setField]);
 
-  const dirty = FIELD_KEYS.some((key) => drafts[key] !== initialRef.current[key]);
+  const dirty =
+    typeDraft !== initialTypeRef.current ||
+    FIELD_KEYS.some((key) => drafts[key] !== initialRef.current[key]);
   const busy = status === 'validating' || status === 'saving' || status === 'saved';
   // 四个禁用条件（任一即禁）：无字段变更 / 未对照原卷 / 上传在 flight / saving 中。
   const saveDisabled =
@@ -545,6 +624,7 @@ export default function ResearchQuestionEditDrawer({
 
     const initial = initialRef.current;
     const body: Parameters<typeof updateResearchQuestion>[1] = { confirmedSource: true };
+    if (typeDraft !== initialTypeRef.current) body.type = typeDraft;
     if (drafts.content !== initial.content) body.content = drafts.content;
     // 选项未改就完全不带该 key：null 选项永不被后端重写成 "null" 或假数组。
     if (drafts.options !== initial.options) body.options = options;
@@ -682,24 +762,53 @@ export default function ResearchQuestionEditDrawer({
             {NOTICE}
           </p>
 
+          {/* 题型可纠正：管线误判（如 short_answer → true_false）只能在这里改回，改后随保存一起提交 */}
+          <div data-field="type" className="mt-4">
+            <label
+              htmlFor="research-field-type"
+              className="mb-1 block text-sm font-semibold"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              题型
+            </label>
+            <select
+              id="research-field-type"
+              aria-label="题型"
+              value={typeDraft}
+              disabled={busy}
+              onChange={(e) => setTypeDraft(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {/* 库里出现白名单外的旧值时不至于显示空白；选中它也等于保持原值 */}
+              {!TYPE_VALUES.has(typeDraft) && <option value={typeDraft}>{typeDraft}</option>}
+            </select>
+          </div>
+
           {FIELD_KEYS.map((key) => (
         <Fragment key={key}>
           {key === 'options' && choiceOptions && (
             <ChoiceOptionCards
               options={choiceOptions}
               answer={drafts.answer}
-              multi={question.type === 'multi_choice'}
+              multi={typeDraft === 'multi_choice'}
               disabled={busy}
               onSelect={(next) => setField('answer', next)}
             />
           )}
           <EditField
+            key={`${question.id}-${key}`}
             fieldKey={key}
             value={drafts[key]}
             markdown={MARKDOWN_FIELDS.has(key)}
             busy={busy}
             onChange={(v) => setField(key, v)}
-            onFiles={(files) => handleFiles(key, files)}
+            onFiles={(files, caret) => handleFiles(key, files, caret)}
+            registerTextarea={(el) => {
+              if (el) textareaRefs.current.set(key, el);
+              else textareaRefs.current.delete(key);
+            }}
           />
         </Fragment>
       ))}

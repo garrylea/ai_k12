@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
-import { ContentAuditRepository, type AuditActor } from './content-audit.repo.js';
+import { ContentAuditRepository, type AuditActor, type AuditEntry } from './content-audit.repo.js';
 
 export interface AdminPaperFilters {
   subjectId?: number;
@@ -173,6 +173,29 @@ export class ResearchPapersRepository {
     const row = rows[0];
     if (!row) return null;
     return { id: Number(row.id), title: String(row.title), subjectName: String(row.subject_name) };
+  }
+
+  /**
+   * 单事务：UPDATE exam_papers.title → 同 conn 写 paper.update 审计 → commit。
+   * 审计插不进去就整笔回滚，标题不变（与改题同口径，spec §9.2）。
+   */
+  async updateTitleWithAudit(paperId: number, title: string, audit: AuditEntry): Promise<void> {
+    const conn = await this.pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.execute('UPDATE exam_papers SET title = ? WHERE id = ?', [title, paperId]);
+      await this.audit.appendOnConnection(conn, audit);
+      await conn.commit();
+    } catch (err) {
+      try {
+        await conn.rollback();
+      } catch (rollbackErr) {
+        this.logger.warn(`rollback 失败（原错误仍抛出）：${String(rollbackErr)}`);
+      }
+      throw err;
+    } finally {
+      conn.release();
+    }
   }
 
   /** 试卷详情：先取卷元信息（不存在直接 null），再按卷内题号取题目原始字段。 */

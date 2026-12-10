@@ -5,13 +5,14 @@ import ResearchPaperDetailPage from '../ResearchPaperDetailPage';
 import {
   ApiError,
   getResearchPaper,
+  renameResearchPaper,
   type ResearchPaperDetailResult,
   type ResearchQuestionDetail,
 } from '@/services/api';
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
-  return { ...actual, getResearchPaper: vi.fn() };
+  return { ...actual, getResearchPaper: vi.fn(), renameResearchPaper: vi.fn() };
 });
 
 /**
@@ -41,6 +42,7 @@ vi.mock('@/pages/research/ResearchQuestionEditDrawer', () => ({
 }));
 
 const detailMock = vi.mocked(getResearchPaper);
+const renameMock = vi.mocked(renameResearchPaper);
 
 function question(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionDetail {
   return {
@@ -95,6 +97,7 @@ function renderDetail(path = '/research/papers/7') {
 
 beforeEach(() => {
   detailMock.mockReset().mockResolvedValue(detail());
+  renameMock.mockReset().mockResolvedValue({ id: 7, title: '新卷名' });
 });
 
 afterEach(() => {
@@ -161,16 +164,40 @@ describe('ResearchPaperDetailPage 加载与表格', () => {
     expect(answerCell.textContent).not.toContain('<svg');
   });
 
-  it('来源列收窄，完整来源放进 title', async () => {
+  it('来源列单行截断，悬停浮层展示完整来源', async () => {
     detailMock.mockResolvedValueOnce(detail({ questions: [question({ source: '北京市海淀区教师进修学校', sourceYear: 2026 })] }));
+    // jsdom 不做布局：手动造「内容宽 > 可视宽」，否则不会弹浮层
+    const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300);
+    const clientSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(80);
 
+    try {
+      renderDetail();
+      const table = await screen.findByTestId('detail-table');
+      const row = within(table).getAllByRole('row')[1] as HTMLTableRowElement;
+      const sourceCell = row.cells[6]; // 题号 / 题型 / 题干 / 答案 / 解析 / 思路 / 来源
+      const sourceText = within(sourceCell).getByTestId('source-preview-text');
+
+      expect(sourceText.className).toContain('truncate');
+      expect(sourceText).toHaveTextContent('北京市海淀区教师进修学校 2026');
+
+      fireEvent.mouseEnter(sourceText);
+      const preview = await screen.findByTestId('markdown-hover-preview');
+      expect(preview).toHaveTextContent('来源');
+      expect(preview).toHaveTextContent('北京市海淀区教师进修学校 2026');
+    } finally {
+      scrollSpy.mockRestore();
+      clientSpy.mockRestore();
+    }
+  });
+
+  it('来源未被截断时悬停不弹浮层（信息已完整可见）', async () => {
     renderDetail();
     const table = await screen.findByTestId('detail-table');
     const row = within(table).getAllByRole('row')[1] as HTMLTableRowElement;
-    const sourceCell = row.cells[6]; // 题号 / 题型 / 题干 / 答案 / 解析 / 思路 / 来源
+    const sourceText = within(row.cells[6]).getByTestId('source-preview-text');
 
-    expect(sourceCell.querySelector('[title]')).toHaveAttribute('title', '北京市海淀区教师进修学校 2026');
-    expect(sourceCell.querySelector('[title]')?.className).toContain('truncate');
+    fireEvent.mouseEnter(sourceText);
+    expect(screen.queryByTestId('markdown-hover-preview')).not.toBeInTheDocument();
   });
 
   it('解析被裁掉时末尾补「……」，悬停浮层展示完整富文本', async () => {
@@ -361,5 +388,42 @@ describe('ResearchPaperDetailPage 编辑入口契约', () => {
 
     await waitFor(() => expect(row().cells[4]).toHaveTextContent('新补的解析'));
     expect(row().cells[5]).toHaveTextContent('新补的思路');
+  });
+});
+
+describe('ResearchPaperDetailPage 修改试卷名称', () => {
+  it('点「编辑名称」预填当前名；保存去空格后调 PATCH 并重拉详情', async () => {
+    detailMock.mockResolvedValueOnce(detail());
+    detailMock.mockResolvedValueOnce(detail({ paper: { ...detail().paper, title: '新卷名' } }));
+    renderDetail();
+
+    await screen.findByText('真题卷 A');
+    fireEvent.click(screen.getByTestId('paper-title-edit'));
+    const input = screen.getByLabelText('试卷名称') as HTMLInputElement;
+    expect(input.value).toBe('真题卷 A');
+
+    fireEvent.change(input, { target: { value: '  新卷名  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(renameMock).toHaveBeenCalledWith(7, '新卷名'));
+    await waitFor(() => expect(screen.getByRole('heading', { name: '新卷名' })).toBeInTheDocument());
+    expect(screen.queryByLabelText('试卷名称')).not.toBeInTheDocument();
+  });
+
+  it('名称为空或没改时保存禁用；取消不发请求', async () => {
+    renderDetail();
+    await screen.findByText('真题卷 A');
+    fireEvent.click(screen.getByTestId('paper-title-edit'));
+    const input = screen.getByLabelText('试卷名称');
+
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    fireEvent.change(input, { target: { value: '真题卷 A' } });
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByLabelText('试卷名称')).not.toBeInTheDocument();
+    expect(renameMock).not.toHaveBeenCalled();
   });
 });
