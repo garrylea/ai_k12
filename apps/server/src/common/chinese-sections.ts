@@ -5,6 +5,9 @@ export const SECTION_BLOCKS = [
 
 export type SectionBlock = (typeof SECTION_BLOCKS)[number];
 
+/** override 中表示「禁止进按板块池」的哨兵（构建器复核题写入此值）。 */
+export const SECTION_REVIEW_SENTINEL = '__review__';
+
 export const SECTION_BLOCK_LABELS: Record<SectionBlock, string> = {
   basic: '基础知识', classical: '古诗文', famous_works: '名著阅读',
   non_continuous: '非连续文本', narrative: '记叙文', argumentative: '议论文',

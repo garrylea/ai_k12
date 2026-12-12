@@ -2,6 +2,7 @@ import { Injectable, Inject } from '@nestjs/common';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { QuestionRow } from './types.js';
 import { contentPrefix } from '../../common/utils/content-hash.util.js';
+import { SECTION_REVIEW_SENTINEL } from '../../common/chinese-sections.js';
 
 /**
  * 抽题时带出「题目在试卷中的题号」（paper_questions.question_no）。
@@ -120,6 +121,7 @@ export interface PaperSectionQuestionRow extends RowDataPacket {
  * 两个板块各计一次，counts 之和 > start 去重后的真实题数。
  *
  * 排序刻意不含 block FIELD：规范板块与用户勾了哪些板块无关。
+ * override 的复核哨兵 '__review__' 视为 NULL（排除），不得回落到 map。
  * reading 叠体裁（genre 按 material_url 全局唯一）。
  * 占位符顺序：subjectId, ...paperIds, studentId, subjectId。
  * 前置条件：paperIds/blocks 必须非空（空数组会生成非法 `IN ()`），由 controller 校验。
@@ -129,7 +131,8 @@ const SECTION_CANONICAL_CTE = `
     SELECT q.id AS qid, q.content, q.type, q.options, q.material_text, q.material_url,
       q.sub_no, q.source, q.subject_id, pq.question_no,
       p.year, p.exam_type, p.id AS paper_id,
-      CASE WHEN COALESCE(o.category, m.category) = 'reading' THEN g.genre
+      CASE WHEN o.category = '${SECTION_REVIEW_SENTINEL}' THEN NULL
+           WHEN COALESCE(o.category, m.category) = 'reading' THEN g.genre
            ELSE COALESCE(o.category, m.category) END AS block,
       ROW_NUMBER() OVER (PARTITION BY q.id ORDER BY p.year DESC,
         FIELD(p.exam_type,'模拟二','模拟一','零模','期末','期中'),

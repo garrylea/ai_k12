@@ -16,6 +16,9 @@ describe('countPaperSectionQuestions', () => {
     expect(sql).toContain("block <> 'writing'");
     expect(sql).toContain('rn = 1');
     expect(sql).toContain('block IS NOT NULL');
+    // override 复核哨兵视为 NULL（禁止进池），不得回落到 map
+    expect(sql).toContain("o.category = '__review__'");
+    expect(sql).toContain('THEN NULL');
     // 规范板块判定不含 block FIELD：与用户勾选无关，counts 与 start 同口径
     expect(sql).not.toContain('FIELD(block');
     // 占位符顺序：subjectId, ...paperIds, studentId, subjectId
@@ -31,6 +34,9 @@ describe('findPaperSectionQuestions', () => {
     const [sql, params] = query.mock.calls[0];
     expect(sql).toContain('ROW_NUMBER() OVER (PARTITION BY q.id');
     expect(sql).toContain('block IN');
+    // override 复核哨兵视为 NULL（禁止进池），不得回落到 map
+    expect(sql).toContain("o.category = '__review__'");
+    expect(sql).toContain('THEN NULL');
     // 占位符顺序：subjectId, ...paperIds, studentId, subjectId, ...blocks, ...blocks
     expect(params).toEqual([2, 1722, 7, 2, 'basic', 'classical', 'basic', 'classical']);
   });
