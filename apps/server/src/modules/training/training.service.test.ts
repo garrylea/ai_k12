@@ -20,6 +20,8 @@ const defaultQuestionsRepo = {
   findExistingPaperIds: vi.fn().mockResolvedValue([]),
   countPaperTypeQuestions: vi.fn().mockResolvedValue([]),
   findPaperTypeQuestions: vi.fn().mockResolvedValue([]),
+  countPaperSectionQuestions: vi.fn().mockResolvedValue([]),
+  findPaperSectionQuestions: vi.fn().mockResolvedValue([]),
 };
 const mk = (overrides: any = {}) => ({
   mainErrorRepo: {
@@ -1945,5 +1947,59 @@ describe('TrainingService.startPaperTypePractice', () => {
     });
     expect(res.sessionId).toBeNull();
     expect(res.questions).toHaveLength(1);
+  });
+});
+
+describe('TrainingService.countPaperSectionQuestions', () => {
+  it('聚合 counts 与 total', async () => {
+    const deps = mk({ questionsRepo: {
+      findExistingPaperIds: vi.fn().mockResolvedValue([1722]),
+      countPaperSectionQuestions: vi.fn().mockResolvedValue([{ block: 'basic', count: 3 }]),
+    }});
+    const svc = mkSvc(deps);
+    const res = await svc.countPaperSectionQuestions(7, 2, [1722]);
+    expect(res).toEqual({ counts: { basic: 3 }, total: 3 });
+  });
+  it('paperIds 含无效卷 → 400', async () => {
+    const deps = mk({ questionsRepo: { findExistingPaperIds: vi.fn().mockResolvedValue([]) }});
+    const svc = mkSvc(deps);
+    await expect(svc.countPaperSectionQuestions(7, 2, [999])).rejects.toThrow('paperIds 含无效试卷');
+  });
+});
+
+describe('TrainingService.startPaperSectionPractice', () => {
+  const q = (id: number) => ({ id, content: 't', type: 'choice', options: null,
+    material_text: null, material_url: null, sub_no: 0, source: null, subject_id: 2, question_no: id });
+  it('空题池 → 400', async () => {
+    const deps = mk({ questionsRepo: {
+      findExistingPaperIds: vi.fn().mockResolvedValue([1722]),
+      findPaperSectionQuestions: vi.fn().mockResolvedValue([]),
+    }});
+    await expect(mkSvc(deps).startPaperSectionPractice({
+      studentId: 7, subjectId: 2, paperIds: [1722], blocks: ['basic'], enabledTiers: ['3'],
+    })).rejects.toThrow('所选试卷与板块暂无可用题目');
+  });
+  it('>300 → 400', async () => {
+    const deps = mk({ questionsRepo: {
+      findExistingPaperIds: vi.fn().mockResolvedValue([1722]),
+      findPaperSectionQuestions: vi.fn().mockResolvedValue(Array.from({ length: 301 }, (_, i) => q(i + 1))),
+    }});
+    await expect(mkSvc(deps).startPaperSectionPractice({
+      studentId: 7, subjectId: 2, paperIds: [1722], blocks: ['basic'], enabledTiers: ['10'],
+    })).rejects.toThrow('本次题单超过 300 题');
+  });
+  it('建会话失败不阻断，sessionId=null', async () => {
+    const deps = mk({
+      questionsRepo: {
+        findExistingPaperIds: vi.fn().mockResolvedValue([1722]),
+        findPaperSectionQuestions: vi.fn().mockResolvedValue([q(1), q(2), q(3)]),
+      },
+      trainingSessionsRepo: { create: vi.fn().mockRejectedValue(new Error('db down')) },
+    });
+    const res = await mkSvc(deps).startPaperSectionPractice({
+      studentId: 7, subjectId: 2, paperIds: [1722], blocks: ['basic'], enabledTiers: ['3'],
+    });
+    expect(res.questions).toHaveLength(3);
+    expect(res.sessionId).toBeNull();
   });
 });

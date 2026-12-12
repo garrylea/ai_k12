@@ -1324,6 +1324,106 @@ export class TrainingService {
     return { questions, sessionId };
   }
 
+  /** 按板块专项：指定试卷集合下各板块可练数（规范派生表，每题只计一次）。 */
+  async countPaperSectionQuestions(
+    studentId: number,
+    subjectId: number,
+    paperIds: number[],
+  ) {
+    const unique = [...new Set(paperIds)];
+    const existing = await this.questionsRepo.findExistingPaperIds(subjectId, unique);
+    if (existing.length !== unique.length) {
+      throw new BadRequestException('paperIds 含无效试卷');
+    }
+    const rows = await this.questionsRepo.countPaperSectionQuestions(studentId, subjectId, unique);
+    const counts: Record<string, number> = {};
+    let total = 0;
+    for (const row of rows) {
+      const n = Number(row.count);
+      counts[row.block] = n;
+      total += n;
+    }
+    return { counts, total };
+  }
+
+  /**
+   * 按板块专项开练（2026-12-12）。
+   *
+   * 题池 = 勾选试卷里选中板块的全部题（规范派生表已每题一行，无需再去重）；
+   * 排序由仓储完成；这里只做上限、档位与建会话。
+   * 会话建立失败只丢积分，不阻断作答（与 startTargetedPractice 同口径）。
+   */
+  async startPaperSectionPractice(input: {
+    studentId: number;
+    subjectId: number;
+    paperIds: number[];
+    blocks: string[];
+    enabledTiers: string[];
+  }): Promise<{
+    questions: Array<{
+      questionId: number; text: string; type: string;
+      options: unknown[] | null; materialText: string | null; materialUrl: string | null;
+      subNo: number; materialPosition: string | null;
+      source: string | null; questionNo: number | null;
+    }>;
+    sessionId: number | null;
+  }> {
+    const existing = await this.questionsRepo.findExistingPaperIds(
+      input.subjectId, input.paperIds,
+    );
+    if (existing.length !== input.paperIds.length) {
+      throw new BadRequestException('paperIds 含无效试卷');
+    }
+
+    const rows = await this.questionsRepo.findPaperSectionQuestions(
+      input.studentId, input.subjectId, input.paperIds, input.blocks,
+    );
+
+    if (rows.length === 0) {
+      throw new BadRequestException('所选试卷与板块暂无可用题目');
+    }
+    if (rows.length > 300) {
+      throw new BadRequestException('本次题单超过 300 题，请缩小板块或试卷范围');
+    }
+
+    const tierKey = pickAwardTierKey(rows.length, input.enabledTiers);
+    if (tierKey == null) {
+      throw new BadRequestException('可练题数不足以匹配任何已开启档位');
+    }
+
+    let sessionId: number | null = null;
+    try {
+      sessionId = await this.trainingSessionsRepo.create({
+        student_id: input.studentId,
+        task_code: targetedTaskCode(input.subjectId),
+        subject_id: input.subjectId,
+        tier_key: tierKey,
+        expected_count: rows.length,
+        ref_type: 'paper_section',
+        ref_id: null,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `paper section session create failed (student=${input.studentId}, subject=${input.subjectId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    const questions = rows.map((q) => ({
+      questionId: q.id,
+      text: q.content,
+      type: q.type,
+      options: parseOptions(q.options),
+      materialText: q.material_text ?? null,
+      materialUrl: q.material_url ?? null,
+      subNo: Number(q.sub_no ?? 0),
+      materialPosition: materialPositionFor(q.subject_id ?? input.subjectId),
+      source: q.source ?? null,
+      questionNo: q.question_no ?? null,
+    }));
+
+    return { questions, sessionId };
+  }
+
   /**
    * 打印带答案：按题号批量取「答案 + 思路 + 解析」。
    *
