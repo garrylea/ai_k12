@@ -6120,7 +6120,8 @@ paths:
         questionId 列表；**只读库**——DB 有解析就返回，没有就返回 null；
         既不等待在途生成，也不触发新生成（解析生成由判错时的后台任务负责）。
         思路/解析为题级公开数据（不分学生）；任一存在即可展开，只渲染已有段并按
-        “思路 → 解析”排序；两者都缺才显示“解析生成中…”。
+        “思路 → 解析”排序；两者都缺时，仅客观错题显示“解析生成中…”，
+        主观题（学生手判）不显示（2026-12-12）。
       operationId: getTrainingExplanations
       security: [{ bearerAuth: [] }]
       parameters:
@@ -6575,7 +6576,8 @@ paths:
       summary: 按题型专项开练
       description: >-
         student JWT。请求 {subjectId,paperIds,types}；题池=勾选卷的选中题型全部题
-        （不区分做过/没做过，跨卷去重），排序同上；0 题 / >300 题 / 无可用档位 400
+        （做过的题不剔除，跨卷去重），排序先按作答状态分层：没做过 → 未清错题 →
+        做过的；层内再按题型 → 年份从新到旧 → 考试阶段 → 原卷题号；0 题 / >300 题 / 无可用档位 400
         （错误细节见 spec docs/superpowers/specs/2026-12-08-paper-type-targeted-practice-design.md §5.6）。
         创建 training_sessions（ref_type='paper_type'，tier_key 为不超过题数的最大启用档，
         expected_count=总题数）；返回 {questions,sessionId(nullable)}，题单白名单剥离答案/解析。
@@ -6673,8 +6675,9 @@ paths:
       summary: 语文按板块专项开练
       description: >-
         student JWT。请求 {subjectId,paperIds,blocks}；题池=勾选卷的选中板块全部题
-        （不区分做过/没做过，跨卷去重），排序：板块（选中顺序）→ 年份从新到旧 →
-        考试阶段 → 原卷题号 → 小问 → 题目 id；0 题 / >300 题 / 无可用档位 400。
+        （做过的题不剔除，跨卷去重），排序先按作答状态分层：没做过 → 未清错题 →
+        做过的；层内再按板块（选中顺序）→ 年份从新到旧 → 考试阶段 → 原卷题号 →
+        小问 → 题目 id；0 题 / >300 题 / 无可用档位 400。
         创建 training_sessions（ref_type='paper_section'，task_code='cn_targeted'，
         tier_key 为不超过题数的最大启用档，expected_count=总题数）；
         返回 {questions,sessionId(nullable)}，题单白名单剥离答案/解析。

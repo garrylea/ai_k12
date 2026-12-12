@@ -786,12 +786,27 @@ async findPaperSectionQuestions(
     SELECT qid AS id, content, type, options, material_text, material_url,
       sub_no, source, subject_id, question_no
     FROM canon
+    LEFT JOIN (${ANSWERED_TIMES_SQL}) ans ON ans.question_id = canon.qid
     WHERE rn = 1 AND block IN (${bph})
-    ORDER BY FIELD(block, ${bph}), year DESC,
+    ORDER BY
+      CASE WHEN ans.question_id IS NULL THEN 0
+           WHEN EXISTS (
+             SELECT 1 FROM main_error_books meb
+             WHERE meb.question_id = canon.qid
+               AND meb.student_id = ? AND meb.subject_id = ? AND meb.is_cleared = 0
+           ) THEN 1
+           ELSE 2 END,
+      FIELD(block, ${bph}), year DESC,
       FIELD(exam_type,'模拟二','模拟一','零模','期末','期中'),
       paper_id ASC, question_no ASC, sub_no ASC, qid ASC`;
   const [rows] = await this.pool.query<RowDataPacket[]>(
-    sql, [subjectId, ...paperIds, studentId, subjectId, ...blocks, ...blocks]);
+    sql, [
+      subjectId, ...paperIds, studentId, subjectId,
+      studentId, studentId, studentId, studentId,
+      ...blocks,
+      studentId, subjectId,
+      ...blocks,
+    ]);
   return rows as QuestionRow[];
 }
 ```

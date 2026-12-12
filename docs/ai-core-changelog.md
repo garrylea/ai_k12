@@ -2,6 +2,18 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-12 · 按题型 / 按板块专项：题单先出没做过的，做过的降到队尾
+
+**现象（用户实测）**：语文「按板块」专项下一次开练时，之前做过的题仍混在新题前面出现；用户期望先出没做过的、再出错的，最后才出做过的；随后确认「按题型」也应同口径。
+
+**根因**：按板块与按题型题单原口径都是「做过/没做过不区分」，`findPaperSectionQuestions` / `findPaperTypeQuestions` 只按板块（题型）/年份排序，没有作答状态维度。
+
+**改法**：
+- 题池不变（做过的题不剔除，counts 仍为完整池），在 `findPaperSectionQuestions` / `findPaperTypeQuestions` 的 ORDER BY 最前面加三档：没做过（`ANSWERED_TIMES_SQL` 无记录）→ 未清错题（`main_error_books.is_cleared=0`）→ 做过的；档内保持原板块（题型）/年份排序。「做过」判定复用试卷题号池的同一 SQL（专项/考试/主线练习/自评四处并集，跳过未答不算）。按题型与按板块同口径（用户随后确认按题型也照此处理）。
+- 同步 PRD §6.3、API 文档 / openapi、`docs/constraints/专项子系统.md`、按题型与按板块的设计 spec / 实施计划。
+
+**验证**：新增仓储回归（分层 ORDER BY 位置、占位符数量与参数个数一致）；真实库跑查询：student 2 + 卷 1722/669 + 六板块，50 题按 prio 0→1→2 单调、无回退；server 全量 3178 用例通过、`npm run build` 通过。
+
 ## 2026-12-12 · 草稿白板：手写笔抬手丢失后两笔并成一步撤销
 
 **现象**：用户（PC + 手写笔）画坐标轴与多段涂鸦后，撤一条「坐标轴上的笔记」，画板另一头的一笔涂鸦也一起消失，看着像撤销不按时间顺序、每种工具各有各的栈。
@@ -12,6 +24,24 @@
 
 **验证**：新增回归「手写笔抬手事件丢失后画下一笔：两笔各记一步，撤销只退后一笔」（移除修复后该用例失败：`expected [] to have a length of 1`）；草稿三个测试文件 85 条、web 全量通过；`tsc -b` / `eslint` 干净。
 
+## 2026-12-12 · 专项结果页：题号 / 待定状态 / 手判题解析 / 图标化底部操作
+
+**问题（用户实测，语文按板块专项）**：结果页不显示题号；非选择题由学生手判，作对后仍显示「解析生成中…」；人工待判时左上角却画感叹号（像错题）；组结果页「继续下一组」是橘红实心文字按钮、「今天到这里」是纯文字，观感差。
+
+**根因**：
+- 题号曾在 2026-11-01 加上、2026-11-28 移除；移除后没有替代方案。不能直接恢复 `q.n`——专项的 `n` 是 `questionId`，会显示成 5298。
+- `AnswerResultList` 的状态图标优先级把「主观题」整体排在「对/错」之前，自评后仍走感叹号分支。
+- 「解析生成中…」条件含 `subjective`：主观题只要无解析就显示。但后端只在自评 **incorrect**（或客观判错）时 `ensureExplanation`，自评 correct 永不生成；且结果页不轮询，标签会永久停留。
+
+**修复**：
+- `PracticeQuestion` 新增 `noLabel`，由入口传编号：`TargetedRunPage` / `ErrorPracticeRunPage` 用题单位次（分组切片保留整单位次），`ExamResultPage` / `PaperPracticeRunPage` 用卷内题号（`26` / `26(1)`）。`AnswerResultList` 只在传了 `noLabel` 时渲染，不猜 `n`。
+- 状态收敛成 `ResultStatus`（failed/unscored/pending/no_answer/correct/wrong）：主观题待自评 → 钟表「待定」图标；`selfAssessment`/`isCorrect` 有结论后 → 对勾/叉号；考试结果页自评后 `selfAssessment` 为准（后端 `isCorrect` 不回填）。
+- `showGenerating` 改为 `objectiveWrong && !subjective`：主观题不再显示「解析生成中…」。
+- 新增共享图标 `components/business/answer/resultNavIcons.tsx`：X（今天到这里）+ 箭头（继续下一组）。组结果页两按钮改成 48px 中性描边圆；`AnswerResultList` 的 `primaryIconOnly` 也从橘红实心改为中性描边。试卷分段练习同步使用同一套图标。
+- 设计/API 文档同步：`docs/constraints/专项子系统.md`、API 文档 v4.50、`docs/api/openapi.yaml`、`docs/UX-UI设计文档.md` §5.14。
+
+**验证**：TDD 先红后绿；web 全量 2244 用例通过（`AnalyticsOverviewPage` 单例首轮偶发超时，单跑通过，与本改动无关）；`npm run build` 通过；改动文件 lint 无告警。
+
 ## 2026-12-12 · 语文按板块专项
 
 - 语文训练轨新增「按板块」：多卷 + 多板块合并题单，与「按题型」**并存**，其他五科不开放；板块 6 个（basic/classical/famous_works/non_continuous/narrative/argumentative，说明文并入 non_continuous）。前端复用 `PaperTypePanel`（`noun=板块`）与 `TargetedRunPage`，判题/错题本/积分/练习记录/作答器零改动。
@@ -21,6 +51,32 @@
 - 设计：`docs/superpowers/specs/2026-12-12-chinese-section-targeted-practice-design.md`；计划 `docs/superpowers/plans/2026-12-12-chinese-section-targeted-practice.md`。
 
 - **实测回填（2026-12-12）**：55 张语文卷 → `paper_section_map` 252 行、`passage_genre` 169 篇（non_continuous 59 / narrative 55 / argumentative 55）、`question_section_override` 156 行（`__review__` 哨兵 51 + 段级纠正 105：classical 32 / reading 69 / basic 2 / famous_works 2）；可练题归类 628 / 进复核清单 21（no_block 20 + 跨卷冲突 1）/ 排除作文 19；kp 纠正审计 69 条独立文件。运行时逐题核对：可练池错挂 0、复核题泄漏 0、reading 体裁不一致 0。样例卷（17/23/34/42/48/1722）六块合计 68 == start 题数、非语文 400。
+## 2026-12-12 · 共享材料修正带显式应用范围：不再按 URL 无差别连带
+
+**背景**：顺义二模 G2⇄G3 死循环（下条）的结构性起点——`_correct_article_doc` 兄弟题同步按 `url == old_url` 认亲，用户改题5 的共享材料时把共用 URL 的题3/4/6 全拖走，无法表达「题5/6 归 G3、题3/4 留 G2」的拆分。用户裁决方案 A「智能默认 + 确认」；教研 Web 抽屉语义是「编辑这篇共享文档」，保持不动。
+
+**改动**：
+
+- `review_content._published_url_cohort`：published 里共用同一 URL 的完整题号名单（`_published_material_urls` 的去重代表不够用）。
+- `manual_fix.edit_article_slot`：本题有共享文章即一步范围确认——`same_article` 为真（修错字/标注）默认全部共用题，为假（换材料归属）默认仅本题；回车接受、填题号改选，**可选集=本卷任意题号**（用户同日裁决：相邻组引错共享资料时要能把组外题一起拉进来，不能限制在 cohort 内；选中组外题提示「现挂别的文章或无文章，将改挂本篇」，不拦截）。选择经现有 `set_share_with` 写 `material_share_with`。
+- `apply_fixes`：`_correct_article_doc` / `_sync_extracted_article` 加 `apply_to`（**显式目标集**：选中题无论现挂哪篇文章都改挂新文档，extracted 无条件写新正文），范围外题的 URL/hash/extracted 不动（publish 按正文分组自然外置成两篇）；`apply_record` 把 `material_share_with` 转成 `apply_to`（含本题），预览行显示「应用范围：题N、M」。**部分范围（旧 cohort 有排除）不写 override**（override 按 key 全局命中会破坏范围控制），靠 extracted 同步 + replay 存活；覆盖全部 cohort（即使含组外题）/无字段维持原语义，worker 与旧记录回放兼容。
+- spec/plan：`docs/superpowers/specs/2026-12-11-article-fix-scope-design.md`、`docs/superpowers/plans/2026-12-11-article-fix-scope.md`；`constraints/数据管线.md` 同步。
+
+**验证**：TDD 先红后绿，新增 11 个回归用例（cohort 读取 / 范围过滤 / 组外题拉入 / 部分范围不写 override / 全量+组外写 / extracted 按范围含组外替换 / 预览 / CLI 四种交互）；data-refinery 全量 2509 通过（`test_page_marker_corpus` 1 例为未提交解析器改动的既有失败，与本改动无关）。
+
+## 2026-12-11 · 共享材料 override 互逆死循环：人工修正每次被 publish+回灌冲掉
+
+**现象**：顺义二模语文题3 的共享材料反复重录始终不生效。每次 apply 都写库成功（日志有 doc_key 迁移），但下次打开卡片又是旧正文；库里题3/4/5 与题6 还分裂挂在两篇不同文章上。
+
+**根因**：`material_doc_overrides.jsonl` 只按 old_key 去重、从不失效旧记录。用户先改题5（G2→G3）留下 override `{old: G2key, body: G3}`，再改题3（G3→G2）时 extracted 已同步成 G2 正文——publish 按 G2 算出的 old_key 恰好命中**上一条** override，用 G3 旧正文重写文档，回灌再拿 published 把库改回 G3（题6 因 `answer_verified=1` 且部分更新条件全不满足而停在 G2，造成分裂）。两条 override 构成 G2⇄G3 互逆环，永不收敛。深层矛盾：override 机制的设计前提是「extracted 保持旧正文」，但 article 分支同时把新正文同步进 extracted——新写的 override（按旧正文 key 索引）永远轮不到命中，命中的必然是历史残留。次要问题：兄弟题同步按 `url == old_url` 认亲，改题5 把共用 URL 的题3/4/6 全拖走，无法表达分组拆分。
+
+**改动**：
+
+- `apply_fixes._correct_article_doc`：写 override 时同时失效 `old_key == new_key` 的反向旧记录（断环）。教研 worker / `edit_material_cli` 共用此函数，一处修复全覆盖。回归钉 `test_article_fix_invalidates_reverse_override_cycle`。
+- 数据修复 `repair_shunyi_g2g3_cycle.py`（一条命令：删循环 override → DB 题3/4→G2、题5/6→G3 两阶段重算 hash → extracted 按组同步 → applied_hash 核对 → 重发布+回灌 → 复查）。归属经用户确认：题3/4（成语/画线句）→G2「第二组：青瓦韵四时」，题5/6（标点/填句）→G3「第三组：“四合”养心性」。
+
+**验证**：新增回归测试先红后绿；data-refinery 全量 2497 通过（`test_page_marker_corpus` 1 例失败为未提交的解析器改动所致，去掉本次修复依然失败，与本修复无关）；修复后 DB 与 published 题3–6 全部一致，回灌 0 更新、无 WARN。
+
 ## 2026-12-10 教研可改共享资料 / 私有资料
 
 **问题**：教研端只能改五字段，材料是盲区——共享文章（外置 `.md`）与本题私有语段都无处可改，学生端却能看见。

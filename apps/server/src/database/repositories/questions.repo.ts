@@ -576,6 +576,8 @@ export class QuestionsRepository {
   /**
    * 按题型取整条题单（不 LIMIT）。同一题跨多张勾选卷会返回多行，
    * 由 service 按 q.id 保留第一行（排序最靠前的那张卷）。
+   * 排序先按作答状态分层（2026-12-12 用户要求）：没做过 → 未清错题 → 做过；
+   * 同一层内保持原题型/年份排序。已做过的题不剔除，只降到队尾。
    */
   async findPaperTypeQuestions(
     studentId: number,
@@ -589,13 +591,22 @@ export class QuestionsRepository {
       FROM paper_questions pq
       JOIN exam_papers p ON p.id = pq.paper_id
       JOIN questions q ON q.id = pq.question_id
+      LEFT JOIN (${ANSWERED_TIMES_SQL}) ans ON ans.question_id = q.id
       WHERE p.subject_id = ? AND pq.paper_id IN (${paperPh}) AND q.type IN (${typePh})
         AND q.is_active = 1 AND q.answer <> ''
         AND NOT EXISTS (
           SELECT 1 FROM student_hidden_questions shq
           WHERE shq.student_id = ? AND shq.subject_id = ? AND shq.question_id = q.id
         )
-      ORDER BY FIELD(q.type, ${typePh}),
+      ORDER BY
+        CASE WHEN ans.question_id IS NULL THEN 0
+             WHEN EXISTS (
+               SELECT 1 FROM main_error_books meb
+               WHERE meb.question_id = q.id
+                 AND meb.student_id = ? AND meb.subject_id = ? AND meb.is_cleared = 0
+             ) THEN 1
+             ELSE 2 END,
+        FIELD(q.type, ${typePh}),
         p.year DESC,
         FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中'),
         p.id ASC,
@@ -603,7 +614,10 @@ export class QuestionsRepository {
         q.sub_no ASC,
         q.id ASC`;
     const [rows] = await this.pool.query<RowDataPacket[]>(sql, [
-      subjectId, ...paperIds, ...types, ...types, studentId, subjectId,
+      studentId, studentId, studentId, studentId,
+      subjectId, ...paperIds, ...types, studentId, subjectId,
+      studentId, subjectId,
+      ...types,
     ]);
     return rows as QuestionRow[];
   }
@@ -628,6 +642,8 @@ export class QuestionsRepository {
   }
 
   /** 按板块取整条题单（不 LIMIT）；同一规范派生表，已每题一行，无需再去重。
+   *  题单排序先按作答状态分层（2026-12-12 用户要求）：没做过 → 未清错题 → 做过；
+   *  同一层内保持原板块/年份排序。已做过的题不剔除，只降到队尾。
    *  前置条件：paperIds/blocks 非空（空数组生成非法 `IN ()`），由 controller 校验。 */
   async findPaperSectionQuestions(
     studentId: number,
@@ -641,13 +657,28 @@ export class QuestionsRepository {
       SELECT qid AS id, content, type, options, material_text, material_url,
         sub_no, source, subject_id, question_no
       FROM canon
+      LEFT JOIN (${ANSWERED_TIMES_SQL}) ans ON ans.question_id = canon.qid
       WHERE rn = 1 AND block IN (${bph})
-      ORDER BY FIELD(block, ${bph}), year DESC,
+      ORDER BY
+        CASE WHEN ans.question_id IS NULL THEN 0
+             WHEN EXISTS (
+               SELECT 1 FROM main_error_books meb
+               WHERE meb.question_id = canon.qid
+                 AND meb.student_id = ? AND meb.subject_id = ? AND meb.is_cleared = 0
+             ) THEN 1
+             ELSE 2 END,
+        FIELD(block, ${bph}), year DESC,
         FIELD(exam_type,'模拟二','模拟一','零模','期末','期中'),
         paper_id ASC, question_no ASC, sub_no ASC, qid ASC`;
     const [rows] = await this.pool.query<RowDataPacket[]>(
       sql,
-      [subjectId, ...paperIds, studentId, subjectId, ...blocks, ...blocks],
+      [
+        subjectId, ...paperIds, studentId, subjectId,
+        studentId, studentId, studentId, studentId,
+        ...blocks,
+        studentId, subjectId,
+        ...blocks,
+      ],
     );
     return rows as PaperSectionQuestionRow[];
   }

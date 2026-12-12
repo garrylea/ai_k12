@@ -212,21 +212,32 @@ describe('QuestionsRepository 按题型专项', () => {
     expect(rows).toEqual([{ type: 'true_false', count: 21 }]);
   });
 
-  it('findPaperTypeQuestions：题型字段 + 年份/阶段/卷/题号排序，不 LIMIT、不在 SQL 去重', async () => {
+  it('findPaperTypeQuestions：作答状态分层 + 题型字段 + 年份/阶段/卷/题号排序，不 LIMIT、不在 SQL 去重', async () => {
     const pool = mockPool([]);
     const repo = new QuestionsRepository(pool as any);
     await repo.findPaperTypeQuestions(7, 9, [433, 862], ['true_false', 'choice']);
 
     const [sql, params] = pool.query.mock.calls[0];
-    expect(sql).toContain('ORDER BY FIELD(q.type, ?, ?)');
+    expect(sql).toMatch(/CASE\s+WHEN ans\.question_id IS NULL THEN 0/);
+    expect(sql).toContain('main_error_books');
+    expect(sql).toContain('is_cleared = 0');
+    expect(sql.indexOf('CASE WHEN ans.question_id IS NULL THEN 0'))
+      .toBeLessThan(sql.indexOf('FIELD(q.type'));
+    expect(sql).toContain('ORDER BY');
+    expect(sql).toContain('FIELD(q.type, ?, ?)');
     expect(sql).toContain('p.year DESC');
     expect(sql).toContain("FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中')");
     expect(sql).toContain('pq.question_no ASC');
     expect(sql).toContain('q.sub_no ASC');
     expect(sql).not.toContain('GROUP BY q.id');
     expect(sql).not.toContain('LIMIT');
-    // 参数：subjectId、paperIds、types(IN)、types(FIELD)、studentId、subjectId
-    expect(params).toEqual([9, 433, 862, 'true_false', 'choice', 'true_false', 'choice', 7, 9]);
+    expect(params).toEqual([
+      7, 7, 7, 7,
+      9, 433, 862, 'true_false', 'choice', 7, 9,
+      7, 9,
+      'true_false', 'choice',
+    ]);
+    expect((sql.match(/\?/g) ?? []).length).toBe(params.length);
   });
 });
 ```
@@ -324,6 +335,7 @@ async countPaperTypeQuestions(
 /**
  * 按题型取整条题单（不 LIMIT）。同一题跨多张勾选卷会返回多行，
  * 由 service 按 q.id 保留第一行（排序最靠前的那张卷）。
+ * 排序先按作答状态分层：没做过 → 未清错题 → 做过；层内保持原题型/年份排序。
  */
 async findPaperTypeQuestions(
   studentId: number,
@@ -337,13 +349,22 @@ async findPaperTypeQuestions(
     FROM paper_questions pq
     JOIN exam_papers p ON p.id = pq.paper_id
     JOIN questions q ON q.id = pq.question_id
+    LEFT JOIN (${ANSWERED_TIMES_SQL}) ans ON ans.question_id = q.id
     WHERE p.subject_id = ? AND pq.paper_id IN (${paperPh}) AND q.type IN (${typePh})
       AND q.is_active = 1 AND q.answer <> ''
       AND NOT EXISTS (
         SELECT 1 FROM student_hidden_questions shq
         WHERE shq.student_id = ? AND shq.subject_id = ? AND shq.question_id = q.id
       )
-    ORDER BY FIELD(q.type, ${typePh}),
+    ORDER BY
+      CASE WHEN ans.question_id IS NULL THEN 0
+           WHEN EXISTS (
+             SELECT 1 FROM main_error_books meb
+             WHERE meb.question_id = q.id
+               AND meb.student_id = ? AND meb.subject_id = ? AND meb.is_cleared = 0
+           ) THEN 1
+           ELSE 2 END,
+      FIELD(q.type, ${typePh}),
       p.year DESC,
       FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中'),
       p.id ASC,
@@ -351,7 +372,10 @@ async findPaperTypeQuestions(
       q.sub_no ASC,
       q.id ASC`;
   const [rows] = await this.pool.query<RowDataPacket[]>(sql, [
-    subjectId, ...paperIds, ...types, ...types, studentId, subjectId,
+    studentId, studentId, studentId, studentId,
+    subjectId, ...paperIds, ...types, studentId, subjectId,
+    studentId, subjectId,
+    ...types,
   ]);
   return rows as QuestionRow[];
 }
@@ -565,7 +589,7 @@ Expected: FAIL，方法不存在。
   /**
    * 按题型专项开练（2026-12-08）。
    *
-   * 题池 = 勾选试卷里选中题型的全部题（不区分做过/没做过）；同一题跨卷只留一次。
+   * 题池 = 勾选试卷里选中题型的全部题（做过的题不剔除，只按作答状态降到队尾）；同一题跨卷只留一次。
    * 题单排序由仓储完成；这里只做去重、上限、档位与建会话。
    * 会话建立失败只丢积分，不阻断作答（与 startTargetedPractice 同口径）。
    */
@@ -2784,7 +2808,7 @@ git commit -m "feat(web): 专项作答页支持按题型分组推进"
 |---|---|---|
 | GET | `/api/training/paper-types/options?subjectId={1\|2\|3\|4\|5\|9}` | 按题型专项可勾选试卷：`{papers:[{id,title,grade,semester,year,examType,district,availableCount}]}`。只返回可练题 >0 的卷；排序年份从新到旧、阶段 `模拟二/模拟一/零模/期末/期中`；排除该生「不再展示」与无答案题。 |
 | GET | `/api/training/paper-types/counts?subjectId={...}&paperIds=1,2,3` | 指定试卷集合下各题型可练数：`{counts:{[type]:number},total}`。`paperIds` 去重后 1-200；含跨学科/不存在卷 400。 |
-| POST | `/api/training/paper-types/start` | 请求 `{subjectId,paperIds,types}`；题池=勾选卷的选中题型全部题（不区分做过/没做过，跨卷去重），排序同上；0 题 / >300 题 / 无可用档位 400。创建 `training_sessions`（`ref_type='paper_type'`，`tier_key` 为不超过题数的最大启用档，`expected_count=总题数`）；返回 `{questions,sessionId(nullable)}`，题单白名单剥离答案/解析。 |
+| POST | `/api/training/paper-types/start` | 请求 `{subjectId,paperIds,types}`；题池=勾选卷的选中题型全部题（做过的题不剔除，跨卷去重），排序先按作答状态分层（没做过 → 未清错题 → 做过的，做过的题只降到队尾），层内再按题型 → 年份从新到旧 → 考试阶段 → 原卷题号；0 题 / >300 题 / 无可用档位 400。创建 `training_sessions`（`ref_type='paper_type'`，`tier_key` 为不超过题数的最大启用档，`expected_count=总题数`）；返回 `{questions,sessionId(nullable)}`，题单白名单剥离答案/解析。 |
 
 在 `§5.16` 追加：
 
@@ -2869,7 +2893,7 @@ git commit -m "feat(web): 专项作答页支持按题型分组推进"
 ```md
 ## 按题型专项（2026-12-08）
 
-- 题池只来自勾选试卷：`q.is_active=1`、`q.answer<>''`、排除该生 `student_hidden_questions`；不按 `pq.in_exam` 过滤；**做过/没做过不区分**。
+- 题池只来自勾选试卷：`q.is_active=1`、`q.answer<>''`、排除该生 `student_hidden_questions`；不按 `pq.in_exam` 过滤。**做过的题不剔除**（counts 仍是完整池）：排序先按作答状态分层——没做过 → 未清错题 → 做过的（2026-12-12 用户要求，与按板块同口径）。「做过」判定复用 `ANSWERED_TIMES_SQL`，「错题」取 `main_error_books.is_cleared=0`。
 - 同一题跨卷只保留一次：计数用 `COUNT(DISTINCT q.id)`；取题查询不聚合，应用按 `q.id` 保留排序第一行。
 - 排序固定：题型（学科配置顺序）→ `p.year DESC` → `FIELD(exam_type,'模拟二','模拟一','零模','期末','期中')` → `p.id` → `pq.question_no` → `q.sub_no`。
 - 一次最多 300 题；`paperIds` 最多 200；服务端重新计算，不信任配置页预览。

@@ -542,20 +542,34 @@ describe('QuestionsRepository 按题型专项', () => {
     expect(rows).toEqual([{ type: 'true_false', count: 21 }]);
   });
 
-  it('findPaperTypeQuestions：题型字段 + 年份/阶段/卷/题号排序，不 LIMIT、不在 SQL 去重', async () => {
+  it('findPaperTypeQuestions：作答状态分层 + 题型字段 + 年份/阶段/卷/题号排序，不 LIMIT、不在 SQL 去重', async () => {
     const pool = mockPool([]);
     const repo = new QuestionsRepository(pool as any);
     await repo.findPaperTypeQuestions(7, 9, [433, 862], ['true_false', 'choice']);
 
     const [sql, params] = pool.query.mock.calls[0];
-    expect(sql).toContain('ORDER BY FIELD(q.type, ?, ?)');
+    // 未做 → 未清错题 → 做过的，层内再走原排序
+    expect(sql).toMatch(/CASE\s+WHEN ans\.question_id IS NULL THEN 0/);
+    expect(sql).toContain('main_error_books');
+    expect(sql).toContain('is_cleared = 0');
+    expect(sql.indexOf('CASE WHEN ans.question_id IS NULL THEN 0'))
+      .toBeLessThan(sql.indexOf('FIELD(q.type'));
+    expect(sql).toContain('ORDER BY');
+    expect(sql).toContain('FIELD(q.type, ?, ?)');
     expect(sql).toContain('p.year DESC');
     expect(sql).toContain("FIELD(p.exam_type, '模拟二','模拟一','零模','期末','期中')");
     expect(sql).toContain('pq.question_no ASC');
     expect(sql).toContain('q.sub_no ASC');
     expect(sql).not.toContain('GROUP BY q.id');
     expect(sql).not.toContain('LIMIT');
-    // 参数：subjectId、paperIds、types(IN)、types(FIELD)、studentId、subjectId
-    expect(params).toEqual([9, 433, 862, 'true_false', 'choice', 'true_false', 'choice', 7, 9]);
+    // 参数按 SQL 文本顺序：作答时间子查询 4×studentId → subjectId、paperIds、
+    // types(IN)、隐藏题 studentId+subjectId、错题判定 studentId+subjectId、types(FIELD)
+    expect(params).toEqual([
+      7, 7, 7, 7,
+      9, 433, 862, 'true_false', 'choice', 7, 9,
+      7, 9,
+      'true_false', 'choice',
+    ]);
+    expect((sql.match(/\?/g) ?? []).length).toBe(params.length);
   });
 });

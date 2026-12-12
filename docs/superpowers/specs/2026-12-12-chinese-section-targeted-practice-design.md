@@ -168,7 +168,7 @@ join 键：map 按 `(paper_id, group_id)`；genre 按 `q.material_url`；overrid
 
 ## 7. 后端端点（与「按题型」同构）
 
-题池谓词与「按题型」**完全一致**：`q.is_active=1`、`q.answer<>''`、排除该生 `student_hidden_questions`；不按 `pq.in_exam` 过滤；做过/没做过不区分。学科守卫：仅 `subjectId=2`。
+题池谓词与「按题型」**完全一致**：`q.is_active=1`、`q.answer<>''`、排除该生 `student_hidden_questions`；不按 `pq.in_exam` 过滤。**做过的题不剔除**（counts 仍是完整池）；start 排序先按作答状态分层：没做过 → 未清错题 → 做过的（2026-12-12 用户要求）。学科守卫：仅 `subjectId=2`。
 
 ### 7.1 GET `/api/training/paper-sections/options?subjectId=2`
 
@@ -189,7 +189,7 @@ join 键：map 按 `(paper_id, group_id)`；genre 按 `q.material_url`；overrid
 - 校验：paperIds 非空、≤200、全属语文；blocks 非空、去重保序、每值在 6 板块白名单内（`basic/classical/famous_works/non_continuous/narrative/argumentative`），否则 400。
 - 取题：用 §5.3 的**规范派生表**（与 counts 同一 CTE，每题 rn=1 一行）+ 题池谓词 + `block IN (blocks)`；不 LIMIT。规范派生表已每题一行，**无需再去重**。
 - 上限：>300 题 → 400 `本次题单超过 300 题，请缩小板块或试卷范围`；0 题 → 400 `所选试卷与板块暂无可用题目`。
-- 输出排序：`FIELD(block, blocks顺序)` → `year DESC` → `FIELD(exam_type,'模拟二','模拟一','零模','期末','期中')` → `paper_id ASC` → `question_no ASC` → `sub_no ASC` → `q.id ASC`（板块 FIELD 仅用于输出排序，规范板块判定见 §5.3，不含板块 FIELD）。
+- 输出排序：作答状态分层（没做过 → 未清错题 → 做过的）→ `FIELD(block, blocks顺序)` → `year DESC` → `FIELD(exam_type,'模拟二','模拟一','零模','期末','期中')` → `paper_id ASC` → `question_no ASC` → `sub_no ASC` → `q.id ASC`（板块 FIELD 仅用于输出排序，规范板块判定见 §5.3，不含板块 FIELD）。「做过」判定用 `ANSWERED_TIMES_SQL`（专项/考试/主线练习/自评四处并集，跳过未答不算），「错题」取 `main_error_books.is_cleared=0`。
 - 建会话：`training_sessions.ref_type='paper_section'`（新取值，列宽足够，无 CHECK）；`task_code=cn_targeted`；`tier_key=pickAwardTierKey(题数, enabledTiers)`；建会话失败只丢积分不阻断（与「按题型」同口径）。
 - 响应 `{ questions:[{questionId,text,type,options,materialText,materialUrl,subNo,materialPosition,source,questionNo}], sessionId }`（与「按题型」start 同结构；`type` 仍回 `q.type` 作答格式，供作答器判题/自评用）。
 
