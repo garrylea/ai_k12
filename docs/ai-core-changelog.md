@@ -10,7 +10,7 @@
 - 新增三端点 `GET /api/training/paper-sections/options|counts`、`POST /api/training/paper-sections/start`；同步 PRD、API 文档/openapi、`docs/constraints/专项子系统.md`。
 - 设计：`docs/superpowers/specs/2026-12-12-chinese-section-targeted-practice-design.md`；计划 `docs/superpowers/plans/2026-12-12-chinese-section-targeted-practice.md`。
 
-- **实测回填（2026-12-12）**：55 张语文卷 → `paper_section_map` 252 行（basic 55 / classical 50 / famous_works 47 / reading 47 / writing 53）、`passage_genre` 169 篇（non_continuous 59 / narrative 55 / argumentative 55）、`question_section_override` 38 行；可练题归类 628 / 复核 23（no_block 20 + 跨卷冲突 3）/ 排除作文 19；kp 纠正审计 69 条独立文件。样例卷六块合计 72 == start 题数；API 端到端 counts 合计 72、非语文 400。
+- **实测回填（2026-12-12）**：55 张语文卷 → `paper_section_map` 252 行、`passage_genre` 169 篇（non_continuous 59 / narrative 55 / argumentative 55）、`question_section_override` 156 行（`__review__` 哨兵 51 + 段级纠正 105：classical 32 / reading 69 / basic 2 / famous_works 2）；可练题归类 628 / 进复核清单 21（no_block 20 + 跨卷冲突 1）/ 排除作文 19；kp 纠正审计 69 条独立文件。运行时逐题核对：可练池错挂 0、复核题泄漏 0、reading 体裁不一致 0。样例卷（17/23/34/42/48/1722）六块合计 68 == start 题数、非语文 400。
 ## 2026-12-10 教研可改共享资料 / 私有资料
 
 **问题**：教研端只能改五字段，材料是盲区——共享文章（外置 `.md`）与本题私有语段都无处可改，学生端却能看见。
