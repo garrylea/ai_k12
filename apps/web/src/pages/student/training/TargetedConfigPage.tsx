@@ -68,6 +68,7 @@ const MODE_LABELS: Record<TargetedMode, string> = {
   model: '中考模型',
   paper: '试卷题号',
   type: '按题型',
+  section: '按板块',
 };
 
 /** 二级知识点列表项（单选）。count=0 的考点没有可抽题，置灰不可选。 */

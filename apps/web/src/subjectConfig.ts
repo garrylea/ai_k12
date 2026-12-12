@@ -38,7 +38,7 @@ export interface SubjectTypeOption {
 }
 
 /** 专项配置页的选题方式；数组顺序 = Chip 显示顺序。默认模式由配置页状态决定（当前为知识点）。 */
-export type TargetedMode = 'kp' | 'model' | 'paper' | 'type';
+export type TargetedMode = 'kp' | 'model' | 'paper' | 'type' | 'section';
 
 export interface TrainingSubjectConfig {
   id: SubjectId;
@@ -90,6 +90,16 @@ const CN_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
   { value: 'short_answer', label: '简答' },
 ];
 
+/** 语文按板块专项的板块选项（spec 2026-12-12 §板块划分）。 */
+export const CN_SECTION_OPTIONS: readonly SubjectTypeOption[] = [
+  { value: 'basic', label: '基础知识' },
+  { value: 'classical', label: '古诗文' },
+  { value: 'famous_works', label: '名著阅读' },
+  { value: 'non_continuous', label: '非连续文本' },
+  { value: 'narrative', label: '记叙文' },
+  { value: 'argumentative', label: '议论文' },
+];
+
 const EN_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
   ALL,
   { value: 'choice', label: '选择' },
@@ -126,7 +136,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     id: SUBJECT_CHINESE, name: '语文', icon: 'chinese', desc: '真题考试 / 专项练习 / 古诗文专项',
     enabled: true, homePath: '/student/training/chinese/special',
     typeOptions: CN_TYPE_OPTIONS, targetedTaskCode: 'cn_targeted', isMathLike: false,
-    targetedModes: ['kp', 'paper', 'type'],
+    targetedModes: ['kp', 'paper', 'type', 'section'],
     examListTitle: '语文 · 真题', errorPracticeTitle: '语文 · 错题',
   },
   {
