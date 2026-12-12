@@ -66,16 +66,32 @@ CONFLICT_SQL = (
     "GROUP BY q.id HAVING nb>1"
 )
 
-# 全量回填末尾的兜底对账：所有出现的卷都能由非空 group_id+map 解析类别的 override
-# 视为冗余；只要出现一次 NULL group 或 map 缺失，就保留（§5.2.7 字面）。
-# 处理过的 qid 由 override_plan() 按「所有出现行 + 可疑组」精确判定，这里只清残留。
-RECONCILE_OVERRIDES_SQL = (
+# override 哨兵：表示「该题必须排除（复核）」。运行时 CTE 需把 __review__ 当 NULL。
+REVIEW = "__review__"
+
+# 只清「qid 已不在任何卷」的孤儿 override。绝不按 map/group 形状删除——
+# 纠正题的形状正是「所有出现都有 group_id+map」，按那个删会把纠错抹掉。
+ORPHAN_OVERRIDES_SQL = (
     "DELETE o FROM question_section_override o WHERE NOT EXISTS ("
-    "SELECT 1 FROM paper_questions pq "
-    "LEFT JOIN paper_section_map m ON m.paper_id=pq.paper_id AND m.group_id=pq.group_id "
-    "WHERE pq.question_id=o.question_id "
-    "AND (pq.group_id IS NULL OR m.category IS NULL))"
+    "SELECT 1 FROM paper_questions pq WHERE pq.question_id=o.question_id)"
 )
+
+
+def expected_override(mapped: str | None, final: str | None) -> str | None:
+    """按规范出现行算该 qid 应有的 override。
+
+    - 复核（final=None）→ __review__ 哨兵；
+    - writing → 不写（运行时本来就排除）；
+    - final 与卷级 map 不同（KP 纠正 / NULL-group 推断）→ 写 final；
+    - 与 map 相同 → 不写（冗余）。
+    """
+    if final is None:
+        return REVIEW
+    if final == "writing":
+        return None
+    if final != mapped:
+        return final
+    return None
 
 
 def clean_title(title: str | None) -> str:
@@ -215,11 +231,10 @@ def cross_paper_conflicts(decisions: list[dict]) -> list[dict]:
 
 
 def override_plan(decisions: list[dict]) -> tuple[dict[int, str], set[int]]:
-    """override 全局对账：按 qid 的**所有出现行**判定。
+    """override 全局 plan：每个 qid 取规范出现行，算出唯一期望值。
 
-    仅当所有出现行都是「非空 group_id + 有 map + 该组不可疑」时才删除 override；
-    只要有一次 NULL group、map 缺失，或该组可疑（按 KP 拆分），就保留/重算。
-    可疑组必须保留 override，否则拆出来的板块在运行时会退回错误的组标题。
+    返回 (需 upsert 的 qid→category, 需删除 override 的 qid)。
+    纠正题（final≠map）与复核题（__review__）都会 upsert，确保运行时与构建器一致。
     """
     by_qid: dict[int, list[dict]] = {}
     for d in decisions:
@@ -227,16 +242,12 @@ def override_plan(decisions: list[dict]) -> tuple[dict[int, str], set[int]]:
     upserts: dict[int, str] = {}
     deletes: set[int] = set()
     for qid, rows in by_qid.items():
-        trusted = all(r.get("group_id") is not None and r.get("mapped") is not None
-                      and not r.get("suspicious") for r in rows)
-        if trusted:
-            deletes.add(qid)
-            continue
         canon = canonical_rows(rows)[0]
-        cat = canon.get("cat")
-        if cat is not None and cat != "writing":
-            upserts[qid] = cat
-        # cat 判不定：保留旧 override，等人工复核后再定
+        exp = expected_override(canon.get("mapped"), canon.get("cat"))
+        if exp is None:
+            deletes.add(qid)
+        else:
+            upserts[qid] = exp
     return upserts, deletes
 
 
@@ -254,8 +265,9 @@ def apply_override_plan(conn, upserts: dict[int, str], deletes: set[int]) -> Non
 
 
 def reconcile_overrides(conn) -> None:
+    """只清孤儿 override；纠正/复核行一律不动。"""
     with conn.cursor() as cur:
-        cur.execute(RECONCILE_OVERRIDES_SQL)
+        cur.execute(ORPHAN_OVERRIDES_SQL)
 
 
 def upsert_genre(conn, material_url: str, genre: str) -> None:
@@ -268,6 +280,19 @@ def upsert_genre(conn, material_url: str, genre: str) -> None:
             "ON DUPLICATE KEY UPDATE genre=VALUES(genre)",
             (material_url, genre),
         )
+
+
+def fetch_genres(conn, urls: list[str]) -> dict[str, str]:
+    """取已落库的文章体裁：构建器判不定时以它为准，保证与运行时一致。"""
+    urls = [u for u in urls if u]
+    if not urls:
+        return {}
+    ph = ",".join(["%s"] * len(urls))
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT material_url, genre FROM passage_genre WHERE material_url IN ({ph})",
+            tuple(urls))
+        return {str(u): str(g) for u, g in cur.fetchall()}
 
 
 def fetch_kp_codes(conn, qids: list[int]) -> dict[int, list[str]]:
@@ -474,20 +499,23 @@ def build_paper(conn, cfg, paper_id: int, source_key: str, apply: bool,
             if practiceable:
                 stats["excluded"] += 1
             continue
-        # map 解析不出、或可疑组按 KP 改正的题，写题目级 override（运行时优先）。
-        if cat is not None and cat != mapped:
-            overrides[qid] = cat
+        # 纠正题写纠正类别，复核题写 __review__ 哨兵；与 map 相同则不写。
+        exp = expected_override(mapped, cat)
+        if exp is not None:
+            overrides[qid] = exp
         if cat == "reading" and url:
             reading_urls.setdefault(url, "")
         pending.append((r, d, cat))
 
-    # 2) 所有最终 category=reading 的题都参与体裁判定。
+    # 2) 所有最终 category=reading 的题都参与体裁判定；判不定时沿用库里已有体裁，
+    #    否则构建器会把运行时仍能解析的题误记成复核（block 与 CTE 不一致）。
+    existing_genres = fetch_genres(conn, list(reading_urls))
     for url in list(reading_urls):
         article = _read_article(url)
         genre = rule_genre(article) or _classify_genre_llm(cfg, article)
         if genre and apply:
             upsert_genre(conn, url, genre)
-        reading_urls[url] = genre or ""
+        reading_urls[url] = genre or existing_genres.get(url, "")
 
     # 3) resolve_block + 计数/复核（review 只放真正未归类的 no_block）。
     for r, d, cat in pending:
@@ -651,5 +679,5 @@ __all__ = [
     "main", "build_paper", "resolve_block", "canonical_rows", "upsert_genre",
     "clean_title", "derive_kp_category", "group_is_suspicious", "decide_category",
     "summarize_decisions", "cross_paper_conflicts", "override_plan",
-    "dedupe_reviews", "review_key", "is_chinese_paper",
+    "expected_override", "REVIEW", "dedupe_reviews", "review_key", "is_chinese_paper",
 ]

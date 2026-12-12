@@ -100,31 +100,50 @@ def test_summarize_decisions_distinct_qid_and_buckets():
         "classified": 1, "review": 1, "excluded": 1}
 
 
-def test_override_plan_all_occurrences():
-    def d(qid, year, gid, mapped, cat, suspicious=False):
+def test_expected_override_semantics():
+    assert bsm.expected_override("famous_works", None) == bsm.REVIEW
+    assert bsm.expected_override(None, None) == bsm.REVIEW
+    assert bsm.expected_override("famous_works", "reading") == "reading"
+    assert bsm.expected_override(None, "basic") == "basic"
+    assert bsm.expected_override("basic", "basic") is None
+    assert bsm.expected_override("writing", "writing") is None
+    assert bsm.expected_override(None, "writing") is None
+
+
+def test_override_plan_canonical_and_sentinel():
+    def d(qid, year, gid, mapped, cat):
         return {"qid": qid, "year": year, "exam_type": "期中", "paper_id": 1,
                 "question_no": 1, "sub_no": 0, "group_id": gid, "mapped": mapped,
-                "cat": cat, "suspicious": suspicious, "practiceable": True}
+                "cat": cat, "practiceable": True}
 
     decisions = [
-        d(1, 2026, "一", "basic", "basic"),           # 所有出现行均可信 → 删
-        d(1, 2025, "一", "basic", "basic"),
-        d(2, 2026, None, None, "reading"),            # 有 NULL-group 出现 → 保留/重算
-        d(2, 2025, "一", "basic", "basic"),
-        d(3, 2026, None, None, None),                 # 判不定 → 保留旧 override
-        d(4, 2026, "三", "famous_works", "reading", True),  # 可疑组纠错 → 保留 override
+        d(1, 2026, "三", "famous_works", "reading"),  # 纠正
+        d(1, 2025, "三", "famous_works", "reading"),
+        d(2, 2026, "一", "basic", None),               # 复核 → 哨兵
+        d(3, 2026, "一", "basic", "basic"),            # 冗余 → 删
+        d(4, 2026, "五", "writing", "writing"),        # 写作 → 删
+        d(5, 2026, None, None, "classical"),           # NULL-group 推断
     ]
     upserts, deletes = bsm.override_plan(decisions)
-    assert deletes == {1}
-    assert upserts == {2: "reading", 4: "reading"}
+    assert upserts == {1: "reading", 2: bsm.REVIEW, 5: "classical"}
+    assert deletes == {3, 4}
 
 
-def test_reconcile_sql_checks_all_occurrences():
-    sql = bsm.RECONCILE_OVERRIDES_SQL
-    assert "NOT EXISTS" in sql
-    assert "pq.group_id IS NULL" in sql
-    assert "m.category IS NULL" in sql
-    assert "m.category <>" not in sql
+def test_reconcile_only_deletes_orphans():
+    sql = bsm.ORPHAN_OVERRIDES_SQL
+    assert "NOT EXISTS" in sql and "paper_questions" in sql
+    # 纠正题的形状就是 group+map，按这个删会抹掉纠错
+    assert "paper_section_map" not in sql and "category" not in sql
+
+
+def test_apply_override_plan_keeps_corrections():
+    conn = FakeConn()
+    bsm.apply_override_plan(conn, {1: "reading", 2: bsm.REVIEW}, {3})
+    bsm.reconcile_overrides(conn)
+    text = conn.sql_text()
+    assert "INSERT INTO question_section_override" in text
+    assert "DELETE FROM question_section_override WHERE question_id IN (%s)" in text
+    assert "paper_section_map" not in text and "category <>" not in text
 
 
 def test_cross_paper_conflicts_distinct_blocks():
@@ -226,9 +245,9 @@ def _norm_kps(kps):
 
 
 def _build(monkeypatch, md_file, sections, rows, kps, apply=False,
-           review_out=None, corrections_out=None, decisions=None):
+           review_out=None, corrections_out=None, decisions=None, genres=None):
     monkeypatch.setattr(bsm, "analyze_sections", lambda text, subject: ({}, sections))
-    conn = FakeConn(results=[rows, _norm_kps(kps)])
+    conn = FakeConn(results=[rows, _norm_kps(kps), genres or []])
     stats = bsm.build_paper(
         conn, _cfg(), 1, md_file, apply,
         review_out=review_out if review_out is not None else [],
@@ -340,8 +359,8 @@ def test_suspicious_whole_basic_group_splits(md_file, monkeypatch):
     kps[4] = (5, "C0401")
     monkeypatch.setattr(bsm, "_read_article", lambda u: "材料一\n……\n材料二\n……")
     review, corrections, decisions = [], [], []
-    _build(monkeypatch, md_file, sections, rows, kps,
-           review_out=review, corrections_out=corrections, decisions=decisions)
+    conn, _ = _build(monkeypatch, md_file, sections, rows, kps, apply=True,
+                     review_out=review, corrections_out=corrections, decisions=decisions)
     by_qid = {d["qid"]: d for d in decisions}
     assert by_qid[1]["cat"] == "basic"
     assert by_qid[2]["cat"] == "classical"
@@ -350,6 +369,26 @@ def test_suspicious_whole_basic_group_splits(md_file, monkeypatch):
     assert by_qid[5]["cat"] == "writing"
     assert {c["qid"] for c in corrections} == {2, 3, 5}
     assert {r["qid"] for r in review} == {4}
+    overrides = [p for s, p in conn.statements if "question_section_override" in s]
+    assert (2, "classical") in overrides and (3, "reading") in overrides
+    assert (4, bsm.REVIEW) in overrides       # 复核题落哨兵
+    assert (5, "writing") not in overrides and (1, "basic") not in overrides
+
+
+# 构建器判不定体裁时沿用库里已有体裁，保证决策与运行时 CTE 一致
+def test_reading_uses_existing_genre_when_unknown(md_file, monkeypatch):
+    sections = [Section("四", "四、现代文阅读", None, 1, 1)]
+    rows = [_row(1, 1, "四", "materials/r.md")]
+    kps = [(1, "C0301")]
+    monkeypatch.setattr(bsm, "_read_article", lambda u: "短文本")
+    monkeypatch.setattr(bsm, "_classify_genre_llm", lambda cfg, article: None)
+    review, decisions = [], []
+    _build(monkeypatch, md_file, sections, rows, kps,
+           review_out=review, decisions=decisions,
+           genres=[("materials/r.md", "narrative")])
+    assert decisions[0]["cat"] == "reading"
+    assert decisions[0]["block"] == "narrative"
+    assert review == []
 
 
 # G⑤：kp_corrected 写独立清单，review 不含审计行
@@ -376,7 +415,8 @@ def test_unmapped_nonnull_gid_never_uses_position(md_file, monkeypatch):
     assert decisions[0]["cat"] is None and decisions[0]["block"] is None
     assert stats["review"] == 1 and stats["classified"] == 0
     assert review and review[0]["reason"] == "no_block"
-    assert "question_section_override" not in conn.sql_text()  # 不写 override
+    # 复核题落哨兵，运行时禁止进池（不是按位置推断成名著）
+    assert (5184, bsm.REVIEW) in [p for s, p in conn.statements if "question_section_override" in s]
 
 
 # NULL group 仍保留位置推断兜底（1751 q5/q14 类）
