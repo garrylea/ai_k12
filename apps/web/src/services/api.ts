@@ -1645,6 +1645,32 @@ export function startPaperTypePractice(payload: {
   );
 }
 
+/** 语文按板块：指定卷集合下各板块可练数；counts 缺失板块按 0。 */
+export function getPaperSectionCounts(
+  subjectId: number,
+  paperIds: number[],
+): Promise<{ counts: Record<string, number>; total: number }> {
+  const qs = new URLSearchParams({
+    subjectId: String(subjectId),
+    paperIds: paperIds.join(','),
+  });
+  return fetchApi<{ counts: Record<string, number>; total: number }>(
+    `/training/paper-sections/counts?${qs.toString()}`,
+  );
+}
+
+/** 语文按板块开练：服务端返回整条题单；sessionId 可为 null。 */
+export function startPaperSectionPractice(payload: {
+  subjectId: number;
+  paperIds: number[];
+  blocks: string[];
+}): Promise<{ questions: TargetedPracticeQuestion[]; sessionId: number | null }> {
+  return fetchApi<{ questions: TargetedPracticeQuestion[]; sessionId: number | null }>(
+    '/training/paper-sections/start',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
 /** 专项练习题单条目：白名单序列化（无 answer/explanation），options 为 JSON 数组（字符串选项）。 */
 export interface TargetedPracticeQuestion {
   questionId: number;
