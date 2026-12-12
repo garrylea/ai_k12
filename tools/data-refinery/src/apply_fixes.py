@@ -460,7 +460,8 @@ def _sync_applied_hashes(hash_map: dict, output_dir: Path,
 
 
 def _sync_extracted_article(rec: dict, new_body: str, old_body: str | None,
-                            output_dir: Path) -> None:
+                            output_dir: Path, *,
+                            apply_to: list[int] | None = None) -> None:
     """同卷 extracted 里同一篇文章的正文一起改。
 
     publish 是按 extracted 的 material_text **分组**外置的：只改一道题，同一篇文
@@ -479,9 +480,14 @@ def _sync_extracted_article(rec: dict, new_body: str, old_body: str | None,
     rows = _read_jsonl(path)
     changed = False
     for row in rows:
+        # 范围外的行保留旧正文：publish 按正文分组，未选中题才会继续外置旧文档
+        if apply_to is not None and row.get("group_order") not in apply_to:
+            continue
         text = (row.get("material_text") or "").strip()
-        if text and (same_article(text, new_body)
-                     or (old_body and same_article(text, old_body))):
+        # 显式目标集：选中题无条件写新正文（组外题原挂别的文章，按相似度认不出来）；
+        # 无范围时按内容认亲，只改同一篇文章的行
+        if apply_to is not None or (text and (same_article(text, new_body)
+                                              or (old_body and same_article(text, old_body)))):
             if row.get("material_text") != new_body:
                 row["material_text"] = new_body
                 changed = True
@@ -603,7 +609,8 @@ def _create_article_doc(cur, rec, body: str, output_dir: Path, *,
 
 def _correct_article_doc(cur, rec, material_text: str, old_url: str,
                          output_dir: Path, *, paper_id: int | None = None,
-                         paper_scope: str | None = None) -> tuple[str, str]:
+                         paper_scope: str | None = None,
+                         apply_to: list[int] | None = None) -> tuple[str, str]:
     """人工校对共享文章：按规范化参数重算 doc_key，写文档并同步**同卷**兄弟题。
 
     返回 (最终 material_url, 结果说明)。key 不变时原地改 content.md、URL/hash 不动；
@@ -636,15 +643,27 @@ def _correct_article_doc(cur, rec, material_text: str, old_url: str,
     # 兄弟题要按**文章内容**认，不能只按旧 URL 认：URL 可能已经在之前的
     # 卷内 key 迁移中分叉（同一篇文，20/22/23 一个文件、21 另一个文件），
     # 只按 URL 匹配会漏掉它们（2026-11-22 Q21 实测）。
+    # 有共用题被 apply_to 排除 → 部分范围：不写 override（见下方注释）
+    partial = False
     if paper_id is not None:
         cur.execute(
-            "SELECT q.id, q.source, q.content, q.options, q.content_hash, q.material_url "
+            "SELECT q.id, q.source, q.content, q.options, q.content_hash, q.material_url, "
+            "pq.group_order "
             "FROM questions q JOIN paper_questions pq ON pq.question_id=q.id "
             "WHERE pq.paper_id=%s", (paper_id,))
         rows = []
-        for qid, source, content, opts_json, old_hash, url in cur.fetchall():
+        for qid, source, content, opts_json, old_hash, url, go in cur.fetchall():
             body = _read_doc_body(output_dir, url)
-            if url == old_url or (body and same_article(body, material_text)):
+            is_cohort = url == old_url or (body and same_article(body, material_text))
+            if apply_to is not None:
+                # 显式目标集：选中的题无论现挂哪篇文章都改挂新文档（相邻组
+                # 引错资料的纠正场景）；旧 cohort 有成员被排除 → 部分范围
+                if go in apply_to:
+                    rows.append((qid, source, content, opts_json, old_hash, url))
+                elif is_cohort:
+                    partial = True
+                continue
+            if is_cohort:
                 rows.append((qid, source, content, opts_json, old_hash, url))
     else:
         cur.execute(
@@ -680,7 +699,7 @@ def _correct_article_doc(cur, rec, material_text: str, old_url: str,
         if source:
             _unmark_publish_for_source(source, output_dir)
     _sync_applied_hashes(hash_map, output_dir, source=rec.get("source"))
-    _sync_extracted_article(rec, material_text, old_body, output_dir)
+    _sync_extracted_article(rec, material_text, old_body, output_dir, apply_to=apply_to)
     if new_key == old_key:
         note = (f"文章 doc_key 不变（{old_key}），已原地重写 content.md"
                 + (f"；并把 {changed} 道分叉到别的文档的同卷题并回本篇" if changed else ""))
@@ -689,15 +708,23 @@ def _correct_article_doc(cur, rec, material_text: str, old_url: str,
 
     # publish 下次仍要从 extracted 读文章；override 保证修正不会被冲掉。
     # 匹配只按 old_key（跨卷兄弟题也要命中），source 仅作溯源。
-    path = output_dir / "material_doc_overrides.jsonl"
-    overrides = [r for r in _read_jsonl(path) if r.get("old_key") != old_key] \
-        if path.exists() else []
-    overrides.append({
-        "old_key": old_key, "new_key": new_key, "body": material_text,
-        "provenance_source": rec.get("source"),
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-    })
-    _write_jsonl(path, overrides)
+    # 同时失效 old_key == new_key 的旧记录：extracted 已同步成新正文，publish
+    # 按新正文算出的 key 就是 new_key，若留着「new_key→旧正文」的反向记录，
+    # 会命中它复活旧正文、回灌再冲掉本次修正（2026-12-11 顺义二模 G2⇄G3 死循环）。
+    # **部分范围不写 override**：override 按 key 全局命中、不认题号，写了会让
+    # publish 把未选中题的旧正文也劫持到新文档，范围控制在 publish 层失效；
+    # 部分范围的修正靠 extracted 同步 + 补题回放（replay）在重导后存活。
+    if not partial:
+        path = output_dir / "material_doc_overrides.jsonl"
+        overrides = [r for r in _read_jsonl(path)
+                     if r.get("old_key") not in (old_key, new_key)] \
+            if path.exists() else []
+        overrides.append({
+            "old_key": old_key, "new_key": new_key, "body": material_text,
+            "provenance_source": rec.get("source"),
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        })
+        _write_jsonl(path, overrides)
     _unmark_publish_for_source(rec.get("source", ""), output_dir)
     return new_url, note
 
@@ -801,6 +828,18 @@ def apply_record(cur, rec: dict, apply: bool, *, assets_root: Path | None = None
         else:
             url_note = f" · material_url: {target_url or '无'} → 无（确认无材料）"
 
+    # 修正应用范围：CLI 范围确认写入 material_share_with（含本题）；
+    # 缺省 None = 原语义（全部共用题），worker / 旧记录回放兼容。
+    apply_to = None
+    if rec.get("material_share_with"):
+        nums = {go}
+        for g in rec["material_share_with"]:
+            try:
+                nums.add(int(g))
+            except (TypeError, ValueError):
+                continue
+        apply_to = sorted(nums)
+
     if not apply:
         # 预览要能判断"内容对不对"，只报更新/新增没用（用户 2026-10-31 指出）
         detail = (f"{action}：paper={paper_id} 第{_no_label(go, sub_no)}题（question_id={qid or '—'}）"
@@ -810,6 +849,8 @@ def apply_record(cur, rec: dict, apply: bool, *, assets_root: Path | None = None
             row = cur.fetchone()
             if row and row[0] is not None:
                 detail += f"（原来 {int(row[0])} 字）"
+        if apply_to:
+            detail += f" · 应用范围：题{'、'.join(map(str, apply_to))}"
         snippet = (rec.get("content") or "").replace("\n", " ")[:36]
         return f"{detail}\n        内容：{snippet}…"
 
@@ -918,7 +959,8 @@ def apply_record(cur, rec: dict, apply: bool, *, assets_root: Path | None = None
                 if target_url:
                     new_url, article_note = _correct_article_doc(
                         cur, rec, article_rec, target_url, out_dir,
-                        paper_id=paper_id, paper_scope=_paper_scope_of(rec))
+                        paper_id=paper_id, paper_scope=_paper_scope_of(rec),
+                        apply_to=apply_to)
                 else:
                     # 原题没有文章：新建，并把 material_url/哈希直接写库
                     # （publish 只写文档和 published，不回写库）

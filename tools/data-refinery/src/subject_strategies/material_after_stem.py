@@ -206,13 +206,26 @@ def attach_post_material(questions, lines: list[str], paper_stem: str = "") -> i
     blocks = find_post_material_blocks(lines)
     hits = 0
     for block_id, block in enumerate(blocks):
-        already = any(
-            _norm(block["title"]) in _norm(q.material_text or "") for q in questions
-        )
+        candidates = _candidates(questions, lines, block)
+        # 去重限「同节」：同节某题材料已含该块（标题或全文）=已挂过，跳过；
+        # 跨节同名（下一节另一个「材料一」）不算已挂，不跳过
+        # （2026 海淀二模 15 题曾被 17 题的同名材料一误伤）。
+        block_section = _section_start(lines, block["start"])
+        stem_idx = {n: i for n, i in _stem_lines(lines)}
+        title_n = _norm(block["title"])
+        text_n = _norm(block["text"])
+        already = False
+        for q in questions:
+            qi = stem_idx.get(q.group_order)
+            if qi is None or _section_start(lines, qi) != block_section:
+                continue
+            mat = _norm(q.material_text or "")
+            if title_n in mat or text_n in mat:
+                already = True
+                break
         if already:
             continue
         owner, status = resolve_owner(questions, block, lines)
-        candidates = _candidates(questions, lines, block)
         if status in ("exact", "nearest"):
             for q in questions:
                 if q.group_order == owner:
@@ -236,3 +249,98 @@ def attach_post_material(questions, lines: list[str], paper_stem: str = "") -> i
             print(f"[post-material] {paper_stem}: 题后材料《{block['title']}》归属不明"
                   f"（候选 {pending['candidate_orders']}），交 LLM 复核", flush=True)
     return hits
+
+
+# 题干显式说「在后面语段…填写」→ 题后「材料N/注」归材料、末尾带空的语段归题干。
+_FILL_RE = re.compile(r"在后面语段.*填写|横线上填写|横线处填写")
+# 空标记：带圈数字前后是空白/引号/标点。排除材料注释的 <sup>⑥</sup> 上标角注。
+_BLANK_RE = re.compile(r"[“\"\s][①-⑳]|[①-⑳][”\"\s，,。；;]|_{2,}")
+
+
+def _stem_index(lines: list[str]) -> dict[int, int]:
+    idx: dict[int, int] = {}
+    for i, line in enumerate(lines):
+        if is_answer_keyword(line):
+            break
+        ok, n = is_main_stem(line)
+        if ok:
+            idx[n] = i
+    return idx
+
+
+def attach_fill_paragraph(questions, lines: list[str]) -> int:
+    """语段归题干：题干显式指代「后面语段填写」时，题后末尾带空段落进 content，
+    其前的材料N/注进 material。块边界靠「最后一个带空标记的非注/非取材行」定位。"""
+    idx = _stem_index(lines)
+    hits = 0
+    for q in questions:
+        if not _FILL_RE.search(q.content or ""):
+            continue
+        i = idx.get(q.group_order)
+        if i is None:
+            continue
+        j = i + 1
+        region: list[str] = []
+        while j < len(lines):
+            l = lines[j].strip()
+            if is_main_stem(l)[0] or _is_boundary(l):
+                break
+            if l:
+                region.append(l)
+            j += 1
+        k = None
+        for t in range(len(region) - 1, -1, -1):
+            l = region[t]
+            if l.startswith(("#", "注", "（取材", "(取材")):
+                continue
+            if _BLANK_RE.search(l):
+                k = t
+                break
+        if k is None:
+            continue
+        tail = "\n".join(region[k:])
+        head = "\n".join(region[:k])
+        # 无标题题后材料可能已被主切题器整段塞进 content：把 head 从 content 移走、
+        # tail 已在 content 就不重复追加（否则 35中 q17 材料混进题干+语段重复）。
+        c = q.content or ""
+        if head and head in c:
+            c = c.replace(head, "", 1)
+        if tail and tail not in c:
+            c = c.rstrip() + "\n\n" + tail
+        q.content = c.strip()
+        mat = q.material_text or ""
+        if head and head not in mat:
+            q.material_text = (mat.rstrip() + "\n\n" + head).strip()
+        hits += 1
+    return hits
+
+
+def merge_placeholder_material(questions) -> int:
+    """题干引用【甲】【乙】而材料缺其一时，回补同大题内含该标记的前题材料块。"""
+    hits = 0
+    for q in questions:
+        need = set(re.findall(r"【([甲乙丙丁])】", q.content or ""))
+        have = set(re.findall(r"【([甲乙丙丁])】", q.material_text or ""))
+        miss = need - have
+        if not miss:
+            continue
+        add: list[str] = []
+        for prev in questions:
+            if prev.group_order >= q.group_order or prev.group_id != q.group_id:
+                continue
+            pm = prev.material_text or ""
+            if any(f"【{m}】" in pm for m in miss):
+                add.append(pm)
+                have |= set(re.findall(r"【([甲乙丙丁])】", pm))
+                miss = need - have
+            if not miss:
+                break
+        if add:
+            q.material_text = ("\n\n".join(add) + "\n\n" + (q.material_text or "")).strip()
+            hits += 1
+    return hits
+
+
+def attach_post_stem_semantics(questions, lines: list[str]) -> int:
+    """题后语义组合钩子：语段归题干 + 跨块占位材料回补。"""
+    return attach_fill_paragraph(questions, lines) + merge_placeholder_material(questions)

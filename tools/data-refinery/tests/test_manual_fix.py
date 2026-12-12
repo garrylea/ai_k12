@@ -147,6 +147,95 @@ def test_edit_article_slot_opens_editor_for_shared_material(tmp_path, monkeypatc
     assert state.draft.patch.material.article == "编辑器改后的材料"
 
 
+# ---------- 共享材料修正的应用范围（智能默认 + 确认） ----------
+
+
+def _article_scope_state(tmp_path, monkeypatch, new_body, responses):
+    from review_content import Snapshot
+    from review_queue import ReviewItem
+    from review_records import ReviewDraft
+    _patch_all_roots(monkeypatch, tmp_path)
+    rel = "语文/初中/second/2026/卷X"
+    pub = tmp_path / "output" / "published" / rel / "卷X.jsonl"
+    pub.parent.mkdir(parents=True)
+    pub.write_text("".join(json.dumps(
+        {"group_order": no, "material_url": "materials/chinese/k/content.md"},
+        ensure_ascii=False) + "\n" for no in (3, 4, 5)), encoding="utf-8")
+    old = "## 文章\n" + "甲同学：四合院的核心在于合。" * 8
+    item = ReviewItem(source="卷X", rel_path=rel, group_order=5,
+                      flags=[{"source": "卷X", "group_order": 5, "kind": "missing"}])
+    snap = Snapshot(content="题干", article=old,
+                    article_url="materials/chinese/k/content.md")
+    state = manual_fix.CardState(item=item, target=item.targets()[0], snap=snap,
+                                 draft=ReviewDraft(snap), paper_dir=tmp_path)
+    it = iter(responses)
+    monkeypatch.setattr(manual_fix, "read_prompt", lambda c, prompt: next(it))
+    monkeypatch.setattr(review_editor, "_file_edit",
+                        lambda text, label: (new_body, tmp_path / "m.md"))
+    return state, old
+
+
+def test_article_scope_defaults_to_self_when_body_replaced(tmp_path, monkeypatch):
+    """换成另一篇文章（归属拆分）：默认仅本题，不连带共用题。"""
+    state, _old = _article_scope_state(tmp_path, monkeypatch,
+                                       "## 另一篇\n完全不同的文章。" * 6, [":e", ""])
+    manual_fix.edit_article_slot(state)
+    assert state.draft.patch.material.share_with == [5]
+
+
+def test_article_scope_defaults_to_cohort_for_typo_fix(tmp_path, monkeypatch):
+    """修错字（same_article 为真）：默认全部共用题。"""
+    old = "## 文章\n" + "甲同学：四合院的核心在于合。" * 8
+    state, _old = _article_scope_state(tmp_path, monkeypatch,
+                                       old.replace("核心", "中心", 1), [":e", ""])
+    manual_fix.edit_article_slot(state)
+    assert state.draft.patch.material.share_with == [3, 4, 5]
+
+
+def test_article_scope_reselect_and_invalid_retry(tmp_path, monkeypatch):
+    """填题号改选；非法题号 warn 重问；选择始终含本题。"""
+    state, _old = _article_scope_state(tmp_path, monkeypatch,
+                                       "## 另一篇\n完全不同的文章。" * 6,
+                                       [":e", "9", "4,5"])
+    manual_fix.edit_article_slot(state)
+    assert state.draft.patch.material.share_with == [4, 5]
+
+
+def test_article_scope_can_select_outsider_question(tmp_path, monkeypatch):
+    """可选集=本卷任意题号：相邻组引错资料时，能把组外题（现挂别的文章）拉进来。"""
+    from review_content import Snapshot
+    from review_queue import ReviewItem
+    from review_records import ReviewDraft
+    _patch_all_roots(monkeypatch, tmp_path)
+    rel = "语文/初中/second/2026/卷X"
+    pub = tmp_path / "output" / "published" / rel / "卷X.jsonl"
+    pub.parent.mkdir(parents=True)
+    pub_rows = [{"group_order": no, "material_url": "materials/chinese/k/content.md"}
+                for no in (3, 4, 5)]
+    pub_rows.append({"group_order": 6, "material_url": "materials/chinese/other/content.md"})
+    pub.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in pub_rows),
+                   encoding="utf-8")
+    ext = tmp_path / "output" / "extracted" / rel / "卷X.jsonl"
+    ext.parent.mkdir(parents=True)
+    ext.write_text("".join(json.dumps({"group_order": no, "content": f"题{no}"},
+                                      ensure_ascii=False) + "\n"
+                           for no in (3, 4, 5, 6)), encoding="utf-8")
+    item = ReviewItem(source="卷X", rel_path=rel, group_order=5,
+                      flags=[{"source": "卷X", "group_order": 5, "kind": "missing"}])
+    snap = Snapshot(content="题干", article="## 文章\n" + "甲同学：四合院的核心在于合。" * 8,
+                    article_url="materials/chinese/k/content.md")
+    state = manual_fix.CardState(item=item, target=item.targets()[0], snap=snap,
+                                 draft=ReviewDraft(snap), paper_dir=tmp_path)
+    it = iter([":e", "6"])
+    monkeypatch.setattr(manual_fix, "read_prompt", lambda c, prompt: next(it))
+    monkeypatch.setattr(review_editor, "_file_edit",
+                        lambda text, label: ("## 另一篇\n完全不同的文章。" * 6, tmp_path / "m.md"))
+
+    manual_fix.edit_article_slot(state)
+
+    assert state.draft.patch.material.share_with == [5, 6]
+
+
 # ---------- 输入解析的边界 ----------
 
 import pytest

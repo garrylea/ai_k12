@@ -18,6 +18,7 @@ import pymysql
 
 from answer_merger import maybe_merge_answer_md
 from extract import _parse_json_object
+from md_block_repair import repair_md
 from question_splitter import (
     SplitPageResult, is_junk_question, split_page, split_page_result, split_options,
 )
@@ -831,6 +832,12 @@ def _load_prepared_text(md_path: Path, *, self_built: bool = False,
     """
     # 1. 全角括号归一
     text = md_path.read_text(encoding="utf-8")
+    # 1.5 MinerU md 丢块修复：page_footnote 在语文卷里实为正文/注释，被 md writer
+    # 丢弃（2026 海淀二模 15/16 题）。JSON 块是事实源，按块序插回缺失块。
+    text, repairs = repair_md(md_path, text)
+    if repairs:
+        print(f"[md-repair] {md_path.stem}: 插回 {len(repairs)} 个被 MinerU 丢弃的块",
+              flush=True)
     if self_built:
         text, changed = normalize_self_built_markdown(text)
         if changed:

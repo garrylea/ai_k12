@@ -159,6 +159,23 @@ def _published_material_urls(issue: dict) -> list[tuple[int, str]]:
     return sorted((no, url) for url, no in by_url.items())
 
 
+def _published_url_cohort(issue: dict, url: str | None) -> list[int]:
+    """published 里共用同一 material_url 的**全部**题号（升序去重）。
+
+    `_published_material_urls` 按 URL 去重只留最小题号（供指认归属）；
+    修正范围确认需要完整名单，不能复用那个去重结果。
+    """
+    rel, source = issue.get("rel_path"), issue.get("source")
+    if not rel or not source or not url:
+        return []
+    path = ROOT / "output" / "published" / rel / f"{source}.jsonl"
+    if not path.exists():
+        return []
+    return sorted({int(r["group_order"]) for r in _read_jsonl(path)
+                   if r.get("material_url") == url
+                   and isinstance(r.get("group_order"), int)})
+
+
 def _looks_like_article_text(text: str) -> bool:
     """粗判一段文字像不像「整篇文章」（而不是题内小素材）。"""
     from chinese_material_doc import material_group_reason

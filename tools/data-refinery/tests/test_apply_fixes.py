@@ -699,6 +699,232 @@ def test_new_shared_article_writes_url_for_shared_groups(tmp_path, monkeypatch):
     assert {a[0] for a in url_updates} == {"materials/chinese/newkey/content.md"}
 
 
+def test_article_fix_invalidates_reverse_override_cycle(tmp_path, monkeypatch):
+    """互逆 override 必须断环：新修正 oldkey→newkey 落盘时，旧的 newkey→oldkey
+    记录要一并失效。否则 extracted 同步成新正文后，publish 按新正文算出的
+    old_key(=newkey) 会命中旧记录、复活旧正文，回灌再把库改回去——人工修正
+    永远不生效（2026-12-11 顺义二模题3/题5 G2⇄G3 死循环实测）。"""
+    import apply_fixes as impl
+
+    monkeypatch.setattr(impl, "_patch_extracted", lambda rec, **kw: None)
+
+    def fake_write(body, *, dry_run, **kwargs):
+        return ("newkey", "materials/chinese/newkey/content.md")
+
+    import chinese_material_doc
+    monkeypatch.setattr(chinese_material_doc, "write_material_doc", fake_write)
+    # 上一次修正留下的反向记录：看到 newkey 的内容就换回 oldkey 的旧正文
+    (tmp_path / "material_doc_overrides.jsonl").write_text(
+        json.dumps({"old_key": "newkey", "new_key": "oldkey",
+                    "body": "## 旧文章\n旧正文。",
+                    "provenance_source": "语文-模拟二",
+                    "created_at": "2026-12-11T23:28:53"}, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    rec = {**REC, "source": "语文-模拟二", "rel_path": "语文/模拟二",
+           "group_order": 9, "content": "题干",
+           "material_text": "## 新文章\n新正文。", "material_scope": "article"}
+    cur = FakeCursor(
+        paper=(17, 2), existing=5171,
+        material_url="materials/chinese/oldkey/content.md",
+        paper_question_rows=[
+            (5171, "语文-模拟二", "题干", None, "oldhash",
+             "materials/chinese/oldkey/content.md", 9),
+        ],
+    )
+
+    A.apply_record(cur, rec, apply=True, output_dir=tmp_path)
+
+    rows = [json.loads(l) for l in
+            (tmp_path / "material_doc_overrides.jsonl").read_text(encoding="utf-8").splitlines()
+            if l.strip()]
+    assert [r for r in rows if r.get("old_key") == "newkey"] == [], \
+        "反向旧记录未失效：publish 会命中它复活旧正文"
+    assert any(r.get("old_key") == "oldkey" and r.get("new_key") == "newkey"
+               for r in rows)
+
+
+def test_article_fix_apply_to_limits_sibling_sync(tmp_path, monkeypatch):
+    """范围外的共用题不被改挂：题3/4/5 共用旧 URL，只修题5 → 只动题5。
+    部分范围不写 override（写了会被 publish 按 key 全局命中、破坏范围）。"""
+    import apply_fixes as impl
+
+    monkeypatch.setattr(impl, "_patch_extracted", lambda rec, **kw: None)
+    import chinese_material_doc
+    monkeypatch.setattr(
+        chinese_material_doc, "write_material_doc",
+        lambda body, *, dry_run, **kw: ("newkey", "materials/chinese/newkey/content.md"))
+    rec = {**REC, "source": "语文-模拟二", "rel_path": "语文/模拟二",
+           "group_order": 5, "content": "题干",
+           "material_text": "## 另一篇文章\n正文。", "material_scope": "article",
+           "material_share_with": [5]}
+    cur = FakeCursor(
+        paper=(17, 2), existing=5171,
+        material_url="materials/chinese/oldkey/content.md",
+        paper_question_rows=[
+            (5169, "语文-模拟二", "题3", None, "h3", "materials/chinese/oldkey/content.md", 3),
+            (5170, "语文-模拟二", "题4", None, "h4", "materials/chinese/oldkey/content.md", 4),
+            (5171, "语文-模拟二", "题5", None, "h5", "materials/chinese/oldkey/content.md", 5),
+        ],
+    )
+
+    A.apply_record(cur, rec, apply=True, output_dir=tmp_path)
+
+    url_updates = [a for sql, a in cur.sql
+                   if sql.startswith("UPDATE questions SET material_url=")]
+    assert len(url_updates) == 1 and url_updates[0][-1] == 5171
+    assert not (tmp_path / "material_doc_overrides.jsonl").exists()
+
+
+def test_article_fix_full_cohort_still_writes_override(tmp_path, monkeypatch):
+    """范围=全部共用题：维持原语义，写 override（含断环）。"""
+    import apply_fixes as impl
+
+    monkeypatch.setattr(impl, "_patch_extracted", lambda rec, **kw: None)
+    import chinese_material_doc
+    monkeypatch.setattr(
+        chinese_material_doc, "write_material_doc",
+        lambda body, *, dry_run, **kw: ("newkey", "materials/chinese/newkey/content.md"))
+    rec = {**REC, "source": "语文-模拟二", "rel_path": "语文/模拟二",
+           "group_order": 5, "content": "题干",
+           "material_text": "## 另一篇文章\n正文。", "material_scope": "article",
+           "material_share_with": [3, 4, 5]}
+    cur = FakeCursor(
+        paper=(17, 2), existing=5171,
+        material_url="materials/chinese/oldkey/content.md",
+        paper_question_rows=[
+            (5169, "语文-模拟二", "题3", None, "h3", "materials/chinese/oldkey/content.md", 3),
+            (5170, "语文-模拟二", "题4", None, "h4", "materials/chinese/oldkey/content.md", 4),
+            (5171, "语文-模拟二", "题5", None, "h5", "materials/chinese/oldkey/content.md", 5),
+        ],
+    )
+
+    A.apply_record(cur, rec, apply=True, output_dir=tmp_path)
+
+    url_updates = [a for sql, a in cur.sql
+                   if sql.startswith("UPDATE questions SET material_url=")]
+    assert len(url_updates) == 3
+    assert (tmp_path / "material_doc_overrides.jsonl").exists()
+
+
+def test_sync_extracted_article_respects_apply_to(tmp_path):
+    """extracted 同步只动选中题：未选中行保留旧正文，publish 才会外置成两篇。"""
+    import apply_fixes as impl
+
+    rel, src = "语文/模拟二", "语文-模拟二"
+    p = tmp_path / "extracted" / rel / f"{src}.jsonl"
+    p.parent.mkdir(parents=True)
+    rows = [{"group_order": no, "material_text": "## 旧文\n旧正文。"} for no in (3, 4, 5)]
+    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+                 encoding="utf-8")
+    rec = {"rel_path": rel, "source": src, "group_order": 5}
+
+    impl._sync_extracted_article(rec, "## 新文\n新正文。", "## 旧文\n旧正文。",
+                                 tmp_path, apply_to=[5])
+
+    out = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert [r["group_order"] for r in out
+            if r["material_text"].startswith("## 新文")] == [5]
+
+
+def test_article_fix_apply_to_can_pull_outsider_with_other_url(tmp_path, monkeypatch):
+    """显式目标集：组外题（现挂别的文章）也能被拉进来——相邻组引错资料的纠正场景。"""
+    import apply_fixes as impl
+
+    monkeypatch.setattr(impl, "_patch_extracted", lambda rec, **kw: None)
+    import chinese_material_doc
+    monkeypatch.setattr(
+        chinese_material_doc, "write_material_doc",
+        lambda body, *, dry_run, **kw: ("newkey", "materials/chinese/newkey/content.md"))
+    rec = {**REC, "source": "语文-模拟二", "rel_path": "语文/模拟二",
+           "group_order": 5, "content": "题干",
+           "material_text": "## 另一篇文章\n正文。", "material_scope": "article",
+           "material_share_with": [5, 6]}
+    cur = FakeCursor(
+        paper=(17, 2), existing=5171,
+        material_url="materials/chinese/oldkey/content.md",
+        paper_question_rows=[
+            (5169, "语文-模拟二", "题3", None, "h3", "materials/chinese/oldkey/content.md", 3),
+            (5170, "语文-模拟二", "题4", None, "h4", "materials/chinese/oldkey/content.md", 4),
+            (5171, "语文-模拟二", "题5", None, "h5", "materials/chinese/oldkey/content.md", 5),
+            (5172, "语文-模拟二", "题6", None, "h6", "materials/chinese/otherkey/content.md", 6),
+        ],
+    )
+
+    A.apply_record(cur, rec, apply=True, output_dir=tmp_path)
+
+    url_updates = [a for sql, a in cur.sql
+                   if sql.startswith("UPDATE questions SET material_url=")]
+    assert {a[-1] for a in url_updates} == {5171, 5172}
+    # 旧 cohort 的题3/4 被排除 → 部分范围，不写 override
+    assert not (tmp_path / "material_doc_overrides.jsonl").exists()
+
+
+def test_article_fix_full_cohort_plus_outsider_writes_override(tmp_path, monkeypatch):
+    """覆盖全部旧 cohort（即使还拉了组外题）：override 照写，publish 不会劫持。"""
+    import apply_fixes as impl
+
+    monkeypatch.setattr(impl, "_patch_extracted", lambda rec, **kw: None)
+    import chinese_material_doc
+    monkeypatch.setattr(
+        chinese_material_doc, "write_material_doc",
+        lambda body, *, dry_run, **kw: ("newkey", "materials/chinese/newkey/content.md"))
+    rec = {**REC, "source": "语文-模拟二", "rel_path": "语文/模拟二",
+           "group_order": 5, "content": "题干",
+           "material_text": "## 另一篇文章\n正文。", "material_scope": "article",
+           "material_share_with": [3, 4, 5, 6]}
+    cur = FakeCursor(
+        paper=(17, 2), existing=5171,
+        material_url="materials/chinese/oldkey/content.md",
+        paper_question_rows=[
+            (5169, "语文-模拟二", "题3", None, "h3", "materials/chinese/oldkey/content.md", 3),
+            (5170, "语文-模拟二", "题4", None, "h4", "materials/chinese/oldkey/content.md", 4),
+            (5171, "语文-模拟二", "题5", None, "h5", "materials/chinese/oldkey/content.md", 5),
+            (5172, "语文-模拟二", "题6", None, "h6", "materials/chinese/otherkey/content.md", 6),
+        ],
+    )
+
+    A.apply_record(cur, rec, apply=True, output_dir=tmp_path)
+
+    url_updates = [a for sql, a in cur.sql
+                   if sql.startswith("UPDATE questions SET material_url=")]
+    assert {a[-1] for a in url_updates} == {5169, 5170, 5171, 5172}
+    assert (tmp_path / "material_doc_overrides.jsonl").exists()
+
+
+def test_sync_extracted_article_apply_to_replaces_outsider_body(tmp_path):
+    """组外题的 extracted 正文是别的文章：显式选中也要换成新正文（否则 publish 不搬它）。"""
+    import apply_fixes as impl
+
+    rel, src = "语文/模拟二", "语文-模拟二"
+    p = tmp_path / "extracted" / rel / f"{src}.jsonl"
+    p.parent.mkdir(parents=True)
+    rows = [{"group_order": no, "material_text": "## 旧文\n旧正文。"} for no in (3, 4, 5)]
+    rows.append({"group_order": 6, "material_text": "## 别的文\n别的正文。"})
+    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+                 encoding="utf-8")
+    rec = {"rel_path": rel, "source": src, "group_order": 5}
+
+    impl._sync_extracted_article(rec, "## 新文\n新正文。", "## 旧文\n旧正文。",
+                                 tmp_path, apply_to=[5, 6])
+
+    out = {r["group_order"]: r["material_text"]
+           for r in (json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip())}
+    assert out[5].startswith("## 新文") and out[6].startswith("## 新文")
+    assert out[3].startswith("## 旧文") and out[4].startswith("## 旧文")
+
+
+def test_preview_shows_apply_scope(tmp_path):
+    """预览要能看出修正应用到哪些题（写库前可见）。"""
+    rec = {**REC, "source": "语文-模拟二", "rel_path": "语文/模拟二",
+           "group_order": 5, "content": "题干",
+           "material_text": "## 文章\n正文。", "material_scope": "article",
+           "material_share_with": [5, 6]}
+    cur = FakeCursor(paper=(17, 2), existing=5171,
+                     material_url="materials/chinese/oldkey/content.md")
+    msg = A.apply_record(cur, rec, apply=False, output_dir=tmp_path)
+    assert "应用范围：题5、6" in msg
+
+
 def test_article_fix_new_doc_key_syncs_same_paper_siblings(tmp_path, monkeypatch):
     """正文真变了：换 doc_key，只同步**同一份卷**里引用旧 URL 的题（不同卷各自独立）。"""
     import apply_fixes as impl
@@ -718,7 +944,7 @@ def test_article_fix_new_doc_key_syncs_same_paper_siblings(tmp_path, monkeypatch
         material_url="materials/chinese/oldkey/content.md",
         paper_question_rows=[
             (5171, "语文-模拟二", "题干", None, "oldhash",
-             "materials/chinese/oldkey/content.md"),
+             "materials/chinese/oldkey/content.md", 9),
         ],
     )
     # 兄弟题补题记录里的 applied_hash 也要跟着换，否则 needing_replay 每次误报
@@ -782,7 +1008,7 @@ def test_article_new_key_hash_collision_keeps_old_hash(tmp_path, monkeypatch):
         material_url="materials/chinese/oldkey/content.md",
         paper_question_rows=[
             (5171, "语文-模拟二", "题干", None, "oldhash",
-             "materials/chinese/oldkey/content.md"),
+             "materials/chinese/oldkey/content.md", 9),
         ],
     )
     orig_exec = cur.execute
@@ -1031,8 +1257,8 @@ def test_article_fix_syncs_forked_sibling_by_content(tmp_path, monkeypatch):
     cur = FakeCursor(
         paper=(17, 2), existing=5171, material_url=old_url,
         paper_question_rows=[
-            (5171, "语文-模拟二", "题干", None, "h1", old_url),
-            (5172, "语文-模拟二", "题干", None, "h2", fork_url),
+            (5171, "语文-模拟二", "题干", None, "h1", old_url, 9),
+            (5172, "语文-模拟二", "题干", None, "h2", fork_url, 10),
         ],
     )
 
@@ -1067,8 +1293,8 @@ def test_article_fix_in_place_pulls_forked_sibling_back(tmp_path, monkeypatch):
     cur = FakeCursor(
         paper=(17, 2), existing=5171, material_url=old_url,
         paper_question_rows=[
-            (5171, "语文-模拟二", "题干", None, "h1", old_url),
-            (5172, "语文-模拟二", "题干", None, "h2", fork_url),
+            (5171, "语文-模拟二", "题干", None, "h1", old_url, 9),
+            (5172, "语文-模拟二", "题干", None, "h2", fork_url, 10),
         ],
     )
 

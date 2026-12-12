@@ -15,7 +15,14 @@ from question_splitter import (
     _BARE_ANSWER_STEM_RE,
     _strip_main_stem_prefix,
     is_answer_keyword,
+    is_group_header,
     is_main_stem,
+)
+
+# 答案区的大题标题（「## 二、古诗文阅读（共17分）」）不是答案正文，不能拼进上一题。
+# 只认带小节关键词的，避免误伤自建卷解析里的「一、找对称点」分步。
+_ANSWER_SECTION_TOPIC_RE = re.compile(
+    r"阅读|名著|古诗文|现代文|文言文|积累|写作|作文|综合性学习|语言文字运用|默写|基础运用"
 )
 
 
@@ -181,6 +188,8 @@ def _run_legacy_state_machine(
         if is_answer_keyword(line) and not re.match(r"^\s*#{0,6}\s*\d", line):
             continue
         if is_answer_structure_line(line):
+            continue
+        if is_group_header(line)[0] and _ANSWER_SECTION_TOPIC_RE.search(line):
             continue
         inline = split_inline_stems(line)
         fill_blank = split_inline_fill_blank_answers(line, last_no + 1)

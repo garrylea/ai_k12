@@ -156,3 +156,20 @@ def test_snapshot_load_repair_reads_original_content(tmp_path, monkeypatch):
 
     assert review_content.snapshot(issue).repair_original is None
     assert review_content.snapshot(issue, load_repair=True).repair_original == original
+
+
+def test_published_url_cohort_returns_all_sharing_orders(tmp_path, monkeypatch):
+    """范围确认要完整名单：_published_material_urls 的去重代表（最小题号）不够用。"""
+    monkeypatch.setattr(review_content, "ROOT", tmp_path)
+    rel = "语文/初中/second/2026/卷X"
+    pub = tmp_path / "output" / "published" / rel / "卷X.jsonl"
+    pub.parent.mkdir(parents=True)
+    rows = [{"group_order": no, "material_url": url} for no, url in
+            [(3, "materials/chinese/a/content.md"), (4, "materials/chinese/a/content.md"),
+             (5, "materials/chinese/a/content.md"), (6, "materials/chinese/b/content.md")]]
+    pub.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+                   encoding="utf-8")
+    issue = {"rel_path": rel, "source": "卷X", "group_order": 5}
+    assert review_content._published_url_cohort(issue, "materials/chinese/a/content.md") == [3, 4, 5]
+    assert review_content._published_url_cohort(issue, None) == []
+    assert review_content._published_url_cohort(issue, "materials/chinese/none/content.md") == []

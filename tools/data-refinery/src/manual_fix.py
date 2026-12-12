@@ -49,6 +49,7 @@ from review_content import (  # noqa: F401
     _one_question_body,
     _paper_question_rows,
     _published_material_urls,
+    _published_url_cohort,
     _question_article,
     _repair_original,
     _subject_of,
@@ -454,6 +455,35 @@ def edit_article_slot(state: CardState) -> None:
     state.draft.set_article(article)
     if _IMG_PLACEHOLDER_RE.search(article):
         c.warn("共享材料里还有 [图N]，按 5 配图（不配会原样保留）")
+    # 应用范围确认：列出共用 cohort，智能默认（修错字→全部共用题；换材料→仅本题），
+    # 可选集=本卷任意题号——相邻组引错资料时要把组外题拉进来（用户 2026-12-12 裁决）。
+    # 旧逻辑按 URL 无差别连带，改题5 把题3/4/6 全拖走（2026-12-11 顺义二模事故）。
+    if state.snap.article_url:
+        from chinese_material_doc import same_article
+        cohort = _published_url_cohort(issue, state.snap.article_url)
+        go = state.target.group_order
+        default = (cohort if len(cohort) > 1 and same_article(article, state.snap.article)
+                   else [go])
+        if len(cohort) > 1:
+            c.write(f"  此文章现由 题{'、'.join(map(str, cohort))} 共用")
+        allowed = ({no for no, _sub, _t in _paper_question_rows(issue)}
+                   | set(cohort) | {go})
+        while True:
+            raw = read_prompt(
+                c, f"本次修正应用到 › 回车=题{'、'.join(map(str, default))}；填题号=改选（本卷任意题号，如 5,6 / 5-6）")
+            if raw is None or not raw.strip():
+                selection = default
+                break
+            nums = _parse_question_numbers(raw)
+            if nums is None or not set(nums) <= allowed:
+                c.warn("题号须在本卷题号范围内")
+                continue
+            selection = sorted(set(nums) | {go})
+            break
+        outsiders = [n for n in selection if n not in cohort]
+        if outsiders:
+            c.info(f"题{'、'.join(map(str, outsiders))} 现挂别的文章或无文章，将改挂本篇")
+        state.draft.set_share_with(selection)
     if not state.view.article_url and not state.view.article:
         state.draft.set_share_with(_ask_share_with(issue))
 

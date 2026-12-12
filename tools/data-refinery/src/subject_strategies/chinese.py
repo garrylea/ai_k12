@@ -54,6 +54,9 @@ _LATIN_FLEX_RE = re.compile(r'(?<![A-Za-z0-9])([A-F])\s*[.．、，](?=\s*\S)')
 _SERIES_TITLE_RE = re.compile(
     r'^(发言稿|活动|栏目|板块|专题|任务|单元|篇目|展板|展品|项目|环节)[一二三四五六七八九十\d]+'
 )
+# 占位子标题：「北太平庄“城市画廊”·【乙】」「东美园·【甲】」。带引号/间隔号时
+# 长度超 12，旧上限不认，会被并进上一题选项 D（2026 海淀二模 题4/题6）。
+_PLACEHOLDER_TITLE_RE = re.compile(r'^.{2,20}【[甲乙丙丁]】$')
 
 
 def _consecutive_run(matches, labels: str) -> list[tuple[int, int, str]]:
@@ -162,8 +165,12 @@ class ChineseStrategy:
 
     def attach_post_material(self, questions, lines, paper_stem: str = "") -> int:
         """题后材料：《行香子》这类题号之后才出现的材料归到引用它的题。"""
-        from subject_strategies.material_after_stem import attach_post_material
-        return attach_post_material(questions, lines, paper_stem)
+        from subject_strategies.material_after_stem import (
+            attach_post_material, attach_post_stem_semantics,
+        )
+        hits = attach_post_material(questions, lines, paper_stem)
+        hits += attach_post_stem_semantics(questions, lines)
+        return hits
 
     def extract_answers(self, text: str, md_path: Path) -> list[ExtractedAnswer]:
         return extract_chinese_answers(text, md_path)
@@ -203,7 +210,9 @@ class ChineseMaterialPolicy(MaterialPolicy):
         并进上一题正文（大兴 2024 题4 吞掉题5 的【甲】【乙】文段）。
         """
         text = line.strip()
-        is_series = bool(_SERIES_TITLE_RE.match(text)) and len(text) <= 24
+        is_series = (
+            bool(_SERIES_TITLE_RE.match(text)) or bool(_PLACEHOLDER_TITLE_RE.match(text))
+        ) and len(text) <= 24
         if not ((2 <= len(text) <= 12) or is_series):
             return False
         if re.search(r'[。！？；：:，,、0-9A-Za-z]', text):
