@@ -5,16 +5,16 @@
 - paper_section_map：按卷 delete+rebuild（sections 为空时保留旧映射）。
 - passage_genre：upsert，不按卷删（文章跨卷共享）。
 - question_section_override：题目级、与单卷链接解耦；单卷只 upsert 不删，
-  全量回填末尾按规范板块做一次全局对账。
-规范板块（spec §5.3）：每 q.id 按 year/exam/paper/question_no/sub_no/qid 取第一行。
+  全量回填末尾按「所有出现行」做一次全局对账。
 
-防静默误分类（spec「不静默乱猜」）：map 的大题标题与题目知识点冲突时以知识点为准，
-并记 kp_corrected 供审计；大题内知识点跨 ≥3 个顶层根视为 mixed，mixed 组且无知识点
-判定的题进复核，不硬归。
+防静默误分类（spec「不静默乱猜」）：只有**可疑大题**才允许知识点纠错，正常大题
+标题优先；可疑且知识点也判不定时进复核，不硬归。KP 纠正审计单独写
+section_map_kp_corrections.jsonl，review 文件只放真正未归类的题。
 """
 from __future__ import annotations
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 
@@ -28,6 +28,7 @@ from subject_codes import subject_code_for_parts
 ROOT = Path(__file__).resolve().parents[1]
 MD_ROOT = ROOT / "output" / "md"
 REVIEW_PATH = ROOT / "output" / "section_map_review.jsonl"
+CORRECTIONS_PATH = ROOT / "output" / "section_map_kp_corrections.jsonl"
 EXAM_FIELD = ("模拟二", "模拟一", "零模", "期末", "期中")
 MATERIAL_URL_MAX = 300  # passage_genre.material_url 列宽
 CHINESE_SUBJECT_ID = 2
@@ -65,15 +66,15 @@ CONFLICT_SQL = (
     "GROUP BY q.id HAVING nb>1"
 )
 
-# 全量回填末尾的兜底对账：所有出现的卷都能由非空 group_id+map 解析、且 map 类别与
-# override 一致的，说明 override 冗余（无卷位置需要它），删除；有任一卷位置仍需要
-# （NULL group 或类别分歧）则保留——类别分歧正是 kp_corrected，不能删。
+# 全量回填末尾的兜底对账：所有出现的卷都能由非空 group_id+map 解析类别的 override
+# 视为冗余；只要出现一次 NULL group 或 map 缺失，就保留（§5.2.7 字面）。
+# 处理过的 qid 由 override_plan() 按「所有出现行 + 可疑组」精确判定，这里只清残留。
 RECONCILE_OVERRIDES_SQL = (
     "DELETE o FROM question_section_override o WHERE NOT EXISTS ("
     "SELECT 1 FROM paper_questions pq "
     "LEFT JOIN paper_section_map m ON m.paper_id=pq.paper_id AND m.group_id=pq.group_id "
     "WHERE pq.question_id=o.question_id "
-    "AND (pq.group_id IS NULL OR m.category IS NULL OR m.category <> o.category))"
+    "AND (pq.group_id IS NULL OR m.category IS NULL))"
 )
 
 
@@ -111,36 +112,60 @@ def kp_root(code: str) -> str:
 
 
 def derive_kp_category(codes: list[str]) -> str | None:
-    """知识点码 → 板块。优先级：C0110 > C03* > C02* > C01*（spec §5.2）。"""
-    if any(c == "C0110" for c in codes):
+    """单根派生：只有知识点落在**一个**顶层根下才判类别。
+
+    混合根（如 C02+C03、C0110+C03）一律判不定——这正是 1753/1754（古诗文题同时
+    带现代文 KP）、28 q10（名著题带 C03）过去被误纠的原因。
+    """
+    roots = {kp_root(c) for c in codes}
+    if "C0110" in codes and roots <= {"C01"}:
         return "famous_works"
-    if any(c.startswith("C03") for c in codes):
+    if roots == {"C03"}:
         return "reading"
-    if any(c.startswith("C02") for c in codes):
+    if roots == {"C02"}:
         return "classical"
-    if any(c.startswith("C01") for c in codes):
+    if roots == {"C04"}:
+        return "writing"
+    if roots == {"C01"}:
         return "basic"
     return None
 
 
-def decide_category(mapped: str | None, kp_cat: str | None,
-                    inferred: str | None, mixed: bool) -> tuple[str | None, bool]:
-    """定本题最终类别，返回 (category, 是否被知识点纠正)。
+def group_is_suspicious(mapped: str | None, n: int, roots_n: int, has_mat: bool) -> bool:
+    """大题标题是否可疑到需要用知识点纠错。
 
-    顺序：map 与 KP 冲突 → KP 为准；map 缺失 → KP；都无 → 位置推断。
-    mixed 大题里没有 KP 判定的题不硬归（进复核），作文除外（要计入 excluded）。
+    正常大题标题优先；只有整卷标题坍塌（题数远超单题量）或名著组里混入整篇阅读
+    才可疑。basic/classical 用 n>12：实测 730 的「一、基础·运用」n=9、roots=4、
+    有 material_url，若按 roots/has_mat 判定会被误纠；1753 的「二、古诗文阅读」
+    roots=3 同理。当前数据里真正需要拆的整卷坍塌是 23（n=24）。
     """
-    if mapped and kp_cat and mapped != kp_cat:
-        cat, corrected = kp_cat, True
-    elif mapped is None and kp_cat is not None:
-        cat, corrected = kp_cat, False
-    elif mapped is not None:
-        cat, corrected = mapped, False
-    else:
-        cat, corrected = inferred, False
-    if mixed and kp_cat is None and cat != "writing":
-        return None, False
-    return cat, corrected
+    if mapped == "famous_works":
+        return n > 1 or has_mat
+    if mapped in ("basic", "classical"):
+        return n > 12
+    return False  # reading 永不可疑；writing 硬排除；None 不参与组级门控
+
+
+def decide_category(mapped: str | None, kp_cat: str | None,
+                    inferred: str | None, suspicious: bool) -> tuple[str | None, bool]:
+    """定本题最终类别，返回 (category, 是否走 KP 审计)。
+
+    - 正常大题（非可疑）：标题胜，不纠错。
+    - 可疑大题：KP 非空 → 用 KP 并记审计；KP 判不定 → 复核（不硬归）。
+    - writing：硬排除，任何 KP 都不能覆盖。
+    - 无 map（group_id NULL / 标题不属 6 类）：KP → 位置推断 → 复核。
+    """
+    if mapped == "writing":
+        return "writing", False
+    if mapped is not None and not suspicious:
+        return mapped, False
+    if mapped is not None:  # 可疑
+        if kp_cat is None:
+            return None, False
+        return kp_cat, True
+    if kp_cat is not None:
+        return kp_cat, False
+    return inferred, False
 
 
 def _order_key(r: dict):
@@ -174,17 +199,44 @@ def summarize_decisions(decisions: list[dict]) -> dict:
     return out
 
 
+def cross_paper_conflicts(decisions: list[dict]) -> list[dict]:
+    """同一 q.id 在不同卷解析出多个非空板块 → 跨卷冲突（可练题口径）。"""
+    blocks: dict[int, set[str]] = {}
+    for d in decisions:
+        if not d.get("practiceable"):
+            continue
+        block = d.get("block")
+        if block:
+            blocks.setdefault(int(d["qid"]), set()).add(str(block))
+    return [
+        {"qid": qid, "reason": "cross_paper_conflict", "blocks": len(bs)}
+        for qid, bs in sorted(blocks.items()) if len(bs) > 1
+    ]
+
+
 def override_plan(decisions: list[dict]) -> tuple[dict[int, str], set[int]]:
-    """全量回填末尾的 override 全局规范：按 q.id 规范行决定写/删。"""
+    """override 全局对账：按 qid 的**所有出现行**判定。
+
+    仅当所有出现行都是「非空 group_id + 有 map + 该组不可疑」时才删除 override；
+    只要有一次 NULL group、map 缺失，或该组可疑（按 KP 拆分），就保留/重算。
+    可疑组必须保留 override，否则拆出来的板块在运行时会退回错误的组标题。
+    """
+    by_qid: dict[int, list[dict]] = {}
+    for d in decisions:
+        by_qid.setdefault(int(d["qid"]), []).append(d)
     upserts: dict[int, str] = {}
     deletes: set[int] = set()
-    for r in canonical_rows(decisions):
-        qid = int(r["qid"])
-        cat, mapped = r.get("cat"), r.get("mapped")
-        if cat is not None and cat != mapped:
-            upserts[qid] = cat
-        else:
+    for qid, rows in by_qid.items():
+        trusted = all(r.get("group_id") is not None and r.get("mapped") is not None
+                      and not r.get("suspicious") for r in rows)
+        if trusted:
             deletes.add(qid)
+            continue
+        canon = canonical_rows(rows)[0]
+        cat = canon.get("cat")
+        if cat is not None and cat != "writing":
+            upserts[qid] = cat
+        # cat 判不定：保留旧 override，等人工复核后再定
     return upserts, deletes
 
 
@@ -284,19 +336,32 @@ def dedupe_reviews(items: list[dict], seen: set | None = None) -> list[dict]:
     return out
 
 
-def load_review_keys(path: Path) -> set:
+def load_jsonl(path: Path) -> list[dict]:
     if not path.exists():
-        return set()
-    keys = set()
+        return []
+    out = []
     for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
         line = line.strip()
         if not line:
             continue
         try:
-            keys.add(review_key(json.loads(line)))
+            out.append(json.loads(line))
         except (ValueError, TypeError):
             continue
-    return keys
+    return out
+
+
+def load_review_keys(path: Path) -> set:
+    return {review_key(it) for it in load_jsonl(path)}
+
+
+def write_jsonl_temp(path: Path, items: list[dict]) -> Path:
+    """写临时文件，commit 成功后再 os.replace，避免半途失败清空旧清单。"""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        for it in items:
+            f.write(json.dumps(it, ensure_ascii=False) + "\n")
+    return tmp
 
 
 def append_reviews(path: Path, items: list[dict], seen: set | None = None) -> int:
@@ -310,7 +375,8 @@ def append_reviews(path: Path, items: list[dict], seen: set | None = None) -> in
 
 
 def build_paper(conn, cfg, paper_id: int, source_key: str, apply: bool,
-                review_out: list | None = None, decisions: list | None = None,
+                review_out: list | None = None, corrections_out: list | None = None,
+                decisions: list | None = None,
                 year: int | None = None, exam_type: str | None = None) -> dict:
     """构建单卷映射。返回验收计数 {classified, review, excluded, skipped}。"""
     stats = {"classified": 0, "review": 0, "excluded": 0, "skipped": 0}
@@ -347,59 +413,73 @@ def build_paper(conn, cfg, paper_id: int, source_key: str, apply: bool,
 
     kp_codes = fetch_kp_codes(conn, [int(r[0]) for r in rows])
 
-    # 结构护栏：一个大题内跨 ≥3 个顶层 KP 根 → mixed，无 KP 判定的题不硬归。
+    # 组级可疑统计：n、不同顶层根数、是否有 material_url。
+    group_n: dict[str, int] = {}
     group_roots: dict[str, set[str]] = {}
+    group_mat: dict[str, bool] = {}
     for r in rows:
         gid = r[2]
         if gid is None:
             continue
+        group_n[gid] = group_n.get(gid, 0) + 1
+        if r[4]:
+            group_mat[gid] = True
         for code in kp_codes.get(int(r[0]), []):
             group_roots.setdefault(gid, set()).add(kp_root(code))
-    mixed_gids = {gid for gid, roots in group_roots.items() if len(roots) >= 3}
+    suspicious_gids = {
+        gid for gid, mapped in gid_cat.items()
+        if group_is_suspicious(mapped, group_n.get(gid, 0),
+                               len(group_roots.get(gid, set())), group_mat.get(gid, False))
+    }
 
     own_review = review_out is None
+    own_corrections = corrections_out is None
     review: list[dict] = [] if own_review else review_out
+    corrections: list[dict] = [] if own_corrections else corrections_out
     local_decisions: list[dict] = [] if decisions is None else decisions
     pending: list[tuple] = []
     reading_urls: dict[str, str] = {}
     overrides: dict[int, str] = {}
 
-    # 1) 逐题定类别（map → KP 纠正/补位 → 位置推断），收集最终 reading 的文章。
+    # 1) 逐题定类别（正常组标题胜；可疑组 KP 纠错；无 map 走 KP/位置）。
     for r in rows:
         qid, qno, gid, group_order, url, sub_no, is_active, answer = r
         qid = int(qid)
         practiceable = bool(is_active) and (answer or "") != ""
         mapped = gid_cat.get(gid) if gid is not None else None
+        suspicious = gid in suspicious_gids
         kp_cat = derive_kp_category(kp_codes.get(qid, []))
         inferred = _infer_by_position(sections, group_order, qno)
-        cat, corrected = decide_category(mapped, kp_cat, inferred, gid in mixed_gids)
+        cat, audit = decide_category(mapped, kp_cat, inferred, suspicious)
         d = {
             "qid": qid, "question_no": int(qno), "sub_no": int(sub_no or 0),
             "paper_id": int(paper_id), "year": int(year or 0),
             "exam_type": exam_type or "", "group_id": gid, "mapped": mapped,
-            "cat": cat, "block": None, "practiceable": practiceable,
+            "suspicious": suspicious, "cat": cat, "block": None,
+            "practiceable": practiceable,
         }
         local_decisions.append(d)
+        if audit and cat != mapped:
+            # 只审计真正改了板块的题（同类别确认不算 correction）。
+            corrections.append({
+                "paper_id": int(paper_id), "question_no": int(qno), "qid": qid,
+                "reason": "kp_corrected", "mapped": mapped, "kp": kp_cat,
+                "cat": cat,
+            })
         if cat == "writing":
-            # 作文是明确排除，不属于复核。
+            # 作文是明确排除，不属于复核；writing 硬排除，KP 不得覆盖。
             d["block"] = "writing"
             if practiceable:
                 stats["excluded"] += 1
             continue
-        if corrected:
-            # 纠正审计不区分可练/不可练：两条流水都要能解释（复核 bucket 只计可练）。
-            review.append({
-                "paper_id": int(paper_id), "question_no": int(qno), "qid": qid,
-                "reason": "kp_corrected", "mapped": mapped, "kp": kp_cat,
-            })
-        # map 不能解析或与最终类别不一致时，写题目级 override（运行时 override 优先）。
+        # map 解析不出、或可疑组按 KP 改正的题，写题目级 override（运行时优先）。
         if cat is not None and cat != mapped:
             overrides[qid] = cat
         if cat == "reading" and url:
             reading_urls.setdefault(url, "")
         pending.append((r, d, cat))
 
-    # 2) 所有最终 category=reading 的题（不只 mapped reading 组）都参与体裁判定。
+    # 2) 所有最终 category=reading 的题都参与体裁判定。
     for url in list(reading_urls):
         article = _read_article(url)
         genre = rule_genre(article) or _classify_genre_llm(cfg, article)
@@ -407,7 +487,7 @@ def build_paper(conn, cfg, paper_id: int, source_key: str, apply: bool,
             upsert_genre(conn, url, genre)
         reading_urls[url] = genre or ""
 
-    # 3) resolve_block + 计数/复核。
+    # 3) resolve_block + 计数/复核（review 只放真正未归类的 no_block）。
     for r, d, cat in pending:
         qid, qno, url = int(r[0]), int(r[1]), r[4]
         block = resolve_block(cat, reading_urls.get(url) if cat == "reading" else None)
@@ -422,7 +502,6 @@ def build_paper(conn, cfg, paper_id: int, source_key: str, apply: bool,
         elif d["practiceable"]:
             stats["classified"] += 1
 
-    # 单卷只 upsert，不删除任何 override（删除只由全量末尾的全局对账做）。
     if apply:
         with conn.cursor() as cur:
             for qid, cat in overrides.items():
@@ -430,6 +509,8 @@ def build_paper(conn, cfg, paper_id: int, source_key: str, apply: bool,
 
     if own_review and apply and review:
         append_reviews(REVIEW_PATH, review, load_review_keys(REVIEW_PATH))
+    if own_corrections and apply and corrections:
+        append_reviews(CORRECTIONS_PATH, corrections, load_review_keys(CORRECTIONS_PATH))
     return stats
 
 
@@ -465,8 +546,10 @@ def main(argv=None) -> int:
                            password=cfg.db_pass, database=cfg.db_name,
                            charset="utf8mb4", autocommit=False)
     total_skipped = 0
-    review_entries: list[dict] = []
+    occurrence_review: list[dict] = []
+    corrections_entries: list[dict] = []
     decisions: list[dict] = []
+    tmp_review = tmp_corrections = None
     try:
         with conn.cursor() as cur:
             cols = "id, source_key, year, exam_type, subject_id"
@@ -486,51 +569,74 @@ def main(argv=None) -> int:
         if not args.paper_id:
             papers = [p for p in papers if p[1].split("/")[0] == args.subject]
 
-        if args.apply and not args.paper_id:
-            REVIEW_PATH.write_text("", encoding="utf-8")
-            seen: set | None = set()
-        elif args.apply:
-            seen = load_review_keys(REVIEW_PATH)
-        else:
-            seen = None
-
         for pid, key, yr, et, _sid in papers:
-            st = build_paper(conn, cfg, pid, key, args.apply, review_out=review_entries,
+            st = build_paper(conn, cfg, pid, key, args.apply,
+                             review_out=occurrence_review,
+                             corrections_out=corrections_entries,
                              decisions=decisions, year=yr, exam_type=et)
             total_skipped += st["skipped"]
 
+        # 复核文件按规范 q.id 去重（不是按卷位置），冲突题一题一行；
+        # kp_corrected 审计走独立文件，绝不混进 review（避免 wc -l 误读）。
+        canon_pract = canonical_rows([d for d in decisions if d.get("practiceable")])
+        review_entries = [
+            {"paper_id": d["paper_id"], "question_no": d["question_no"],
+             "qid": d["qid"], "reason": "no_block"}
+            for d in canon_pract if not d.get("block")
+        ]
+        conflict_map = {int(c["qid"]): int(c["blocks"])
+                        for c in cross_paper_conflicts(decisions)}
         if args.apply and not args.paper_id:
             upserts, deletes = override_plan(decisions)
             apply_override_plan(conn, upserts, deletes)
             reconcile_overrides(conn)
-            if seen is not None:
-                with conn.cursor() as cur:
-                    cur.execute(CONFLICT_SQL)
-                    conflicts = cur.fetchall()
-                for qid, nb in conflicts:
-                    review_entries.append({
-                        "qid": int(qid), "reason": "cross_paper_conflict",
-                        "blocks": int(nb),
-                    })
+            with conn.cursor() as cur:
+                cur.execute(CONFLICT_SQL)
+                for qid, nb in cur.fetchall():
+                    conflict_map[int(qid)] = max(conflict_map.get(int(qid), 0), int(nb))
+        review_entries += [
+            {"qid": qid, "reason": "cross_paper_conflict", "blocks": nb}
+            for qid, nb in sorted(conflict_map.items())
+        ]
+        review_entries = dedupe_reviews(review_entries, set())
+        review_total = len(review_entries)
 
         summary = summarize_decisions(decisions)
         if args.apply:
-            if seen is None:
-                seen = set()
-            append_reviews(REVIEW_PATH, review_entries, seen)
+            if args.paper_id:
+                old_review = load_jsonl(REVIEW_PATH)
+                old_corr = load_jsonl(CORRECTIONS_PATH)
+                merged_review = old_review + dedupe_reviews(
+                    review_entries, {review_key(x) for x in old_review})
+                merged_corr = old_corr + dedupe_reviews(
+                    corrections_entries, {review_key(x) for x in old_corr})
+            else:
+                merged_review = dedupe_reviews(review_entries, set())
+                merged_corr = dedupe_reviews(corrections_entries, set())
+            # 先落临时文件，commit 成功后再替换，失败不清空旧清单。
+            tmp_review = write_jsonl_temp(REVIEW_PATH, merged_review)
+            tmp_corrections = write_jsonl_temp(CORRECTIONS_PATH, merged_corr)
             conn.commit()
+            os.replace(tmp_review, REVIEW_PATH)
+            os.replace(tmp_corrections, CORRECTIONS_PATH)
             print(
-                f"[ok] 归类 {summary['classified']} / 复核 {summary['review']} / "
+                f"[ok] 归类 {summary['classified']} / 复核 {review_total} / "
                 f"排除(writing) {summary['excluded']} / 跳过 {total_skipped} 卷",
                 flush=True)
         else:
             conn.rollback()
             print(
-                f"[dry-run] 将归类 {summary['classified']} / 复核 {summary['review']} / "
+                f"[dry-run] 将归类 {summary['classified']} / 复核 {review_total} / "
                 f"排除(writing) {summary['excluded']} / 跳过 {total_skipped} 卷；"
                 "确认后加 --apply",
                 flush=True)
     finally:
+        for tmp in (tmp_review, tmp_corrections):
+            try:
+                if tmp is not None and tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
         conn.close()
     return 0
 
@@ -539,9 +645,9 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-# 保留给 Task 4：from build_section_map import main
 __all__ = [
     "main", "build_paper", "resolve_block", "canonical_rows", "upsert_genre",
-    "clean_title", "derive_kp_category", "decide_category", "summarize_decisions",
-    "override_plan", "dedupe_reviews", "review_key", "is_chinese_paper",
+    "clean_title", "derive_kp_category", "group_is_suspicious", "decide_category",
+    "summarize_decisions", "cross_paper_conflicts", "override_plan",
+    "dedupe_reviews", "review_key", "is_chinese_paper",
 ]
