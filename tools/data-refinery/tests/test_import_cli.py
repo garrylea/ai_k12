@@ -97,6 +97,9 @@ def _stub_stages(monkeypatch):
     # 这两个阶段会读真实 output/ 并调 LLM / 扫 published；只管编排的单测不跑它们
     monkeypatch.setattr(import_cli, "paper_meta_main", lambda argv: 0)
     monkeypatch.setattr(import_cli, "answers_backfill", lambda *a, **k: None)
+    # 板块映射要连库；编排单测只验证阶段顺序，不碰真实 DB
+    monkeypatch.setattr(import_cli, "_paper_id_by_source", lambda cfg, rel: None)
+    monkeypatch.setattr(import_cli, "_run_section_map", lambda argv: 0)
     return calls
 
 
@@ -142,6 +145,78 @@ def test_file_with_subject_narrows_candidates(monkeypatch):
     rc = import_cli.main(["--file", "202507 海淀", "--subject", "语文"])
     assert rc == 0
     assert len(calls) == 4
+
+
+def test_resolved_subject_is_chinese():
+    a = parse_args(["--subject", "物理"])
+    a._resolved_rel = "物理/初中/second/2026/X-试卷"
+    assert import_cli._resolved_subject_is_chinese(a) is False
+    a._resolved_rel = "语文/初中/second/2026/X-试卷"
+    assert import_cli._resolved_subject_is_chinese(a) is True
+    a._resolved_rel = None
+    assert import_cli._resolved_subject_is_chinese(a) is False
+
+
+def test_section_map_entry_uses_resolved_paper_id(monkeypatch):
+    seen = []
+    monkeypatch.setattr(import_cli, "_run_section_map",
+                        lambda argv: seen.append(argv) or 0)
+    a = parse_args(["--subject", "语文", "--file", "X"])
+    a._resolved_rel = "语文/初中/second/2026/X-试卷"
+    a._resolved_paper_id = 667
+    assert import_cli._section_map_entry(a)() == 0
+    assert seen == [["--paper-id", "667", "--apply"]]
+
+
+def test_section_map_entry_resolves_paper_id_by_source(monkeypatch):
+    """入口解析时查不到 id（新卷还没入库）：stage 运行时按 source_key 反查。"""
+    seen = []
+    monkeypatch.setattr(import_cli, "_paper_id_by_source", lambda cfg, rel: 42)
+    monkeypatch.setattr(import_cli, "_run_section_map",
+                        lambda argv: seen.append(argv) or 0)
+    a = parse_args(["--subject", "语文", "--file", "X"])
+    a._resolved_rel = "语文/初中/second/2026/X-试卷"
+    assert import_cli._section_map_entry(a)() == 0
+    assert seen == [["--paper-id", "42", "--apply"]]
+
+
+def test_section_map_entry_skips_when_not_a_paper(monkeypatch, capsys):
+    """教材目录/未成卷查不到 paper_id：跳过，绝不兜底跑全量重建。"""
+    seen = []
+    monkeypatch.setattr(import_cli, "_paper_id_by_source", lambda cfg, rel: None)
+    monkeypatch.setattr(import_cli, "_run_section_map",
+                        lambda argv: seen.append(argv) or 0)
+    a = parse_args(["--subject", "语文", "--file", "X"])
+    a._resolved_rel = "语文/初中/second/2026/某教材"
+    assert import_cli._section_map_entry(a)() == 0
+    assert seen == []
+    assert "跳过板块映射构建" in capsys.readouterr().out
+
+
+def test_section_stage_only_runs_for_chinese_paper_import(monkeypatch):
+    """语文单卷导入自动构建；--dry-run / --skip-sections 时不跑。"""
+    seen = []
+    for name in ("convert_main", "extract_main", "publish_main", "db_loader_main"):
+        monkeypatch.setattr(import_cli, name, lambda argv, n=name: 0)
+    monkeypatch.setattr(import_cli, "paper_meta_main", lambda argv: 0)
+    monkeypatch.setattr(import_cli, "answers_backfill", lambda *a, **k: None)
+    monkeypatch.setattr(import_cli, "_paper_id_by_source", lambda cfg, rel: 99)
+    monkeypatch.setattr(import_cli, "_run_section_map",
+                        lambda argv: seen.append(argv) or 0)
+    monkeypatch.setattr(import_cli, "_collect_candidates", lambda cfg: ([
+        Path("语文/初中/second/2026/X-试卷"),
+    ], []))
+
+    assert import_cli.main(["--file", "X", "--skip-review"]) == 0
+    assert seen == [["--paper-id", "99", "--apply"]]
+
+    seen.clear()
+    assert import_cli.main(["--file", "X", "--skip-review", "--skip-sections"]) == 0
+    assert seen == []
+
+    seen.clear()
+    assert import_cli.main(["--file", "X", "--dry-run"]) == 0
+    assert seen == []
 
 
 def test_zero_hit_reports_what_is_missing(monkeypatch, capsys):
@@ -1100,6 +1175,8 @@ def test_file_matching_paper_and_answer_pair_resolves_to_paper(monkeypatch, caps
         monkeypatch.setattr(import_cli, name, lambda argv, n=name: seen.append((n, argv)))
     monkeypatch.setattr(import_cli, "answers_backfill", lambda *a, **k: None)
     monkeypatch.setattr(import_cli, "paper_meta_main", lambda argv: 0)
+    monkeypatch.setattr(import_cli, "_paper_id_by_source", lambda cfg, rel: None)
+    monkeypatch.setattr(import_cli, "_run_section_map", lambda argv: 0)
     monkeypatch.setattr(import_cli, "_collect_candidates", lambda cfg: ([
         Path("语文/初中/second/2026/海淀九年级语文（上）期中语文试题"),
         Path("语文/初中/second/2026/海淀九年级语文（上）期中语文试题_答案"),

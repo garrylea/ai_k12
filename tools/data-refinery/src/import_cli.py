@@ -33,6 +33,9 @@
 人工补题（粘贴 md 或给图片走 MinerU），补好的内容落 output/manual_fixes/；
 第 8 步先预览「会改哪些题」，交互终端下问一次 `y` 才写库。非交互终端只打印
 命令，不会卡住 CI。`--skip-review` 可关掉第 7/8 步。
+
+语文卷在答案回填之后自动重建板块映射（6.5 步，只重建本卷）；`--skip-sections`
+可跳过。存量全量回填请直接跑 `src/build_section_map.py --subject 语文 --apply`。
 """
 
 import argparse
@@ -101,6 +104,7 @@ def parse_args(argv=None):
                         help="重导本卷：删该卷旧题与关联业务数据后从 published 重插"
                              "（题数会变的场景；会删除该卷考试作答，不可恢复）")
     parser.add_argument("--skip-answers", action="store_true", help="跳过第 6 步答案回填")
+    parser.add_argument("--skip-sections", action="store_true", help="跳过板块映射构建")
     parser.add_argument("--skip-review", action="store_true",
                         help="发现缺题时不进入人工补题（只打印清单与补题命令）")
     parser.add_argument("--fix-only", action="store_true",
@@ -186,6 +190,9 @@ def parse_args(argv=None):
     # 全范围跑（不传 --file）时不会经过 _resolve_file 的命中分支，这里给默认值，
     # 保证下游可以无条件读取。
     args._paired_answer_rel = None
+    # 单卷 paper_id 要等 db_loader 入库后才查得到，入口解析阶段先置空；
+    # 语文板块映射 stage 运行时会按 _resolved_rel 反查。
+    args._resolved_paper_id = None
     return args
 
 
@@ -507,6 +514,63 @@ def _answers_entry(args):
         answers_backfill(
             cfg, scope_from_args(args), dry_run=args.dry_run, overwrite=args.re_answer,
         )
+    return run
+
+
+def _resolved_subject_is_chinese(args) -> bool:
+    """入口已解析出的素材是否语文卷（未解析的全范围跑不触发板块构建）。"""
+    rel = getattr(args, "_resolved_rel", None)
+    return bool(rel) and Path(rel).parts[0] == "语文"
+
+
+def _paper_id_by_source(cfg, resolved_rel: str) -> int | None:
+    """按 exam_papers.source_key 精确反查本卷 paper_id；唯一命中才返回。
+
+    必须在 db_loader 之后调用（新卷此时才入库）。素材相对路径两种布局并存：
+    平面布局 source_key == 素材路径，嵌套布局 == 素材目录/目录名，两种都查。
+    教材目录/尚未成卷时返回 None，由调用方跳过（全量重建代价高，不做兜底）。
+    """
+    rel = Path(resolved_rel)
+    keys = sorted({rel.as_posix(), (rel / rel.name).as_posix()})
+    import pymysql
+
+    conn = pymysql.connect(
+        host=cfg.db_host, port=cfg.db_port, user=cfg.db_user,
+        password=cfg.db_pass, database=cfg.db_name, charset="utf8mb4",
+        connect_timeout=5,
+    )
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM exam_papers WHERE source_key IN ("
+                + ",".join(["%s"] * len(keys)) + ")",
+                tuple(keys),
+            )
+            rows = cur.fetchall()
+        return int(rows[0][0]) if len(rows) == 1 else None
+    finally:
+        conn.close()
+
+
+def _run_section_map(argv: list[str]) -> int:
+    """延迟 import：只有语文卷真正跑这一步时才加载构建程序。"""
+    from build_section_map import main as build_main
+    return build_main(argv)
+
+
+def _section_map_entry(args):
+    """6.5 步：语文卷入库 + 答案回填后，重建该卷的三张板块映射表。"""
+    def run(_argv=None):
+        pid = getattr(args, "_resolved_paper_id", None)
+        rel = getattr(args, "_resolved_rel", None)
+        if pid is None and rel:
+            pid = _paper_id_by_source(RefineryConfig.from_env(), rel)
+        if pid is None:
+            print("[板块] 本卷未入库 / 不是试卷，跳过板块映射构建"
+                  "（存量回填：python src/build_section_map.py --subject 语文 --apply）",
+                  flush=True)
+            return 0
+        return _run_section_map(["--paper-id", str(pid), "--apply"])
     return run
 
 
@@ -909,6 +973,12 @@ def _execute(args) -> int:
         stages.append((label, _answers_file_entry(args), []))
     elif not args.skip_answers and not args.cards_only and not args.skip_load:
         stages.append(("6/9 答案回填（试卷 md → questions.answer）", _answers_entry(args), []))
+    # 语文板块映射构建：要在入库（拿到 paper_id）与答案回填之后。只重建本卷；
+    # dry-run / --skip-load 不碰库，预览与教材卡（cards_only）不适用，可 --skip-sections 跳过。
+    if (not args.cards_only and not answers_only and not getattr(args, "_preview", False)
+            and not args.dry_run and not args.skip_load and not args.skip_sections
+            and _resolved_subject_is_chinese(args)):
+        stages.append(("6.5/9 板块映射构建（语文卷 → 三张映射表）", _section_map_entry(args), []))
     # 识别问题扫描：缺号 / 被吞 / 内容不完整 / 前后题合并 / 卷首页脚被当题，
     # 落 output/recognition_issues.jsonl，供 src/fix_question_cli.py 逐条人工确认
     # （不阻塞入库，可随时补跑）
