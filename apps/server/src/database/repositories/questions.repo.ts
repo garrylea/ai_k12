@@ -93,6 +93,46 @@ export interface PaperTypeCountRow extends RowDataPacket {
   count: number;
 }
 
+export interface PaperSectionCountRow extends RowDataPacket {
+  block: string;
+  count: number;
+}
+
+/**
+ * 语文「按板块」规范派生表（counts 与 start 共用，spec §5.3）。
+ *
+ * 同一 q.id 跨卷可能解析出不同板块（卷级 group_id 差异 / override 与 map 分歧），
+ * 因此先按规范排序给每题取 rn=1 那一行的 block，再计数/取题 —— 否则冲突题会在
+ * 两个板块各计一次，counts 之和 > start 去重后的真实题数。
+ *
+ * 排序刻意不含 block FIELD：规范板块与用户勾了哪些板块无关。
+ * reading 叠体裁（genre 按 material_url 全局唯一）。
+ * 占位符顺序：subjectId, ...paperIds, studentId, subjectId。
+ */
+const SECTION_CANONICAL_CTE = `
+  WITH canon AS (
+    SELECT q.id AS qid, q.content, q.type, q.options, q.material_text, q.material_url,
+      q.sub_no, q.source, q.subject_id, pq.question_no,
+      p.year, p.exam_type, p.id AS paper_id,
+      CASE WHEN COALESCE(o.category, m.category) = 'reading' THEN g.genre
+           ELSE COALESCE(o.category, m.category) END AS block,
+      ROW_NUMBER() OVER (PARTITION BY q.id ORDER BY p.year DESC,
+        FIELD(p.exam_type,'模拟二','模拟一','零模','期末','期中'),
+        p.id ASC, pq.question_no ASC, q.sub_no ASC, q.id ASC) AS rn
+    FROM paper_questions pq
+    JOIN exam_papers p ON p.id = pq.paper_id
+    JOIN questions q ON q.id = pq.question_id
+    LEFT JOIN paper_section_map m ON m.paper_id = pq.paper_id AND m.group_id = pq.group_id
+    LEFT JOIN passage_genre g ON g.material_url = q.material_url
+    LEFT JOIN question_section_override o ON o.question_id = q.id
+    WHERE p.subject_id = ? AND pq.paper_id IN (PLACEHOLDERS)
+      AND q.is_active = 1 AND q.answer <> ''
+      AND NOT EXISTS (
+        SELECT 1 FROM student_hidden_questions shq
+        WHERE shq.student_id = ? AND shq.subject_id = ? AND shq.question_id = q.id
+      )
+  )`;
+
 @Injectable()
 export class QuestionsRepository {
   constructor(@Inject('DATABASE_POOL') private readonly pool: Pool) {}
@@ -547,6 +587,48 @@ export class QuestionsRepository {
     const [rows] = await this.pool.query<RowDataPacket[]>(sql, [
       subjectId, ...paperIds, ...types, ...types, studentId, subjectId,
     ]);
+    return rows as QuestionRow[];
+  }
+
+  /** 指定试卷集合下各板块可练题数（规范派生表：每题 rn=1 只计一次）。 */
+  async countPaperSectionQuestions(
+    studentId: number,
+    subjectId: number,
+    paperIds: number[],
+  ): Promise<PaperSectionCountRow[]> {
+    const ph = paperIds.map(() => '?').join(',');
+    const sql = SECTION_CANONICAL_CTE.replace('PLACEHOLDERS', ph) + `
+      SELECT block, COUNT(*) AS count FROM canon
+      WHERE rn = 1 AND block IS NOT NULL AND block <> 'writing'
+      GROUP BY block`;
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      sql,
+      [subjectId, ...paperIds, studentId, subjectId],
+    );
+    return rows as PaperSectionCountRow[];
+  }
+
+  /** 按板块取整条题单（不 LIMIT）；同一规范派生表，已每题一行，无需再去重。 */
+  async findPaperSectionQuestions(
+    studentId: number,
+    subjectId: number,
+    paperIds: number[],
+    blocks: string[],
+  ): Promise<QuestionRow[]> {
+    const ph = paperIds.map(() => '?').join(',');
+    const bph = blocks.map(() => '?').join(',');
+    const sql = SECTION_CANONICAL_CTE.replace('PLACEHOLDERS', ph) + `
+      SELECT qid AS id, content, type, options, material_text, material_url,
+        sub_no, source, subject_id, question_no
+      FROM canon
+      WHERE rn = 1 AND block IN (${bph})
+      ORDER BY FIELD(block, ${bph}), year DESC,
+        FIELD(exam_type,'模拟二','模拟一','零模','期末','期中'),
+        paper_id ASC, question_no ASC, sub_no ASC, qid ASC`;
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      sql,
+      [subjectId, ...paperIds, studentId, subjectId, ...blocks, ...blocks],
+    );
     return rows as QuestionRow[];
   }
 
