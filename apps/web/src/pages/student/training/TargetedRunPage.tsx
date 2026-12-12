@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
 import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
 import { AnswerResultList } from '@/components/business/AnswerResultList';
+import { CloseIcon, NextGroupIcon } from '@/components/business/answer/resultNavIcons';
 import { RemediationOfferCard } from '@/components/business/RemediationOfferCard';
 import { DiscussDrawer, DiscussIconButton } from '@/components/business/DiscussDrawer';
 import { DraftPanel, DraftIconButton } from '@/components/business/DraftPanel';
@@ -190,10 +191,12 @@ export default function TargetedRunPage() {
 
   // AnswerResultList 的题目输入（n/text 与 RunnerQuestion 一致，共用 questionId 键）
   const resultQuestions: PracticeQuestion[] = useMemo(
-    () => (entries ?? []).map((e) => ({
+    () => (entries ?? []).map((e, i) => ({
       n: String(e.questionId), text: e.text,
       material: e.materialText, materialUrl: e.materialUrl,
       materialPosition: e.materialPosition ?? null,
+      // 题号 = 整条题单里的 1-based 位次（不是 questionId）；分组结果页切片后仍保留原题号
+      noLabel: String(i + 1),
     })),
     [entries],
   );
@@ -282,7 +285,8 @@ export default function TargetedRunPage() {
       const qid = entryByN.get(q.n)?.questionId;
       const r = results[q.n];
       if (qid == null || !r || r.failed) continue;
-      // 客观题答错 + 主观题（self_assess，无论自评对错）都要解析
+      // 客观题答错 + 主观题（self_assess）都查一次：主观题做对时后端不生成，
+      // 但题库可能本来就有解析，命中就展示（查不到也不显示「生成中」，见结果页）。
       if (!r.isCorrect || r.method === 'self_assess') wrongIds.push(qid);
     }
     if (wrongIds.length === 0) return;
@@ -399,13 +403,15 @@ export default function TargetedRunPage() {
             footerExtra={(
               <button
                 type="button"
+                aria-label="今天到这里"
+                title="今天到这里"
                 onClick={() => {
                   guardRef.current = false;
                   navigate(exitTarget, { replace: true });
                 }}
-                className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)] hover:text-[var(--text-primary)]"
               >
-                今天到这里
+                <CloseIcon />
               </button>
             )}
             onClose={() => {
@@ -420,6 +426,8 @@ export default function TargetedRunPage() {
               setPhase('answering');
             }}
             primaryLabel="继续下一组"
+            primaryIcon={<NextGroupIcon />}
+            primaryIconOnly
           />
         ) : phase === 'result' ? (
           <AnswerResultList

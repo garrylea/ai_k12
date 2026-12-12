@@ -175,6 +175,8 @@ export default function ExamResultPage() {
       material: it.materialText, materialUrl: it.materialUrl,
       materialPosition: it.materialPosition ?? null,
       subNo: it.subNo ?? null,
+      // 结果页题号用卷内题号（26 / 26(1)），与作答页「试卷第 X 题」一致
+      noLabel: paperQuestionKey(it.questionNo, it.subNo),
     })),
     [items],
   );

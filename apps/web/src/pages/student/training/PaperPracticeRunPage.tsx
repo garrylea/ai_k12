@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnswerResultList } from '@/components/business/AnswerResultList';
+import { CloseIcon, NextGroupIcon } from '@/components/business/answer/resultNavIcons';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
 import { RunExitGuard } from '@/components/business/answer/RunExitGuard';
 import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
@@ -23,7 +24,7 @@ import {
   type PaperPracticeSummary,
 } from '@/services/api';
 import { parseSubjectId } from '@/constants';
-import { formatPaperQuestionNo } from '@/utils/questionSource';
+import { formatPaperQuestionNo, paperQuestionKey } from '@/utils/questionSource';
 import { normalizeOptions } from './normalizeOptions';
 import { usePointsFeedback } from './points-feedback';
 
@@ -46,46 +47,6 @@ const SPINNER = (
 
 function questionTitle(q: RunnerQuestion): string {
   return formatPaperQuestionNo(q.questionNo, q.subNo)?.replace('试卷', '') ?? `第 ${q.n} 题`;
-}
-
-function NextGroupIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <line x1="5" y1="12" x2="19" y2="12" />
-      <polyline points="12 5 19 12 12 19" />
-    </svg>
-  );
-}
-
-function StopTodayIcon() {
-  return (
-    <svg
-      data-icon="exit-left"
-      aria-hidden="true"
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M15 21h4a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4" />
-      <polyline points="8 17 3 12 8 7" />
-      <line x1="3" y1="12" x2="15" y2="12" />
-    </svg>
-  );
 }
 
 function BatchRecordNotice({
@@ -249,12 +210,16 @@ export default function PaperPracticeRunPage() {
   }, [session]);
 
   const resultQuestions = useMemo<PracticeQuestion[]>(
-    () => batchQuestions.map((q) => ({
+    () => batchQuestions.map((q, i) => ({
       n: q.n,
       text: q.text,
       material: q.material,
       materialUrl: q.materialUrl,
       materialPosition: q.materialPosition ?? null,
+      // 优先卷内题号；没有卷关联时退回本组位次（q.n 是 questionId，不能当题号）
+      noLabel: q.questionNo != null
+        ? paperQuestionKey(q.questionNo, q.subNo)
+        : String(i + 1),
     })),
     [batchQuestions],
   );
@@ -414,6 +379,7 @@ export default function PaperPracticeRunPage() {
     for (const q of completedBatch) {
       const record = results[q.n];
       if (!record || record.failed || record.method === 'unanswered') continue;
+      // 客观题答错 + 主观题都查一次：主观题做对时后端不生成，但题库可能有已有解析。
       if (!record.isCorrect || record.method === 'self_assess') {
         wrongQuestionIds.push(Number(q.n));
       }
@@ -649,9 +615,9 @@ export default function PaperPracticeRunPage() {
                 aria-label="今天到这里"
                 title="今天到这里"
                 onClick={exitToList}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)]"
+                className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)] hover:text-[var(--text-primary)]"
               >
-                <StopTodayIcon />
+                <CloseIcon />
               </button>
               <div data-testid="paper-practice-featured-slot">
                 <RecommendFeaturedSetButton questionIds={batchQuestionIds} iconOnly />

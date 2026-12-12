@@ -754,6 +754,13 @@ describe('按题型分组作答', () => {
     const next = await screen.findByRole('button', { name: '继续下一组' });
     expect(completeMock).not.toHaveBeenCalled();
     expect(completeSpecialMock).not.toHaveBeenCalled();
+    // 底部两个操作都收敛成线性图标：左侧 X（今天到这里）、右侧箭头（继续下一组）。
+    const stop = screen.getByRole('button', { name: '今天到这里' });
+    expect(stop.querySelector('svg[data-icon="close"]')).not.toBeNull();
+    expect(next.querySelector('svg[data-icon="next-group"]')).not.toBeNull();
+    // 组结果页仍显示整条题单的题号（1..3），不是本组内重新编号。
+    expect(screen.getByTestId('result-qno-1')).toHaveTextContent('1');
+    expect(screen.getByTestId('result-qno-3')).toHaveTextContent('3');
 
     // 默认下一组仍按 3 题切；剩余只有 2 题，自动截断
     fireEvent.change(screen.getByLabelText('下一组题数'), { target: { value: 'all' } });
@@ -766,6 +773,9 @@ describe('按题型分组作答', () => {
     await screen.findByText('答题结果');
     expect(completeMock).toHaveBeenCalledTimes(1);
     expect(completeSpecialMock).toHaveBeenCalledTimes(1);
+    // 整单结果页题号连续 1..5。
+    expect(screen.getByTestId('result-qno-1')).toHaveTextContent('1');
+    expect(screen.getByTestId('result-qno-5')).toHaveTextContent('5');
   });
 
   it('长题单 plannedQuestionIds 只在第一次判题发送', async () => {

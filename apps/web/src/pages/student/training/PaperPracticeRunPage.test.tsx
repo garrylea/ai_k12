@@ -240,7 +240,10 @@ describe('PaperPracticeRunPage', () => {
     expect(stop).toHaveAttribute('title', '今天到这里');
     expect(recommend).toHaveAttribute('title', '推荐给教研员');
     expect(next.className).toContain('rounded-full');
-    expect(stop.querySelector('svg[data-icon="exit-left"]')).not.toBeNull();
+    expect(next.querySelector('svg[data-icon="next-group"]')).not.toBeNull();
+    // 简约：主操作不再用橘红实心圆，改为中性描边圆。
+    expect(next.className).not.toContain('bg-[var(--brand-500)]');
+    expect(stop.querySelector('svg[data-icon="close"]')).not.toBeNull();
     expect(
       stop.compareDocumentPosition(recommend) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

@@ -65,6 +65,61 @@ interface Props {
  */
 const answerComponents = makeAnswerComponents();
 
+/**
+ * 每题状态：待定（主观题尚未自评）/ 已判定对错 / 未判定 / 无参考答案。
+ * 主观题的对错由学生自评决定，不能只看 `isCorrect`——考试结果页自评前它是 false，
+ * 自评后后端也不会回填，必须读 `selfAssessment`。
+ */
+type ResultStatus = 'failed' | 'unscored' | 'pending' | 'no_answer' | 'correct' | 'wrong';
+
+const STATUS_ICON: Record<ResultStatus, ReactNode> = {
+  failed: (
+    <svg data-icon="status-failed" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="3" strokeLinecap="round">
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  ),
+  unscored: (
+    <svg data-icon="status-unscored" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="2.5" strokeLinecap="round">
+      <circle cx="12" cy="12" r="8" />
+      <path d="M8 12h8" />
+    </svg>
+  ),
+  // 待定：钟表轮廓，不是感叹号/叉号——学生还没自评，不能先画成错题。
+  pending: (
+    <svg data-icon="status-pending" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-500)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v4l2.5 1.5" />
+    </svg>
+  ),
+  no_answer: (
+    <svg data-icon="status-no-answer" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-500)" strokeWidth="2.5" strokeLinecap="round">
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v4" />
+      <path d="M12 16h.01" />
+    </svg>
+  ),
+  correct: (
+    <svg data-icon="status-correct" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  ),
+  wrong: (
+    <svg data-icon="status-wrong" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--error)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  ),
+};
+
+const STATUS_TONE: Record<ResultStatus, string> = {
+  failed: 'bg-[var(--bg-subtle)]',
+  unscored: 'bg-[var(--bg-subtle)]',
+  pending: 'bg-[var(--brand-100)]',
+  no_answer: 'bg-[var(--brand-100)]',
+  correct: 'bg-[#E8F5EE]',
+  wrong: 'bg-[#FCE8E6]',
+};
+
 export function AnswerResultList({
   questions,
   answers,
@@ -197,6 +252,22 @@ export function AnswerResultList({
               const subjective = !unscored && (!!rec?.needsSelfAssess || rec?.method === 'self_assess');
               const noAnswer = !unscored && rec?.method === 'unanswered';
               const objectiveWrong = !correct && !noAnswer && !unscored;
+              // 主观题：待自评 = 还没给结论；有 selfAssessment 时以它为准（后端 isCorrect 不回填）。
+              // 训练轨自评即时写入 selfAssessment；旧记录没有该字段时才回退 isCorrect。
+              const pendingSelfAssess =
+                subjective && rec?.selfAssessment == null && rec?.needsSelfAssess === true;
+              const subjectiveCorrect = subjective && !pendingSelfAssess
+                && (rec?.selfAssessment === 'correct'
+                  || (rec?.selfAssessment == null && rec?.isCorrect === true));
+              const status: ResultStatus = failed
+                ? 'failed'
+                : unscored
+                  ? 'unscored'
+                  : subjective
+                    ? (pendingSelfAssess ? 'pending' : subjectiveCorrect ? 'correct' : 'wrong')
+                    : noAnswer
+                      ? 'no_answer'
+                      : correct ? 'correct' : 'wrong';
               // 客观题（method='exact'）答错时直接给正确答案：结果页是唯一反馈点
               // （作答时 fire-and-forget 直接切下一题，且 88% 的客观题没有解析可展开）。
               const correctAnswerText = objectiveWrong && !failed && rec?.method === 'exact'
@@ -204,38 +275,29 @@ export function AnswerResultList({
                 : '';
               const showExplanationButton = !failed && hasSolutionContent && (subjective || objectiveWrong);
               const showReferenceButton = !failed && subjective && !hasSolutionContent && !!referenceAnswers?.[q.n];
-              const showGenerating = !failed && !hasSolutionContent && (subjective || objectiveWrong);
+              // 「解析生成中…」只对客观错题展示：主观题由学生手判，做对时后端不会生成解析，
+              // 待自评时也还没开始生成；继续显示只会误导学生一直等。
+              const showGenerating = !failed && !hasSolutionContent && objectiveWrong && !subjective;
               const slots = materialSlots(q);
               return (
                 <div key={q.n} className="bg-[var(--bg-card)] rounded-xl border border-[var(--bg-subtle)] overflow-hidden">
                   <div className="p-3.5 flex items-start gap-3">
+                    {/* 题号：由调用方按自己的编号口径传入，不传不渲染 */}
+                    {q.noLabel && (
+                      <span
+                        data-testid={`result-qno-${q.n}`}
+                        className="shrink-0 mt-0.5 h-6 min-w-[1.5rem] rounded-md bg-[var(--bg-base)] px-1 text-center text-xs font-medium leading-6 text-[var(--text-secondary)] tabular-nums"
+                      >
+                        {q.noLabel}
+                      </span>
+                    )}
                     {/* Status icon */}
-                    <div className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center mt-0.5 ${failed || unscored ? 'bg-[var(--bg-subtle)]' : subjective || noAnswer ? 'bg-[var(--brand-100)]' : correct ? 'bg-[#E8F5EE]' : 'bg-[#FCE8E6]'}`}>
-                      {failed ? (
-                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="3" strokeLinecap="round">
-                          <line x1="5" y1="12" x2="19" y2="12" />
-                        </svg>
-                      ) : unscored ? (
-                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="2.5" strokeLinecap="round">
-                          <circle cx="12" cy="12" r="8" />
-                          <path d="M8 12h8" />
-                        </svg>
-                      ) : subjective || noAnswer ? (
-                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--brand-500)" strokeWidth="2.5" strokeLinecap="round">
-                          <circle cx="12" cy="12" r="8" />
-                          <path d="M12 8v4" />
-                          <path d="M12 16h.01" />
-                        </svg>
-                      ) : correct ? (
-                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      ) : (
-                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--error)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                          <line x1="18" y1="6" x2="6" y2="18" />
-                          <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
-                      )}
+                    <div
+                      data-testid={`result-status-${q.n}`}
+                      data-status={status}
+                      className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center mt-0.5 ${STATUS_TONE[status]}`}
+                    >
+                      {STATUS_ICON[status]}
                     </div>
                     {/* Content */}
                     <div className="flex-1 min-w-0">
@@ -417,7 +479,7 @@ export function AnswerResultList({
               title={primaryIconOnly ? primaryLabel : undefined}
               className={
                 primaryIconOnly
-                  ? 'inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--brand-500)] text-white hover:bg-[var(--brand-600)] transition-colors shadow-md'
+                  ? 'inline-flex h-12 w-12 items-center justify-center rounded-full border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] text-[var(--text-secondary)] hover:bg-[var(--bg-base)] hover:text-[var(--text-primary)] transition-colors'
                   : 'px-8 py-2.5 rounded-[10px] bg-[var(--brand-500)] text-white text-sm font-semibold hover:bg-[var(--brand-600)] transition-colors shadow-sm'
               }
             >

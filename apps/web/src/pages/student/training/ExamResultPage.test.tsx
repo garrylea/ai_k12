@@ -243,8 +243,8 @@ describe('ExamResultPage 交卷发分庆祝', () => {
     // 自评按钮只属于那道主观题（两道无答案题没有）
     expect(screen.getAllByRole('button', { name: '我做对了' })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: '我做错了' })).toHaveLength(1);
-    // 客观题照常显示、照常计入
-    expect(screen.queryByTestId('result-qno-1')).toBeNull();
+    // 客观题照常显示、照常计入；结果页显示卷内题号
+    expect(screen.getByTestId('result-qno-1')).toHaveTextContent('1');
     expect(screen.getByText(/对\s*1/)).toBeTruthy();
   });
 
@@ -434,6 +434,10 @@ describe('ExamResultPage 同题号小问不串数据', () => {
     expect(screen.getByText('参考答案甲')).toBeTruthy();
     expect(screen.queryByText('参考答案乙')).toBeNull();
 
+    // 自评前：两问都是「待定」状态，不能先画成错题。
+    expect(screen.getByTestId('result-status-26(1)')).toHaveAttribute('data-status', 'pending');
+    expect(screen.getByTestId('result-status-26(2)')).toHaveAttribute('data-status', 'pending');
+
     const agreeButtons = screen.getAllByRole('button', { name: '我做对了' });
     expect(agreeButtons).toHaveLength(2);
     fireEvent.click(agreeButtons[0]);
@@ -441,6 +445,9 @@ describe('ExamResultPage 同题号小问不串数据', () => {
       expect.objectContaining({ questionId: 201, assessment: 'correct' }),
     ));
     await waitFor(() => expect(screen.getByText(/已自评：做对了/)).toBeTruthy());
+    // 自评确认后：被确认的那一问改成对勾，另一问仍是待定。
+    expect(screen.getByTestId('result-status-26(1)')).toHaveAttribute('data-status', 'correct');
+    expect(screen.getByTestId('result-status-26(2)')).toHaveAttribute('data-status', 'pending');
     expect(screen.getAllByRole('button', { name: '我做对了' })).toHaveLength(1);
   });
 });

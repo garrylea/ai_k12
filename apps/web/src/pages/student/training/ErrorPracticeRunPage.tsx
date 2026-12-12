@@ -131,7 +131,12 @@ export default function ErrorPracticeRunPage() {
 
   // AnswerResultList 的题目输入（n/text 与 RunnerQuestion 一致，共用 errorBookId 键）
   const resultQuestions: PracticeQuestion[] = useMemo(
-    () => (entries ?? []).map((e) => ({ n: String(e.errorBookId), text: e.questionText })),
+    () => (entries ?? []).map((e, i) => ({
+      n: String(e.errorBookId),
+      text: e.questionText,
+      // 题号 = 题单位次（errorBookId 是错题本行号，不是题号）
+      noLabel: String(i + 1),
+    })),
     [entries],
   );
 

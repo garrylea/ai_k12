@@ -9,7 +9,17 @@ import type { RunnerJudgeOutcome, RunnerQuestion } from './answer/types';
 import { DiscussDrawer, DiscussIconButton } from './DiscussDrawer';
 import { selfAssessPractice } from '@/services/api';
 
-export interface PracticeQuestion { n: string; text: string; material?: string | null; materialUrl?: string | null; }
+export interface PracticeQuestion {
+  n: string;
+  text: string;
+  material?: string | null;
+  materialUrl?: string | null;
+  /**
+   * 结果列表左侧题号标签。编号口径由调用方决定（专项 = 题单位次、考试 = 卷内题号），
+   * 不传则不渲染——每个入口的 `n` 含义不同，组件不能自己拿 `n` 当题号。
+   */
+  noLabel?: string;
+}
 
 /** 单题判题状态：等待 / 判题中 / 已判完 / 判定失败（进度页外壳用，key = q.n） */
 type JudgeStatus = 'pending' | 'judging' | 'done' | 'failed';

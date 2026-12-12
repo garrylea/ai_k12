@@ -56,7 +56,26 @@ describe('AnswerResultList 材料排版', () => {
 });
 
 describe('AnswerResultList 题号', () => {
-  it('结果列表不显示题号，但保留题干与状态', () => {
+  it('传 noLabel 时在状态图标左侧显示题号', () => {
+    render(
+      <AnswerResultList
+        questions={[
+          { n: '101', noLabel: '1', text: '题一' },
+          { n: '202', noLabel: '2', text: '题二' },
+        ]}
+        answers={{
+          '101': { isCorrect: true, method: 'exact', studentAnswer: 'A' },
+          '202': { isCorrect: false, method: 'exact', studentAnswer: 'B' },
+        }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('result-qno-101')).toHaveTextContent('1');
+    expect(screen.getByTestId('result-qno-202')).toHaveTextContent('2');
+    expect(screen.getByText('题二')).toBeInTheDocument();
+  });
+
+  it('不传 noLabel 时不渲染题号（题面已自带编号的旧入口）', () => {
     render(
       <AnswerResultList
         questions={[{ n: '2', text: '题二' }]}
@@ -113,6 +132,36 @@ describe('AnswerResultList 解析入口', () => {
     expect(screen.getByRole('button', { name: '查看参考答案' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '我做对了' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '我做错了' })).toBeInTheDocument();
+    // 主观题由学生手判，不存在「解析生成中」：未自评时不显示，已自评更不显示。
+    expect(screen.queryByText('解析生成中…')).toBeNull();
+  });
+
+  it('主观题已自评做对：不显示解析生成中', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '简答题' }]}
+        answers={{ '1': {
+          isCorrect: true, method: 'self_assess', studentAnswer: '作答', selfAssessment: 'correct',
+        } }}
+        initialExplanations={{}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByText('解析生成中…')).toBeNull();
+  });
+
+  it('主观题已自评做错：不显示解析生成中（解析有就展开，没有就不显示）', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '简答题' }]}
+        answers={{ '1': {
+          isCorrect: false, method: 'self_assess', studentAnswer: '作答', selfAssessment: 'incorrect',
+        } }}
+        initialExplanations={{}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByText('解析生成中…')).toBeNull();
   });
 
   it('主观题有解析：显示查看解析并可展开', async () => {
@@ -163,6 +212,70 @@ describe('AnswerResultList 解析入口', () => {
     expect(screen.getByTestId('result-approach-1')).toHaveTextContent('先找 等量关系。');
     expect(screen.queryByTestId('result-explanation-1')).toBeNull();
     expect(screen.queryByText('解析生成中…')).toBeNull();
+  });
+});
+
+describe('AnswerResultList 每题状态图标', () => {
+  it('主观题待自评：显示待定图标，不是错题图标', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '简答题' }]}
+        answers={{ '1': {
+          isCorrect: false, method: 'self_assess', studentAnswer: '作答', needsSelfAssess: true,
+        } }}
+        onClose={() => {}}
+        onSelfAssess={async () => {}}
+      />,
+    );
+    const icon = screen.getByTestId('result-status-1');
+    expect(icon).toHaveAttribute('data-status', 'pending');
+    expect(icon.querySelector('svg[data-icon="status-pending"]')).not.toBeNull();
+    expect(icon.querySelector('svg[data-icon="status-wrong"]')).toBeNull();
+  });
+
+  it('主观题自评做对：状态改成对勾', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '简答题' }]}
+        answers={{ '1': {
+          isCorrect: true, method: 'self_assess', studentAnswer: '作答', selfAssessment: 'correct',
+        } }}
+        onClose={() => {}}
+      />,
+    );
+    const icon = screen.getByTestId('result-status-1');
+    expect(icon).toHaveAttribute('data-status', 'correct');
+    expect(icon.querySelector('svg[data-icon="status-correct"]')).not.toBeNull();
+  });
+
+  it('主观题自评做错：状态改成叉号', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '简答题' }]}
+        answers={{ '1': {
+          isCorrect: false, method: 'self_assess', studentAnswer: '作答', selfAssessment: 'incorrect',
+        } }}
+        onClose={() => {}}
+      />,
+    );
+    const icon = screen.getByTestId('result-status-1');
+    expect(icon).toHaveAttribute('data-status', 'wrong');
+    expect(icon.querySelector('svg[data-icon="status-wrong"]')).not.toBeNull();
+  });
+
+  it('客观题对/错仍按判定结果显示', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '题一' }, { n: '2', text: '题二' }]}
+        answers={{
+          '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' },
+          '2': { isCorrect: false, method: 'exact', studentAnswer: 'B' },
+        }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('result-status-1')).toHaveAttribute('data-status', 'correct');
+    expect(screen.getByTestId('result-status-2')).toHaveAttribute('data-status', 'wrong');
   });
 });
 
