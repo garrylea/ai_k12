@@ -12,8 +12,9 @@ import { CurrentUser } from '../../common/decorators/current-user.js';
 import type { ErrorBookQueryDto } from './dto/error-book-query.dto.js';
 import type { JudgeTrainingDto } from './dto/judge-training.dto.js';
 import type { SelfAssessTrainingDto } from './dto/self-assess.dto.js';
-import { targetedTaskCode, SUBJECT_MATH, isTargetedSubject } from '../../common/subject-config.js';
+import { targetedTaskCode, SUBJECT_MATH, SUBJECT_CHINESE, isTargetedSubject } from '../../common/subject-config.js';
 import { QUESTION_TYPES, isQuestionType } from '../../common/question-types.js';
+import { isSectionBlock } from '../../common/chinese-sections.js';
 import { findModelSpecial } from './model-specials.js';
 import { PaperPracticeService } from './paper-practice.service.js';
 import { isPaperExamType, PAPER_EXAM_TYPES, type PaperExamType } from './paper-position.js';
@@ -263,6 +264,57 @@ export class TrainingController {
 
     return this.trainingService.startPaperTypePractice({
       studentId: user.sub, subjectId, paperIds, types, enabledTiers,
+    });
+  }
+
+  /** 按板块专项（仅语文）：该生可勾选的试卷 + 每卷可练数。 */
+  @Get('paper-sections/options')
+  async getPaperSectionOptions(
+    @Query('subjectId', ParseIntPipe) subjectId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (subjectId !== SUBJECT_CHINESE) {
+      throw new BadRequestException('按板块仅支持语文 subjectId=2');
+    }
+    return this.trainingService.listPaperTypePapers(user.sub, subjectId);
+  }
+
+  /** 按板块专项（仅语文）：指定试卷集合下各板块可练数。 */
+  @Get('paper-sections/counts')
+  async getPaperSectionCounts(
+    @Query('subjectId', ParseIntPipe) subjectId: number,
+    @Query('paperIds') paperIds: string | undefined,
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (subjectId !== SUBJECT_CHINESE) {
+      throw new BadRequestException('按板块仅支持语文 subjectId=2');
+    }
+    return this.trainingService.countPaperSectionQuestions(
+      user.sub, subjectId, parsePaperIdsQuery(paperIds),
+    );
+  }
+
+  /** 按板块专项开练（仅语文）：服务端按真实题池算题数与积分档位，不信任前端预览。 */
+  @Post('paper-sections/start')
+  async startPaperSectionPractice(
+    @Body() dto: { subjectId?: unknown; paperIds?: unknown; blocks?: unknown },
+    @CurrentUser() user: JwtUser,
+  ) {
+    const subjectId = Number(dto?.subjectId);
+    if (subjectId !== SUBJECT_CHINESE) {
+      throw new BadRequestException('按板块仅支持语文 subjectId=2');
+    }
+    const paperIds = parsePaperIdList(dto?.paperIds);
+    const blocks = parseBlockList(dto?.blocks);
+
+    const taskCode = targetedTaskCode(subjectId);
+    const enabledTiers = await this.pointRulesService.listTierKeys(user.sub, taskCode);
+    if (enabledTiers.length === 0) {
+      throw new BadRequestException('家长未开启本学科专项档位');
+    }
+
+    return this.trainingService.startPaperSectionPractice({
+      studentId: user.sub, subjectId, paperIds, blocks, enabledTiers,
     });
   }
 
@@ -743,4 +795,18 @@ function parseTypeList(raw: unknown): string[] {
     if (!types.includes(value)) types.push(value);
   }
   return types;
+}
+
+function parseBlockList(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new BadRequestException('blocks 不能为空');
+  }
+  const blocks: string[] = [];
+  for (const value of raw) {
+    if (!isSectionBlock(value)) {
+      throw new BadRequestException('blocks 含非法板块');
+    }
+    if (!blocks.includes(value)) blocks.push(value);
+  }
+  return blocks;
 }
