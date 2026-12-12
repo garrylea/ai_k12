@@ -98,6 +98,20 @@ export interface PaperSectionCountRow extends RowDataPacket {
   count: number;
 }
 
+/** 按板块取题的专用投影（只选 start 需要的字段，不是整行 QuestionRow）。 */
+export interface PaperSectionQuestionRow extends RowDataPacket {
+  id: number;
+  content: string;
+  type: string;
+  options: string | null;
+  material_text: string | null;
+  material_url: string | null;
+  sub_no: number;
+  source: string | null;
+  subject_id: number;
+  question_no: number | null;
+}
+
 /**
  * 语文「按板块」规范派生表（counts 与 start 共用，spec §5.3）。
  *
@@ -108,6 +122,7 @@ export interface PaperSectionCountRow extends RowDataPacket {
  * 排序刻意不含 block FIELD：规范板块与用户勾了哪些板块无关。
  * reading 叠体裁（genre 按 material_url 全局唯一）。
  * 占位符顺序：subjectId, ...paperIds, studentId, subjectId。
+ * 前置条件：paperIds/blocks 必须非空（空数组会生成非法 `IN ()`），由 controller 校验。
  */
 const SECTION_CANONICAL_CTE = `
   WITH canon AS (
@@ -590,7 +605,8 @@ export class QuestionsRepository {
     return rows as QuestionRow[];
   }
 
-  /** 指定试卷集合下各板块可练题数（规范派生表：每题 rn=1 只计一次）。 */
+  /** 指定试卷集合下各板块可练题数（规范派生表：每题 rn=1 只计一次）。
+   *  前置条件：paperIds 非空（空数组生成非法 `IN ()`），由 controller 校验。 */
   async countPaperSectionQuestions(
     studentId: number,
     subjectId: number,
@@ -608,13 +624,14 @@ export class QuestionsRepository {
     return rows as PaperSectionCountRow[];
   }
 
-  /** 按板块取整条题单（不 LIMIT）；同一规范派生表，已每题一行，无需再去重。 */
+  /** 按板块取整条题单（不 LIMIT）；同一规范派生表，已每题一行，无需再去重。
+   *  前置条件：paperIds/blocks 非空（空数组生成非法 `IN ()`），由 controller 校验。 */
   async findPaperSectionQuestions(
     studentId: number,
     subjectId: number,
     paperIds: number[],
     blocks: string[],
-  ): Promise<QuestionRow[]> {
+  ): Promise<PaperSectionQuestionRow[]> {
     const ph = paperIds.map(() => '?').join(',');
     const bph = blocks.map(() => '?').join(',');
     const sql = SECTION_CANONICAL_CTE.replace('PLACEHOLDERS', ph) + `
@@ -629,7 +646,7 @@ export class QuestionsRepository {
       sql,
       [subjectId, ...paperIds, studentId, subjectId, ...blocks, ...blocks],
     );
-    return rows as QuestionRow[];
+    return rows as PaperSectionQuestionRow[];
   }
 
   /** 错题优先池：未清错题本中的同题号题，level 高→低、同级别最近答错在前。 */
