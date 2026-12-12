@@ -7,8 +7,10 @@ import {
   getModelSpecials,
   getMyPointRules,
   getPaperPositions,
+  getPaperSectionCounts,
   getPaperTypeCounts,
   getPaperTypePapers,
+  startPaperSectionPractice,
   startPaperTypePractice,
   startTargetedPractice,
   type MyPointRules,
@@ -41,7 +43,9 @@ vi.mock('@/services/api', async (importOriginal) => {
     getPaperPositions: vi.fn(),
     getPaperTypePapers: vi.fn(),
     getPaperTypeCounts: vi.fn(),
+    getPaperSectionCounts: vi.fn(),
     startPaperTypePractice: vi.fn(),
+    startPaperSectionPractice: vi.fn(),
     startTargetedPractice: vi.fn(),
   };
 });
@@ -52,7 +56,9 @@ const getModelSpecialsMock = vi.mocked(getModelSpecials);
 const getPaperPositionsMock = vi.mocked(getPaperPositions);
 const getPaperTypePapersMock = vi.mocked(getPaperTypePapers);
 const getPaperTypeCountsMock = vi.mocked(getPaperTypeCounts);
+const getPaperSectionCountsMock = vi.mocked(getPaperSectionCounts);
 const startPaperTypeMock = vi.mocked(startPaperTypePractice);
+const startPaperSectionMock = vi.mocked(startPaperSectionPractice);
 const startMock = vi.mocked(startTargetedPractice);
 
 /** 中考模型：倍长中线（2 题）与手拉手（5 题）。 */
@@ -140,7 +146,8 @@ async function renderPage(initialEntries: string | string[] = '/') {
       // Task 11：也允许用生产路径 '/student/training/targeted' 渲染本页（spec 真源路径）
       { path: '/student/training/targeted', element: <TargetedConfigPage /> },
       // 开练成功会 navigate 到 run 页；这里要有落点，否则测试环境报「无匹配路由」
-      { path: '/student/training/targeted/run', element: <div /> },
+      // 用探针落点，便于断言开练后确实到达 run 路由（含 subjectId query）
+      { path: '/student/training/targeted/run', element: <LocationProbe /> },
       // 学科扩展入口（背单词）的落点，用探针核对 from=targeted
       { path: '/student/training/english/vocabulary', element: <LocationProbe /> },
     ],
@@ -911,5 +918,90 @@ describe('按题型模式', () => {
     fireEvent.click(screen.getByRole('button', { name: '按题型' }));
     expect(screen.getByRole('checkbox', { name: /2026 海淀/ }))
       .toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('按板块模式', () => {
+  const PAPER = {
+    id: 433,
+    title: '2026 海淀 初三 期中',
+    grade: '初三',
+    semester: 'first' as const,
+    year: 2026,
+    examType: '期中' as const,
+    district: '海淀',
+    availableCount: 30,
+  };
+
+  beforeEach(() => {
+    getKpsMock.mockReset();
+    getRulesMock.mockReset();
+    startMock.mockReset();
+    getPaperTypePapersMock.mockReset();
+    getPaperSectionCountsMock.mockReset();
+    startPaperSectionMock.mockReset();
+    getKpsMock.mockResolvedValue(KPS);
+    // 语文的档位组是 cn_targeted（不是数学的 math_targeted），否则 tiers 为空、开练恒禁用
+    getRulesMock.mockResolvedValue({
+      tasks: [{ taskCode: 'cn_targeted', taskName: '语文专项', tiers: MATH_TIERS }],
+    });
+    getPaperTypePapersMock.mockResolvedValue({ papers: [PAPER] });
+    getPaperSectionCountsMock.mockResolvedValue({ counts: { classical: 8 }, total: 8 });
+  });
+
+  it('语文出现「按板块」Chip，按题型仍在', async () => {
+    await renderPage('/student/training/targeted?subjectId=2');
+    expect(screen.getByRole('button', { name: '按板块' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '按题型' })).toBeTruthy();
+  });
+
+  it('数学没有「按板块」入口（配置驱动，不按学科硬编码）', async () => {
+    await renderPage('/student/training/targeted?subjectId=1');
+    expect(screen.queryByRole('button', { name: '按板块' })).toBeNull();
+  });
+
+  it('切到按板块：渲染板块分支（noun=板块），勾卷选板块后开练写 handoff 并跳转', async () => {
+    startPaperSectionMock.mockResolvedValue({
+      sessionId: 188,
+      questions: [{
+        questionId: 7, text: '古诗文题', type: 'classical',
+        options: null, materialText: null, materialUrl: null,
+      }],
+    });
+    await renderPage('/student/training/targeted?subjectId=2');
+
+    // 切之前没有板块选择区，证明这里是 section 分支而不是默认的知识点分支
+    expect(screen.queryByLabelText('板块选择')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '按板块' }));
+
+    // 标题与选择区都叫「板块」而不是「题型」：能抓住 {...paperType} 这类复制粘贴错误
+    expect(await screen.findByRole('heading', { name: '板块' })).toBeTruthy();
+    expect(screen.getByLabelText('板块选择')).toBeTruthy();
+    expect(screen.queryByLabelText('题型选择')).toBeNull();
+    expect(await screen.findByText('2026 海淀 初三 期中')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /2026 海淀/ }));
+    await waitFor(() => expect(getPaperSectionCountsMock).toHaveBeenCalledWith(2, [433]));
+
+    const sectionChip = await screen.findByRole('button', { name: /古诗文/ });
+    expect(sectionChip).not.toBeDisabled();
+    fireEvent.click(sectionChip);
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '开始练习' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: '开始练习' }));
+
+    await waitFor(() => expect(startPaperSectionMock).toHaveBeenCalledWith({
+      subjectId: 2, paperIds: [433], blocks: ['classical'],
+    }));
+    await waitFor(() => expect(sessionStorage.getItem('training:targeted')).not.toBeNull());
+    const handoff = JSON.parse(sessionStorage.getItem('training:targeted')!);
+    expect(handoff).toMatchObject({ sessionId: 188, groupSize: 3 });
+    expect(handoff.title).toMatch(/按板块/);
+
+    expect(await screen.findByTestId('location-probe')).toHaveTextContent(
+      '/student/training/targeted/run?subjectId=2',
+    );
   });
 });

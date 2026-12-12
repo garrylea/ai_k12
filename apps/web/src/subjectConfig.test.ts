@@ -19,13 +19,14 @@ describe('TRAINING_SUBJECTS', () => {
     expect(values(SUBJECT_POLITICS)).not.toContain('calculation');
   });
 
-  it('专项模式能力位：数学四项，其余五科知识点+试卷题号+按题型', () => {
+  it('专项模式能力位：数学四项，语文再加按板块，其余四科知识点+试卷题号+按题型', () => {
     const modes = (id: number) => getTrainingSubject(id)?.targetedModes;
     expect(modes(SUBJECT_MATH)).toEqual(['kp', 'model', 'paper', 'type']);
+    expect(modes(SUBJECT_CHINESE)).toEqual(['kp', 'paper', 'type', 'section']);
     expect([
-      SUBJECT_CHINESE, SUBJECT_ENGLISH, SUBJECT_PHYSICS, SUBJECT_CHEMISTRY, SUBJECT_POLITICS,
+      SUBJECT_ENGLISH, SUBJECT_PHYSICS, SUBJECT_CHEMISTRY, SUBJECT_POLITICS,
     ].map(modes)).toEqual([
-      ['kp', 'paper', 'type'], ['kp', 'paper', 'type'], ['kp', 'paper', 'type'],
+      ['kp', 'paper', 'type'], ['kp', 'paper', 'type'],
       ['kp', 'paper', 'type'], ['kp', 'paper', 'type'],
     ]);
   });
