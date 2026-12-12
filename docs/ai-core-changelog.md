@@ -2,6 +2,14 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-12 · 语文按板块专项
+
+- 语文训练轨新增「按板块」：多卷 + 多板块合并题单，与「按题型」**并存**，其他五科不开放；板块 6 个（basic/classical/famous_works/non_continuous/narrative/argumentative，说明文并入 non_continuous）。前端复用 `PaperTypePanel`（`noun=板块`）与 `TargetedRunPage`，判题/错题本/积分/练习记录/作答器零改动。
+- 分类轴不是作答格式而是试卷大题板块，由三张映射表在查询时解析：`paper_section_map`（按卷 `group_id→category`）、`passage_genre`（`material_url→体裁`，reading 叠）、`question_section_override`（NULL-group 题目级例外）；中间类别 reading/writing 不入白名单，writing 排除。构建程序 `build_section_map.py` 回填三表，`import_cli` 语文卷导入后自动构建（`--skip-sections` 可跳过）；判不出板块的题写 `output/section_map_review.jsonl`、不进池。构建时用知识点交叉校验（如「古诗文」题挂非古诗文 KP 即报警），防止 OCR 丢标题导致静默错分。
+- counts 与 start 共用「按题取规范板块」CTE（`ROW_NUMBER PARTITION BY q.id`，排序 year DESC→exam_type→paper_id→question_no→sub_no→q.id），跨卷冲突题只保留排序第一行，保证 `sum(counts)==start 题数`；题池谓词、去重、上限（300 题/200 卷）、积分档位与「按题型」同构。会话 `ref_type='paper_section'`、`task_code='cn_targeted'`。
+- 新增三端点 `GET /api/training/paper-sections/options|counts`、`POST /api/training/paper-sections/start`；同步 PRD、API 文档/openapi、`docs/constraints/专项子系统.md`。
+- 设计：`docs/superpowers/specs/2026-12-12-chinese-section-targeted-practice-design.md`；计划 `docs/superpowers/plans/2026-12-12-chinese-section-targeted-practice.md`。
+
 ## 2026-12-10 教研可改共享资料 / 私有资料
 
 **问题**：教研端只能改五字段，材料是盲区——共享文章（外置 `.md`）与本题私有语段都无处可改，学生端却能看见。
