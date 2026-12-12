@@ -18,6 +18,7 @@ import { MATH_TASK_CODE, pickPracticeCount, tierStatus, usePointTiers } from './
 import { ModelSpecialPanel } from './ModelSpecialPanel';
 import { PaperPositionPanel, SEMESTER_LABELS } from './PaperPositionPanel';
 import { PaperTypePanel } from './PaperTypePanel';
+import { usePaperSectionMode } from './usePaperSectionMode';
 import { usePaperTypeMode } from './usePaperTypeMode';
 import { TierChip } from './TierChip';
 import type { TargetedRunHandoff } from './run-handoff';
@@ -151,6 +152,8 @@ export default function TargetedConfigPage() {
   const [mode, setMode] = useState<TargetedMode>('kp');
   // 按题型：hook 必须无条件调用（切走时 active=false，只停请求不丢已选状态）
   const paperType = usePaperTypeMode(subjectId, mode === 'type', tiers);
+  // 按板块：与按题型同构，hook 无条件调用（切走时 active=false）
+  const paperSection = usePaperSectionMode(subjectId, mode === 'section', tiers);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [modelError, setModelError] = useState<string | null>(null);
   const [modelSpecials, setModelSpecials] = useState<TrainingModelSpecial[]>([]);
@@ -460,6 +463,14 @@ export default function TargetedConfigPage() {
   // 按题型：题单 + 会话 id + 标题 + 分组由 hook 一并产出，页面只负责交接与跳转
   const startPaperType = async () => {
     const handoff = await paperType.start();
+    if (!handoff) return;
+    sessionStorage.setItem('training:targeted', JSON.stringify(handoff));
+    navigate(`/student/training/targeted/run${subjectQuery}`);
+  };
+
+  // 按板块：与按题型同一交接口径
+  const startPaperSection = async () => {
+    const handoff = await paperSection.start();
     if (!handoff) return;
     sessionStorage.setItem('training:targeted', JSON.stringify(handoff));
     navigate(`/student/training/targeted/run${subjectQuery}`);
@@ -790,6 +801,16 @@ export default function TargetedConfigPage() {
               tiersError={tiersError}
               reloadTiers={() => void loadTiers()}
               onStart={() => void startPaperType()}
+            />
+          )}
+          {mode === 'section' && (
+            <PaperTypePanel
+              {...paperSection}
+              noun="板块"
+              tiers={tiers}
+              tiersError={tiersError}
+              reloadTiers={() => void loadTiers()}
+              onStart={() => void startPaperSection()}
             />
           )}
         </div>
