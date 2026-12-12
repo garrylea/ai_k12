@@ -137,6 +137,17 @@ describe('PaperTypePanel', () => {
     expect(screen.getByRole('button', { name: '开始练习' })).toBeDisabled();
   });
 
+  it('noun="板块" 时标题与文案用板块', () => {
+    render(<PaperTypePanel {...props()} noun="板块" />);
+    expect(screen.getByRole('heading', { name: '板块' })).toBeTruthy();
+    expect(screen.getByText(/未选板块/)).toBeTruthy();
+  });
+
+  it('默认 noun 仍为题型（按题型零变化）', () => {
+    render(<PaperTypePanel {...props()} />);
+    expect(screen.getByRole('heading', { name: '题型' })).toBeTruthy();
+  });
+
   it('超 300 题显示上限文案且按钮禁用', () => {
     const p = props({
       selectedPaperIds: new Set([433]),

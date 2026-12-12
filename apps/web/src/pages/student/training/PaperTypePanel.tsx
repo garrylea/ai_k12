@@ -53,6 +53,7 @@ export interface PaperTypePanelProps {
   startError: string | null;
   emptyHint: boolean;
   onStart: () => void;
+  noun?: string;
 }
 
 function CheckIcon({ checked, mixed = false }: { checked: boolean; mixed?: boolean }) {
@@ -85,7 +86,7 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
     selectedPaperIds, togglePaper, counts, countsStatus, countsError, reloadCounts,
     selectedTypes, toggleType, groupSize, setGroupSize, total, points,
     tiers, tiersError, reloadTiers, awardTier, capError, tooManyPapers,
-    canStart, starting, startError, emptyHint, onStart,
+    canStart, starting, startError, emptyHint, onStart, noun = '题型',
   } = props;
 
   if (papersStatus === 'idle' || papersStatus === 'loading') {
@@ -127,7 +128,7 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
     .map((o) => o.label);
   const typeSummary = typeLabels.length > 0
     ? `${typeLabels.join('/')} ${total} 题`
-    : '未选题型';
+    : `未选${noun}`;
 
   // 表头全选：与行内勾选同款方块，部分选中显示横线（indeterminate）
   const someFilteredSelected = !allFilteredSelected
@@ -227,14 +228,14 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
         </div>
       </section>
 
-      <section aria-label="题型选择">
-        <h2 className="text-sm font-semibold text-[var(--learn-text-secondary)] mb-3">题型</h2>
+      <section aria-label={`${noun}选择`}>
+        <h2 className="text-sm font-semibold text-[var(--learn-text-secondary)] mb-3">{noun}</h2>
         {selectedPaperIds.size === 0 ? (
           <p className="text-sm text-[var(--learn-text-secondary)]">先勾选试卷</p>
         ) : countsStatus === 'error' ? (
           <div className="flex items-center gap-3">
             <p className="text-sm text-[var(--learn-text-secondary)]">
-              {countsError ?? '题型计数加载失败'}
+              {countsError ?? `${noun}计数加载失败`}
             </p>
             <Button variant="secondary" size="sm" onClick={reloadCounts}>重试</Button>
           </div>
@@ -311,7 +312,7 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
           tiers == null ? (
             <Skeleton width={140} height={20} />
           ) : capError ? (
-            <p className="text-sm text-[var(--error)]">本次最多 300 题，请缩小题型或试卷范围</p>
+            <p className="text-sm text-[var(--error)]">本次最多 300 题，请缩小{noun}或试卷范围</p>
           ) : awardTier == null ? (
             <p className="text-sm text-[var(--learn-text-secondary)]">
               {tiers.length === 0
@@ -333,7 +334,7 @@ export function PaperTypePanel(props: PaperTypePanelProps) {
         </div>
         {emptyHint && (
           <p className="text-sm text-[var(--learn-text-secondary)]">
-            所选试卷与题型暂无可用题目
+            所选试卷与{noun}暂无可用题目
           </p>
         )}
         {startError && <p className="text-sm text-[var(--error)]">{startError}</p>}
