@@ -449,7 +449,9 @@ def build_paper(conn, cfg, paper_id: int, source_key: str, apply: bool,
         mapped = gid_cat.get(gid) if gid is not None else None
         suspicious = gid in suspicious_gids
         kp_cat = derive_kp_category(kp_codes.get(qid, []))
-        inferred = _infer_by_position(sections, group_order, qno)
+        # spec §5.2.5：位置推断只用于 NULL group_id。非空但无 map 的 gid 是
+        # 「标题被 OCR 吞掉」的区间，按原卷题号套相邻大题会张冠李戴，宁可进复核。
+        inferred = _infer_by_position(sections, group_order, qno) if gid is None else None
         cat, audit = decide_category(mapped, kp_cat, inferred, suspicious)
         d = {
             "qid": qid, "question_no": int(qno), "sub_no": int(sub_no or 0),

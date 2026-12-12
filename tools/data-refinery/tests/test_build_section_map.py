@@ -365,6 +365,32 @@ def test_corrections_separate_from_review(md_file, monkeypatch):
     assert corrections and all(c["reason"] == "kp_corrected" for c in corrections)
 
 
+# 非空但无 map 的 gid + 混合 KP：不得按位置推断（17 q22 / 1721 q23 / 1756 q23 类）
+def test_unmapped_nonnull_gid_never_uses_position(md_file, monkeypatch):
+    sections = [Section("三", "三、名著阅读", None, 16, 26)]
+    rows = [_row(5184, 22, "四", None, group_order=22)]
+    kps = [(5184, "C0108,C0301")]  # 混合根 → derive None
+    review, corrections, decisions = [], [], []
+    conn, stats = _build(monkeypatch, md_file, sections, rows, kps, apply=True,
+                         review_out=review, corrections_out=corrections, decisions=decisions)
+    assert decisions[0]["cat"] is None and decisions[0]["block"] is None
+    assert stats["review"] == 1 and stats["classified"] == 0
+    assert review and review[0]["reason"] == "no_block"
+    assert "question_section_override" not in conn.sql_text()  # 不写 override
+
+
+# NULL group 仍保留位置推断兜底（1751 q5/q14 类）
+def test_null_group_still_uses_position_when_kp_unknown(md_file, monkeypatch):
+    sections = [Section("一", "一、基础·运用", None, 1, 7)]
+    rows = [_row(10, 5, None, None, group_order=5)]
+    review, corrections, decisions = [], [], []
+    _build(monkeypatch, md_file, sections, rows, [], apply=True,
+           review_out=review, corrections_out=corrections, decisions=decisions)
+    assert decisions[0]["cat"] == "basic"
+    assert decisions[0]["block"] == "basic"
+    assert review == []
+
+
 # NULL group：KP 补位并写 override，且单卷从不删除 override
 def test_null_group_upserts_override_and_never_deletes(md_file, monkeypatch):
     sections = [Section("一", "一、基础·运用", None, 1, 7)]
