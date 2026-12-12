@@ -2,6 +2,16 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-12 · 草稿白板：手写笔抬手丢失后两笔并成一步撤销
+
+**现象**：用户（PC + 手写笔）画坐标轴与多段涂鸦后，撤一条「坐标轴上的笔记」，画板另一头的一笔涂鸦也一起消失，看着像撤销不按时间顺序、每种工具各有各的栈。
+
+**根因**：撤销是**单一时间栈**（`draft-history` 快照 + 游标），本身没有按类型分栈（真实 Chrome 鼠标/触摸各 6 笔逐笔撤销、像素级核对已证）。真正的分组来源：`handlePointerDown` 只在 `scrollMode === 'scroll-y'` 分支里调 `settleInterruptedStroke()`；**fit 模式**（主线答题页 / 答题弹窗的内嵌草稿，`PreviewDraftPanel` 用默认 fit）漏了这一步。手写笔离开感应区 / 系统吞掉 `pointerup` 时上一笔已进 `strokesRef` 却未 `pushHistory`，下一次落笔直接追加第二笔，两笔最终被同一个 `pushHistory` 捕获成一个快照 → 一次撤销退两笔。
+
+**改法**：把 `settleInterruptedStroke()` 提到 `handlePointerDown` 的 scroll-y 分支之前、两种模式都执行（单点未成形的误触仍按原口径丢弃、不记一步）。scroll-y 的执行位置相对原逻辑不变（原先就在该分支开头、且在 `pruneStalePointers` 之后；两者不互相依赖）。
+
+**验证**：新增回归「手写笔抬手事件丢失后画下一笔：两笔各记一步，撤销只退后一笔」（移除修复后该用例失败：`expected [] to have a length of 1`）；草稿三个测试文件 85 条、web 全量通过；`tsc -b` / `eslint` 干净。
+
 ## 2026-12-12 · 语文按板块专项
 
 - 语文训练轨新增「按板块」：多卷 + 多板块合并题单，与「按题型」**并存**，其他五科不开放；板块 6 个（basic/classical/famous_works/non_continuous/narrative/argumentative，说明文并入 non_continuous）。前端复用 `PaperTypePanel`（`noun=板块`）与 `TargetedRunPage`，判题/错题本/积分/练习记录/作答器零改动。

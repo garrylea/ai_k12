@@ -149,6 +149,26 @@ describe('草稿白板：撤销 / 重做', () => {
     expect(getDraft('q1')).toHaveLength(1);
   });
 
+  it('手写笔抬手事件丢失后画下一笔：两笔各记一步，撤销只退后一笔', () => {
+    // 回归：fit 模式原先只在 scroll-y 分支落笔前收尾上一笔。手写笔离开感应区时 pointerup 可能丢失，
+    // 上一笔留在 strokesRef 却没进历史，与下一笔合成同一个快照 —— 一次撤销把画板另一头的那笔也退掉。
+    const { canvas } = setup();
+    fireEvent.pointerDown(canvas, { pointerId: 7, pointerType: 'pen', button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(canvas, { pointerId: 7, pointerType: 'pen', buttons: 1, clientX: 160, clientY: 90 });
+    fireEvent.pointerMove(canvas, { pointerId: 7, pointerType: 'pen', buttons: 1, clientX: 220, clientY: 60 });
+    // 抬手事件丢失（真实手写笔离开感应区时会出现）：不派发 pointerUp
+
+    fireEvent.pointerDown(canvas, { pointerId: 7, pointerType: 'pen', button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerMove(canvas, { pointerId: 7, pointerType: 'pen', buttons: 1, clientX: 180, clientY: 340 });
+    fireEvent.pointerUp(canvas, { pointerId: 7, pointerType: 'pen', clientX: 180, clientY: 340 });
+    expect(getDraft('q1')).toHaveLength(2);
+
+    undoKey();
+    expect(getDraft('q1')).toHaveLength(1); // 只退后一笔，另一头那笔还在
+    undoKey();
+    expect(getDraft('q1')).toHaveLength(0);
+  });
+
   it('一次橡皮划过擦掉两条，撤销一次全部回来', () => {
     const { container, canvas } = setup();
     penLine(canvas, 100);

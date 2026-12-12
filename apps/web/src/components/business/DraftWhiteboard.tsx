@@ -2216,10 +2216,13 @@ export function DraftWhiteboard({
     } catch {
       // 指针已失效时捕获会抛（NotFoundError）；不能让它中断落笔
     }
+    // 落笔前必须先收尾上一笔：手写笔离开感应区/系统吞掉 pointerup 时，上一笔已经画在画板上却没进历史，
+    // 会和这一笔合成同一个快照 —— 撤销一次退掉两笔（两笔还可能在画板两端），看着像"撤销不按时间顺序"。
+    // 这条不能只放在 scroll-y 分支里：fit 模式（答题弹窗/主线内嵌草稿）同样会丢 pointerup。
+    settleInterruptedStroke();
     // scroll-y：每根落到画布的新指针都先记录（含第二根）；两指齐下进入平移，打断进行中的单指笔迹/圆规画弧
     if (scrollMode === 'scroll-y') {
       pruneStalePointers(e);
-      settleInterruptedStroke();
       const wasPanning = panRef.current;
       const prevCount = activePointersRef.current.size;
       activePointersRef.current.set(e.pointerId, { y: e.clientY, type: e.pointerType, at: Date.now() });
