@@ -81,6 +81,11 @@ function seed(sessionId: number | null) {
   sessionStorage.setItem(KEY, JSON.stringify({ sessionId, questions: [QUESTION] }));
 }
 
+/** 直接写入题单（sessionId 缺省 null）：结果页统一自评等用例只需题目本身。 */
+function seedQuestions(questions: TargetedPracticeQuestion[]) {
+  sessionStorage.setItem(KEY, JSON.stringify({ sessionId: null, questions }));
+}
+
 /** featured 精选题单交接体：sessionId 恒 null（不发分），sessionUid 来自服务端 open。 */
 function seedFeatured(sessionUid: string) {
   sessionStorage.setItem(KEY, JSON.stringify({
@@ -581,6 +586,76 @@ describe('TargetedRunPage 完成发分', () => {
     await answerOnlyQuestion();
 
     expect(completeSpecialMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 结果页统一自评（2026-12-13 Task 12）：训练轨不在答题内联自评，
+ * 判题返回 needsSelfAssessment 后直接收尾，由结果页承接自评，自评后状态即时更新。
+ */
+describe('TargetedRunPage 结果页统一自评', () => {
+  const pendingJudge: JudgeResult = {
+    questionId: 11,
+    isCorrect: null,
+    method: 'self_assess',
+    needsSelfAssessment: true,
+    referenceAnswer: '参考答案',
+    pointsAwarded: 0,
+  };
+
+  beforeEach(() => {
+    judgeMock.mockReset();
+    completeMock.mockReset();
+    completeSpecialMock.mockReset();
+    explanationsMock.mockReset();
+    recommendMock.mockReset();
+    selfAssessMock.mockReset();
+    judgeMock.mockResolvedValue(pendingJudge);
+    explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    completeSpecialMock.mockResolvedValue({ completed: true });
+    recommendMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
+    selfAssessMock.mockResolvedValue({});
+  });
+
+  it('结果页待自评项可自评，状态即时更新', async () => {
+    seedQuestions([{
+      questionId: 11, text: '主观题', type: 'short_answer',
+      options: null, materialText: null, materialUrl: null,
+    }]);
+
+    renderPage('/student/training/targeted/run');
+    // 提交唯一题 -> 直接进结果页（不再在答题区内联自评）
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: '我的答案' } });
+    fireEvent.click(screen.getByRole('button', { name: /提交/ }));
+
+    expect(await screen.findByText(/做对了还是做错了/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '我做对了' }));
+
+    await waitFor(() => expect(selfAssessMock).toHaveBeenCalledWith(expect.objectContaining({
+      questionId: 11, assessment: 'correct', source: 'targeted',
+    })));
+    // 自评结果即时写回结果页：待自评按钮消失，显示已自评结论
+    expect(await screen.findByText('已自评：做对了')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '我做对了' })).toBeNull();
+  });
+
+  it('待自评题不计入补偿错题数（自评前不显示询问卡）', async () => {
+    // sessionId 非空才可能渲染补偿入口，才能验证「待自评不算错」这条规则
+    sessionStorage.setItem(KEY, JSON.stringify({
+      sessionId: 77,
+      questions: [{
+        questionId: 11, text: '主观题', type: 'short_answer',
+        options: null, materialText: null, materialUrl: null,
+      }],
+    }));
+
+    renderPage('/student/training/targeted/run');
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: '我的答案' } });
+    fireEvent.click(screen.getByRole('button', { name: /提交/ }));
+
+    expect(await screen.findByText(/做对了还是做错了/)).toBeTruthy();
+    expect(screen.queryByTestId('remediation-offer-slot')).toBeNull();
+    expect(screen.queryByText(/本次错了/)).toBeNull();
   });
 });
 
