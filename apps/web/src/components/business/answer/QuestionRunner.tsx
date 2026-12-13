@@ -327,6 +327,14 @@ export function QuestionRunner({
       setSubmitBlocked('本题已作答，如需重做请重新进入练习');
       return;
     }
+    // 判题在途兜底：fire-and-forget 的 `.then` 还没写入 resultsRef，`prior` 不存在，
+    // 此时回退重交仍会撞 409→failed。自评题按「非客观题」在途即拦；客观题重交放行。
+    const inFlight = submittedRef.current.has(question.n);
+    const nonObjective = !['choice', 'multi_choice', 'true_false'].includes(question.type ?? '');
+    if (deferSelfAssess && !prior && inFlight && nonObjective) {
+      setSubmitBlocked('本题已作答，如需重做请重新进入练习');
+      return;
+    }
     setSubmitBlocked(null);
 
     // 客观题 / 非阻塞分支的既有语义不变（提交即清本地草稿与输入）。

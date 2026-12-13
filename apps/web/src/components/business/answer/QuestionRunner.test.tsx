@@ -1316,6 +1316,40 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
     expect(screen.queryByTestId('submit-blocked')).toBeNull();
   });
 
+  it('deferSelfAssess：自评题判题在途时回退重交被拦，原请求不重复', async () => {
+    const user = userEvent.setup();
+    // 第一题判题永不返回：prior 尚未写入，只能靠 submittedRef 的在途标记兜底
+    const pending = deferred<RunnerJudgeOutcome>();
+    const onSubmit = vi.fn(() => pending.promise);
+    render(
+      <QuestionRunner
+        questions={SA_TWO}
+        subjectId={1}
+        draftKeyPrefix="p1-defer-inflight"
+        variant="embedded"
+        draftDisabled
+        deferSelfAssess
+        onSubmit={onSubmit}
+        onFinish={() => {}}
+      />,
+    );
+
+    await user.type(screen.getByRole('textbox'), '第一题答案');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    expect(await screen.findByText('第二道自评题')).toBeTruthy();
+
+    // 判题结果还没回来就回退改答案再交：必须被拦，不能再发一次请求
+    await user.click(screen.getByRole('button', { name: '上一题' }));
+    expect(screen.getByText('第一道自评题')).toBeTruthy();
+    await user.clear(screen.getByRole('textbox'));
+    await user.type(screen.getByRole('textbox'), '改后的答案');
+    const callsBefore = onSubmit.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(callsBefore);
+    expect(screen.getByTestId('submit-blocked')).toHaveTextContent(BLOCK_MSG);
+  });
+
   it('judge 返回 409：停留当前题、不 advance、显示提示', async () => {
     const user = userEvent.setup();
     const onFinish = vi.fn();

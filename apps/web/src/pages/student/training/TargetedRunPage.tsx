@@ -312,7 +312,7 @@ export default function TargetedRunPage() {
     setGroupAccum((prev) => (prev[n] ? patch(prev) : prev));
   }, [entryByN, subjectId, mode, sessionUid]);
 
-  // 结果页入参必须引用稳定：AnswerResultList 的 effect 依赖它们，每次渲染新建对象会反复重置。
+  // 参考答案映射只在渲染期读取；memoize 避免每次渲染新建对象。
   const groupReferenceAnswers = useMemo(
     () => referenceAnswersFor(groupResult?.answers ?? {}),
     [referenceAnswersFor, groupResult],

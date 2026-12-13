@@ -140,8 +140,9 @@ export function AnswerResultList({
   const [explanations, setExplanations] = useState<Record<string, string | null>>(initialExplanations);
   const [approaches, setApproaches] = useState<Record<string, string | null>>(initialApproaches);
   const [assessingN, setAssessingN] = useState<string | null>(null);
-  // 自评落库失败：必须给学生可见反馈（调用方是 fire-and-forget，不能只留 unhandled rejection）
-  const [assessError, setAssessError] = useState<string | null>(null);
+  // 自评落库失败：必须给学生可见反馈（调用方是 fire-and-forget，不能只留 unhandled rejection）。
+  // 带题号：多道待自评题时只在该题行下显示，不能把错误扩散到所有主观题。
+  const [assessError, setAssessError] = useState<{ n: string; message: string } | null>(null);
 
   // 父层异步补拉（如考试结果页 mount 后补拉）到达时合并：只接受非空值，
   // 不覆盖已展示/已刷新的解析。父层须 memoize/set-once 保持引用稳定，避免每渲染重置。
@@ -180,7 +181,7 @@ export function AnswerResultList({
     try {
       await onSelfAssess(n, assessment);
     } catch {
-      setAssessError('自评提交失败，请重试');
+      setAssessError({ n, message: '自评提交失败，请重试' });
     } finally {
       setAssessingN(null);
     }
@@ -370,8 +371,8 @@ export function AnswerResultList({
                               </button>
                             </div>
                           )}
-                          {assessError && (
-                            <span className="text-xs text-[var(--error)]">{assessError}</span>
+                          {assessError?.n === q.n && (
+                            <span className="text-xs text-[var(--error)]">{assessError.message}</span>
                           )}
                         </div>
                       )}

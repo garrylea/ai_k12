@@ -423,31 +423,36 @@ describe('AnswerResultList 客观题正确答案', () => {
 });
 
 describe('AnswerResultList 结果页自评失败反馈', () => {
-  it('onSelfAssess reject：显示错误文案，按钮恢复可重试', async () => {
+  it('onSelfAssess reject：错误只显示在失败的那一道题下，按钮恢复可重试', async () => {
     const onSelfAssess = vi.fn()
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce(undefined);
     render(
       <AnswerResultList
-        questions={[{ n: '1', text: '简答题' }]}
-        answers={{ '1': {
-          isCorrect: false, method: 'self_assess', studentAnswer: '作答', needsSelfAssess: true,
-        } }}
-        referenceAnswers={{ '1': '参考答案' }}
+        questions={[{ n: '1', text: '简答题一' }, { n: '2', text: '简答题二' }]}
+        answers={{
+          '1': { isCorrect: false, method: 'self_assess', studentAnswer: '作答一', needsSelfAssess: true },
+          '2': { isCorrect: false, method: 'self_assess', studentAnswer: '作答二', needsSelfAssess: true },
+        }}
+        referenceAnswers={{ '1': '参考答案一', '2': '参考答案二' }}
         onClose={() => {}}
         onSelfAssess={onSelfAssess}
       />,
     );
 
-    const correct = screen.getByRole('button', { name: '我做对了' });
-    await userEvent.click(correct);
+    const correctButtons = screen.getAllByRole('button', { name: '我做对了' });
+    expect(correctButtons).toHaveLength(2);
+    await userEvent.click(correctButtons[0]);
 
+    // 只失败第一题：错误文案只有一条，不会扩散到第二题行
     expect(await screen.findByText('自评提交失败，请重试')).toBeInTheDocument();
+    expect(screen.getAllByText('自评提交失败，请重试')).toHaveLength(1);
     // 失败后按钮恢复可用，学生可直接重试
-    expect(correct).not.toBeDisabled();
+    expect(correctButtons[0]).not.toBeDisabled();
 
-    await userEvent.click(correct);
+    await userEvent.click(correctButtons[0]);
     await waitFor(() => expect(onSelfAssess).toHaveBeenCalledTimes(2));
+    expect(onSelfAssess).toHaveBeenNthCalledWith(1, '1', 'correct');
     await waitFor(() => expect(screen.queryByText('自评提交失败，请重试')).toBeNull());
   });
 });
