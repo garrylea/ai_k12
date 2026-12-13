@@ -3,6 +3,7 @@ import { AdminChatRepository } from '../../database/repositories/admin-chat.repo
 import { LlmModelsRepository } from '../../database/repositories/llm-models.repo.js';
 import type { LlmModel } from '../../database/repositories/llm-models.repo.js';
 import { ModelClient } from '../../ai-core/infra/model-client/index.js';
+import { normalizeModelBaseUrl } from '../../ai-core/infra/base-url.util.js';
 import type { ModelConfig, Provider, ChatMessage } from '../../ai-core/types.js';
 
 @Injectable()
@@ -78,7 +79,7 @@ export class AdminChatService {
     return {
       modelId: m.modelId,
       provider: (m.providerType === 'openai_compatible' ? 'kimi' : m.providerType) as Provider,
-      baseUrl: m.baseUrl,
+      baseUrl: normalizeModelBaseUrl(m.baseUrl),
       contextWindow: m.contextWindow,
       maxOutputTokens: m.maxOutputTokens,
       // 成本不在本期范围（只记 token）。此字段是既有 ModelConfig 的必填项，保留占位；

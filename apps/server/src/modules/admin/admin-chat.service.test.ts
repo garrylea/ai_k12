@@ -36,6 +36,20 @@ describe('AdminChatService', () => {
     expect(d.chatRepo.addMessage).toHaveBeenCalledWith(1, 'assistant', '你好', undefined);
   });
 
+  it('模型 baseUrl 归一化为裸根后传给 model client', async () => {
+    const d = mk({
+      modelsRepo: {
+        listEnabled: vi.fn().mockResolvedValue([{ modelKey: 'm1', providerType: 'kimi', modelId: 'm1', baseUrl: 'https://x/v1/', apiKey: 'sk-1', contextWindow: 8, maxOutputTokens: 8, isEnabled: true }]),
+      },
+      modelClient: {
+        streamChat: vi.fn(async function* () { yield { content: 'ok' }; }),
+      },
+    });
+    for await (const _ of svc(d).chatStream({ dialogueId: 1, message: 'hi' }, 1)) { /* drain */ }
+    expect(d.modelClient.streamChat).toHaveBeenCalledTimes(1);
+    expect(d.modelClient.streamChat.mock.calls[0][0].model.baseUrl).toBe('https://x');
+  });
+
   it('非本人会话 -> 1005', async () => {
     const d = mk({ chatRepo: { ...mk().chatRepo, findDialogue: vi.fn().mockResolvedValue({ id: 1, adminId: 999, modelKey: 'm1', title: null, updatedAt: new Date() }) } });
     await expect(async () => { for await (const _ of svc(d).chatStream({ dialogueId: 1, message: 'x' }, 1)) {} })
