@@ -253,7 +253,7 @@ describe('judgeQuestion 按会话模式分流与降级（Task 5）', () => {
     });
     const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 1, questionId: 10, studentAnswer: '错', source: 'targeted', judgeSessionKey: 'sp:1:u' });
     expect(r.isCorrect).toBe(false);
-    expect(deps.judgeMode.invalidateLocal).toHaveBeenCalled();
+    expect(deps.judgeMode.invalidateLocal).toHaveBeenCalledWith(1);
     expect(deps.judgeMode.markDegraded).toHaveBeenCalledWith('sp:1:u', 'cloud');
   });
 
@@ -292,7 +292,7 @@ describe('judgeQuestion 按会话模式分流与降级（Task 5）', () => {
     });
     const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 1, questionId: 10, studentAnswer: '错', source: 'targeted', judgeSessionKey: 'sp:1:u' });
     expect(r.method).toBe('self_assess');
-    expect(deps.judgeMode.invalidateLocal).toHaveBeenCalled();
+    expect(deps.judgeMode.invalidateLocal).toHaveBeenCalledWith(1);
     expect(deps.judgeMode.markDegraded).toHaveBeenCalledWith('sp:1:u', 'self_assess');
     expect(deps.judgment.judge).toHaveBeenCalledTimes(2);
   });

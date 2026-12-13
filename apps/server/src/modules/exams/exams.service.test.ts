@@ -351,6 +351,19 @@ describe('ExamsService.submitAnswer', () => {
     });
   });
 
+  it('客观题不解析判题模式（exact 路径不需要），仍走后台判题', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: { ...mk().examSessionsRepo, findById: vi.fn().mockResolvedValue(sessionRow()) },
+      judgeCore: {
+        judgeQuestion: vi.fn().mockResolvedValue({ questionId: 10, isCorrect: true, method: 'exact', errorType: null }),
+      },
+    });
+    await mkSvc(deps).submitAnswer(1, 77, { questionId: 10, answerText: 'A' });
+    expect(deps.judgeMode.resolve).not.toHaveBeenCalled();
+    expect(deps.judgeCore.judgeQuestion).toHaveBeenCalled();
+  });
+
   it('主观题 self_assess 模式（缺省）：不调 judgeCore，落 is_correct=NULL + method=self_assess 即返', async () => {
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),

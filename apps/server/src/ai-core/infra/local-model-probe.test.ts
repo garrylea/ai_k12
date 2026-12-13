@@ -53,6 +53,26 @@ describe('LocalModelProbe', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('markOffline 后 60s 内强制离线且不探测，过期后恢复探测', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    const probe = new LocalModelProbe();
+    probe.markOffline('http://x:1');
+    expect(await probe.isAvailable('http://x:1')).toBe(false);
+    vi.setSystemTime(Date.now() + 59_000);
+    expect(await probe.isAvailable('http://x:1')).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 2_000);
+    expect(await probe.isAvailable('http://x:1')).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('markOffline 空 baseUrl 不缓存任何地址', () => {
+    const probe = new LocalModelProbe();
+    probe.markOffline(null);
+    probe.markOffline(undefined);
+  });
+
   it('离线缓存 60s 内不重复探测', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 503 }));

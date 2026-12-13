@@ -16,7 +16,11 @@ function make(opts: {
   routes?: any[];
   models?: Record<string, any>;
 }) {
-  const probe = { isAvailable: vi.fn().mockResolvedValue(opts.localOk ?? false), invalidate: vi.fn() };
+  const probe = {
+    isAvailable: vi.fn().mockResolvedValue(opts.localOk ?? false),
+    invalidate: vi.fn(),
+    markOffline: vi.fn(),
+  };
   const settingsRepo = {
     getCloudJudgeConsent: vi.fn().mockImplementation(() =>
       opts.consentReadFails
@@ -79,6 +83,20 @@ describe('JudgeModeService', () => {
     const { svc } = make({ localOk: true });
     svc.markDegraded('sp:1:u', 'self_assess');
     expect((await svc.resolve(1, 1, 'sp:1:u')).mode).toBe('self_assess');
+  });
+
+  it('invalidateLocal(subjectId) 把该学科的本地地址强制离线 60s，不清缓存', () => {
+    const { svc, probe } = make({ localOk: true });
+    svc.invalidateLocal(1);
+    expect(probe.markOffline).toHaveBeenCalledWith('http://local:12345');
+    expect(probe.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('invalidateLocal() 无 subject 时退回清缓存（其它调用方行为不变）', () => {
+    const { svc, probe } = make({ localOk: true });
+    svc.invalidateLocal();
+    expect(probe.invalidate).toHaveBeenCalled();
+    expect(probe.markOffline).not.toHaveBeenCalled();
   });
 
   it('cloudAllowed 只看同意+配置', async () => {

@@ -17,6 +17,11 @@ DB_NAME="$(read_env DB_NAME)"; DB_NAME="${DB_NAME:-ai_k12}"
 echo "[judge-mode] 应用迁移 $SQL"
 mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" < "$SQL"
 
+# 迁移含 DDL：按仓库约定收尾跑影子表对账 schema.sql ↔ 线上库。
+# 脚本缺失或执行失败时 set -e 直接中止——单命令 setup 不能静默漏表/漏列。
+echo "[judge-mode] 对账 schema"
+( cd "$ROOT" && python3 tools/db/schema_reconcile.py )
+
 echo "[judge-mode] 补齐 judgment 路由"
 ( cd "$ROOT/apps/server" && npx tsx src/scripts/seed-judgment-routes.ts )
 

@@ -267,7 +267,7 @@ export class JudgeCoreService {
           return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
         } catch (localErr) {
           this.logger.warn(`judgment local failed (q=${q.id}): ${localErr}`);
-          this.judgeMode.invalidateLocal();
+          this.judgeMode.invalidateLocal(Number(q.subject_id));
           if (await this.judgeMode.cloudAllowed(input.studentId, Number(q.subject_id))) {
             try {
               const r = await call('cloud');

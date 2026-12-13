@@ -242,7 +242,10 @@ export class ExamsService {
     // 否则旧结果会覆盖本次新作答。
     const judgeVersion = this.nextJudgeVersion(session.id, q.questionId);
     // 自评（按判题模式：自评模式下主观题不判题）：作答已落库；结果页对照参考答案自评。
-    const mode = await this.resolveJudgeMode(session);
+    // 客观题恒走精确判题、不读判题模式——省掉一次 student_settings 查询与本地探测。
+    const mode = EXACT_ONLY_TYPES.has(q.type)
+      ? ('self_assess' as const)
+      : await this.resolveJudgeMode(session);
     if (selfAssessByMode(mode, q.type)) {
       await this.examSessionsRepo.upsertAnswer({
         sessionId,

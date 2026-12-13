@@ -69,6 +69,11 @@ async function main() {
       ['judgment', rule.subject, resolved.primary, resolved.fallback],
     );
     console.log(`[judgment-routes] 插入 ${rule.subject} -> ${resolved.primary} / ${resolved.fallback ?? '-'}`);
+    if (resolved.primary === 'local' && !resolved.fallback) {
+      console.warn(
+        `[judgment-routes] 警告：${rule.subject} 的云端判题已禁用——配置的云端模型不在 llm_models 中`,
+      );
+    }
   }
   await pool.end();
 }

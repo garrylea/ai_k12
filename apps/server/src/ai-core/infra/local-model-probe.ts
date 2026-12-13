@@ -29,4 +29,10 @@ export class LocalModelProbe {
     if (baseUrl) this.cache.delete(baseUrl);
     else this.cache.clear();
   }
+
+  /** 本地判题失败后：把该 baseUrl 强制缓存为离线 60s（不是简单清缓存）。 */
+  markOffline(baseUrl?: string | null): void {
+    if (!baseUrl) return;
+    this.cache.set(baseUrl, { ok: false, until: Date.now() + 60_000 });
+  }
 }

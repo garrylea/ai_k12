@@ -132,8 +132,10 @@ export class JudgeModeService {
     this.degraded.set(sessionKey, { mode, expiresAt: Date.now() + DEGRADE_TTL_MS });
   }
 
-  invalidateLocal(): void {
-    this.probe.invalidate();
+  invalidateLocal(subjectId?: number): void {
+    const baseUrl = subjectId != null ? this.routeModels(subjectId).localBaseUrl : null;
+    if (baseUrl) this.probe.markOffline(baseUrl);
+    else this.probe.invalidate();
   }
 
   private getDegraded(sessionKey: string): 'cloud' | 'self_assess' | null {
