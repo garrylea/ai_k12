@@ -167,11 +167,11 @@
 
 ### 5.2 考试
 
-- `shouldSelfAssess` 改为基于会话判题模式：
-  - 模式 `self_assess` → 所有非客观题（`!EXACT_ONLY_TYPES`）自评；
-  - 模式 `local` / `cloud` → 非客观题进后台判题，不跳过。
+- 会话判题模式：
+  - 模式 `self_assess` → `short_answer` / `proof` 直接自评；`fill_blank` / `calculation` **仍进 `judgeQuestion` 先归一化判等**，相等判 `exact`、不等才自评（保留程序判等，避免「化学填空逐字相同也不判」）；
+  - 模式 `local` / `cloud` → 全部非客观题进判题。
 - 单题提交：
-  - 自评模式：落 `method='self_assess'`、`is_correct=NULL`（同今天）；
+  - 自评模式：`short_answer` / `proof` 落 `method='self_assess'`、`is_correct=NULL`；`fill_blank` / `calculation` 仍后台 `judgeQuestion`（先归一化判等，不等再自评）；
   - 模型模式：保存优先，后台 `judgeQuestion`；失败 → 立即落 `method='self_assess'`、`is_correct=NULL`（终态自评，**不再作为在途行交卷补判**），并降级本会话；不按错计。
 - 交卷 `finalizeSession`：
   - 无参考答案题（`hasAnswer=0`）→ `no_standard_answer`，优先级最高；
@@ -179,6 +179,8 @@
     - 未作答 → 保持今天的 `self_assess`（不按错计、不入错题本）；
     - 已作答、仍在途（`method IS NULL`）且模式为模型 → 补判；失败 → `self_assess`；
     - 已落 `method='self_assess'`（降级或自评模式）→ **不再补判**，保持自评；
+    - **已判（`is_correct IS NOT NULL`）的题保留原判定**——交卷时会话降级为自评也不覆盖已有 `exact`/`ai` 结果；
+    - 自评模式下 `fill_blank` / `calculation` 仍走补判（归一化判等/不等自评），不直接落自评；
   - 客观题：未作答按错计等既有逻辑不变。
 - 考试结果页的自评入口/恢复逻辑不变（`needsSelfAssessment` 仍由 `method='self_assess'` 派生）。
 

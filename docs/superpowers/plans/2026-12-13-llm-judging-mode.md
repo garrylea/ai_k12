@@ -1756,8 +1756,11 @@ const mode = this.judgeMode
 
 ```ts
 const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
+// 只有真正主观的题型直接自评；fill_blank/calculation 仍交给 judgeQuestion
+// 先做归一化判等（相等 exact、不等才 self_assess），避免「化学填空逐字相同也不判」。
+const SUBJECTIVE_TYPES = new Set(['short_answer', 'proof']);
 export function selfAssessByMode(mode: 'local' | 'cloud' | 'self_assess', type: string): boolean {
-  return mode === 'self_assess' && !EXACT_ONLY_TYPES.has(type);
+  return mode === 'self_assess' && SUBJECTIVE_TYPES.has(type);
 }
 ```
 
@@ -1767,6 +1770,9 @@ export function selfAssessByMode(mode: 'local' | 'cloud' | 'self_assess', type: 
     const mode = this.judgeMode
       ? await this.judgeMode.resolve(session.student_id, session.subject_id, `exam:${session.id}`)
       : { mode: 'self_assess' as const };
+    // 早退自评也要 bump version：让旧后台判题迟到时无法覆盖新 row。
+    // 非自评分支复用同一个 judgeVersion，不要重复 nextJudgeVersion。
+    const judgeVersion = this.nextJudgeVersion(session.id, dto.questionId);
     if (selfAssessByMode(mode.mode, q.type)) {
       // 原 self_assess 写库分支（answerText/isCorrect:null/method:'self_assess'/judgedAt）
       await this.examSessionsRepo.upsertAnswer({
@@ -1793,8 +1799,13 @@ export function selfAssessByMode(mode: 'local' | 'cloud' | 'self_assess', type: 
       // 1. hasAnswer=0：原样不动
       if (Number(q.hasAnswer) === 0) { /* 原分支 */ continue; }
 
-      // 2. 自评模式：所有非客观题（含未作答）落 self_assess
-      if (selfAssessByMode(mode.mode, q.type)) { /* 原自评分支 */ continue; }
+      // 2. 自评模式：short_answer/proof（含未作答）落 self_assess；已判结果不覆盖
+      if (selfAssessByMode(mode.mode, q.type)) {
+        const a0 = byQuestion.get(q.questionId);
+        if (a0 && a0.is_correct !== null) continue;
+        /* 原自评分支 */
+        continue;
+      }
 
       const a = byQuestion.get(q.questionId);
 
