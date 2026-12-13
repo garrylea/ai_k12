@@ -456,6 +456,7 @@ git commit -m "fix(ai-core): 统一模型 baseUrl 归一化，避免探测与调
 ```ts
 import { describe, expect, it, vi } from 'vitest';
 import { JudgeModeService } from './judge-mode.service.js';
+import { getModelConfigRegistry, setModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
 
 const local = { provider: 'local', modelId: 'Qwen3.8-27B', baseUrl: 'http://local:12345', apiKey: 'x' };
 const qwen = { provider: 'qwen', modelId: 'qwen3.8-max', baseUrl: 'https://qwen', apiKey: 'sk-q' };
@@ -549,6 +550,47 @@ describe('JudgeModeService', () => {
     expect(r.needsConsent).toBe(false);
     expect(r.mode).toBe('self_assess');
   });
+
+  it('运行时注册表在调用时生效（不在构造时捕获）', async () => {
+    const fake = registryWith(
+      [{ subject: 'math', primary: 'local', fallback: 'qwen3.8-max' }],
+      { local, 'qwen3.8-max': qwen },
+    );
+    const original = getModelConfigRegistry();
+    setModelConfigRegistry(fake);
+    try {
+      const probe = { isAvailable: vi.fn().mockResolvedValue(false), invalidate: vi.fn() };
+      const settingsRepo = { getCloudJudgeConsent: vi.fn().mockResolvedValue('unasked') };
+      const svc = new JudgeModeService(settingsRepo as any, probe as any);
+      const r = await svc.status(1, 1);
+      expect(r.cloudConfigured).toBe(true);
+      expect(r.cloudModelKey).toBe('qwen3.8-max');
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
+  });
+
+  it('会话降级 cloud 仍需要当前同意', async () => {
+    const denied = make({ localOk: false, consent: 'denied' }).svc;
+    denied.markDegraded('sp:1:u', 'cloud');
+    expect((await denied.resolve(1, 1, 'sp:1:u')).mode).toBe('self_assess');
+
+    const allowed = make({ localOk: false, consent: 'allowed' }).svc;
+    allowed.markDegraded('sp:1:u', 'cloud');
+    expect((await allowed.resolve(1, 1, 'sp:1:u')).mode).toBe('cloud');
+  });
+
+  it('降级 TTL 6h 后失效', async () => {
+    vi.useFakeTimers();
+    try {
+      const { svc } = make({ localOk: true });
+      svc.markDegraded('sp:1:u', 'self_assess');
+      vi.setSystemTime(Date.now() + 6 * 60 * 60 * 1000 + 1);
+      expect((await svc.resolve(1, 1, 'sp:1:u')).mode).toBe('local');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 ```
 
@@ -598,7 +640,9 @@ const DEGRADE_TTL_MS = 6 * 60 * 60 * 1000;
 export class JudgeModeService {
   private readonly logger = new Logger(JudgeModeService.name);
   private readonly probe: LocalModelProbe;
-  private readonly registry: ModelConfigRegistry;
+  private readonly registryIn?: ModelConfigRegistry;
+  private yamlFallback?: ModelConfigRegistry;
+  private readonly warnedMissingRoute = new Set<string>();
   private readonly degraded = new Map<string, { mode: 'cloud' | 'self_assess'; expiresAt: number }>();
 
   constructor(
@@ -607,24 +651,27 @@ export class JudgeModeService {
     @Optional() registryIn?: ModelConfigRegistry,
   ) {
     this.probe = probeIn ?? new LocalModelProbe();
-    this.registry = registryIn ?? getModelConfigRegistry() ?? new ModelConfigRegistry();
+    this.registryIn = registryIn;
+  }
+
+  /**
+   * 运行时注册表必须在**调用时**取：ConfigModule.onModuleInit 才 setModelConfigRegistry，
+   * 而 Nest 先构造全部 provider 再跑 onModuleInit。构造时取会永远拿到 undefined 并回落
+   * YAML，导致 DB/后台配置的 judgment 路由被忽略。
+   */
+  private getRegistry(): ModelConfigRegistry {
+    return this.registryIn
+      ?? getModelConfigRegistry()
+      ?? (this.yamlFallback ??= new ModelConfigRegistry());
   }
 
   async status(studentId: number, subjectId: number): Promise<JudgeModeStatus> {
     const route = this.routeModels(subjectId);
-    const localAvailable = route.localBaseUrl
-      ? await this.probe.isAvailable(route.localBaseUrl)
-      : false;
-    // 同意读取失败：按 unasked 处理但**不弹窗**、本题按自评（spec §11 失败安全）。
-    // 注意不能简单 catch 成 unasked 就完事——那样 needsConsent 会变 true 反而弹窗。
-    let consent: CloudJudgeConsent = 'unasked';
-    let readFailed = false;
-    try {
-      consent = await this.settingsRepo.getCloudJudgeConsent(studentId);
-    } catch (err) {
-      readFailed = true;
-      this.logger.warn(`read cloud_judge_consent failed (student=${studentId}): ${err}`);
-    }
+    const [localAvailable, consentResult] = await Promise.all([
+      this.probeLocal(route.localBaseUrl),
+      this.readConsentSafe(studentId),
+    ]);
+    const { consent, readFailed } = consentResult;
     const needsConsent = !localAvailable && route.cloudConfigured && consent === 'unasked' && !readFailed;
     const mode: JudgeMode = localAvailable
       ? 'local'
@@ -647,7 +694,8 @@ export class JudgeModeService {
     const degraded = sessionKey ? this.getDegraded(sessionKey) : null;
     if (degraded === 'self_assess') return { ...status, mode: 'self_assess' };
     if (degraded === 'cloud') {
-      return { ...status, mode: status.cloudConfigured ? 'cloud' : 'self_assess' };
+      // 降级到云端仍必须满足当前同意；管理员重置为 denied/unasked 后不得继续用云端。
+      return { ...status, mode: status.cloudConfigured && status.consent === 'allowed' ? 'cloud' : 'self_assess' };
     }
     return status;
   }
@@ -656,10 +704,29 @@ export class JudgeModeService {
   async cloudAllowed(studentId: number, subjectId: number): Promise<boolean> {
     const route = this.routeModels(subjectId);
     if (!route.cloudConfigured) return false;
+    const { consent, readFailed } = await this.readConsentSafe(studentId);
+    return !readFailed && consent === 'allowed';
+  }
+
+  /** 同意读取失败：按 unasked 处理但**不弹窗**、本题按自评（spec §11 失败安全）。 */
+  private async readConsentSafe(
+    studentId: number,
+  ): Promise<{ consent: CloudJudgeConsent; readFailed: boolean }> {
     try {
-      return (await this.settingsRepo.getCloudJudgeConsent(studentId)) === 'allowed';
+      return { consent: await this.settingsRepo.getCloudJudgeConsent(studentId), readFailed: false };
     } catch (err) {
       this.logger.warn(`read cloud_judge_consent failed (student=${studentId}): ${err}`);
+      return { consent: 'unasked', readFailed: true };
+    }
+  }
+
+  /** 探测失败一律按离线，不让注入 probe 的意外异常打断 status。 */
+  private async probeLocal(baseUrl: string | null): Promise<boolean> {
+    if (!baseUrl) return false;
+    try {
+      return await this.probe.isAvailable(baseUrl);
+    } catch (err) {
+      this.logger.warn(`local probe failed (baseUrl=${baseUrl}): ${err}`);
       return false;
     }
   }
@@ -694,13 +761,12 @@ export class JudgeModeService {
    * - 路由缺失：默认路由 primary 作云端；全局 models.local 作本地。
    */
   private routeModels(subjectId: number): RouteModels {
-    const snap = this.registry.getSnapshot();
+    const snap = this.getRegistry().getSnapshot();
     const subject = subjectCodeOf(subjectId);
     const rules = snap.routes['judgment'] ?? [];
     const rule = rules.find((r) => r.subject === subject) ?? rules.find((r) => r.subject === '*');
 
-    const pick = (key: string | null | undefined) =>
-      key ? (snap.models[key] as { provider?: string; baseUrl?: string; apiKey?: string } | undefined) : undefined;
+    const pick = (key: string | null | undefined) => (key ? snap.models[key] : undefined);
 
     let localKey: string | null = null;
     let cloudKey: string | null = null;
@@ -714,6 +780,10 @@ export class JudgeModeService {
         else cloudKey ??= key;
       }
     } else {
+      if (!this.warnedMissingRoute.has(subject)) {
+        this.warnedMissingRoute.add(subject);
+        this.logger.warn(`judgment route missing for subject=${subject}; falling back to default cloud model`);
+      }
       const defaultModel = pick(snap.default.primary);
       if (defaultModel && defaultModel.provider !== 'local') cloudKey = snap.default.primary;
       if (snap.models['local']) localKey = 'local';
@@ -757,13 +827,105 @@ import { StudentSettingsRepository } from '../../database/repositories/index.js'
 cd apps/server && npm test -- src/modules/practice/judge-mode.service.test.ts
 ```
 
-Expected: PASS（9 个用例）。
+Expected: PASS（12 个用例）。
 
 - [ ] **Step 6: 提交**
 
 ```bash
 git add apps/server/src/modules/practice/judge-mode.service.ts apps/server/src/modules/practice/judge-mode.service.test.ts apps/server/src/modules/practice/practice.module.ts
 git commit -m "feat(judge): 判题模式解析与会话降级服务"
+```
+
+---
+
+## Task 3b: 管理端路由保存后 reload 运行时注册表
+
+**Files:**
+- Modify: `apps/server/src/modules/admin/admin.module.ts`
+- Test: `apps/server/src/modules/admin/admin.module.test.ts`（新建）
+
+**Why:** `AdminModule` 的 `ModelConfigRegistry` provider 在 provider 构造期求值 `getModelConfigRegistry() ?? new ModelConfigRegistry()`；此时 `ConfigModule.onModuleInit` 还没 set 全局单例，于是注入给 `AdminModelsService` 的是一份**无 deps 的 YAML registry**，`saveRoutes` 的 `reload()` 是空操作。管理员改 `judgment` 路由后，`JudgeModeService`/`JudgmentCapability` 读不到新配置，直到重启。改为每次 `reload()` 都委托给当前全局注册表。
+
+- [ ] **Step 1: 写失败测试**
+
+`apps/server/src/modules/admin/admin.module.test.ts`：
+
+```ts
+import { describe, expect, it, vi } from 'vitest';
+import { createAdminRegistryProxy } from './admin.module.js';
+import { getModelConfigRegistry, setModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
+
+describe('createAdminRegistryProxy', () => {
+  it('reload 委托给当前全局注册表', async () => {
+    const original = getModelConfigRegistry();
+    const reload = vi.fn().mockResolvedValue(undefined);
+    setModelConfigRegistry({ reload } as any);
+    try {
+      await createAdminRegistryProxy().reload();
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
+  });
+
+  it('全局未初始化时 reload 不抛错', async () => {
+    const original = getModelConfigRegistry();
+    setModelConfigRegistry(undefined as any);
+    try {
+      await expect(createAdminRegistryProxy().reload()).resolves.toBeUndefined();
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
+  });
+});
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd apps/server && npm test -- src/modules/admin/admin.module.test.ts
+```
+
+Expected: FAIL（`createAdminRegistryProxy` 不存在）。
+
+- [ ] **Step 3: 实现代理并替换 provider**
+
+`apps/server/src/modules/admin/admin.module.ts`：
+
+```ts
+import { ModelConfigRegistry, getModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
+
+/** 管理端保存路由后必须 reload 运行时全局注册表（ConfigModule.onModuleInit 才创建它）。 */
+export function createAdminRegistryProxy(): Pick<ModelConfigRegistry, 'reload'> {
+  return { reload: () => getModelConfigRegistry()?.reload() ?? Promise.resolve() };
+}
+```
+
+把 providers 里的：
+
+```ts
+{ provide: ModelConfigRegistry, useFactory: () => getModelConfigRegistry() ?? new ModelConfigRegistry() },
+```
+
+替换为：
+
+```ts
+{ provide: ModelConfigRegistry, useFactory: () => createAdminRegistryProxy() },
+```
+
+- [ ] **Step 4: 运行测试并提交**
+
+```bash
+cd apps/server && npm test -- src/modules/admin/admin.module.test.ts src/modules/admin/admin-models.service.test.ts
+```
+
+Expected: PASS。
+
+```bash
+git add apps/server/src/modules/admin/admin.module.ts apps/server/src/modules/admin/admin.module.test.ts
+git commit -m "fix(admin): 路由保存后 reload 运行时注册表
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
 
 ---
@@ -991,11 +1153,23 @@ export interface JudgmentOptions {
 }
 ```
 
-`judge` 方法改为：
+另外，把构造期的 `this.modelRouter = deps?.modelRouter ?? new ModelRouter(getModelConfigRegistry())` 改成**调用期解析**（理由同 Task 3：Nest 先构造 provider、后跑 `ConfigModule.onModuleInit`，构造期取会永久回落 YAML）：
+
+```ts
+export class JudgmentCapability {
+  private readonly modelRouterOverride?: ModelRouter;
+  constructor(deps?: JudgmentCapabilityDeps) {
+    this.modelRouterOverride = deps?.modelRouter;
+    // promptBuilder / modelClient 保持原样
+  }
+```
+
+`judge` 方法改为（注意第一行）：
 
 ```ts
   async judge(request: JudgmentRequest, options: JudgmentOptions = {}): Promise<JudgmentResult> {
-    const routeResult = this.modelRouter.route({
+    const router = this.modelRouterOverride ?? new ModelRouter(getModelConfigRegistry());
+    const routeResult = router.route({
       scene: 'judgment',
       subject: request.subject,
     });
@@ -1056,7 +1230,7 @@ export interface JudgmentOptions {
   }
 ```
 
-在 `judgment.capability.test.ts` 增加：
+在 `judgment.capability.test.ts` 增加（并 import `getModelConfigRegistry, setModelConfigRegistry` from `'../infra/model-config-registry.js'`）：
 
 ```ts
 it('prefer=local/cloud 选择模型；allowFallback=false 不调 fallback', async () => {
@@ -1075,6 +1249,26 @@ it('prefer=local/cloud 选择模型；allowFallback=false 不调 fallback', asyn
   mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
   await cap.judge(judgeRequest, { prefer: 'cloud', allowFallback: false });
   expect(mockChat.mock.calls[0][0].model.modelId).toBe('deepseek-flash');
+});
+
+it('运行时注册表在调用时生效（不在构造时捕获）', async () => {
+  const original = getModelConfigRegistry();
+  setModelConfigRegistry({
+    getSnapshot: () => ({
+      models: { local: primaryModel, 'deepseek-flash': fallbackModel },
+      routes: { judgment: [{ subject: 'math', primary: 'local', fallback: 'deepseek-flash' }] },
+      default: { primary: 'deepseek-flash', fallback: null },
+    }),
+  } as any);
+  try {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient });
+    const r = await cap.judge(judgeRequest);
+    expect(r.isCorrect).toBe(true);
+    expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B');
+  } finally {
+    setModelConfigRegistry(original as any);
+  }
 });
 ```
 
