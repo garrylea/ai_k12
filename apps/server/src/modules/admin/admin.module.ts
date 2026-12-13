@@ -6,6 +6,15 @@ import { AdminChatRepository } from '../../database/repositories/admin-chat.repo
 import { AdminNotificationsRepository } from '../../database/repositories/admin-notifications.repo.js';
 import { AdminsRepository } from '../../database/repositories/admins.repo.js';
 import { ModelConfigRegistry, getModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
+
+/**
+ * 管理端保存模型/路由后必须 reload **运行时**全局注册表。
+ * ConfigModule.onModuleInit 才 setModelConfigRegistry，而 provider factory 在它之前求值，
+ * 构造期捕获会拿到无 deps 的 YAML 实例、reload 成空操作。这里每次 reload 都委托给当前全局。
+ */
+export function createAdminRegistryProxy(): Pick<ModelConfigRegistry, 'reload'> {
+  return { reload: () => getModelConfigRegistry()?.reload() ?? Promise.resolve() };
+}
 import { ModelClient } from '../../ai-core/infra/model-client/index.js';
 import { CommonModule } from '../../common/common.module.js';
 import { SafetyAlertsModule } from '../safety/safety-alerts.module.js';
@@ -34,7 +43,7 @@ import { AdminAlertsService } from './admin-alerts.service.js';
     AdminChatRepository,
     AdminNotificationsRepository,
     AdminsRepository,
-    { provide: ModelConfigRegistry, useFactory: () => getModelConfigRegistry() ?? new ModelConfigRegistry() },
+    { provide: ModelConfigRegistry, useFactory: () => createAdminRegistryProxy() },
     { provide: ModelClient, useFactory: () => new ModelClient() },
     AdminModelsService,
     AdminStaffService,
