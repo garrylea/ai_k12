@@ -757,7 +757,7 @@ import { StudentSettingsRepository } from '../../database/repositories/index.js'
 cd apps/server && npm test -- src/modules/practice/judge-mode.service.test.ts
 ```
 
-Expected: PASS（8 个用例）。
+Expected: PASS（9 个用例）。
 
 - [ ] **Step 6: 提交**
 
