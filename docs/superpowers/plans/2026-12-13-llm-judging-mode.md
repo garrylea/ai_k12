@@ -2666,8 +2666,10 @@ it('结果页待自评项可自评，状态即时更新', async () => {
 `prior && !prior.failed && (inlineSelfAssess || (deferSelfAssess && (prior.method === 'self_assess' || prior.needsSelfAssess === true)))`；
 否则学生回看已答主观题、改答案再提交，后端 409 会被 fire-and-forget catch 记成 `failed`，覆盖原待自评记录。
 **不要**把 defer 下所有已答题都拦掉——客观题重交不会触发自评结算，仍应允许。
+另外加在途兜底：defer 下 `!prior` 但 `submittedRef.has(n)` 且题型非客观（非 choice/multi_choice/true_false）时也拦，
+避免 fire-and-forget 判题结果还没回来就回退重交、后端 409 覆盖。
 
-**结果页自评失败要可见**：`AnswerResultList.handleSelfAssess` 加 `catch`，显示「自评提交失败，请重试」，不要让 reject 变成 unhandled rejection。
+**结果页自评失败要可见且按题归属**：`AnswerResultList.handleSelfAssess` 加 `catch`，用 `{ n, message }` 记录失败（不要全局单值，否则所有主观题行都显示错误），在该题行下显示「自评提交失败，请重试」，不要让 reject 变成 unhandled rejection。
 
 **待自评不能算错**：`remediationWrongIds` 的过滤条件改为
 
