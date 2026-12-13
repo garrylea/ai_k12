@@ -192,10 +192,11 @@ export default function ErrorPracticeRunPage() {
       completeSpecialSession(sessionUid).catch(() => {});
 
       // 仍错的题：递增错题级别（答对的由后端 judge 端点清零，failed 不算答错不 bump）
+      // 待自评（needsSelfAssess）题在自评前还不知道对错，不能先按错 bump。
       const stillWrongIds = (entries ?? [])
         .filter((e) => {
           const r = results[String(e.errorBookId)];
-          return r && !r.isCorrect && !r.failed;
+          return r && !r.isCorrect && !r.failed && r.needsSelfAssess !== true;
         })
         .map((e) => e.errorBookId);
 
@@ -260,6 +261,40 @@ export default function ErrorPracticeRunPage() {
     [entries, sessionUid],
   );
 
+  // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
+  const referenceAnswers = useMemo(
+    () => Object.fromEntries(
+      Object.entries(finalResults ?? {}).map(([n, r]) => [n, r.referenceAnswer ?? null]),
+    ),
+    [finalResults],
+  );
+
+  // 结果页统一自评：落库后把结论写回作答快照，消除「待自评」并即时刷新对错状态。
+  const handleResultSelfAssess = useCallback(async (n: string, assessment: 'correct' | 'incorrect') => {
+    const entry = entryByN.get(n);
+    if (!entry || entry.questionId == null) throw new Error('该题未入库，无法自评');
+    await selfAssessTraining({
+      questionId: entry.questionId, subjectId, assessment, source: 'error_practice', sessionUid,
+    });
+    if (assessment === 'incorrect') {
+      // 保持原内联自评语义：自评做错仍递增错题级别（best-effort，不阻断结果页）
+      await bumpTrainingErrorLevels([entry.errorBookId]).catch(() => {});
+    }
+    setFinalResults((prev) => {
+      if (!prev?.[n]) return prev;
+      return {
+        ...prev,
+        [n]: {
+          ...prev[n],
+          isCorrect: assessment === 'correct',
+          method: 'self_assess',
+          needsSelfAssess: false,
+          selfAssessment: assessment,
+        },
+      };
+    });
+  }, [entryByN, subjectId, sessionUid]);
+
   // mount 读取中 / 空题单（正在被踢回列表页）：不渲染内容
   if (entries == null || entries.length === 0) return null;
 
@@ -281,6 +316,8 @@ export default function ErrorPracticeRunPage() {
                 answers={finalResults ?? {}}
                 initialExplanations={explanations}
                 initialApproaches={approaches}
+                onSelfAssess={handleResultSelfAssess}
+                referenceAnswers={referenceAnswers}
                 onClose={() => navigate(`/student/training/errors${subjectQuery}`)}
                 onExport={() => setPrintOpen(true)}
               />
@@ -297,6 +334,7 @@ export default function ErrorPracticeRunPage() {
                   draftKeyPrefix="errp"
                   variant="embedded"
                   draftDisabled  // 内嵌草稿由页面级草稿面板替代（2026-09-07）
+                  deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
                   enableHint
                   hints={hints}
                   onRequestHint={handleRequestHint}

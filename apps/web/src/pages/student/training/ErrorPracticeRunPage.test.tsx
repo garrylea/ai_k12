@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import ErrorPracticeRunPage from './ErrorPracticeRunPage';
@@ -331,7 +331,7 @@ describe('ErrorPracticeRunPage 会话 uid 与完成端点（Task 10）', () => {
     expect(completeSpecialMock).toHaveBeenCalledWith(arg.sessionUid);
   });
 
-  it('主观题自评带与判题相同的 sessionUid', async () => {
+  it('主观题在结果页自评，带与判题相同的 sessionUid', async () => {
     const proof: TrainingErrorBookEntry = {
       ...ENTRY, errorBookId: 9002, questionId: 102, questionText: '证明题', type: 'proof',
     };
@@ -344,9 +344,11 @@ describe('ErrorPracticeRunPage 会话 uid 与完成端点（Task 10）', () => {
     renderPage();
     await user.type(screen.getByRole('textbox'), '我的证明');
     await user.click(screen.getByRole('button', { name: '提交' }));
-    expect(await screen.findByRole('button', { name: '我做对了' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: '我做对了' }));
+    // 延迟自评：提交后直接进结果页，自评按钮在结果页上
     await screen.findByText('答题结果');
+    expect(screen.getByTestId('result-status-9002')).toHaveAttribute('data-status', 'pending');
+    await user.click(screen.getByRole('button', { name: '我做对了' }));
+    expect(await screen.findByText('已自评：做对了')).toBeInTheDocument();
 
     const uid = (judgeMock.mock.calls[0][0] as Record<string, unknown>).sessionUid;
     expect(selfAssessMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -365,5 +367,70 @@ describe('ErrorPracticeRunPage 会话 uid 与完成端点（Task 10）', () => {
 
     expect(await screen.findByText('答题结果')).toBeTruthy();
     expect(screen.queryByText('判题中，请稍候…')).toBeNull();
+  });
+});
+
+/**
+ * 结果页统一自评（2026-12-13 Task 13）：错题练习不在答题区内联自评，
+ * 判题返回 needsSelfAssessment 后直接进结果页；自评前不得先按错 bump。
+ */
+describe('ErrorPracticeRunPage 结果页统一自评', () => {
+  const PROOF: TrainingErrorBookEntry = {
+    ...ENTRY, errorBookId: 9002, questionId: 102, questionText: '证明题', type: 'proof',
+  };
+
+  beforeEach(() => {
+    judgeMock.mockReset();
+    bumpMock.mockReset();
+    explanationsMock.mockReset();
+    variationsMock.mockReset();
+    selfAssessMock.mockReset();
+    completeSpecialMock.mockReset();
+    bumpMock.mockResolvedValue(undefined);
+    explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    variationsMock.mockResolvedValue({ variations: [] });
+    selfAssessMock.mockResolvedValue({});
+    completeSpecialMock.mockResolvedValue({ completed: true });
+    sessionStorage.setItem('training:errors', JSON.stringify([PROOF]));
+    judgeMock.mockResolvedValue(judged({
+      questionId: 102, isCorrect: null, method: 'self_assess', needsSelfAssessment: true,
+      referenceAnswer: '证明过程',
+    }));
+  });
+
+  /** 作答唯一主观题并落到结果页。 */
+  async function submitProofToResult() {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByRole('textbox'), '我的证明');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await screen.findByText('答题结果');
+    return user;
+  }
+
+  it('待自评题不先按错 bump（初始收尾不调 bump、不查变式），可查看参考答案', async () => {
+    const user = await submitProofToResult();
+
+    expect(screen.getByTestId('result-status-9002')).toHaveAttribute('data-status', 'pending');
+    // 待自评 ≠ 答错：初始 handleFinish 不 bump、也不触发变式查询
+    expect(bumpMock).not.toHaveBeenCalled();
+    expect(variationsMock).not.toHaveBeenCalled();
+
+    // referenceAnswers 由 finalResults 派生：主观题可展开参考答案
+    await user.click(screen.getByRole('button', { name: '查看参考答案' }));
+    expect(screen.getByText('证明过程')).toBeInTheDocument();
+  });
+
+  it('「我做错了」→ 自评落库并递增该错题级别', async () => {
+    const user = await submitProofToResult();
+
+    await user.click(screen.getByRole('button', { name: '我做错了' }));
+
+    await waitFor(() => expect(selfAssessMock).toHaveBeenCalledWith(expect.objectContaining({
+      questionId: 102, subjectId: 1, assessment: 'incorrect', source: 'error_practice',
+    })));
+    expect(await screen.findByText('已自评：做错了')).toBeInTheDocument();
+    // 自评做错保持原内联语义：递增错题级别（key 是 errorBookId，不是 questionId）
+    await waitFor(() => expect(bumpMock).toHaveBeenCalledWith([9002]));
   });
 });

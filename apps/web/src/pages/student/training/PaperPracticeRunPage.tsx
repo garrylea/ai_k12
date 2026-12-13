@@ -234,6 +234,14 @@ export default function PaperPracticeRunPage() {
     [batchResults],
   );
 
+  // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
+  const referenceAnswers = useMemo(
+    () => Object.fromEntries(
+      Object.entries(batchResults ?? {}).map(([n, r]) => [n, r.referenceAnswer ?? null]),
+    ),
+    [batchResults],
+  );
+
   const batchQuestionIds = useMemo(
     () => batchQuestions
       .map((q) => Number(q.n))
@@ -345,6 +353,26 @@ export default function PaperPracticeRunPage() {
       sessionUid: session.sessionUid,
     });
   }, [questionById, session]);
+
+  // 结果页统一自评：落库后 patch batchResults（resultAnswers 由它派生），
+  // 让结果页即时消除「待自评」并刷新对错状态。
+  const handleResultSelfAssess = useCallback(async (n: string, assessment: 'correct' | 'incorrect') => {
+    if (!session) throw new Error('会话数据异常');
+    await selfAssessTraining({
+      questionId: Number(n), subjectId: session.subjectId, assessment,
+      source: 'paper_practice', sessionUid: session.sessionUid,
+    });
+    setBatchResults((prev) => prev ? {
+      ...prev,
+      [n]: {
+        ...prev[n],
+        isCorrect: assessment === 'correct',
+        method: 'self_assess',
+        needsSelfAssess: false,
+        selfAssessment: assessment,
+      },
+    } : prev);
+  }, [session]);
 
   const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]) => {
     const questionIds = batch
@@ -475,6 +503,8 @@ export default function PaperPracticeRunPage() {
             answers={resultAnswers}
             initialExplanations={explanations}
             initialApproaches={approaches}
+            onSelfAssess={handleResultSelfAssess}
+            referenceAnswers={referenceAnswers}
             headerExtra={(
               <div>
                 <CompletionSummary summary={summary} paperTitle={session?.paperTitle ?? ''} />
@@ -590,6 +620,8 @@ export default function PaperPracticeRunPage() {
           answers={resultAnswers}
           initialExplanations={explanations}
           initialApproaches={approaches}
+          onSelfAssess={handleResultSelfAssess}
+          referenceAnswers={referenceAnswers}
           headerExtra={
             error || hasFailed || recordError ? (
               <div className="space-y-2 px-5 py-3 text-sm">
@@ -659,6 +691,7 @@ export default function PaperPracticeRunPage() {
               draftKeyPrefix={`paper-practice-${session.sessionId}`}
               variant="embedded"
               draftDisabled
+              deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
               enableHint
               hints={hints}
               onRequestHint={async (q) => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import PaperPracticeRunPage from './PaperPracticeRunPage';
 import {
@@ -303,5 +304,41 @@ describe('PaperPracticeRunPage', () => {
     expect(completeMock).toHaveBeenCalledWith(88);
     expect(screen.getAllByText('3/3').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '返回试卷列表' })).toBeInTheDocument();
+  });
+
+  /**
+   * 2026-12-13 Task 13：分段练习延后到结果页自评（不在答题区内联自评），
+   * 自评走 paper_practice + 会话 uid，结论即时写回 resultAnswers 派生的快照。
+   */
+  it('主观题在结果页自评（source=paper_practice，带 sessionUid）', async () => {
+    getSessionMock.mockResolvedValue(session({
+      questions: [question({ type: 'proof', options: [] })],
+    }));
+    judgeMock.mockResolvedValue(judged({
+      isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '证明过程',
+    }));
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await user.type(screen.getByRole('textbox'), '我的证明');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    // 提交后直接进结果页，自评按钮由结果页承接
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    expect(screen.getByTestId('result-status-101')).toHaveAttribute('data-status', 'pending');
+
+    await user.click(screen.getByRole('button', { name: '我做对了' }));
+
+    await waitFor(() => expect(selfAssessMock).toHaveBeenCalledWith(expect.objectContaining({
+      questionId: 101,
+      subjectId: 1,
+      assessment: 'correct',
+      source: 'paper_practice',
+      sessionUid: 'paper-practice:7:12:1',
+    })));
+    expect(await screen.findByText('已自评：做对了')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '我做对了' })).toBeNull();
   });
 });
