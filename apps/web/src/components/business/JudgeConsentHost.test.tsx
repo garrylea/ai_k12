@@ -18,8 +18,9 @@ describe('JudgeConsentHost', () => {
     vi.mocked(setJudgeConsent).mockResolvedValue({ consent: 'denied' });
     const resolve = useJudgeConsentStore.getState().resolve!;
     render(<JudgeConsentHost />);
-    expect(screen.getByText('使用云端大模型判题？')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '自己判断' }));
+    expect(screen.getByText('是否允许使用云端大模型？')).toBeTruthy();
+    expect(screen.getByText('开启云端大模型会产生费用')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '不允许' }));
     await waitFor(() => expect(setJudgeConsent).toHaveBeenCalledWith('denied'));
     expect(resolve).toHaveBeenCalled();
   });
@@ -28,7 +29,7 @@ describe('JudgeConsentHost', () => {
     vi.mocked(setJudgeConsent).mockRejectedValue(new Error('write failed'));
     const resolve = useJudgeConsentStore.getState().resolve!;
     render(<JudgeConsentHost />);
-    fireEvent.click(screen.getByRole('button', { name: '自己判断' }));
+    fireEvent.click(screen.getByRole('button', { name: '不允许' }));
     expect(await screen.findByText('保存失败，请重试')).toBeTruthy();
     expect(useJudgeConsentStore.getState().open).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '本轮先自评' }));
@@ -43,11 +44,11 @@ describe('JudgeConsentHost', () => {
     expect(screen.queryByRole('button', { name: '关闭' })).toBeNull();
     const overlay = container.querySelector('.fixed.inset-0') as HTMLElement;
     fireEvent.click(overlay);
-    expect(screen.getByText('使用云端大模型判题？')).toBeTruthy();
+    expect(screen.getByText('是否允许使用云端大模型？')).toBeTruthy();
   });
 
   it('打开时聚焦第一个按钮', () => {
     render(<JudgeConsentHost />);
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '自己判断' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '不允许' }));
   });
 });

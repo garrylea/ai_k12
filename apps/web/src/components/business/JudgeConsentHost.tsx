@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Modal } from '@/components/base';
 import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
-/** 云端判题一次性同意弹窗。不可关闭，必须二选一；写入失败时给出「本轮先自评」逃生口。 */
+/** 云端判题同意弹窗。不可关闭，必须二选一；写入失败时给出「本轮先自评」逃生口。 */
 export function JudgeConsentHost() {
   const open = useJudgeConsentStore((s) => s.open);
   const resolving = useJudgeConsentStore((s) => s.resolving);
@@ -24,11 +24,9 @@ export function JudgeConsentHost() {
         className="space-y-4"
       >
         <h2 id="judge-consent-title" className="text-xl font-semibold text-[var(--text-primary)]">
-          使用云端大模型判题？
+          是否允许使用云端大模型？
         </h2>
-        <p className="text-sm leading-[1.7] text-[var(--text-secondary)]">
-          本地判题模型未启动。使用云端大模型可以自动判断填空、简答等题目；不使用则由你在结果页对照参考答案自评。该选择只需确认一次。
-        </p>
+        <p className="text-xs text-[var(--text-tertiary)]">开启云端大模型会产生费用</p>
         {error && <p className="text-sm text-[var(--error)]">{error}</p>}
         <div className="flex justify-end gap-3 pt-2">
           {error && (
@@ -48,7 +46,7 @@ export function JudgeConsentHost() {
             onClick={() => void choose('denied')}
             className="h-10 px-4 rounded-[var(--radius-button)] border border-[var(--bg-subtle)] text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)] disabled:opacity-50"
           >
-            自己判断
+            不允许
           </button>
           <button
             type="button"
@@ -56,7 +54,7 @@ export function JudgeConsentHost() {
             onClick={() => void choose('allowed')}
             className="h-10 px-4 rounded-[var(--radius-button)] bg-[var(--brand-500)] text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-600)] disabled:opacity-50"
           >
-            使用云端判题
+            允许
           </button>
         </div>
       </div>
