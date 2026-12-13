@@ -107,6 +107,15 @@ vi.mock('@/services/api', async (importOriginal) => {
     // `/research/featured-sets` 页面与 ResearchNav 角标挂载即拉
     listResearchFeaturedSets: vi.fn(),
     getResearchFeaturedPendingCount: vi.fn(),
+    // 训练入口 mount 时会查询云端判题同意：默认无需同意，别在 jsdom 里真发 fetch
+    getJudgeMode: vi.fn().mockResolvedValue({
+      localAvailable: true,
+      cloudConfigured: false,
+      cloudModelKey: null,
+      consent: 'unasked',
+      needsConsent: false,
+      mode: 'local',
+    }),
   };
 });
 

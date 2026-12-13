@@ -8,6 +8,7 @@ import {
   type FeaturedSetPage,
 } from '@/services/api';
 import { parseRunHandoff } from '@/pages/student/training/run-handoff';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /**
  * 个人中心「精选题单」卡片（Task 11）。
@@ -27,6 +28,7 @@ import { parseRunHandoff } from '@/pages/student/training/run-handoff';
 const listFeaturedSetsMock = vi.hoisted(() => vi.fn());
 const getFeaturedUnreadSummaryMock = vi.hoisted(() => vi.fn());
 const openFeaturedSetMock = vi.hoisted(() => vi.fn());
+const getJudgeModeMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
@@ -35,6 +37,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     listFeaturedSets: listFeaturedSetsMock,
     getFeaturedUnreadSummary: getFeaturedUnreadSummaryMock,
     openFeaturedSet: openFeaturedSetMock,
+    getJudgeMode: getJudgeModeMock,
   };
 });
 
@@ -97,6 +100,15 @@ beforeEach(() => {
   listFeaturedSetsMock.mockReset();
   getFeaturedUnreadSummaryMock.mockReset();
   openFeaturedSetMock.mockReset();
+  getJudgeModeMock.mockReset();
+  getJudgeModeMock.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    consent: 'unasked',
+    needsConsent: false,
+    mode: 'local',
+  });
   listFeaturedSetsMock.mockResolvedValue(featuredPage());
   getFeaturedUnreadSummaryMock.mockResolvedValue({ count: 0, latest: null });
   openFeaturedSetMock.mockResolvedValue(PAYLOAD);
@@ -122,6 +134,37 @@ describe('FeaturedSetsCard', () => {
     expect(openFeaturedSetMock).toHaveBeenCalledWith(12);
     expect(router.state.location.search).toContain('subjectId=1');
     expect(router.state.location.search).toContain('returnTo=%2Fstudent%2Ffeatured-sets');
+  });
+
+  it('needsConsent=true：等学生做出选择后才调用 openFeaturedSet', async () => {
+    getJudgeModeMock.mockResolvedValue({
+      localAvailable: true,
+      cloudConfigured: true,
+      cloudModelKey: 'cloud-default',
+      consent: 'unasked',
+      needsConsent: true,
+      mode: 'cloud',
+    });
+
+    const { router } = renderCard();
+    const row = await screen.findByRole('button', { name: /七年级数学精选/ });
+    // act 包住点击：先让 ensure 走到「等待选择」的状态（pending 已置 resolve），
+    // 否则 skip 会在 resolve 落位之前执行，await 永远不 settle。
+    await act(async () => {
+      fireEvent.click(row);
+    });
+
+    // 弹窗等待期间不得开题（全局 host 未挂载，直接驱动 store 完成选择）
+    expect(useJudgeConsentStore.getState().open).toBe(true);
+    expect(openFeaturedSetMock).not.toHaveBeenCalled();
+    await act(async () => {
+      useJudgeConsentStore.getState().skip();
+    });
+
+    await waitFor(() => expect(openFeaturedSetMock).toHaveBeenCalledWith(12));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/student/training/targeted/run'),
+    );
   });
 
   it('交接体能被 TargetedRunPage 的 parseRunHandoff 原样读回（题目/title 不丢）', async () => {

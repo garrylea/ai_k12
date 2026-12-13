@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ExamListPage from './ExamListPage';
 import {
+  createExamSession,
   getExamPapers,
   getExamPaperDetail,
   getPaperPracticeStatuses,
   startPaperPractice,
 } from '@/services/api';
 import { getTrainingSubject } from '@/constants';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /**
  * 考试列表页标题按学科配置渲染（不写学科分支）。
@@ -26,6 +28,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     getExamPaperDetail: vi.fn(),
     getPaperPracticeStatuses: vi.fn(),
     startPaperPractice: vi.fn(),
+    createExamSession: vi.fn(),
     getJudgeMode: getJudgeModeMock,
   };
 });
@@ -34,6 +37,7 @@ const getExamPapersMock = vi.mocked(getExamPapers);
 const getExamPaperDetailMock = vi.mocked(getExamPaperDetail);
 const getPaperPracticeStatusesMock = vi.mocked(getPaperPracticeStatuses);
 const startPaperPracticeMock = vi.mocked(startPaperPractice);
+const createExamSessionMock = vi.mocked(createExamSession);
 
 beforeEach(() => {
   getJudgeModeMock.mockReset();
@@ -58,6 +62,13 @@ beforeEach(() => {
   getPaperPracticeStatusesMock.mockResolvedValue({ items: [] });
   startPaperPracticeMock.mockReset();
   startPaperPracticeMock.mockResolvedValue({ sessionId: 88 });
+  createExamSessionMock.mockReset();
+  createExamSessionMock.mockResolvedValue({
+    sessionId: 99,
+    deadlineAt: '2026-12-13T12:00:00.000Z',
+    remainingSeconds: 5400,
+    questions: [],
+  });
 });
 
 afterEach(() => cleanup());
@@ -135,6 +146,31 @@ describe('ExamListPage 分段练习入口', () => {
     await user.click(screen.getByRole('button', { name: '开始分段练习' }));
     expect(startPaperPracticeMock).toHaveBeenCalledWith(12, 2);
     expect(await screen.findByText('分段练习页')).toBeInTheDocument();
+  });
+
+  it('needsConsent=true：整卷模拟等学生做出选择后才创建考试会话', async () => {
+    getJudgeModeMock.mockResolvedValue({
+      localAvailable: true,
+      cloudConfigured: true,
+      cloudModelKey: 'cloud-default',
+      consent: 'unasked',
+      needsConsent: true,
+      mode: 'cloud',
+    });
+    const user = userEvent.setup();
+    renderAt(1);
+
+    await user.click(await screen.findByText('2025 海淀一模'));
+    await user.click(await screen.findByRole('button', { name: '整卷模拟' }));
+    await user.click(screen.getByRole('button', { name: '开始考试' }));
+
+    // 弹窗等待期间不得创建会话（全局 host 未挂载，直接驱动 store 完成选择）
+    expect(createExamSessionMock).not.toHaveBeenCalled();
+    await act(async () => {
+      useJudgeConsentStore.getState().skip();
+    });
+
+    await waitFor(() => expect(createExamSessionMock).toHaveBeenCalledWith(12, 90));
   });
 
   it('语文不显示分段练习入口', async () => {

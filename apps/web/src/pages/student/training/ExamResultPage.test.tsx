@@ -261,8 +261,9 @@ describe('ExamResultPage 交卷发分庆祝', () => {
 
     renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
 
-    // 成绩卡片区 + 庆祝副标题各一处
-    expect(await screen.findAllByText(/本次无客观题/)).toHaveLength(2);
+    // 成绩卡片区 + 庆祝副标题各一处。findAllByText 只等到「至少 1 个」就返回，
+    // 庆祝层晚一拍时会误得 1，必须用 waitFor 等两处都渲染完。
+    await waitFor(() => expect(screen.getAllByText(/本次无客观题/)).toHaveLength(2));
     expect(screen.getAllByText(/待自评 3 题/)).toHaveLength(2);
     expect(screen.queryByText(/正确率 0%/)).toBeNull();
     expect(screen.queryByText('客观题答对')).toBeNull();
@@ -282,7 +283,7 @@ describe('ExamResultPage 交卷发分庆祝', () => {
 
     renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
 
-    expect(await screen.findAllByText(/本次无客观题/)).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByText(/本次无客观题/)).toHaveLength(2));
     expect(screen.queryByText(/待自评 \d+ 题/)).toBeNull();
     expect(screen.queryByText(/客观题 0\/0/)).toBeNull();
     expect(screen.queryByText(/正确率 0%/)).toBeNull();

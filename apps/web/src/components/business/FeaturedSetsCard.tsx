@@ -13,6 +13,7 @@ import {
   featuredRunPath,
   saveFeaturedRunHandoff,
 } from '@/pages/student/training/featured-run';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /**
  * 精选题单完整列表（浅停留页独立 Tab）。
@@ -40,6 +41,8 @@ export default function FeaturedSetsCard() {
   const [unread, setUnread] = useState<FeaturedUnreadSummary | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
   const [openFailed, setOpenFailed] = useState(false);
+  // 云端判题首次开题前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,6 +80,7 @@ export default function FeaturedSetsCard() {
     setOpeningId(item.publicationId);
     setOpenFailed(false);
     try {
+      await ensureJudgeConsent(item.subjectId);
       const payload = await openFeaturedSet(item.publicationId);
       saveFeaturedRunHandoff(payload);
       navigate(featuredRunPath(payload));
