@@ -2945,6 +2945,8 @@ git commit -m "feat(web): 变式与补偿统一结果页自评"
 
 - 「客观题总数」用 `summary.objectiveCount ?? (summary.totalCount - (summary.subjectiveCount ?? 0))`。
 - 「主观题（自评）」文案改「待自评」。
+- **全主观卷**（`objectiveTotal === 0` 且 `totalCount > 0`）：庆祝副标题与成绩卡片区改为中性文案「本次无客观题」+（有 `subjectiveCount` 时）「待自评 N 题」，不要渲染「客观题 0/0 · 正确率 0%」。
+- 庆祝横幅的 `客观题 correctCount/totalCount` 分母也用 `objectiveTotal(summary)`。
 
 - [ ] **Step 3: 测试**
 
