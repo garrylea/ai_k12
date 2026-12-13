@@ -62,6 +62,15 @@ async function renderLoaded() {
   await waitFor(() => expect(screen.getByTestId('mineru-config')).toBeInTheDocument());
 }
 
+describe('AdminModelsPage：judgment 路由提示', () => {
+  it('提示 judgment 的备选模型是该学科云端判题模型', async () => {
+    await renderLoaded();
+    expect(
+      screen.getByText(/judgment 场景的「备选模型」即该学科云端判题模型/),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('AdminModelsPage：识图（MinerU）配置块', () => {
   it('渲染库里的配置：token 只显示掩码，不出现明文', async () => {
     await renderLoaded();

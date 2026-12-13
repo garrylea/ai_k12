@@ -432,7 +432,12 @@ export default function AdminModelsPage() {
       {/* 下半：场景路由 */}
       <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-          <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>场景路由</h2>
+          <div>
+            <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>场景路由</h2>
+            <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              judgment 场景的「备选模型」即该学科云端判题模型；主模型建议 local。
+            </p>
+          </div>
           <Button variant="secondary" size="sm" loading={routesSaving} onClick={handleSaveRoutes}>保存路由表</Button>
         </div>
         <div className="overflow-x-auto">
