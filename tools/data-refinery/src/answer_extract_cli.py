@@ -197,10 +197,11 @@ def main(argv=None) -> int:
         answers = strategy.extract_answers(text, md_path)
     else:
         extractor = getattr(strategy, "extract_answers_with_numbers", None)
-        if not callable(extractor):
-            print(f"错误：学科 {subject} 不支持纯答案解析", file=sys.stderr)
-            return 2
-        answers = extractor(text, md_path, question_numbers)
+        answers = (
+            extractor(text, md_path, question_numbers)
+            if callable(extractor)
+            else strategy.extract_answers(text, md_path)
+        )
     title = paper_title(rel_md, text)
     # 规则抽不到答案、但答案区确实存在时，让本地 LLM 做最后一次缺口抽取。
     # 只补空、证据必须来自原文；失败/非本地模型时原样返回。

@@ -885,7 +885,7 @@ class TestAnswersFileEntry:
         assert "--paper-id 420" in out
 
     def _run_pdf(self, monkeypatch, tmp_path, *, dry_run=False, paper_id=None,
-                 rows=None, with_md=True):
+                 rows=None, with_md=True, question_numbers=None):
         import answer_extract_cli
         import answer_importer_cli
 
@@ -902,6 +902,12 @@ class TestAnswersFileEntry:
                               mineru_bin="mineru", mineru_timeout=1, mineru_token=None)
         monkeypatch.setattr(import_cli.RefineryConfig, "from_env",
                             staticmethod(lambda *a, **k: cfg))
+        numbers = [1, 2, 3] if question_numbers is None else list(question_numbers)
+        monkeypatch.setattr(
+            import_cli,
+            "_lookup_paper_question_numbers",
+            lambda _cfg, _pid: numbers,
+        )
         lookup_kw = []
         self._stub_lookup(monkeypatch, self.DEFAULT_ROWS if rows is None else rows,
                           lookup_kw)
@@ -925,6 +931,7 @@ class TestAnswersFileEntry:
         assert extract_calls == [[
             "--input-dir", str(md.parent), "--file", "八中试卷答案",
             "--subject", "chinese", "--out", str(doc),
+            "--question-numbers", "1,2,3",
         ]]
         assert import_calls == [[
             "--doc", str(doc), "--paper-id", "420", "--apply", "--yes",
@@ -949,6 +956,18 @@ class TestAnswersFileEntry:
             monkeypatch, tmp_path, rows=[])
         assert rc == 2
         assert extract_calls == [] and import_calls == []  # 定位失败不浪费 MinerU
+
+    def test_pdf_answers_passes_database_question_numbers(
+        self, monkeypatch, tmp_path
+    ):
+        rc, _, extract_calls, _, _ = self._run_pdf(
+            monkeypatch, tmp_path, question_numbers=[1, 2, 3],
+        )
+
+        assert rc == 0
+        assert "--question-numbers" in extract_calls[0]
+        index = extract_calls[0].index("--question-numbers")
+        assert extract_calls[0][index + 1] == "1,2,3"
 
 
 def test_answers_only_output_does_not_mention_scope_flags(monkeypatch, tmp_path, capsys):

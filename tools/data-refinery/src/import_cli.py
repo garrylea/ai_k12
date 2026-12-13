@@ -607,6 +607,31 @@ def _lookup_paper_id(cfg, keyword: str) -> int | None:
     return rows[0][0] if len(rows) == 1 else None
 
 
+def _lookup_paper_question_numbers(cfg, paper_id: int) -> list[int]:
+    """按卷面顺序读取 answer importer 使用的 question_no 清单。"""
+    import pymysql
+
+    conn = pymysql.connect(
+        host=cfg.db_host, port=cfg.db_port, user=cfg.db_user,
+        password=cfg.db_pass, database=cfg.db_name, charset="utf8mb4",
+        connect_timeout=5,
+    )
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT question_no FROM ("
+                " SELECT DISTINCT pq.question_no, pq.group_order, q.sub_no"
+                " FROM paper_questions pq"
+                " JOIN questions q ON q.id=pq.question_id"
+                " WHERE pq.paper_id=%s"
+                ") t ORDER BY group_order, sub_no, question_no",
+                (paper_id,),
+            )
+            return [int(row[0]) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
 # 答案文件名 → 试卷名：与 answer_merger._answer_name_variants（试卷 → 答案名）
 # 互为反向，后缀表同源、最长优先剥一次。
 _ANSWER_SUFFIXES = ("（答案）", "(答案)", "-答案", "_答案", "答案")
@@ -726,6 +751,19 @@ def _run_pdf_answers(args, pdf: Path, importer_main) -> int:
     print(f"[匹配] 依据={basis} → paper_id={paper_id}", flush=True)
 
     try:
+        question_numbers = _lookup_paper_question_numbers(cfg, paper_id)
+    except Exception as exc:
+        print(
+            f"[ERROR] 读取试卷 #{paper_id} 题号失败："
+            f"{type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return 2
+    if not question_numbers:
+        print(f"[ERROR] 试卷 #{paper_id} 没有可回写的题号，已停止", flush=True)
+        return 2
+
+    try:
         md_path, rel = _pdf_answer_md(cfg, pdf)
     except ValueError as e:
         print(f"[ERROR] {e}", flush=True)
@@ -741,6 +779,7 @@ def _run_pdf_answers(args, pdf: Path, importer_main) -> int:
     rc = extract_main([
         "--input-dir", str(md_path.parent), "--file", md_path.stem,
         "--subject", subject, "--out", str(doc),
+        "--question-numbers", ",".join(map(str, question_numbers)),
     ])
     if rc not in (None, 0):
         print(f"[ERROR] 答案提取失败（返回 {rc}），已停止", flush=True)
