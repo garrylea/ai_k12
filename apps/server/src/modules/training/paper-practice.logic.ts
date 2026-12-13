@@ -49,11 +49,8 @@ function isQuestionComplete(
   const answer = answers.get(questionId);
   if (!answer?.judgedAt) return false;
   if (answer.method === 'self_assess') {
-    // 主观题一经提交即为终态（未确认前默认判错）：分组、进度与批次记录不能
-    // 被可选的「确认」阻塞；结果页仍可自评，结算时再更新答案记录。
     return answer.selfAssessState === 'confirmed_correct'
-      || answer.selfAssessState === 'confirmed_incorrect'
-      || answer.selfAssessState === 'default_incorrect';
+      || answer.selfAssessState === 'confirmed_incorrect';
   }
   return true;
 }

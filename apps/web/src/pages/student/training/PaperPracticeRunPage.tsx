@@ -5,7 +5,7 @@ import { CloseIcon, NextGroupIcon } from '@/components/business/answer/resultNav
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
 import { RunExitGuard } from '@/components/business/answer/RunExitGuard';
 import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
-import { BackButton, Button, Card } from '@/components/base';
+import { BackButton, Button, Card, toast } from '@/components/base';
 import { CelebrationOverlay } from '@/components/business';
 import { DraftIconButton, DraftPanel } from '@/components/business/DraftPanel';
 import RecommendFeaturedSetButton from '@/components/business/RecommendFeaturedSetButton';
@@ -393,7 +393,7 @@ export default function PaperPracticeRunPage() {
     }
   }, [sid]);
 
-  const handleFinish = useCallback(async (results: Record<string, RunnerAnswerRecord>) => {
+  const handleFinish = useCallback((results: Record<string, RunnerAnswerRecord>) => {
     guardRef.current = false;
     const completedBatch = questions;
     setBatchQuestions(completedBatch);
@@ -404,8 +404,9 @@ export default function PaperPracticeRunPage() {
     setError(null);
     setPhase('batch_result');
 
-    // 本组记录延后到结果页自评之后再保存（见 continueNext）：自评模式下
-    // 服务端要等答案落库为终态，记录才不会被判为“本组尚未完成”。
+    // 只负责渲染结果页与拉解析；保存本组记录、抽下一组/整卷结算一律推迟到
+    // 结果页自评完成、学生点“继续下一组”之后（见 advanceAfterResult）。
+    // 自评模式下未确认的 default_incorrect 仍属未完成，提前记组会 409 并重抽同组。
 
     // 结果页先渲染；解析只读库中已有内容，到达后再合并，不能挡住“继续下一组”。
     const wrongQuestionIds: number[] = [];
@@ -438,35 +439,10 @@ export default function PaperPracticeRunPage() {
           // 解析拉取失败只影响“查看解析”入口，不影响结果列表与继续作答。
         });
     }
+  }, [questions]);
 
-    try {
-      const next = await getPaperPracticeSession(sid);
-      setSession(next);
-      if (next.status === 'completed' || next.needsCompletion) {
-        // 最后一组不会走 continueNext；server 已把 default_incorrect 视为 complete，
-        // 这里补写 batch record（correctCount 为默认值快照，可接受）。
-        void saveBatchRecord(completedBatch);
-      }
-      if (next.status === 'completed') {
-        setCompletion(next.summary ? { completed: true, summary: next.summary } : null);
-        setPhase('completed');
-      } else if (next.needsCompletion) {
-        await runComplete();
-      } else {
-        setPhase('batch_result');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
-      setPhase('batch_result');
-    }
-  }, [questions, runComplete, saveBatchRecord, sid]);
-
-  const continueNext = useCallback(async () => {
-    // 结果页自评已完成（或学生选择不确认），此时再保存本组记录：
-    // 自评模式下 default_incorrect 已是终态，服务端不会再判“本组尚未完成”。
-    if (recordingBatch) return;
-    const saved = await saveBatchRecord(batchQuestions);
-    if (!saved) return; // 留在结果页，BatchRecordNotice 提供重试
+  // 判题失败时“重新作答本组”：不保存记录、不取下一组，原题重新跑一遍。
+  const resetBatchForRetry = useCallback(() => {
     guardRef.current = true;
     setBatchResults(null);
     setBatchQuestions([]);
@@ -477,7 +453,30 @@ export default function PaperPracticeRunPage() {
     setRecordError(false);
     setRunnerKey((key) => key + 1);
     setPhase('answering');
-  }, [batchQuestions, recordingBatch, saveBatchRecord]);
+  }, []);
+
+  // 结果页主操作：自评已确认后保存本组记录 → 抽下一组 / 完成整卷 / 进入下一组。
+  const advanceAfterResult = useCallback(async () => {
+    if (recordingBatch) return;
+    // 必须先保存：服务端要求本组每道题都已确认（主观题未确认视为未完成）。
+    const saved = await saveBatchRecord(batchQuestions);
+    if (!saved) return; // 留在结果页，BatchRecordNotice 提供重试
+    try {
+      const next = await getPaperPracticeSession(sid);
+      setSession(next);
+      if (next.status === 'completed') {
+        setCompletion(next.summary ? { completed: true, summary: next.summary } : null);
+        setPhase('completed');
+      } else if (next.needsCompletion) {
+        await runComplete();
+      } else {
+        resetBatchForRetry();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
+      // 留在结果页，主按钮显示“重试加载”。
+    }
+  }, [batchQuestions, recordingBatch, resetBatchForRetry, runComplete, saveBatchRecord, sid]);
 
   const exitToList = () => {
     guardRef.current = false;
@@ -628,6 +627,7 @@ export default function PaperPracticeRunPage() {
 
     const records = Object.values(batchResults ?? {});
     const hasFailed = records.some((r) => r.failed);
+    const pendingSelfAssessCount = records.filter((r) => r.needsSelfAssess === true).length;
     return (
       <div className="student-theme-container" data-theme="student-day" data-school="junior">
         <AnswerResultList
@@ -638,7 +638,7 @@ export default function PaperPracticeRunPage() {
           onSelfAssess={handleResultSelfAssess}
           referenceAnswers={referenceAnswers}
           headerExtra={
-            error || hasFailed || recordError ? (
+            error || hasFailed || recordError || pendingSelfAssessCount > 0 ? (
               <div className="space-y-2 px-5 py-3 text-sm">
                 {recordError && (
                   <BatchRecordNotice
@@ -646,10 +646,15 @@ export default function PaperPracticeRunPage() {
                     onRetry={() => void saveBatchRecord(batchQuestions)}
                   />
                 )}
+                {pendingSelfAssessCount > 0 && (
+                  <p className="text-[var(--warning)]">
+                    还有 {pendingSelfAssessCount} 题未自评，完成后才能继续
+                  </p>
+                )}
                 {error && <p className="text-[var(--error)]">{error}</p>}
                 {hasFailed && (
                   <p className="text-[var(--text-secondary)]">
-                    有题目未完成判定，可稍后从第一道未完成题继续。
+                    有题目未完成判定，请重新作答本组。
                   </p>
                 )}
               </div>
@@ -672,12 +677,23 @@ export default function PaperPracticeRunPage() {
             </div>
           )}
           onClose={() => {
-            if (error) void load();
-            else void continueNext();
+            if (error) {
+              void advanceAfterResult();
+              return;
+            }
+            if (pendingSelfAssessCount > 0) {
+              toast('info', '请先完成本组自评');
+              return;
+            }
+            if (hasFailed) {
+              resetBatchForRetry();
+              return;
+            }
+            void advanceAfterResult();
           }}
-          primaryLabel={error ? '重试加载' : '继续下一组'}
-          primaryIcon={error ? undefined : <NextGroupIcon />}
-          primaryIconOnly={!error}
+          primaryLabel={error ? '重试加载' : hasFailed ? '重新作答本组' : '继续下一组'}
+          primaryIcon={error || hasFailed ? undefined : <NextGroupIcon />}
+          primaryIconOnly={!error && !hasFailed}
         />
       </div>
     );

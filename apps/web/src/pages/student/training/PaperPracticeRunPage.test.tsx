@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { ToastContainer } from '@/components/base';
 import PaperPracticeRunPage from './PaperPracticeRunPage';
 import {
   completePaperPractice,
@@ -91,7 +92,15 @@ function judged(overrides: Partial<JudgeResult> = {}): JudgeResult {
 function renderPage() {
   const router = createMemoryRouter(
     [
-      { path: '/student/training/paper-practice/run/:sessionId', element: <PaperPracticeRunPage /> },
+      {
+        path: '/student/training/paper-practice/run/:sessionId',
+        element: (
+          <>
+            <PaperPracticeRunPage />
+            <ToastContainer />
+          </>
+        ),
+      },
       { path: '/student/training/exam', element: <div>考试列表</div> },
     ],
     { initialEntries: ['/student/training/paper-practice/run/88?subjectId=1'] },
@@ -308,11 +317,14 @@ describe('PaperPracticeRunPage', () => {
     await submitCurrentChoice();
 
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
-    expect((await screen.findAllByText('整卷完成')).length).toBeGreaterThan(0);
-    expect(completeMock).toHaveBeenCalledWith(88);
-    // 最后一组不走 continueNext，完成路径补写 batch record（恰好一次）。
+    // 结果页不提前取下一组；点“继续下一组”后才保存并结算。
+    expect(getSessionMock).toHaveBeenCalledTimes(1);
+    expect(completeMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '继续下一组' }));
     await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101]));
+    await waitFor(() => expect(completeMock).toHaveBeenCalledWith(88));
     expect(recordGroupMock).toHaveBeenCalledTimes(1);
+    expect((await screen.findAllByText('整卷完成')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('3/3').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '返回试卷列表' })).toBeInTheDocument();
   });
@@ -378,8 +390,14 @@ describe('PaperPracticeRunPage', () => {
     await user.click(screen.getByRole('button', { name: '提交' }));
 
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
-    // 自评前不应先保存本组记录。
+    expect(await screen.findByText('还有 1 题未自评，完成后才能继续')).toBeInTheDocument();
+
+    // 未自评就点主按钮：提示、不保存、不取下一组。
+    await user.click(screen.getByRole('button', { name: '继续下一组' }));
+    expect(await screen.findByText('请先完成本组自评')).toBeInTheDocument();
     expect(recordGroupMock).not.toHaveBeenCalled();
+    expect(getSessionMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('答题结果')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '我做对了' }));
     await waitFor(() => expect(selfAssessMock).toHaveBeenCalled());
@@ -389,8 +407,75 @@ describe('PaperPracticeRunPage', () => {
     await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101]));
     expect(recordGroupMock.mock.invocationCallOrder[0])
       .toBeGreaterThan(selfAssessMock.mock.invocationCallOrder[0]);
-    // 服务端修好后 getSession 抽到下一组，同一题不会被再次提交。
+    // 自评确认后 getSession 才抽到下一组，同一题不会被再次提交。
     expect(await screen.findByText('第 2 题')).toBeInTheDocument();
     expect(judgeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('最后一组也是自评完成后再保存并结算', async () => {
+    getSessionMock
+      .mockResolvedValueOnce(session({
+        questions: [question({ type: 'proof', options: [] })],
+      }))
+      .mockResolvedValueOnce(session({ needsCompletion: true, questions: [] }));
+    judgeMock.mockResolvedValue(judged({
+      isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '证明过程',
+    }));
+    completeMock.mockResolvedValue({
+      completed: true,
+      summary: {
+        completedQuestionCount: 3,
+        totalQuestionCount: 3,
+        objectiveCorrectCount: 2,
+        objectiveTotalCount: 2,
+        selfAssessmentCount: 1,
+        unscoredCount: 0,
+      },
+      points: { pointsAwarded: 50, balance: 150, totalEarned: 150, levelUp: null },
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await user.type(screen.getByRole('textbox'), '我的证明');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '继续下一组' }));
+    // 自评未完成时不允许结算。
+    expect(recordGroupMock).not.toHaveBeenCalled();
+    expect(completeMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '我做对了' }));
+    await waitFor(() => expect(selfAssessMock).toHaveBeenCalled());
+
+    await user.click(screen.getByRole('button', { name: '继续下一组' }));
+
+    // 顺序：自评落库 → 保存本组 → getSession → 整卷结算，不会在完成页撞 409。
+    await waitFor(() => expect(completeMock).toHaveBeenCalledWith(88));
+    expect(recordGroupMock).toHaveBeenCalledWith(88, [101]);
+    expect(selfAssessMock.mock.invocationCallOrder[0])
+      .toBeLessThan(recordGroupMock.mock.invocationCallOrder[0]);
+    expect(recordGroupMock.mock.invocationCallOrder[0])
+      .toBeLessThan(completeMock.mock.invocationCallOrder[0]);
+    expect((await screen.findAllByText('整卷完成')).length).toBeGreaterThan(0);
+  });
+
+  it('判题失败时主按钮重新作答本组，不保存记录', async () => {
+    getSessionMock.mockResolvedValue(session());
+    judgeMock.mockRejectedValue(new Error('judge unavailable'));
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await submitCurrentChoice();
+
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    expect(await screen.findByText('有题目未完成判定，请重新作答本组。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新作答本组' }));
+
+    expect(await screen.findByText('第 1 题')).toBeInTheDocument();
+    expect(recordGroupMock).not.toHaveBeenCalled();
+    expect(getSessionMock).toHaveBeenCalledTimes(1);
   });
 });
