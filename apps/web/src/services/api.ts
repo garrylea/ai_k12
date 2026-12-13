@@ -1452,14 +1452,16 @@ export interface JudgeModeStatus {
   mode: 'local' | 'cloud' | 'self_assess';
 }
 
+export type JudgeConsentChoice = 'allowed' | 'denied';
+
 export function getJudgeMode(subjectId: number): Promise<JudgeModeStatus> {
   return fetchApi<JudgeModeStatus>(`/training/judge-mode?subjectId=${subjectId}`);
 }
 
 export function setJudgeConsent(
-  consent: 'allowed' | 'denied',
-): Promise<{ consent: 'allowed' | 'denied' }> {
-  return fetchApi<{ consent: 'allowed' | 'denied' }>('/training/judge-consent', {
+  consent: JudgeConsentChoice,
+): Promise<{ consent: JudgeConsentChoice }> {
+  return fetchApi<{ consent: JudgeConsentChoice }>('/training/judge-consent', {
     method: 'POST',
     body: JSON.stringify({ consent }),
   });
