@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ExamsService, computeRecommendedDuration, shouldSelfAssess } from './exams.service';
+import { describe, it, expect, vi } from 'vitest';
+import { ExamsService, computeRecommendedDuration, selfAssessByMode } from './exams.service';
 
 const mk = (overrides: any = {}) => ({
   examPapersRepo: {
@@ -35,10 +35,17 @@ const mk = (overrides: any = {}) => ({
   events: {
     track: vi.fn(),
   },
+  // 判题模式：缺省按自评（无本地模型、无云端同意时的生产行为）
+  judgeMode: {
+    resolve: vi.fn().mockResolvedValue({ mode: 'self_assess', cloudConfigured: false }),
+    cloudAllowed: vi.fn(),
+    markDegraded: vi.fn(),
+    invalidateLocal: vi.fn(),
+  },
   ...overrides,
 });
 const mkSvc = (deps: ReturnType<typeof mk>) =>
-  new ExamsService(deps.examPapersRepo, deps.examSessionsRepo, deps.judgeCore, deps.mainErrorRepo, deps.selfAssessRepo, deps.pointsService, deps.events);
+  new ExamsService(deps.examPapersRepo, deps.examSessionsRepo, deps.judgeCore, deps.mainErrorRepo, deps.selfAssessRepo, deps.pointsService, deps.events, deps.judgeMode);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -49,12 +56,6 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-
-// 判题体系重构：subjectiveJudgeMode 读 JUDGE_SUBJECTIVE_MODE（缺省 self_assess）。
-// 设过 ai 的用例在 afterEach 清理，避免污染其它用例（铁律：模式间互不串扰）。
-afterEach(() => {
-  delete process.env.JUDGE_SUBJECTIVE_MODE;
-});
 
 /** 会话测试公共 fixtures。 */
 const paperRow = { id: 5, subject_id: 1, title: '2025 年期末卷', year: 2025, district: '海淀', exam_type: '期末', grade_band: 'junior', question_count: 3 };
@@ -83,6 +84,15 @@ const papersRepoWithPaper = () => ({
   findById: vi.fn().mockResolvedValue(paperRow),
   findQuestionsByPaperId: vi.fn().mockResolvedValue(paperQuestions),
 });
+/** papersRepo mock：试卷存在 + 指定题单。 */
+const papersRepoWith = (questions: any[]) => ({
+  findPapers: vi.fn().mockResolvedValue([]),
+  findById: vi.fn().mockResolvedValue(paperRow),
+  findQuestionsByPaperId: vi.fn().mockResolvedValue(questions),
+});
+/** q11 换成客观题型，用于「客观题未答按错计」用例（fill_blank 在自评模式会走自评）。 */
+const objectiveSecondQuestion = { ...paperQuestions[1], type: 'choice', text: '选择题 2' };
+const questionsWithObjectiveSecond = () => [paperQuestions[0], objectiveSecondQuestion, paperQuestions[2]];
 
 describe('ExamsService.listPapers', () => {
   it('透传筛选参数给 repo', async () => {
@@ -357,13 +367,16 @@ describe('ExamsService.submitAnswer', () => {
     expect(r).toEqual({ saved: true });
   });
 
-  it('主观题 ai 模式：行为与旧版一致——judgeQuestion 正常判题并落完整结果', async () => {
-    process.env.JUDGE_SUBJECTIVE_MODE = 'ai';
+  it('主观题 local/cloud 模式：judgeQuestion 正常判题并落完整结果', async () => {
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
       examSessionsRepo: { ...mk().examSessionsRepo, findById: vi.fn().mockResolvedValue(sessionRow()) },
       judgeCore: {
         judgeQuestion: vi.fn().mockResolvedValue({ questionId: 12, isCorrect: true, method: 'ai', errorType: null, errorBookId: undefined }),
+      },
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }),
       },
     });
     const r = await mkSvc(deps).submitAnswer(1, 77, { questionId: 12, answerText: '因为 AB 平行...' });
@@ -621,7 +634,7 @@ describe('ExamsService.submit', () => {
       is_correct: isCorrect, method, analysis: null, error_type: null, judged_at: isCorrect == null && method == null ? null : new Date(),
     });
     const deps = mk({
-      examPapersRepo: papersRepoWithPaper(),
+      examPapersRepo: papersRepoWith(questionsWithObjectiveSecond()),
       examSessionsRepo: {
         ...mk().examSessionsRepo,
         findById: vi.fn().mockResolvedValue(sessionRow()),
@@ -648,12 +661,15 @@ describe('ExamsService.submit', () => {
     });
     expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(77);
     // 汇总只算客观题：1/2 = 50，主观 1 题单列
-    expect(r).toEqual({ correctCount: 1, totalCount: 3, accuracy: 50, subjectiveCount: 1, partialCount: 0, unscoredCount: 0 });
+    expect(r).toEqual({
+      correctCount: 1, totalCount: 3, accuracy: 50, objectiveCount: 2,
+      subjectiveCount: 1, partialCount: 0, unscoredCount: 0,
+    });
   });
 
   it('I-2 find-or-create：已有未清错题（error_practice/前次考试）-> 复用既有行，不重复 create', async () => {
     const deps = mk({
-      examPapersRepo: papersRepoWithPaper(),
+      examPapersRepo: papersRepoWith(questionsWithObjectiveSecond()),
       examSessionsRepo: {
         ...mk().examSessionsRepo,
         findById: vi.fn().mockResolvedValue(sessionRow()),
@@ -687,10 +703,16 @@ describe('ExamsService.submit', () => {
       judgeCore: {
         judgeQuestion: vi.fn().mockResolvedValue({ questionId: 11, isCorrect: true, method: 'exact', errorType: null, errorBookId: undefined }),
       },
+      // 在途题补判只在模型模式（local/cloud）发生；self_assess 模式会直接落自评
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }),
+      },
     });
     const r = await mkSvc(deps).submit(1, 77);
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({
       studentId: 1, subjectId: 1, questionId: 11, studentAnswer: '2/3', source: 'exam', sourceRefId: 77,
+      judgeSessionKey: 'exam:77',
     });
     expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 77, questionId: 11, answerText: '2/3', isCorrect: 1, method: 'exact',
@@ -699,11 +721,50 @@ describe('ExamsService.submit', () => {
     expect(deps.mainErrorRepo.create).not.toHaveBeenCalled();
     expect(r.totalCount).toBe(3);
     expect(r.subjectiveCount).toBe(1);
+    expect(r.objectiveCount).toBe(1);
   });
 
-  it('在途题补判失败 -> method=failed 按错计 + 入错题本', async () => {
+  it('非客观题在途补判失败 -> 降级自评（不按错计、不入错题本）', async () => {
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow()),
+        findAnswersBySession: vi.fn().mockResolvedValue([
+          { id: 2, session_id: 77, question_id: 11, question_order: 2, answer_text: 'x', is_correct: null, method: null, analysis: null, error_type: null, judged_at: null },
+        ]),
+      },
+      judgeCore: { judgeQuestion: vi.fn().mockRejectedValue(new Error('LLM down')) },
+      // 在途补判只在模型模式发生
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }),
+      },
+    });
+    const r = await mkSvc(deps).submit(1, 77);
+    // q11（fill_blank，非客观）补判异常 -> self_assess，不按错计
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 77, questionId: 11, answerText: 'x', isCorrect: null, score: null, method: 'self_assess',
+    }));
+    expect(deps.examSessionsRepo.upsertAnswer).not.toHaveBeenCalledWith(
+      expect.objectContaining({ questionId: 11, method: 'failed' }),
+    );
+    // q10（choice）客观未答 -> 入错题本；q11 降级自评、q12 proof 自评 -> 不入（共 1 次）
+    expect(deps.mainErrorRepo.create).toHaveBeenCalledTimes(1);
+    expect(deps.mainErrorRepo.create).toHaveBeenCalledWith(expect.objectContaining({ question_id: 10 }));
+    // q12 落 self_assess 行（is_correct NULL 不按错计）
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 77, questionId: 12, isCorrect: null, method: 'self_assess',
+    }));
+    expect(r).toEqual({
+      correctCount: 0, totalCount: 3, accuracy: 0, objectiveCount: 0,
+      subjectiveCount: 1, partialCount: 0, unscoredCount: 0,
+    });
+  });
+
+  it('客观题在途补判失败 -> method=failed 按错计 + 入错题本', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWith(questionsWithObjectiveSecond()),
       examSessionsRepo: {
         ...mk().examSessionsRepo,
         findById: vi.fn().mockResolvedValue(sessionRow()),
@@ -717,13 +778,12 @@ describe('ExamsService.submit', () => {
     expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 77, questionId: 11, answerText: 'x', isCorrect: 0, method: 'failed',
     }));
-    // q10 未答 + q11 failed -> 各入一次错题本；q12 主观走 self_assess 不入（共 2 次）
+    // q10 客观未答 + q11 failed -> 各入一次错题本；q12 主观走 self_assess 不入（共 2 次）
     expect(deps.mainErrorRepo.create).toHaveBeenCalledTimes(2);
-    // q12 落 self_assess 行（is_correct NULL 不按错计）
-    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
-      sessionId: 77, questionId: 12, isCorrect: null, method: 'self_assess',
-    }));
-    expect(r).toEqual({ correctCount: 0, totalCount: 3, accuracy: 0, subjectiveCount: 1, partialCount: 0, unscoredCount: 0 });
+    expect(r).toEqual({
+      correctCount: 0, totalCount: 3, accuracy: 0, objectiveCount: 0,
+      subjectiveCount: 1, partialCount: 0, unscoredCount: 0,
+    });
   });
 
   it('幂等：已 submitted -> 直接重算汇总返回，不重复判题/落库', async () => {
@@ -740,14 +800,18 @@ describe('ExamsService.submit', () => {
       },
     });
     const r = await mkSvc(deps).submit(1, 77);
-    expect(r).toEqual({ correctCount: 1, totalCount: 3, accuracy: 33.3, subjectiveCount: 0, partialCount: 0, unscoredCount: 0 });
+    // q12（proof）属主观题型，模型/历史判过的对错不计入客观题统计：
+    // 客观题只剩 q10 对 + q11 错 -> 1/2 = 50
+    expect(r).toEqual({
+      correctCount: 1, totalCount: 3, accuracy: 50, objectiveCount: 2,
+      subjectiveCount: 0, partialCount: 0, unscoredCount: 0,
+    });
     expect(deps.judgeCore.judgeQuestion).not.toHaveBeenCalled();
     expect(deps.examSessionsRepo.upsertAnswer).not.toHaveBeenCalled();
     expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
   });
 
-  it('ai 模式：主观题未答按错计 + 入错题本、在途主观题走 judgeCore 补判（与旧版一致）', async () => {
-    process.env.JUDGE_SUBJECTIVE_MODE = 'ai';
+  it('模型模式：在途主观题走 judgeCore 补判，非客观题未答保持自评', async () => {
     // 收卷前 q12 在途；markSubmitted 后复查返回 q12 补判后的终态（is_correct 0）
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
@@ -765,18 +829,28 @@ describe('ExamsService.submit', () => {
       judgeCore: {
         judgeQuestion: vi.fn().mockResolvedValue({ questionId: 12, isCorrect: false, method: 'ai', errorType: 'logic', errorBookId: 9 }),
       },
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }),
+      },
     });
     const r = await mkSvc(deps).submit(1, 77);
-    // q12 在途主观题 -> ai 补判；q10/q11 未答 -> unanswered 入错题本
+    // q12 在途主观题 -> 补判；q10 客观未答 -> unanswered 入错题本；
+    // q11 非客观未答 -> 保持 self_assess（不按错计、不入错题本）
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({
       studentId: 1, subjectId: 1, questionId: 12, studentAnswer: '因为...', source: 'exam', sourceRefId: 77,
+      judgeSessionKey: 'exam:77',
     });
     expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 77, questionId: 12, isCorrect: 0, method: 'ai',
     }));
-    expect(deps.mainErrorRepo.create).toHaveBeenCalledTimes(2);
-    // ai 模式主观题计入对错：0/3 = 0，subjectiveCount 0
-    expect(r).toEqual({ correctCount: 0, totalCount: 3, accuracy: 0, subjectiveCount: 0, partialCount: 0, unscoredCount: 0 });
+    expect(deps.mainErrorRepo.create).toHaveBeenCalledTimes(1);
+    expect(deps.mainErrorRepo.create).toHaveBeenCalledWith(expect.objectContaining({ question_id: 10 }));
+    // 模型判过的主观题（q12）不计入客观题统计
+    expect(r).toEqual({
+      correctCount: 0, totalCount: 3, accuracy: 0, objectiveCount: 0,
+      subjectiveCount: 0, partialCount: 0, unscoredCount: 0,
+    });
   });
 
   it('会话不存在 -> 404；非本人 -> 403', async () => {
@@ -1005,6 +1079,7 @@ describe('ExamsService.getResults', () => {
     expect(r.totalCount).toBe(2);
     expect(r.accuracy).toBe(50);
     expect(r.subjectiveCount).toBe(0);
+    expect(r.objectiveCount).toBe(2);
     expect(r.items[0]).toEqual({
       questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'],
       materialText: null, materialUrl: null, materialPosition: null,
@@ -1043,6 +1118,7 @@ describe('ExamsService.getResults', () => {
     // 汇总：correctCount 只数 1，subjectiveCount 数 NULL，accuracy 分母为客观题数（1/1=100）
     expect(r.correctCount).toBe(1);
     expect(r.subjectiveCount).toBe(1);
+    expect(r.objectiveCount).toBe(1);
     expect(r.accuracy).toBe(100);
   });
 
@@ -1057,34 +1133,24 @@ describe('ExamsService.getResults', () => {
 });
 
 // ============================================================
-// Task 3：闸门①收窄（selfAssessSkipsJudging）+ 无参考答案题不入错题本
+// 判题模式闸门 + 无参考答案题不入错题本
 // ============================================================
 
-describe('ExamsService.shouldSelfAssess（闸门①）', () => {
-  it('语文非客观题放行，客观题不放行', () => {
-    expect(shouldSelfAssess(2, 'fill_blank')).toBe(true);
-    expect(shouldSelfAssess(2, 'choice')).toBe(false);
+describe('ExamsService.selfAssessByMode', () => {
+  it('self_assess 模式：只有精确题型走客观判题，其余题型一律自评', () => {
+    expect(selfAssessByMode('self_assess', 'choice')).toBe(false);
+    expect(selfAssessByMode('self_assess', 'multi_choice')).toBe(false);
+    expect(selfAssessByMode('self_assess', 'true_false')).toBe(false);
+    expect(selfAssessByMode('self_assess', 'fill_blank')).toBe(true);
+    expect(selfAssessByMode('self_assess', 'calculation')).toBe(true);
+    expect(selfAssessByMode('self_assess', 'short_answer')).toBe(true);
+    expect(selfAssessByMode('self_assess', 'proof')).toBe(true);
   });
 
-  it('新学科只有 short_answer/proof 跳过判题，填空/计算必须进判题', () => {
-    expect(shouldSelfAssess(4, 'short_answer')).toBe(true);
-    expect(shouldSelfAssess(5, 'short_answer')).toBe(true);
-    expect(shouldSelfAssess(9, 'short_answer')).toBe(true);
-    expect(shouldSelfAssess(4, 'calculation')).toBe(false);
-    expect(shouldSelfAssess(5, 'fill_blank')).toBe(false);
-  });
-
-  it('数学主观题沿用 JUDGE_SUBJECTIVE_MODE=self_assess', () => {
-    expect(shouldSelfAssess(1, 'short_answer')).toBe(true);
-    expect(shouldSelfAssess(1, 'fill_blank')).toBe(false);
-  });
-
-  it('新学科即使 JUDGE_SUBJECTIVE_MODE=ai 也跳过判题（闸门①先于模式开关）', () => {
-    process.env.JUDGE_SUBJECTIVE_MODE = 'ai';
-    expect(shouldSelfAssess(4, 'short_answer')).toBe(true);
-    expect(shouldSelfAssess(5, 'short_answer')).toBe(true);
-    expect(shouldSelfAssess(9, 'proof')).toBe(true);
-    expect(shouldSelfAssess(1, 'short_answer')).toBe(false);
+  it('local/cloud 模式一律不自评（即使主观题）', () => {
+    expect(selfAssessByMode('local', 'short_answer')).toBe(false);
+    expect(selfAssessByMode('local', 'fill_blank')).toBe(false);
+    expect(selfAssessByMode('cloud', 'proof')).toBe(false);
   });
 });
 
@@ -1114,7 +1180,7 @@ describe('ExamsService.finalizeSession 无答案题（no_standard_answer）', ()
   });
 
   it('整卷 35 题全无参考答案（英语 974 卷）：全部 no_standard_answer、不判不计、不写错题本', async () => {
-    // short_answer + 英语：shouldSelfAssess 本来会命中——本用例同时钉住「无答案分支优先于自评」
+    // short_answer + 英语：自评模式本来会命中——本用例同时钉住「无答案分支优先于自评」
     const noAnswerQuestions = Array.from({ length: 35 }, (_, i) => ({
       questionId: 900 + i, questionNo: i + 1, subNo: 0, text: `英语题 ${i + 1}`, type: 'short_answer',
       options: null, materialText: null, materialUrl: null, subjectId: 3, hasAnswer: 0,
@@ -1209,7 +1275,8 @@ describe('ExamsService.finalizeSession 无答案题（no_standard_answer）', ()
     expect(deps.mainErrorRepo.create).not.toHaveBeenCalled();
     // 分母 35（=38-3）；3 道空答案题 is_correct=NULL 但不得混进 subjectiveCount
     expect(summary).toEqual({
-      correctCount: 35, totalCount: 35, accuracy: 100, subjectiveCount: 0, partialCount: 0, unscoredCount: 3,
+      correctCount: 35, totalCount: 35, accuracy: 100, objectiveCount: 35,
+      subjectiveCount: 0, partialCount: 0, unscoredCount: 3,
     });
   });
 
@@ -1350,10 +1417,32 @@ describe('ExamsService 交卷发分任务码', () => {
 });
 
 
+describe('ExamsService.summarize 客观题统计', () => {
+  it('模型判过的主观题不计入客观题正确率', () => {
+    const svc = mkSvc(mk());
+    const summary = (svc as any).summarize(
+      4,
+      [
+        { question_id: 1, is_correct: 1, score: 1, method: 'exact' },   // 客观对
+        { question_id: 2, is_correct: 0, score: 0, method: 'exact' },   // 客观错
+        { question_id: 3, is_correct: 1, score: null, method: 'ai' },   // 主观简答，模型判对
+        { question_id: 4, is_correct: null, score: null, method: 'self_assess' }, // 待自评
+      ],
+      new Set([1, 2, 3, 4]),
+      new Set([3]),
+    );
+    expect(summary.objectiveCount).toBe(2);
+    expect(summary.correctCount).toBe(1);
+    expect(summary.accuracy).toBe(50);
+    expect(summary.subjectiveCount).toBe(1); // 只算待自评
+  });
+});
+
 describe('多选部分得分（score = 0.5）计入正确率', () => {
   it('全对 1 题 + 选对不全 1 题 + 错 1 题 -> accuracy 50，partialCount 1', async () => {
     const deps = mk({
-      examPapersRepo: papersRepoWithPaper(),
+      // 三题都是客观题型（proof/short_answer 不计入客观题统计）
+      examPapersRepo: papersRepoWith(paperQuestions.map((q) => ({ ...q, type: 'multi_choice' }))),
       examSessionsRepo: {
         ...mk().examSessionsRepo,
         findById: vi.fn().mockResolvedValue(sessionRow({ status: 'submitted' })),
@@ -1387,8 +1476,9 @@ describe('多选部分得分（score = 0.5）计入正确率', () => {
 
     const r = await mkSvc(deps).submit(1, 77);
 
-    // 卷面 3 题、只回了 2 条答案：分母仍是 3，得分 1 -> 33.3
-    expect(r.accuracy).toBe(33.3);
+    // 只回了 2 条客观题答案（q12 proof 属主观题型、且无作答行）：分母 2，得分 1 -> 50
+    expect(r.accuracy).toBe(50);
+    expect(r.objectiveCount).toBe(2);
     expect(r.partialCount).toBe(0);
   });
 });

@@ -68,6 +68,8 @@ export interface ExamSummaryDto {
   correctCount: number;
   totalCount: number;
   accuracy: number; // 百分比，一位小数（如 33.3）；分母只算客观题
+  /** 有定论且非主观题型的题数（模型判过的主观题不计入）。 */
+  objectiveCount: number;
   subjectiveCount: number; // 主观题题数（self_assess 模式不判对错，单独计数）
   /** 多选「选对不全」的题数（各记 0.5 分，已计入 accuracy）。 */
   partialCount?: number;

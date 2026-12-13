@@ -6,13 +6,14 @@ import { ExamPapersRepository } from '../../database/repositories/exam-papers.re
 import { ExamSessionsRepository } from '../../database/repositories/exam-sessions.repo.js';
 import { MainErrorBooksRepository } from '../../database/repositories/main-error-books.repo.js';
 import { QuestionSelfAssessmentsRepository } from '../../database/repositories/index.js';
-import { JudgeCoreService, subjectiveJudgeMode, SUBJECTIVE_TYPES } from '../practice/judge-core.service.js';
+import { JudgeCoreService } from '../practice/judge-core.service.js';
+import { JudgeModeService } from '../practice/judge-mode.service.js';
 import { PointsService } from '../points/points.service.js';
 import type { AwardResult } from '../points/points.service.js';
 import { toPointsAwardDto } from '../points/dto/points.dto.js';
 import type { EventsService } from '../analytics/events.service.js';
 import { parseOptions } from '../../common/utils/parse-options.util.js';
-import { selfAssessSkipsJudging, paperTaskCode, materialPositionFor } from '../../common/subject-config.js';
+import { paperTaskCode, materialPositionFor } from '../../common/subject-config.js';
 import type { ExamSessionRow, ExamAnswerRow } from '../../database/repositories/exam-sessions.repo.js';
 import type { ExamPaperDto, PaperDetailDto, PaperQueryDto } from './dto/paper-query.dto.js';
 import type {
@@ -24,19 +25,12 @@ import type {
 const MIN_DURATION = 10;
 const MAX_DURATION = 300;
 
-/**
- * 是否按「自评」处理（不判对错、结果页对照参考答案自评）—— 闸门①。
- *
- * - 语文：非客观题一律自评（2026-10-28 裁决）——填空/简答答案多为「示例：…」，
- *   精确判对几乎不可能，且 AI 判题模板目前只有数学，语文走 AI 会被数学提示词误判。
- * - 物理/化学/道法：**仅 short_answer/proof 跳过判题**；fill_blank/calculation 必须
- *   进 JudgeCore 先做归一化比对，否则化学填空永远判不对（spec 2026-10-31 §3.5）。
- * - 数学：沿用 JUDGE_SUBJECTIVE_MODE（默认 self_assess）。**闸门①先于模式开关**——
- *   新学科即使配 ai 模式也跳过 short_answer/proof，避免无参考答案的主观题被 AI 误判。
- */
-export function shouldSelfAssess(subjectId: number, type: string): boolean {
-  if (selfAssessSkipsJudging(subjectId, type)) return true;
-  return subjectiveJudgeMode() === 'self_assess' && SUBJECTIVE_TYPES.has(type);
+/** 客观题型：无论判题模式如何都走精确判题，绝不能退化为自评。 */
+const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
+
+/** 自评模式 + 非客观题型 -> 不判对错，交结果页对照参考答案自评。 */
+export function selfAssessByMode(mode: 'local' | 'cloud' | 'self_assess', type: string): boolean {
+  return mode === 'self_assess' && !EXACT_ONLY_TYPES.has(type);
 }
 
 /**
@@ -67,6 +61,8 @@ export class ExamsService {
     private readonly pointsService: PointsService,
     /** 埋点（Phase 2）：交卷打 exam_submitted。@Optional 让既有测试零参构造不炸。 */
     @Optional() private readonly events?: EventsService,
+    /** 判题模式（local/cloud/self_assess）：缺依赖时按自评，既有 7 参构造不炸。 */
+    @Optional() private readonly judgeMode?: JudgeModeService,
   ) {}
 
   /** 试卷列表：透传筛选参数给 repo，行 -> ExamPaperDto 映射。 */
@@ -236,8 +232,11 @@ export class ExamsService {
       questionOrder: q.questionNo,
       answerText: dto.answerText,
     });
-    // 自评（数学主观题 / 语文非客观题）：不判题，作答已落库；结果页对照参考答案自评。
-    if (shouldSelfAssess(session.subject_id, q.type)) {
+    // 自评（按判题模式：自评模式下非客观题不判题）：作答已落库；结果页对照参考答案自评。
+    const mode = this.judgeMode
+      ? await this.judgeMode.resolve(session.student_id, session.subject_id, `exam:${session.id}`)
+      : { mode: 'self_assess' as const };
+    if (selfAssessByMode(mode.mode, q.type)) {
       await this.examSessionsRepo.upsertAnswer({
         sessionId,
         questionId: dto.questionId,
@@ -342,7 +341,15 @@ export class ExamsService {
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
       // 分母来自 questions（只含 active+in_exam），统计同样限定在这批题内——
       // 题被停用后 answers 仍有历史行，不限定会算出 unscored > total。
-      return this.summarize(questions.length, answers, new Set(questions.map((q) => q.questionId)));
+      const subjectiveIds = new Set(
+        questions.filter((q) => q.type === 'short_answer' || q.type === 'proof').map((q) => q.questionId),
+      );
+      return this.summarize(
+        questions.length,
+        answers,
+        new Set(questions.map((q) => q.questionId)),
+        subjectiveIds,
+      );
     }
     return this.finalizeSession(session);
   }
@@ -386,6 +393,10 @@ export class ExamsService {
         selfAssessment: selfAssessed.get(row.question_id) ?? null,
       };
     });
+    const subjectiveIds = new Set(
+      rows.filter((row) => row.type === 'short_answer' || row.type === 'proof')
+        .map((row) => row.question_id),
+    );
     const summary = this.summarize(
       items.length,
       rows.map((row) => ({
@@ -395,6 +406,8 @@ export class ExamsService {
         score: null,
         method: row.method,
       })),
+      undefined,
+      subjectiveIds,
     );
     return { ...summary, items };
   }
@@ -417,8 +430,8 @@ export class ExamsService {
 
   /** 收卷核心（手动交卷与超时自动收卷共用）：
    *  无参考答案题落 no_standard_answer（不判不计、不入错题本、不要求自评）；
-   *  未作答题直接判错入错题本（不走 judgeCore，无答案可判）；
-   *  在途题（answer_text 非空、is_correct NULL）judgeCore 补判，失败按错计 method='failed' 仍入错题本；
+   *  自评模式下非客观题（含未作答）统一落 self_assess，不按错计；
+   *  客观题未作答按错计入错题本；在途题 judgeCore 补判，客观题失败按错计、非客观题降级自评；
    *  最后 markSubmitted 并汇总。 */
   private async finalizeSession(session: ExamSessionRow): Promise<ExamSummaryDto> {
     await this.waitForPendingJudges(session.id);
@@ -426,6 +439,9 @@ export class ExamsService {
     const questions = await this.examPapersRepo.findQuestionsByPaperId(session.paper_id);
     const answers = await this.examSessionsRepo.findAnswersBySession(session.id);
     const byQuestion = new Map(answers.map((a) => [a.question_id, a]));
+    const mode = this.judgeMode
+      ? await this.judgeMode.resolve(session.student_id, session.subject_id, `exam:${session.id}`)
+      : { mode: 'self_assess' as const };
 
     for (const q of questions) {
       // 1. 无参考答案（hasAnswer=0，如英语 974 卷 35 题全无答案）：优先级最高——
@@ -447,9 +463,9 @@ export class ExamsService {
         });
         continue;
       }
-      // 2. 自评（数学主观题 / 语文非客观题）：不判题不按错计（无论是否作答），统一落
-      // is_correct=NULL + method='self_assess'，结果页对照参考答案自评。
-      if (shouldSelfAssess(session.subject_id, q.type)) {
+      // 2. 自评模式：所有非客观题（含未作答）落 self_assess，不判题不按错计，
+      //    结果页对照参考答案自评。
+      if (selfAssessByMode(mode.mode, q.type)) {
         const a0 = byQuestion.get(q.questionId);
         await this.examSessionsRepo.upsertAnswer({
           sessionId: session.id,
@@ -463,8 +479,25 @@ export class ExamsService {
         continue;
       }
       const a = byQuestion.get(q.questionId);
+      // 3. 模型模式下，非客观题未作答也保持自评，不按错计。
+      if (!EXACT_ONLY_TYPES.has(q.type) && (!a || (a.answer_text == null && a.is_correct == null))) {
+        await this.examSessionsRepo.upsertAnswer({
+          sessionId: session.id,
+          questionId: q.questionId,
+          questionOrder: q.questionNo,
+          answerText: a?.answer_text ?? null,
+          isCorrect: null,
+          score: null,
+          method: 'self_assess',
+          judgedAt: new Date(),
+        });
+        continue;
+      }
+      // 4. 已落自评终态（降级/自评模式）不再补判。
+      if (a && a.method === 'self_assess') continue;
+
       if (!a || (a.answer_text == null && a.is_correct == null)) {
-        // 未作答：按错计 + 入错题本（直接 mainErrorRepo.create，JudgeCore 不处理未作答场景）
+        // 客观题未作答：按错计 + 入错题本（直接 mainErrorRepo.create，JudgeCore 不处理未作答场景）
         await this.examSessionsRepo.upsertAnswer({
           sessionId: session.id,
           questionId: q.questionId,
@@ -476,8 +509,8 @@ export class ExamsService {
           judgedAt: new Date(),
         });
         await this.writeExamErrorBookIfAnswerable(session, q);
-      } else if (a.is_correct == null) {
-        // 在途：judgeCore 补判；失败按错计 method='failed' 仍入错题本
+      } else if (a.is_correct == null && !a.method) {
+        // 在途：judgeCore 补判；客观题失败按错计入错题本，非客观题降级自评。
         try {
           const out = await this.judgeCore.judgeQuestion({
             studentId: session.student_id,
@@ -486,6 +519,7 @@ export class ExamsService {
             studentAnswer: a.answer_text!,
             source: 'exam',
             sourceRefId: session.id,
+            judgeSessionKey: `exam:${session.id}`,
           });
           await this.examSessionsRepo.upsertAnswer({
             sessionId: session.id,
@@ -499,17 +533,32 @@ export class ExamsService {
             judgedAt: new Date(),
           });
         } catch {
-          await this.examSessionsRepo.upsertAnswer({
-            sessionId: session.id,
-            questionId: q.questionId,
-            questionOrder: q.questionNo,
-            answerText: a.answer_text,
-            isCorrect: 0,
-            score: 0,
-            method: 'failed',
-            judgedAt: new Date(),
-          });
-          await this.writeExamErrorBook(session, q.questionId);
+          if (EXACT_ONLY_TYPES.has(q.type)) {
+            // 客观题异常：保持旧「失败按错计」。
+            await this.examSessionsRepo.upsertAnswer({
+              sessionId: session.id,
+              questionId: q.questionId,
+              questionOrder: q.questionNo,
+              answerText: a.answer_text,
+              isCorrect: 0,
+              score: 0,
+              method: 'failed',
+              judgedAt: new Date(),
+            });
+            await this.writeExamErrorBook(session, q.questionId);
+          } else {
+            // 非客观题异常：降级自评，不按错计。
+            await this.examSessionsRepo.upsertAnswer({
+              sessionId: session.id,
+              questionId: q.questionId,
+              questionOrder: q.questionNo,
+              answerText: a.answer_text,
+              isCorrect: null,
+              score: null,
+              method: 'self_assess',
+              judgedAt: new Date(),
+            });
+          }
         }
       }
       // else：已判题（含单题提交时落库的结果），跳过
@@ -533,8 +582,16 @@ export class ExamsService {
       refId: session.id,
       props: { paperId: session.paper_id },
     });
+    const subjectiveIds = new Set(
+      questions.filter((q) => q.type === 'short_answer' || q.type === 'proof').map((q) => q.questionId),
+    );
     return {
-      ...this.summarize(questions.length, finalAnswers, new Set(questions.map((q) => q.questionId))),
+      ...this.summarize(
+        questions.length,
+        finalAnswers,
+        new Set(questions.map((q) => q.questionId)),
+        subjectiveIds,
+      ),
       points,
     };
   }
@@ -599,36 +656,53 @@ export class ExamsService {
 
   /** 汇总：主观题（is_correct NULL 且 method!='no_standard_answer'）不计入对错；
    *  无参考答案题（method='no_standard_answer'）既不进对错、也不进主观题，直接从分母剔除。
-   *  correctCount/accuracy 只算客观题，subjectiveCount/unscoredCount 单列。
+   *  correctCount/accuracy 只算客观题（排除主观题型 id，模型判过的主观题也不计入），
+   *  subjectiveCount/unscoredCount 单列。
    *
    *  `scopedQuestionIds` 存在时只统计这批题（= 当前题单）的答案：题交卷后被停用
    *  （is_active=0 / in_exam=0）时 exam_answers 仍有终态行，而分母 questions.length
    *  不含它——不限定范围会出现 unscored/subjective 大于 total、有效题数算成负数。
+   *  `subjectiveQuestionIds` 标记主观题型（short_answer/proof），这些题的答案即使被
+   *  模型判出对错也不得混入客观题正确率。
    *  `Math.max(0, …)` 只是兜底护栏，正常情况下范围内一题一行不会越界。 */
   private summarize(
     totalCount: number,
     answers: Array<Pick<ExamAnswerRow, 'question_id' | 'is_correct' | 'score' | 'method'>>,
     scopedQuestionIds?: Set<number>,
+    subjectiveQuestionIds?: Set<number>,
   ): ExamSummaryDto {
     const scoped = scopedQuestionIds
       ? answers.filter((a) => scopedQuestionIds.has(a.question_id))
       : answers;
+    const isSubjective = (id: number) => subjectiveQuestionIds?.has(id) ?? false;
     const unscoredCount = scoped.filter((a) => a.method === 'no_standard_answer').length;
     const effectiveTotal = Math.max(0, totalCount - unscoredCount);
     const subjectiveCount = scoped.filter(
       (a) => a.is_correct === null && a.method !== 'no_standard_answer',
     ).length;
-    const objectiveTotal = effectiveTotal - subjectiveCount;
-    const correctCount = scoped.filter((a) => a.is_correct === 1).length;
+    const objectiveAnswers = scoped.filter(
+      (a) => !isSubjective(a.question_id) && a.method !== 'no_standard_answer' && a.is_correct !== null,
+    );
+    const objectiveCount = objectiveAnswers.length;
+    const correctCount = objectiveAnswers.filter((a) => a.is_correct === 1).length;
     // 正确率按「得分比例」算：多选选对不全记 0.5（旧行没有 score 时退回 is_correct）
-    const earned = scoped
-      .filter((a) => a.is_correct !== null)
-      .reduce((sum, a) => sum + (a.score == null ? (a.is_correct === 1 ? 1 : 0) : Number(a.score)), 0);
-    const partialCount = scoped.filter(
+    const earned = objectiveAnswers.reduce(
+      (sum, a) => sum + (a.score == null ? (a.is_correct === 1 ? 1 : 0) : Number(a.score)),
+      0,
+    );
+    const partialCount = objectiveAnswers.filter(
       (a) => a.score != null && Number(a.score) > 0 && Number(a.score) < 1,
     ).length;
-    const accuracy = objectiveTotal > 0 ? Math.round((earned / objectiveTotal) * 1000) / 10 : 0;
-    return { correctCount, totalCount: effectiveTotal, accuracy, subjectiveCount, partialCount, unscoredCount };
+    const accuracy = objectiveCount > 0 ? Math.round((earned / objectiveCount) * 1000) / 10 : 0;
+    return {
+      correctCount,
+      totalCount: effectiveTotal,
+      accuracy,
+      subjectiveCount,
+      partialCount,
+      unscoredCount,
+      objectiveCount,
+    };
   }
 
   /** 剩余秒数（deadline - now；超时为 0 或负值，由调用方决定收卷语义）。 */
