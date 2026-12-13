@@ -6,6 +6,7 @@ import { getModelConfigRegistry } from '../infra/model-config-registry.js';
 import { PromptBuilder } from '../infra/prompt-builder.js';
 import { ModelClient } from '../infra/model-client/index.js';
 import { ResponseParser } from '../infra/response-parser.js';
+import { SUBJECT_LABELS } from './explanation.capability.js';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -23,27 +24,38 @@ export interface JudgmentCapabilityDeps {
   modelRouter?: ModelRouter;
 }
 
+export interface JudgmentOptions {
+  /** auto=按路由 primary→fallback；local=只用本地；cloud=只用云端。 */
+  prefer?: 'auto' | 'local' | 'cloud';
+  /** 是否允许 capability 内部自动走 fallback。训练/考试链路传 false，由 judge-core 编排。 */
+  allowFallback?: boolean;
+}
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
 export class JudgmentCapability {
-  private modelRouter: ModelRouter;
+  private readonly modelRouterOverride?: ModelRouter;
   private promptBuilder: PromptBuilder;
   private modelClient: ModelClient;
   private responseParser = new ResponseParser();
 
   constructor(deps?: JudgmentCapabilityDeps) {
-    this.modelRouter = deps?.modelRouter ?? new ModelRouter(getModelConfigRegistry());
+    // Nest 先构造 provider、后跑 ConfigModule.onModuleInit；构造期取注册表会永久回落 YAML。
+    // 因此 router 在调用期解析（见 judge）。
+    this.modelRouterOverride = deps?.modelRouter;
     this.promptBuilder = new PromptBuilder(resolve(__dirname, '../prompts'));
     this.modelClient = deps?.modelClient ?? new ModelClient();
   }
 
-  async judge(request: JudgmentRequest): Promise<JudgmentResult> {
-    const routeResult = this.modelRouter.route({
+  async judge(request: JudgmentRequest, options: JudgmentOptions = {}): Promise<JudgmentResult> {
+    const router = this.modelRouterOverride ?? new ModelRouter(getModelConfigRegistry());
+    const routeResult = router.route({
       scene: 'judgment',
       subject: request.subject,
     });
+    const { primary, fallback } = this.pickModels(routeResult, options);
 
     const promptResult = await this.promptBuilder.build({
       capability: 'judgment',
@@ -60,23 +72,46 @@ export class JudgmentCapability {
         },
         studentAnswer: request.studentAnswer,
         userMessage: '请判断对错',
+        customVariables: { subjectLabel: SUBJECT_LABELS[request.subject] ?? '' },
       },
     });
 
-    // primary（本地模型）任何失败 -> 回退 fallback（qwen3.8-max）一次。
+    // primary（默认本地模型）任何失败 -> 回退 fallback（qwen3.8-max）一次，
+    // 除非调用方显式关闭自动 fallback（训练/考试链路由 judge-core 编排）。
     try {
-      return await this.callModel(routeResult.primary, promptResult);
+      return await this.callModel(primary, promptResult);
     } catch (primaryErr) {
-      if (!routeResult.fallback) throw primaryErr;
+      if (!fallback) throw primaryErr;
       try {
-        return await this.callModel(routeResult.fallback, promptResult);
+        return await this.callModel(fallback, promptResult);
       } catch (fallbackErr) {
         throw new Error(
-          `Judgment failed: primary(${routeResult.primary.modelId})=${errorMessage(primaryErr)}; ` +
-          `fallback(${routeResult.fallback.modelId})=${errorMessage(fallbackErr)}`,
+          `Judgment failed: primary(${primary.modelId})=${errorMessage(primaryErr)}; ` +
+          `fallback(${fallback.modelId})=${errorMessage(fallbackErr)}`,
         );
       }
     }
+  }
+
+  private pickModels(
+    routeResult: { primary: RoutedModel; fallback?: RoutedModel },
+    options: JudgmentOptions,
+  ): { primary: RoutedModel; fallback?: RoutedModel } {
+    const prefer = options.prefer ?? 'auto';
+    const allowFallback = options.allowFallback !== false;
+    const isLocal = (m: RoutedModel) => m.provider === 'local';
+    if (prefer === 'auto') {
+      return { primary: routeResult.primary, fallback: allowFallback ? routeResult.fallback : undefined };
+    }
+    if (prefer === 'local') {
+      const local = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && isLocal(m));
+      if (!local) throw new Error('judgment: no local model configured');
+      const cloud = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && !isLocal(m));
+      return { primary: local, fallback: allowFallback ? cloud : undefined };
+    }
+    const cloud = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && !isLocal(m));
+    if (!cloud) throw new Error('judgment: no cloud model configured');
+    return { primary: cloud, fallback: undefined };
   }
 
   private async callModel(model: RoutedModel, promptResult: PromptBuildResult): Promise<JudgmentResult> {

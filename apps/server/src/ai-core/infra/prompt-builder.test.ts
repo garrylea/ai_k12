@@ -363,6 +363,25 @@ describe('PromptBuilder', () => {
     expect(chinese.messages[0].content).toContain('数学模块');
   });
 
+  it('judgment 按学科选模板：语文/英语/物化道', async () => {
+    const pb = new PromptBuilder(resolve(__dirname, '../prompts'));
+    const buildFor = (subject: string, label = '') => pb.build({
+      capability: 'judgment',
+      subject,
+      questionType: 'calculation',
+      context: {
+        student: { grade: '', gradeLevel: '' },
+        question: { content: 'q', answer: 'a', rubric: '', material: null },
+        studentAnswer: 's',
+        userMessage: '请判断对错',
+        customVariables: { subjectLabel: label },
+      },
+    } as any);
+    expect((await buildFor('chinese')).messages[0].content).toContain('中学语文老师');
+    expect((await buildFor('english')).messages[0].content).toContain('中学英语老师');
+    expect((await buildFor('physics', '物理')).messages[0].content).toContain('中学物理老师');
+  });
+
   it('freeform_tutor 渲染学习档案变量：多行原文保留、空态有兜底、无残留标签', async () => {
     const full = await builder.build({
       capability: 'freeform_tutor',

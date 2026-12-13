@@ -3,6 +3,7 @@ import { JudgmentCapability } from './judgment.capability.js';
 import type { ModelClient } from '../infra/model-client/index.js';
 import type { ModelRouter } from '../infra/model-router.js';
 import type { RoutedModel } from '../types.js';
+import { getModelConfigRegistry, setModelConfigRegistry } from '../infra/model-config-registry.js';
 
 const mockChat = vi.fn();
 const mockModelClient = { chat: mockChat } as unknown as ModelClient;
@@ -107,6 +108,45 @@ describe('JudgmentCapability', () => {
     const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel, fallbackModel) });
     await expect(cap.judge(judgeRequest)).rejects.toThrow(/primary\(Qwen3\.8-27B\).*fallback\(deepseek-flash\)/s);
     expect(mockChat).toHaveBeenCalledTimes(2);
+  });
+
+  it('prefer=local/cloud 选择模型；allowFallback=false 不调 fallback', async () => {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel, fallbackModel) });
+    await cap.judge(judgeRequest, { prefer: 'local', allowFallback: false });
+    expect(mockChat).toHaveBeenCalledTimes(1);
+    expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B');
+
+    mockChat.mockReset();
+    mockChat.mockRejectedValueOnce(new Error('local down'));
+    await expect(cap.judge(judgeRequest, { prefer: 'local', allowFallback: false })).rejects.toThrow('local down');
+    expect(mockChat).toHaveBeenCalledTimes(1);
+
+    mockChat.mockReset();
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    await cap.judge(judgeRequest, { prefer: 'cloud', allowFallback: false });
+    expect(mockChat.mock.calls[0][0].model.modelId).toBe('deepseek-flash');
+  });
+
+  it('运行时注册表在构造后才设置也生效（不在构造时捕获）', async () => {
+    const original = getModelConfigRegistry();
+    setModelConfigRegistry(undefined as any);
+    try {
+      const cap = new JudgmentCapability({ modelClient: mockModelClient }); // 构造时全局不存在
+      setModelConfigRegistry({
+        getSnapshot: () => ({
+          models: { local: primaryModel, 'fake-cloud': fallbackModel },
+          routes: { judgment: [{ subject: 'chinese', primary: 'local', fallback: 'fake-cloud' }] },
+          default: { primary: 'fake-cloud', fallback: null },
+        }),
+      } as any);
+      mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+      const r = await cap.judge({ ...judgeRequest, subject: 'chinese' }); // chinese 不在 YAML judgment
+      expect(r.isCorrect).toBe(true);
+      expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B'); // 旧实现会落 YAML qwen3.8-max
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
   });
 });
 
