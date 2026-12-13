@@ -1066,6 +1066,8 @@ python src/import_cli.py --answers 昌平一中题解.md --paper-id 362
 
 **PDF 转换复用**：若 `output/md/…/X答案.md` 已存在（之前导入时转过），直接复用、零 MinerU 调用；否则用 `Converter` 转换（保留扫描件栅格化预检）。答案 PDF 需放在素材目录（`tools/crawler/data`）下——学科识别与试卷定位都依赖该目录结构，放外面请用 `--paper-id` 并把文件移入。
 
+**generic 理科纯答案（2026-12-13）**：物理/数学/化学/道法的 PDF 答案可以没有题干。`--answers` 定位到 paper_id 后，会从 `paper_questions` 读取该卷题号并直接解析参考答案区，不再要求答案文件自己切出题目。`1-15: ...`、`16-20: AD CD ...` 会按题号展开；答案数量与区间不符时整段不写。题号之间只缺一个号且答案出现重复顶层小问时（如第 29/30 题之间以 `(2)` 重新开始），会拆分并记录 issue；无法确认边界时跳过当前块并记录 `answer_number_gap_ambiguous`。答案中的公众号二维码先剔除，不写入题库。
+
 **只补题（`--fix-only`，2026-11-07）**：等价于手写 `--skip-convert --skip-extract --skip-publish --skip-meta --skip-load --skip-answers`，只保留第 7/8/9 步（扫描识别问题 → 人工补题 → 补题入库），**不会重跑 MinerU、切题、图片物化或 db_loader**：
 
 ```bash
