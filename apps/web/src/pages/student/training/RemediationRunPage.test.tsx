@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import RemediationRunPage from './RemediationRunPage';
-import { ApiError } from '@/services/api';
+import { ApiError, type RemediationAnswerResult } from '@/services/api';
 
 /**
  * 相似题专项（错题补偿套题）作答页。
@@ -37,6 +37,12 @@ beforeEach(() => {
   selfAssessRemediation.mockReset();
   toastMock.mockReset();
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
 
 /** RunExitGuard 用 useBlocker —— 必须是 data router（createMemoryRouter），且要传 initialEntries。 */
 function renderPage() {
@@ -349,6 +355,160 @@ describe('RemediationRunPage', () => {
     );
     // pendingCompleted 分支直接 handleCompleted，不再重拉
     expect(getRemediationQuestions).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * 重拉在途时结果页不能消失：否则会闪回旧一轮作答页、允许重交。
+   * 双击「完成」只发一次重拉（finishingRef）。
+   */
+  it('「完成」后重拉未返回前结果页保持展示，重复点击只发一次重拉', async () => {
+    const user = userEvent.setup();
+    const reload = deferred<{
+      questions: Array<{ questionId: number; text: string; type: string; options: null }>;
+      itemCount: number;
+      correctCount: number;
+    }>();
+    getRemediationQuestions
+      .mockResolvedValueOnce({
+        questions: [{ questionId: 11, text: '第一题', type: 'fill_blank', options: null }],
+        itemCount: 1,
+        correctCount: 0,
+      })
+      .mockReturnValueOnce(reload.promise);
+    submitRemediationAnswer.mockResolvedValue({
+      isCorrect: false,
+      method: 'exact',
+      errorType: null,
+      needsSelfAssessment: false,
+      referenceAnswer: null,
+      explanation: null,
+      points: null,
+      setCompleted: false,
+      remainingCount: 1,
+    });
+
+    renderPage();
+    await screen.findByText('第一题');
+    await user.type(screen.getByRole('textbox'), 'x');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await screen.findByText('答题结果');
+
+    await user.click(screen.getByRole('button', { name: '完成' }));
+
+    // 重拉在途：结果页仍在，旧一轮作答区（输入框/提交按钮）不出现
+    expect(screen.getByText('答题结果')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: '提交' })).toBeNull();
+
+    // 再点一次「完成」不会重复重拉
+    await user.click(screen.getByRole('button', { name: '完成' }));
+    expect(getRemediationQuestions).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      reload.resolve({
+        questions: [{ questionId: 11, text: '第一题（重出）', type: 'fill_blank', options: null }],
+        itemCount: 1,
+        correctCount: 0,
+      });
+    });
+
+    // 重拉返回后才切到新一轮
+    expect(await screen.findByText('第一题（重出）')).toBeInTheDocument();
+    expect(screen.queryByText('答题结果')).toBeNull();
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+  });
+
+  /**
+   * 迟到的自评不能把 completion 泄漏到下一轮：
+   * 点自评后立刻「完成」→ 重拉先回新一组 → 自评才返回 setCompleted=true。
+   * 若迟到结果仍写 pendingCompletedRef，下一轮「完成」会误判「套题全部答对」并提前导航。
+   */
+  it('迟到的自评不把 completion 泄漏到下一轮', async () => {
+    const user = userEvent.setup();
+    const lateAssess = deferred<RemediationAnswerResult>();
+    getRemediationQuestions
+      .mockResolvedValueOnce({
+        questions: [{ questionId: 11, text: '说说你的理解', type: 'short_answer', options: null }],
+        itemCount: 1,
+        correctCount: 0,
+      })
+      // 第一次「完成」的重拉：进入下一轮
+      .mockResolvedValueOnce({
+        questions: [{ questionId: 11, text: '说说你的理解（重出）', type: 'short_answer', options: null }],
+        itemCount: 1,
+        correctCount: 0,
+      })
+      // 第二次「完成」的重拉：仍在同一轮，不应触发清零导航
+      .mockResolvedValue({
+        questions: [{ questionId: 11, text: '说说你的理解（再出）', type: 'short_answer', options: null }],
+        itemCount: 1,
+        correctCount: 0,
+      });
+    submitRemediationAnswer
+      .mockResolvedValueOnce({
+        isCorrect: null,
+        method: 'self_assess',
+        errorType: null,
+        needsSelfAssessment: true,
+        referenceAnswer: '参考答案',
+        explanation: null,
+        points: null,
+        setCompleted: false,
+        remainingCount: 1,
+      })
+      .mockResolvedValue({
+        isCorrect: false,
+        method: 'exact',
+        errorType: null,
+        needsSelfAssessment: false,
+        referenceAnswer: null,
+        explanation: null,
+        points: null,
+        setCompleted: false,
+        remainingCount: 2,
+      });
+    selfAssessRemediation.mockReturnValueOnce(lateAssess.promise);
+
+    const { router } = renderPage();
+    await screen.findByText('说说你的理解');
+    await user.type(screen.getByRole('textbox'), '我的答案');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await screen.findByText('答题结果');
+
+    // 自评在途时立刻「完成」：重拉先回新一组
+    await user.click(screen.getByRole('button', { name: '我做对了' }));
+    await user.click(screen.getByRole('button', { name: '完成' }));
+    expect(await screen.findByText('说说你的理解（重出）')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(PATH);
+
+    // 迟到自评返回 setCompleted=true：结果页已关闭，必须丢弃 completion
+    await act(async () => {
+      lateAssess.resolve({
+        isCorrect: true,
+        method: 'self_assess',
+        errorType: null,
+        needsSelfAssessment: false,
+        referenceAnswer: null,
+        explanation: null,
+        points: { pointsAwarded: 4, balance: 104, totalEarned: 504, levelUp: null },
+        setCompleted: true,
+        remainingCount: 0,
+      });
+    });
+    // 结果页没有被迟到的自评重新打开
+    expect(screen.getByText('说说你的理解（重出）')).toBeInTheDocument();
+    expect(screen.queryByText('答题结果')).toBeNull();
+
+    // 下一轮答完并点「完成」：若 completion 泄漏，这里会误判「全部答对」导航回首页
+    await user.type(screen.getByRole('textbox'), 'x');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await screen.findByText('答题结果');
+    await user.click(screen.getByRole('button', { name: '完成' }));
+
+    expect(await screen.findByText('说说你的理解（再出）')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(PATH);
+    expect(toastMock).not.toHaveBeenCalledWith('success', '套题全部答对，已清零');
+    expect(getRemediationQuestions).toHaveBeenCalledTimes(3);
   });
 
   /**

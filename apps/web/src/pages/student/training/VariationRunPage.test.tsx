@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import VariationRunPage from './VariationRunPage';
@@ -59,6 +59,12 @@ function renderPage(initialEntries: string[] = [PATH]) {
 
 const VAR_A = { variationId: 501, questionId: 88, errorBookId: 33, text: '变式一', type: 'fill_blank', options: null, difficulty: 1 };
 const VAR_B = { variationId: 502, questionId: 89, errorBookId: 33, text: '变式二', type: 'fill_blank', options: null, difficulty: 1 };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
 
 describe('VariationRunPage', () => {
   it('加载并渲染 pending 变式（标题计数）', async () => {
@@ -167,6 +173,53 @@ describe('VariationRunPage', () => {
 
     expect(await screen.findByText('新变式')).toBeInTheDocument();
     expect(getTrainingVariations).toHaveBeenCalledTimes(2);
+  });
+
+  /**
+   * 重拉在途时结果页不能消失：否则 React 会立刻换回旧一轮作答页，学生看到陈旧题、
+   * 甚至能重交。双击「完成」也只允许发一次重拉（finishingRef）。
+   */
+  it('「完成」后重拉未返回前结果页保持展示，重复点击只发一次重拉', async () => {
+    const user = userEvent.setup();
+    const reload = deferred<{ variations: Array<typeof VAR_B> }>();
+    getTrainingVariations
+      .mockResolvedValueOnce({ variations: [VAR_A] })
+      .mockReturnValueOnce(reload.promise);
+    submitVariationAnswer.mockResolvedValue({
+      isCorrect: true,
+      method: 'exact',
+      errorType: null,
+      needsSelfAssessment: false,
+      referenceAnswer: null,
+      explanation: null,
+      remainingCount: 0,
+    });
+
+    renderPage();
+    await screen.findByText('变式一');
+    await user.type(screen.getByRole('textbox'), '4');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await screen.findByText('答题结果');
+
+    await user.click(screen.getByRole('button', { name: '完成' }));
+
+    // 重拉在途：结果页仍在，旧一轮作答页（输入框/提交按钮）不出现
+    expect(screen.getByText('答题结果')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: '提交' })).toBeNull();
+
+    // 再点一次「完成」不会重复重拉
+    await user.click(screen.getByRole('button', { name: '完成' }));
+    expect(getTrainingVariations).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      reload.resolve({ variations: [{ ...VAR_B, text: '新变式' }] });
+    });
+
+    // 重拉返回后才切到新一轮
+    expect(await screen.findByText('新变式')).toBeInTheDocument();
+    expect(screen.queryByText('答题结果')).toBeNull();
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
   });
 
   it('主观题：needsSelfAssessment → 结果页自评「我做对了」，落库用 questionId', async () => {

@@ -53,6 +53,13 @@ export default function VariationRunPage() {
   const bootstrappedRef = useRef(false);
   // 完成/离开处理幂等：finish 重拉为空与异常路径都会 navigate，守卫防双 toast 双跳
   const leavingRef = useRef(false);
+  // 结果阶段：runner 交来本轮作答快照后先展示结果页（主观题在此统一自评），
+  // 「完成」才走重拉/离开。null = 仍在答题阶段。
+  const [resultAnswers, setResultAnswers] = useState<Record<string, RunnerAnswerRecord> | null>(null);
+  // 结果页是否仍处于打开态：迟到的自评返回时据此丢弃 state/完成标记（DB 写入照常）。
+  const resultOpenRef = useRef(false);
+  // 完成处理在途守卫：重拉未返回前结果页仍可点「完成」，防重复请求/双导航。
+  const finishingRef = useRef(false);
 
   // query 一次解析进 ref：NaN/<1 一律按缺省（练全部 pending）处理，与后端口径一致
   const errorBookIdRef = useRef<number | undefined>(undefined);
@@ -164,7 +171,9 @@ export default function VariationRunPage() {
       if (res.variations.length === 0) {
         leave('变式练习完成');
       } else {
-        // 还有 pending（并发生成的新变式落进来了）：换轮次重挂再答
+        // 还有 pending（并发生成的新变式落进来了）：先关结果页再换轮次重挂。
+        // 结果页在重拉期间保持展示（finishAfterResult 不提前清），避免闪回旧一轮作答页。
+        setResultAnswers(null);
         setData(res.variations);
         setRound((r) => r + 1);
       }
@@ -175,27 +184,37 @@ export default function VariationRunPage() {
     }
   }, [leave]);
 
-  // 结果阶段：runner 交来本轮作答快照后先展示结果页（主观题在此统一自评），
-  // 「完成」才走重拉/离开。null = 仍在答题阶段。
-  const [resultAnswers, setResultAnswers] = useState<Record<string, RunnerAnswerRecord> | null>(null);
-
   const handleRunnerFinish = useCallback((answers: Record<string, RunnerAnswerRecord>) => {
+    resultOpenRef.current = true;
     setResultAnswers(answers);
   }, []);
 
+  // 「完成」：重拉未返回前保持结果页展示，避免闪回旧一轮作答页/允许重交。
+  // 双击完成由 finishingRef 拦住（同一个重拉不会发两次）。
   const finishAfterResult = useCallback(async () => {
-    setResultAnswers(null);
-    await reloadOrLeave();
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    resultOpenRef.current = false;
+    try {
+      await reloadOrLeave();
+    } finally {
+      finishingRef.current = false;
+    }
   }, [reloadOrLeave]);
 
   // 结果页统一自评：落库后把结论写回作答快照，消除「待自评」并即时刷新对错状态。
+  // 迟到返回（学生已点「完成」离开结果页）只保留 DB 写入，不再改 state/完成标记。
   const handleResultSelfAssess = useCallback(
     async (n: string, assessment: 'correct' | 'incorrect') => {
       await selfAssessVariation({ questionId: questionIdOf(n), assessment });
-      setResultAnswers((prev) => prev ? {
-        ...prev,
-        [n]: { ...prev[n], isCorrect: assessment === 'correct', method: 'self_assess', needsSelfAssess: false, selfAssessment: assessment },
-      } : prev);
+      if (!resultOpenRef.current) return;
+      setResultAnswers((prev) => {
+        if (!prev?.[n]) return prev;
+        return {
+          ...prev,
+          [n]: { ...prev[n], isCorrect: assessment === 'correct', method: 'self_assess', needsSelfAssess: false, selfAssessment: assessment },
+        };
+      });
     },
     [questionIdOf],
   );

@@ -58,6 +58,13 @@ export default function RemediationRunPage() {
   // setCompleted 只置标记、不立即导航：先让学生看结果页（主观题自评），
   // 结果页「完成」时再走 handleCompleted。与 completedRef 分开，后者是导航幂等守卫。
   const pendingCompletedRef = useRef(false);
+  // 结果阶段：runner 交来本轮作答快照后先展示结果页（主观题在此统一自评），
+  // 「完成」才决定收尾。null = 仍在答题阶段。
+  const [resultAnswers, setResultAnswers] = useState<Record<string, RunnerAnswerRecord> | null>(null);
+  // 结果页是否仍处于打开态：迟到的自评返回时据此丢弃 state/完成标记（DB 写入照常）。
+  const resultOpenRef = useRef(false);
+  // 完成处理在途守卫：重拉未返回前结果页仍可点「完成」，防重复请求/双导航。
+  const finishingRef = useRef(false);
   const pushPoints = usePointsStore((s) => s.push);
 
   const handleCompleted = useCallback(() => {
@@ -172,7 +179,11 @@ export default function RemediationRunPage() {
       if (res.questions.length === 0) {
         handleCompleted();
       } else {
-        // 还有本轮答错的题：换轮次重挂 runner 再战
+        // 还有本轮答错的题：先关结果页再换轮次重挂。结果页在重拉期间保持展示
+        //（finishAfterResult 不提前清），避免闪回旧一轮作答页。
+        // 同时清掉上一轮的完成标记：防迟到的自评把它泄漏到下一轮。
+        pendingCompletedRef.current = false;
+        setResultAnswers(null);
         setData(res);
         setRound((r) => r + 1);
       }
@@ -185,33 +196,48 @@ export default function RemediationRunPage() {
     }
   }, [handleCompleted, navigate]);
 
-  // 结果阶段：runner 交来本轮作答快照后先展示结果页（主观题在此统一自评），
-  // 「完成」才决定收尾（套题清零 → 首页 / 仍有错题 → 重拉换轮次）。null = 仍在答题阶段。
-  const [resultAnswers, setResultAnswers] = useState<Record<string, RunnerAnswerRecord> | null>(null);
+  const handleRunnerFinish = useCallback((answers: Record<string, RunnerAnswerRecord>) => {
+    resultOpenRef.current = true;
+    setResultAnswers(answers);
+  }, []);
 
   // 结果页统一自评：落库后把结论写回作答快照，消除「待自评」并即时刷新对错状态。
+  // 迟到返回（学生已点「完成」、结果页已关闭甚至进入下一轮）只保留 DB 写入，
+  // 不再改 state / pendingCompletedRef —— 否则会把 completion 泄漏到下一轮。
   const handleResultSelfAssess = useCallback(
     async (n: string, assessment: 'correct' | 'incorrect') => {
       const res = await selfAssessRemediation({ questionId: Number(n), assessment });
+      if (!resultOpenRef.current) return;
       handlePoints(res);
       if (res.setCompleted) pendingCompletedRef.current = true;
-      setResultAnswers((prev) => prev ? {
-        ...prev,
-        [n]: { ...prev[n], isCorrect: assessment === 'correct', method: 'self_assess', needsSelfAssess: false, selfAssessment: assessment },
-      } : prev);
+      setResultAnswers((prev) => {
+        if (!prev?.[n]) return prev;
+        return {
+          ...prev,
+          [n]: { ...prev[n], isCorrect: assessment === 'correct', method: 'self_assess', needsSelfAssess: false, selfAssessment: assessment },
+        };
+      });
     },
     [handlePoints],
   );
 
+  // 「完成」：重拉未返回前保持结果页展示，避免闪回旧一轮作答页/允许重交。
+  // 双击完成由 finishingRef 拦住（同一个重拉不会发两次）。
   const finishAfterResult = useCallback(async () => {
-    setResultAnswers(null);
-    if (pendingCompletedRef.current) {
-      // 本轮已在 submit/自评里置了完成标记：走清零收尾（导航回首页），不再重拉。
-      pendingCompletedRef.current = false;
-      handleCompleted();
-      return;
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    resultOpenRef.current = false;
+    try {
+      if (pendingCompletedRef.current) {
+        // 本轮已在 submit/自评里置了完成标记：走清零收尾（导航回首页），不再重拉。
+        pendingCompletedRef.current = false;
+        handleCompleted();
+        return;
+      }
+      await reloadOrLeave();
+    } finally {
+      finishingRef.current = false;
     }
-    await reloadOrLeave();
   }, [handleCompleted, reloadOrLeave]);
 
   // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
@@ -266,7 +292,7 @@ export default function RemediationRunPage() {
               onSubmit={handleSubmit}
               onSelfAssess={handleSelfAssess}
               deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
-              onFinish={(answers) => setResultAnswers(answers)}
+              onFinish={handleRunnerFinish}
               onQuestionChange={setCurrentQ}
               onClose={(answered) => setExitConfirm({ open: true, answered })}
             />
