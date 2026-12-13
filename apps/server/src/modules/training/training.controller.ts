@@ -18,6 +18,7 @@ import { isSectionBlock } from '../../common/chinese-sections.js';
 import { findModelSpecial } from './model-specials.js';
 import { PaperPracticeService } from './paper-practice.service.js';
 import { isPaperExamType, PAPER_EXAM_TYPES, type PaperExamType } from './paper-position.js';
+import { JudgeModeService } from '../practice/judge-mode.service.js';
 
 @Controller('api/training')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -34,7 +35,34 @@ export class TrainingController {
     @Optional() private readonly events?: EventsService,
     /** 分段练习归属校验。@Optional 保持既有测试构造兼容；真实模块始终提供。 */
     @Optional() private readonly paperPractice?: PaperPracticeService,
+    /** 判题模式（本地/云端/自评）+ 云端一次性同意。@Optional 保持既有测试构造兼容；
+     *  真实模块经 PracticeModule 导出注入，勿在本模块重复 provide。 */
+    @Optional() private readonly judgeModeService?: JudgeModeService,
   ) {}
+
+  /** 判题模式（本地/云端/自评）+ 是否需要一次性同意。 */
+  @Get('judge-mode')
+  async judgeMode(
+    @Query('subjectId', ParseIntPipe) subjectId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (!isTargetedSubject(subjectId)) throw new BadRequestException('subjectId 非法');
+    return this.judgeModeService!.status(user.sub, subjectId);
+  }
+
+  /** 云端判题一次性同意。状态迁移类 POST -> 显式 200。 */
+  @Post('judge-consent')
+  @HttpCode(200)
+  async setJudgeConsent(
+    @Body() dto: { consent?: string },
+    @CurrentUser() user: JwtUser,
+  ) {
+    if (dto.consent !== 'allowed' && dto.consent !== 'denied') {
+      throw new BadRequestException('consent 仅允许 allowed | denied');
+    }
+    await this.judgeModeService!.setConsent(user.sub, dto.consent);
+    return { consent: dto.consent };
+  }
 
   /** 错题练习筛选列表：subjectId 必填；from/to/type 可选 string，kpId 可选 number。 */
   @Get('error-book')

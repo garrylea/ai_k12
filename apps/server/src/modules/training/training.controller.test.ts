@@ -222,6 +222,24 @@ describe('TrainingController.judge — paper_practice 来源', () => {
   });
 });
 
+describe('TrainingController — 判题模式 / 云端同意', () => {
+  it('GET /judge-mode 返回模式；POST /judge-consent 只回 consent', async () => {
+    const judgeMode = {
+      status: vi.fn().mockResolvedValue({
+        mode: 'self_assess', localAvailable: false, cloudConfigured: true,
+        cloudModelKey: 'qwen3.8-max', consent: 'unasked', needsConsent: true,
+      }),
+      setConsent: vi.fn().mockResolvedValue(undefined),
+    };
+    const ctrl = new TrainingController(
+      {} as any, {} as any, {} as any, {} as any, undefined, undefined, judgeMode as any,
+    );
+    expect(await ctrl.judgeMode(1, { sub: 7 } as any)).toMatchObject({ needsConsent: true });
+    expect(await ctrl.setJudgeConsent({ consent: 'denied' }, { sub: 7 } as any)).toEqual({ consent: 'denied' });
+    expect(judgeMode.setConsent).toHaveBeenCalledWith(7, 'denied');
+  });
+});
+
 describe('TrainingController 按题型专项', () => {
   function make() {
     const service = {
