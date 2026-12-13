@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalModelProbe } from './local-model-probe.js';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe('LocalModelProbe', () => {
   it('2xx 视为在线，30s 内不再请求', async () => {
@@ -33,6 +36,32 @@ describe('LocalModelProbe', () => {
     const probe = new LocalModelProbe();
     await probe.isAvailable('http://x:1');
     probe.invalidate();
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('在线缓存 30s 过期后重新探测', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    const probe = new LocalModelProbe();
+    await probe.isAvailable('http://x:1');
+    vi.setSystemTime(Date.now() + 29_000);
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 2_000);
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('离线缓存 60s 内不重复探测', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 503 }));
+    const probe = new LocalModelProbe();
+    await probe.isAvailable('http://x:1');
+    vi.setSystemTime(Date.now() + 59_000);
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 2_000);
     await probe.isAvailable('http://x:1');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
