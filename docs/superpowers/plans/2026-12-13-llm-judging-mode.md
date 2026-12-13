@@ -1251,21 +1251,22 @@ it('prefer=local/cloud 选择模型；allowFallback=false 不调 fallback', asyn
   expect(mockChat.mock.calls[0][0].model.modelId).toBe('deepseek-flash');
 });
 
-it('运行时注册表在调用时生效（不在构造时捕获）', async () => {
+it('运行时注册表在构造后才设置也生效（不在构造时捕获）', async () => {
   const original = getModelConfigRegistry();
-  setModelConfigRegistry({
-    getSnapshot: () => ({
-      models: { local: primaryModel, 'deepseek-flash': fallbackModel },
-      routes: { judgment: [{ subject: 'math', primary: 'local', fallback: 'deepseek-flash' }] },
-      default: { primary: 'deepseek-flash', fallback: null },
-    }),
-  } as any);
+  setModelConfigRegistry(undefined as any);
   try {
+    const cap = new JudgmentCapability({ modelClient: mockModelClient }); // 构造时全局不存在
+    setModelConfigRegistry({
+      getSnapshot: () => ({
+        models: { local: primaryModel, 'fake-cloud': fallbackModel },
+        routes: { judgment: [{ subject: 'chinese', primary: 'local', fallback: 'fake-cloud' }] },
+        default: { primary: 'fake-cloud', fallback: null },
+      }),
+    } as any);
     mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
-    const cap = new JudgmentCapability({ modelClient: mockModelClient });
-    const r = await cap.judge(judgeRequest);
+    const r = await cap.judge({ ...judgeRequest, subject: 'chinese' }); // chinese 不在 YAML judgment
     expect(r.isCorrect).toBe(true);
-    expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B');
+    expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B'); // 旧实现会落 YAML qwen3.8-max
   } finally {
     setModelConfigRegistry(original as any);
   }
