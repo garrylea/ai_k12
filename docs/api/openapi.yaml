@@ -9687,7 +9687,10 @@ components:
         questionApproach:
           type: string
           nullable: true
-          description: 题库解题思路（questions.approach）；与 questionAnalysis 任一存在即展示，顺序为思路在前、解析在后
+          description: >-
+            题库解题思路（questions.approach）；与 questionAnalysis 任一存在即展示，
+            顺序为思路在前、解析在后。两者都不存在时不渲染解析区域，也不显示
+            “解析生成中…”或其他占位（2026-12-13）。
         questionSource:
           type: string
           nullable: true
