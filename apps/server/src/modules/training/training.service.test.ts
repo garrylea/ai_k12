@@ -1513,6 +1513,7 @@ describe('TrainingService.judgeTraining — 默认错事务结算', () => {
 
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith(expect.objectContaining({
       questionId: 100, source: 'targeted', sourceRefId: null, defaultIncorrect: true,
+      judgeSessionKey: 'sp:7:abc-123',
     }));
     expect(deps.settlement.submitDefaultIncorrect).toHaveBeenCalledWith({
       studentId: 7, subjectId: 1, questionId: 100, answerText: 'B',
