@@ -1370,6 +1370,53 @@ it('本地失败但云端已同意 -> 切云端成功，会话标记 cloud', asy
   expect(deps.judgeMode.invalidateLocal).toHaveBeenCalled();
   expect(deps.judgeMode.markDegraded).toHaveBeenCalledWith('sp:1:u', 'cloud');
 });
+
+it('模式 cloud：直接云端成功', async () => {
+  const deps = mk({
+    questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, type: 'short_answer', answer: 'a', options: null, subject_id: 2, content: 'q', explanation: '' }) },
+    judgeMode: { resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }), cloudAllowed: vi.fn(), markDegraded: vi.fn(), invalidateLocal: vi.fn() },
+    judgment: { judge: vi.fn().mockResolvedValue({ isCorrect: true, errorType: null }) },
+  });
+  const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 2, questionId: 10, studentAnswer: 'x', source: 'targeted' });
+  expect(r.method).toBe('ai');
+  expect(deps.judgment.judge).toHaveBeenCalledWith(expect.anything(), { prefer: 'cloud', allowFallback: false });
+});
+
+it('模式 cloud 失败 -> 降级自评', async () => {
+  const deps = mk({
+    questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, type: 'short_answer', answer: 'a', options: null, subject_id: 2, content: 'q', explanation: '' }) },
+    judgeMode: { resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }), cloudAllowed: vi.fn(), markDegraded: vi.fn(), invalidateLocal: vi.fn() },
+    judgment: { judge: vi.fn().mockRejectedValue(new Error('cloud down')) },
+  });
+  const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 2, questionId: 10, studentAnswer: 'x', source: 'targeted', judgeSessionKey: 'sp:1:u' });
+  expect(r.method).toBe('self_assess');
+  expect(r.needsSelfAssessment).toBe(true);
+  expect(deps.judgeMode.markDegraded).toHaveBeenCalledWith('sp:1:u', 'self_assess');
+});
+
+it('本地失败 -> 云端也失败 -> 降级自评', async () => {
+  const deps = mk({
+    questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, type: 'fill_blank', answer: 'a', options: null, subject_id: 1, content: 'q', explanation: '' }) },
+    judgeMode: { resolve: vi.fn().mockResolvedValue({ mode: 'local', cloudConfigured: true }), cloudAllowed: vi.fn().mockResolvedValue(true), markDegraded: vi.fn(), invalidateLocal: vi.fn() },
+    judgment: { judge: vi.fn().mockRejectedValue(new Error('both down')) },
+  });
+  const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 1, questionId: 10, studentAnswer: 'x', source: 'targeted', judgeSessionKey: 'sp:1:u' });
+  expect(r.method).toBe('self_assess');
+  expect(deps.judgeMode.invalidateLocal).toHaveBeenCalled();
+  expect(deps.judgeMode.markDegraded).toHaveBeenCalledWith('sp:1:u', 'self_assess');
+});
+
+it('降级自评 + defaultIncorrect：默认错且不写掌握度', async () => {
+  const deps = mk({
+    questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, type: 'short_answer', answer: 'a', options: null, subject_id: 2, content: 'q', explanation: '' }) },
+    judgeMode: { resolve: vi.fn().mockResolvedValue({ mode: 'local', cloudConfigured: false }), cloudAllowed: vi.fn().mockResolvedValue(false), markDegraded: vi.fn(), invalidateLocal: vi.fn() },
+    judgment: { judge: vi.fn().mockRejectedValue(new Error('local down')) },
+  });
+  const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 2, questionId: 10, studentAnswer: 'x', source: 'targeted', judgeSessionKey: 'sp:1:u', defaultIncorrect: true });
+  expect(r.isCorrect).toBe(false);
+  expect(r.needsSelfAssessment).toBe(true);
+  expect(deps.masteryService.recordFromJudge).not.toHaveBeenCalled();
+});
 ```
 
 同时更新 `mkSvc` 构造，把 `deps.judgeMode` 作为最后一个参数传入（新增可选构造参数）：
@@ -1486,14 +1533,9 @@ import { JudgeModeService, type JudgeMode } from './judge-mode.service.js';
   }
 ```
 
-5. `judgeQuestion` 的路由段替换（保留空答案守卫与 `EXACT_ONLY` 分支不变）：
+5. `judgeQuestion` 的路由段替换（保留空答案守卫与 `EXACT_ONLY` 分支不变）。**模式解析必须放在最后一个 `else` 里**——选择题/判断题/全等填空题不应因模式解析多一次 DB 查询或探测等待：
 
 ```ts
-    const status = this.judgeMode
-      ? await this.judgeMode.resolve(input.studentId, Number(q.subject_id), input.judgeSessionKey ?? null)
-      : null;
-    const mode: JudgeMode = status?.mode ?? 'self_assess';
-
     let score: number | undefined;
     if (EXACT_ONLY_TYPES.has(q.type)) {
       isCorrect = compareAnswer(input.studentAnswer, q.answer, q.options, q.type);
@@ -1505,31 +1547,48 @@ import { JudgeModeService, type JudgeMode } from './judge-mode.service.js';
                && compareAnswer(input.studentAnswer, q.answer, q.options)) {
       isCorrect = true;
       method = 'exact';
-    } else if (mode === 'self_assess') {
-      const out = this.selfAssessOut(q, q.id, input.defaultIncorrect);
-      this.events?.track({
-        event: 'self_assess_answered', source: 'server', studentId: input.studentId,
-        module: moduleName, refType: 'question', refId: input.questionId,
-        props: { assessment: null },
-      });
-      if (input.defaultIncorrect) return out;
-      return this.finishJudge(input.studentId, out);
     } else {
+      let mode: JudgeMode = 'self_assess';
+      if (this.judgeMode) {
+        try {
+          mode = (await this.judgeMode.resolve(
+            input.studentId, Number(q.subject_id), input.judgeSessionKey ?? null,
+          )).mode;
+        } catch (err) {
+          this.logger.warn(`judge mode resolve failed (q=${q.id}): ${err}`);
+        }
+      }
+      if (mode === 'self_assess') {
+        return this.selfAssessAndFinish(q, input, moduleName, input.defaultIncorrect);
+      }
       const judged = await this.judgeModel(q, input, mode);
       if (!judged) {
-        const out = this.selfAssessOut(q, q.id, input.defaultIncorrect);
-        this.events?.track({
-          event: 'self_assess_answered', source: 'server', studentId: input.studentId,
-          module: moduleName, refType: 'question', refId: input.questionId,
-          props: { assessment: null },
-        });
-        if (input.defaultIncorrect) return out;
-        return this.finishJudge(input.studentId, out);
+        return this.selfAssessAndFinish(q, input, moduleName, input.defaultIncorrect);
       }
       isCorrect = judged.isCorrect;
       errorType = judged.errorType;
       method = 'ai';
     }
+```
+
+并在 `selfAssessOut` 后加统一出口（避免两段重复）：
+
+```ts
+  private selfAssessAndFinish(
+    q: QuestionRow,
+    input: JudgeCoreQuestionInput,
+    moduleName: string | null,
+    defaultIncorrect?: boolean,
+  ): JudgeOutput {
+    const out = this.selfAssessOut(q, q.id, defaultIncorrect);
+    this.events?.track({
+      event: 'self_assess_answered', source: 'server', studentId: input.studentId,
+      module: moduleName, refType: 'question', refId: input.questionId,
+      props: { assessment: null },
+    });
+    if (defaultIncorrect) return out;
+    return this.finishJudge(input.studentId, out);
+  }
 ```
 
 删除原 `isSelfAssessNonObjective` 分支与路由 2 的 try/catch（模型失败不再抛 503）；保留 `judgeForPractice` 原逻辑完全不动。
