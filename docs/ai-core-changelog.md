@@ -2,6 +2,23 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-13 · 判题模型路由与结果页统一自评（所有非客观题）
+
+**用户裁决**：所有非客观题优先本地模型判；本地不可用经学生一次性同意后用按学科配置的云端模型；仍不可用则结果页自评。作答过程不阻塞（取消训练轨一题一判的内联自评），模型结论即最终结论、不允许学生覆盖；考试计分口径不变（主观题不计入客观题正确率/分数）。
+
+**后端**：
+- 新增 `JudgeModeService`：本地探测 `GET /v1/models`（在线 30s / 离线 60s 缓存，判题失败 `invalidate`）；按学科从 `llm_routes` 的 `judgment` 路由解析本地/云端模型；一次性同意存 `student_settings.cloud_judge_consent`（`unasked|allowed|denied`，upsert 幂等）；会话级降级 map（`cloud`/`self_assess`，TTL 6h，覆盖考试最长 300 分钟）；同意读取失败 fail-safe 按自评且不弹窗。
+- 新增 `GET /api/training/judge-mode?subjectId=` 与 `POST /api/training/judge-consent`（状态迁移显式 200；响应只回 `consent`）。
+- 训练 `judgeQuestion` 按模式分流：`choice/multi_choice/true_false` exact 不变；`fill_blank/calculation` 先归一化判等（相等 `exact`），不等才进模型；`short_answer/proof` 模型判或自评。模型不可用/失败降级 `needsSelfAssessment`（不 503）。`judgeForPractice` 不受影响（仍只跑数学、按 `JUDGE_SUBJECTIVE_MODE`）。
+- 考试按模式：仅 `self_assess` 对 `short_answer/proof` 直接自评，`fill_blank/calculation` 仍归一化先判；finalize 只补判在途 `method IS NULL` 行，已判行不覆盖，客观题判题失败仍 `failed`；汇总 `objectiveCount` 按题型排除 `short_answer/proof`（即使模型判过也不计入）。
+- 路由默认：`model-routes.yaml` 的 `judgment` 场景数学/物理/化学/道法 `qwen3.8-max`、语文 `gemini-3.1-pro`、英语 `kimi`；新增 `seed-judgment-routes.ts`（只插缺失、不覆盖管理员配置）与 `tools/judge-mode/setup.sh` 一条命令（迁移 + seed + 重启）。
+
+**前端**：
+- `QuestionRunner` 新增 `deferSelfAssess`：训练轨提交即下一题，不在答题区内联自评；专项/错题/试卷分段/变式/补偿统一在结果页按 `needsSelfAssessment` 自评。
+- 待自评题在结果页不算错、不 bump 错题等级；自评失败按行反馈；新增 `JudgeConsentHost` + `judgeConsentStore`，各训练/考试入口开始前接入一次性同意弹窗（不可点遮罩/Esc 关闭，必须二选一）。
+
+**验证**：server 3229、web 2283 用例通过；两端 `npm run build` 通过；curl `judge-mode` 200 / 非法 `subjectId` 400、`judge-consent` 200 / 非法 `consent` 400。设计见 `docs/superpowers/specs/2026-12-13-llm-judging-mode-design.md`。
+
 ## 2026-12-12 · 按题型 / 按板块专项：题单先出没做过的，做过的降到队尾
 
 **现象（用户实测）**：语文「按板块」专项下一次开练时，之前做过的题仍混在新题前面出现；用户期望先出没做过的、再出错的，最后才出做过的；随后确认「按题型」也应同口径。

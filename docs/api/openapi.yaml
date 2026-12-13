@@ -6200,10 +6200,12 @@ paths:
       description: >-
         专项练习/错题练习/试卷分段练习逐题判分（student JWT）。source 枚举
         targeted|error_practice|paper_practice（非法值 400，不透传客户端任意值；
-        paper_practice 必须带 sessionUid 并校验试卷归属）。三路由镜像
-        /practice/judge：(1) choice/true_false + fill_blank 归一化相等 -> exact 比对；
-        (2) fill_blank 不等 / short_answer / proof -> AI JudgmentCapability 判定；
-        (3) 答错 -> find-or-create 写 main_error_books（source 落库为训练来源）；
+        paper_practice 必须带 sessionUid 并校验试卷归属）。判题按会话模式
+        （JudgeModeService，2026-12-13）分流：(0) choice/multi_choice/true_false
+        走 exact；语文 fill_blank 也先归一化比对（相等 exact）；(1) fill_blank/
+        calculation 归一化相等 -> exact，不等以及 short_answer/proof 按模式处理——
+        local/cloud 调 JudgmentCapability 判对错，self_assess 直接回自评；
+        (2) 答错 -> find-or-create 写 main_error_books（source 落库为训练来源）；
         答对 -> 清零该题所有未清记录（不限 source）。判错同时后台异步生成解析
         入 questions.explanation（ExplanationCacheService，不阻塞判题响应，详见
         /training/questions/explanations）。训练题必来自题库（无「未命中
@@ -12536,8 +12538,9 @@ components:
           type: boolean
           nullable: true
           description: >-
-            true/false=已判定；null=主观题 self_assess 待自评。训练轨带 sessionUid 的主观题
-            （默认错，2026-11-26）提交即回 false，不带 uid 仍回 null
+            true/false=已判定（含模型判定）；null=主观题 self_assess 待自评。训练轨带
+            sessionUid 的主观题在 self_assess 分支（默认错，2026-11-26）提交即回 false，
+            不带 uid 仍回 null
         method:
           type: string
           enum: [exact, ai, self_assess, unanswered]

@@ -1,7 +1,7 @@
 # 判题模型路由与结果页统一自评 - 设计文档
 
 - 日期：2026-12-13
-- 状态：待评审
+- 状态：已实施（2026-12-13）
 - 关联：PRD §7.5 / §7.6；`docs/constraints/ai-core.md`；`docs/constraints/专项子系统.md`；`docs/API接口与数据流设计文档.md`；`docs/api/openapi.yaml`；`docs/superpowers/specs/2026-09-09-judging-rework-design.md`；`docs/superpowers/specs/2026-11-26-self-assess-default-incorrect-design.md`
 
 ## 1. 背景与目标
