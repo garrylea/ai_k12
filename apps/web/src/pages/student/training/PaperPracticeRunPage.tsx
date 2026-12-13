@@ -374,17 +374,20 @@ export default function PaperPracticeRunPage() {
     } : prev);
   }, [session]);
 
-  const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]) => {
+  const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]): Promise<boolean> => {
     const questionIds = batch
       .map((q) => Number(q.n))
       .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
-    if (questionIds.length === 0) return;
+    // 没有可上报的题目时视为已保存，避免挡住“继续下一组”。
+    if (questionIds.length === 0) return true;
     setRecordingBatch(true);
     setRecordError(false);
     try {
       await recordPaperPracticeGroup(sid, questionIds);
+      return true;
     } catch {
       setRecordError(true);
+      return false;
     } finally {
       setRecordingBatch(false);
     }
@@ -400,7 +403,9 @@ export default function PaperPracticeRunPage() {
     setApproaches({});
     setError(null);
     setPhase('batch_result');
-    void saveBatchRecord(completedBatch);
+
+    // 本组记录延后到结果页自评之后再保存（见 continueNext）：自评模式下
+    // 服务端要等答案落库为终态，记录才不会被判为“本组尚未完成”。
 
     // 结果页先渲染；解析只读库中已有内容，到达后再合并，不能挡住“继续下一组”。
     const wrongQuestionIds: number[] = [];
@@ -449,9 +454,14 @@ export default function PaperPracticeRunPage() {
       setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
       setPhase('batch_result');
     }
-  }, [questions, runComplete, saveBatchRecord, sid]);
+  }, [questions, runComplete, sid]);
 
-  const continueNext = () => {
+  const continueNext = useCallback(async () => {
+    // 结果页自评已完成（或学生选择不确认），此时再保存本组记录：
+    // 自评模式下 default_incorrect 已是终态，服务端不会再判“本组尚未完成”。
+    if (recordingBatch) return;
+    const saved = await saveBatchRecord(batchQuestions);
+    if (!saved) return; // 留在结果页，BatchRecordNotice 提供重试
     guardRef.current = true;
     setBatchResults(null);
     setBatchQuestions([]);
@@ -462,7 +472,7 @@ export default function PaperPracticeRunPage() {
     setRecordError(false);
     setRunnerKey((key) => key + 1);
     setPhase('answering');
-  };
+  }, [batchQuestions, recordingBatch, saveBatchRecord]);
 
   const exitToList = () => {
     guardRef.current = false;
@@ -658,7 +668,7 @@ export default function PaperPracticeRunPage() {
           )}
           onClose={() => {
             if (error) void load();
-            else continueNext();
+            else void continueNext();
           }}
           primaryLabel={error ? '重试加载' : '继续下一组'}
           primaryIcon={error ? undefined : <NextGroupIcon />}

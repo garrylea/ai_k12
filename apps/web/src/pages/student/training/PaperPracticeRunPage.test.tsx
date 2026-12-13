@@ -158,9 +158,11 @@ describe('PaperPracticeRunPage', () => {
       sessionUid: 'paper-practice:7:12:1',
       questionOrder: 26,
     }));
-    expect(recordGroupMock).toHaveBeenCalledWith(88, [101]);
+    // 本组记录在结果页点“继续下一组”时才保存（自评后再上报）。
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
     expect(screen.getByText(/对\s*1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '继续下一组' }));
+    await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101]));
   });
 
   it('shows the result list and loads the next original-question group', async () => {
@@ -198,6 +200,7 @@ describe('PaperPracticeRunPage', () => {
     expect(await screen.findByText('2 + 2 = ?')).toBeInTheDocument();
     await submitCurrentChoice();
 
+    fireEvent.click(await screen.findByRole('button', { name: '继续下一组' }));
     await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101, 102]));
   });
 
@@ -261,6 +264,8 @@ describe('PaperPracticeRunPage', () => {
     await submitCurrentChoice();
 
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    // 首次保存发生在“继续下一组”；失败后留在结果页显示重试入口。
+    fireEvent.click(screen.getByRole('button', { name: '继续下一组' }));
     expect(await screen.findByText('本组记录暂未保存')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存本组记录' }));
     await waitFor(() => expect(recordGroupMock).toHaveBeenCalledTimes(2));
@@ -340,5 +345,46 @@ describe('PaperPracticeRunPage', () => {
     })));
     expect(await screen.findByText('已自评：做对了')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '我做对了' })).toBeNull();
+  });
+
+  /**
+   * 2026-12-13 回归：自评模式下本组记录必须在结果页自评之后再保存，
+   * 否则服务端把 default_incorrect 当作未完成，getSession 会重新抽回同一组。
+   */
+  it('自评后再保存本组记录并进入下一组，不重复提交同一题', async () => {
+    getSessionMock
+      .mockResolvedValueOnce(session({
+        questions: [question({ type: 'proof', options: [] })],
+      }))
+      .mockResolvedValueOnce(session({
+        completedQuestionCount: 1,
+        questions: [question({ questionId: 102, questionNo: 2, text: '2 + 2 = ?' })],
+      }));
+    judgeMock.mockResolvedValue(judged({
+      isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '证明过程',
+    }));
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await user.type(screen.getByRole('textbox'), '我的证明');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    // 自评前不应先保存本组记录。
+    expect(recordGroupMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '我做对了' }));
+    await waitFor(() => expect(selfAssessMock).toHaveBeenCalled());
+
+    await user.click(await screen.findByRole('button', { name: '继续下一组' }));
+
+    await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101]));
+    expect(recordGroupMock.mock.invocationCallOrder[0])
+      .toBeGreaterThan(selfAssessMock.mock.invocationCallOrder[0]);
+    // 服务端修好后 getSession 抽到下一组，同一题不会被再次提交。
+    expect(await screen.findByText('第 2 题')).toBeInTheDocument();
+    expect(judgeMock).toHaveBeenCalledTimes(1);
   });
 });

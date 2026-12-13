@@ -57,15 +57,29 @@ describe('paper-practice logic', () => {
     ]))).toEqual({ completedQuestionCount: 1, totalQuestionCount: 2 });
   });
 
-  it('does not count default-incorrect self-assessments until confirmed', () => {
+  it('counts a submitted default-incorrect self-assessment as complete', () => {
     const groups = groupPaperQuestions([row({ questionId: 1, questionNo: 1 })]);
 
+    // 主观题提交即终态（默认判错），确认只是结果页的可选项，不能阻塞分组/进度。
     expect(calculatePaperPracticeProgress(groups, new Map([
       [1, done({ method: 'self_assess', selfAssessState: 'default_incorrect' })],
-    ])).completedQuestionCount).toBe(0);
+    ])).completedQuestionCount).toBe(1);
     expect(calculatePaperPracticeProgress(groups, new Map([
       [1, done({ method: 'self_assess', selfAssessState: 'confirmed_incorrect' })],
     ])).completedQuestionCount).toBe(1);
+  });
+
+  it('skips a default-incorrect self-assessed group when selecting the next batch', () => {
+    const groups = groupPaperQuestions([
+      row({ questionId: 1, questionNo: 1 }),
+      row({ questionId: 2, questionNo: 2 }),
+    ]);
+
+    const selected = selectNextPaperPracticeGroups(groups, new Map([
+      [1, done({ method: 'self_assess', selfAssessState: 'default_incorrect' })],
+    ]), 2);
+
+    expect(selected.map((g) => g.questionNo)).toEqual([2]);
   });
 
   it('counts a submitted no-standard-answer row as completed', () => {
