@@ -15,6 +15,14 @@ import {
 import { usePointsFeedback } from './points-feedback';
 import { parseSubjectId, getTrainingSubject, subjectName } from '@/constants';
 
+/**
+ * 客观题总数。优先用后端 `objectiveCount`（模型判过的主观题不计入）；老服务端没有
+ * 该字段时回退成 `totalCount - subjectiveCount`（旧口径）。
+ */
+function objectiveTotal(summary: ExamSummary): number {
+  return summary.objectiveCount ?? summary.totalCount - (summary.subjectiveCount ?? 0);
+}
+
 const SPINNER_SVG = (
   <svg
     className="animate-spin text-[var(--brand-500)]"
@@ -162,7 +170,7 @@ export default function ExamResultPage() {
         title: '本套试卷已交卷！',
         subtitle: summary.totalCount === 0
           ? `本次无可计分题${(summary.unscoredCount ?? 0) > 0 ? ` · 无参考答案 ${summary.unscoredCount} 题` : ''}`
-          : `客观题 ${summary.correctCount}/${summary.totalCount} · 正确率 ${summary.accuracy}%`
+          : `客观题 ${summary.correctCount}/${objectiveTotal(summary)} · 正确率 ${summary.accuracy}%`
             + ((summary.partialCount ?? 0) > 0 ? `（含 ${summary.partialCount} 题部分得分）` : ''),
         primaryLabel: '查看成绩',
       },
@@ -348,7 +356,7 @@ export default function ExamResultPage() {
                       <div className="h-10 w-px bg-[var(--bg-subtle)]" aria-hidden="true" />
                       <div className="text-center">
                         <div className="font-mono text-4xl font-bold leading-none text-[var(--text-primary)]">
-                          {summary.totalCount - (summary.subjectiveCount ?? 0)}
+                          {objectiveTotal(summary)}
                         </div>
                         <div className="mt-1.5 text-xs text-[var(--text-secondary)]">客观题总数</div>
                       </div>
@@ -362,7 +370,7 @@ export default function ExamResultPage() {
                           <div className="h-10 w-px bg-[var(--bg-subtle)]" aria-hidden="true" />
                           <div className="text-center">
                             <div className="font-mono text-4xl font-bold leading-none text-[var(--brand-500)]">{summary.subjectiveCount}</div>
-                            <div className="mt-1.5 text-xs text-[var(--text-secondary)]">主观题（自评）</div>
+                            <div className="mt-1.5 text-xs text-[var(--text-secondary)]">待自评</div>
                           </div>
                         </>
                       )}

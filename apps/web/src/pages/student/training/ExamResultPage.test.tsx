@@ -215,6 +215,36 @@ describe('ExamResultPage 交卷发分庆祝', () => {
   });
 
   /**
+   * 客观题口径：totalCount 含主观题（模型判过的主观题也在里面），
+   * 卡片与庆祝横幅的分母都必须用 objectiveCount，否则主观题会抬高分母。
+   */
+  it('客观题总数用 objectiveCount；主观题卡片叫待自评', async () => {
+    const wrongObjective: ExamResultItem = {
+      ...ITEM, questionId: 102, questionNo: 2, isCorrect: 0, answerText: 'A',
+    };
+    const subjective: ExamResultItem = {
+      ...ITEM, questionId: 103, questionNo: 3, type: 'short_answer', options: null,
+      isCorrect: null, needsSelfAssessment: true, selfAssessment: null,
+      answerText: '我的作答', answer: '参考答案',
+    };
+    resultsMock.mockResolvedValue({
+      ...SUMMARY, correctCount: 1, totalCount: 3, accuracy: 50,
+      subjectiveCount: 1, objectiveCount: 2,
+      items: [ITEM, wrongObjective, subjective],
+    });
+
+    renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
+
+    expect(await screen.findByText('客观题总数')).toBeTruthy();
+    // 卡片数值用 objectiveCount（2），不是 totalCount（3）
+    expect(screen.getByText('客观题总数').previousElementSibling?.textContent).toBe('2');
+    // 主观题卡片的文案改为「待自评」
+    expect(screen.getByText('待自评')).toBeTruthy();
+    // 庆祝横幅的分母同样用 objectiveCount：客观题 1/2，不是 1/3
+    expect(screen.getByText(/客观题 1\/2/)).toBeTruthy();
+  });
+
+  /**
    * 无参考答案（method='no_standard_answer'）：英语 974 卷 35 题全部无答案。
    * 这些题 isCorrect 也是 null，但**不能**被当成待自评：横幅不数、列表不给自评按钮。
    */

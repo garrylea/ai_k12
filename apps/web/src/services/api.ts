@@ -2553,6 +2553,8 @@ export interface ExamSummary {
   accuracy: number;
   /** 主观题题数（self_assess 模式不判对错） */
   subjectiveCount?: number;
+  /** 有定论且非主观题型的题数（模型判过的主观题不计入）。 */
+  objectiveCount?: number;
   /** 多选「选对不全」的题数（各记 0.5 分，已计入 accuracy） */
   partialCount?: number;
   /** 无参考答案、不判不计的题数（method='no_standard_answer'，已从 totalCount 剔除） */
