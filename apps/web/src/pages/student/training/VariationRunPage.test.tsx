@@ -105,11 +105,11 @@ describe('VariationRunPage', () => {
     await waitFor(() => expect(getTrainingVariations).toHaveBeenCalledWith({ errorBookId: undefined }));
   });
 
-  it('提交用 questionId（不是 variationId），答完末题重拉为空 → 弹完成并回错题本', async () => {
+  it('提交用 questionId（不是 variationId），答完末题先出结果页，「完成」后重拉为空 → 弹完成并回错题本', async () => {
     const user = userEvent.setup();
     getTrainingVariations
       .mockResolvedValueOnce({ variations: [VAR_A] })
-      // onFinish 的重拉：已全部落定
+      // 结果页「完成」后的重拉：已全部落定
       .mockResolvedValueOnce({ variations: [] });
     submitVariationAnswer.mockResolvedValue({
       isCorrect: true,
@@ -130,13 +130,19 @@ describe('VariationRunPage', () => {
     await waitFor(() =>
       expect(submitVariationAnswer).toHaveBeenCalledWith({ questionId: 88, studentAnswer: '4' }),
     );
+    // 先出结果页：不立即离开、也不重拉
+    await screen.findByText('答题结果');
+    expect(router.state.location.pathname).toBe(PATH);
+    expect(getTrainingVariations).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: '完成' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/student/training/errors'));
     await waitFor(() => expect(toastMock).toHaveBeenCalledWith('success', '变式练习完成'));
     expect(toastMock.mock.calls.filter(([t]) => t === 'success')).toHaveLength(1);
     expect(getTrainingVariations).toHaveBeenCalledTimes(2);
   });
 
-  it('finish 重拉仍有 pending → 换轮次重挂（并发生成的新变式）', async () => {
+  it('结果页「完成」重拉仍有 pending → 换轮次重挂（并发生成的新变式）', async () => {
     const user = userEvent.setup();
     getTrainingVariations
       .mockResolvedValueOnce({ variations: [VAR_A] })
@@ -156,15 +162,15 @@ describe('VariationRunPage', () => {
     await user.type(screen.getByRole('textbox'), 'x');
     await user.click(screen.getByRole('button', { name: '提交' }));
 
+    await screen.findByText('答题结果');
+    await user.click(screen.getByRole('button', { name: '完成' }));
+
     expect(await screen.findByText('新变式')).toBeInTheDocument();
     expect(getTrainingVariations).toHaveBeenCalledTimes(2);
   });
 
-  it('主观题：needsSelfAssessment → 自评走 self-assess 端点（questionId 映射）', async () => {
+  it('主观题：needsSelfAssessment → 结果页自评「我做对了」，落库用 questionId', async () => {
     const user = userEvent.setup();
-    getTrainingVariations.mockResolvedValue({
-      variations: [{ ...VAR_A, type: 'short_answer', text: '说说你的理解' }],
-    });
     submitVariationAnswer.mockResolvedValue({
       isCorrect: null,
       method: 'self_assess',
@@ -183,23 +189,70 @@ describe('VariationRunPage', () => {
       explanation: null,
       remainingCount: 0,
     });
-    getTrainingVariations.mockResolvedValueOnce({ variations: [{ ...VAR_A, type: 'short_answer', text: '说说你的理解' }] });
-    // 自评落定后 finish 重拉为空（第二次 load 调用）
-    getTrainingVariations.mockResolvedValue({ variations: [] });
+    getTrainingVariations
+      .mockResolvedValueOnce({ variations: [{ ...VAR_A, type: 'short_answer', text: '说说你的理解' }] })
+      // 结果页「完成」后的重拉：自评落定，无 pending
+      .mockResolvedValue({ variations: [] });
 
     const { router } = renderPage();
     await screen.findByText('说说你的理解');
     await user.type(screen.getByRole('textbox'), '我的答案');
     await user.click(screen.getByRole('button', { name: '提交' }));
 
-    // 自评 UI 出现（参考答案经 markdown 渲染，文本断言不稳；钉自评按钮）
-    await waitFor(() => expect(screen.getByRole('button', { name: '我做对了' })).toBeInTheDocument());
+    // 结果页出现，主观题在结果页统一自评（不在答题区内联自评）
+    await screen.findByText('答题结果');
     await user.click(screen.getByRole('button', { name: '我做对了' }));
 
     await waitFor(() =>
       expect(selfAssessVariation).toHaveBeenCalledWith({ questionId: 88, assessment: 'correct' }),
     );
+    // 自评结论写回结果快照：待自评按钮消失、显示已自评
+    await waitFor(() => expect(screen.queryByRole('button', { name: '我做对了' })).toBeNull());
+    expect(screen.getByText('已自评：做对了')).toBeInTheDocument();
+
+    // 「完成」才走离开逻辑
+    expect(router.state.location.pathname).toBe(PATH);
+    await user.click(screen.getByRole('button', { name: '完成' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/student/training/errors'));
+  });
+
+  it('主观题结果页自评「我做错了」：assessment 原样传给 self-assess 端点', async () => {
+    const user = userEvent.setup();
+    submitVariationAnswer.mockResolvedValue({
+      isCorrect: null,
+      method: 'self_assess',
+      errorType: null,
+      needsSelfAssessment: true,
+      referenceAnswer: '参考答案',
+      explanation: null,
+      remainingCount: 1,
+    });
+    selfAssessVariation.mockResolvedValue({
+      isCorrect: false,
+      method: 'self_assess',
+      errorType: null,
+      needsSelfAssessment: false,
+      referenceAnswer: null,
+      explanation: null,
+      remainingCount: 0,
+    });
+    getTrainingVariations
+      .mockResolvedValueOnce({ variations: [{ ...VAR_A, type: 'short_answer', text: '说说你的理解' }] })
+      .mockResolvedValue({ variations: [] });
+
+    renderPage();
+    await screen.findByText('说说你的理解');
+    await user.type(screen.getByRole('textbox'), '我的答案');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    await screen.findByText('答题结果');
+    await user.click(screen.getByRole('button', { name: '我做错了' }));
+
+    await waitFor(() =>
+      expect(selfAssessVariation).toHaveBeenCalledWith({ questionId: 88, assessment: 'incorrect' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('button', { name: '我做错了' })).toBeNull());
+    expect(screen.getByText('已自评：做错了')).toBeInTheDocument();
   });
 
   it('提交被 4xx 拒绝：弹服务端原话，不说「检查网络」', async () => {

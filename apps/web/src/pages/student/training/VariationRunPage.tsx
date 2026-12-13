@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
-import type { RunnerQuestion } from '@/components/business/answer/types';
+import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
+import { AnswerResultList } from '@/components/business/AnswerResultList';
 import { DiscussDrawer, DiscussIconButton } from '@/components/business/DiscussDrawer';
 import { DraftPanel, DraftIconButton } from '@/components/business/DraftPanel';
 import { PrintIconButton } from '@/components/business/print/PrintIconButton';
@@ -155,7 +156,7 @@ export default function VariationRunPage() {
     return res.hint;
   }, [questionIdOf]);
 
-  const handleFinish = useCallback(async () => {
+  const reloadOrLeave = useCallback(async () => {
     // 完成处理幂等（同 RemediationRunPage completedRef 的理由）
     if (leavingRef.current) return;
     try {
@@ -174,7 +175,55 @@ export default function VariationRunPage() {
     }
   }, [leave]);
 
+  // 结果阶段：runner 交来本轮作答快照后先展示结果页（主观题在此统一自评），
+  // 「完成」才走重拉/离开。null = 仍在答题阶段。
+  const [resultAnswers, setResultAnswers] = useState<Record<string, RunnerAnswerRecord> | null>(null);
+
+  const handleRunnerFinish = useCallback((answers: Record<string, RunnerAnswerRecord>) => {
+    setResultAnswers(answers);
+  }, []);
+
+  const finishAfterResult = useCallback(async () => {
+    setResultAnswers(null);
+    await reloadOrLeave();
+  }, [reloadOrLeave]);
+
+  // 结果页统一自评：落库后把结论写回作答快照，消除「待自评」并即时刷新对错状态。
+  const handleResultSelfAssess = useCallback(
+    async (n: string, assessment: 'correct' | 'incorrect') => {
+      await selfAssessVariation({ questionId: questionIdOf(n), assessment });
+      setResultAnswers((prev) => prev ? {
+        ...prev,
+        [n]: { ...prev[n], isCorrect: assessment === 'correct', method: 'self_assess', needsSelfAssess: false, selfAssessment: assessment },
+      } : prev);
+    },
+    [questionIdOf],
+  );
+
+  // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
+  const referenceAnswers = useMemo(
+    () => Object.fromEntries(Object.entries(resultAnswers ?? {}).map(([n, r]) => [n, r.referenceAnswer ?? null])),
+    [resultAnswers],
+  );
+
   if (!loaded || !data) return null;
+
+  if (resultAnswers) {
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <div className="relative h-screen flex flex-col p-4 sm:p-6 bg-[var(--bg-page)] text-[var(--text-primary)]">
+          <AnswerResultList
+            questions={questions.map((q, i) => ({ n: q.n, text: q.text, noLabel: String(i + 1) }))}
+            answers={resultAnswers}
+            onSelfAssess={handleResultSelfAssess}
+            referenceAnswers={referenceAnswers}
+            onClose={() => void finishAfterResult()}
+            primaryLabel="完成"
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="student-theme-container" data-theme="student-day" data-school="junior">
@@ -201,7 +250,8 @@ export default function VariationRunPage() {
               headerActions={(q) => <DiscussIconButton onClick={() => setDiscussQ(q)} />}
               onSubmit={handleSubmit}
               onSelfAssess={handleSelfAssess}
-              onFinish={handleFinish}
+              deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
+              onFinish={handleRunnerFinish}
               onQuestionChange={setCurrentQ}
               onClose={(answered) => setExitConfirm({ open: true, answered })}
             />

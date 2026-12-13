@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
-import type { RunnerQuestion } from '@/components/business/answer/types';
+import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
+import { AnswerResultList } from '@/components/business/AnswerResultList';
 import { DiscussDrawer, DiscussIconButton } from '@/components/business/DiscussDrawer';
 import { DraftPanel, DraftIconButton } from '@/components/business/DraftPanel';
 import { PrintIconButton } from '@/components/business/print/PrintIconButton';
@@ -54,6 +55,9 @@ export default function RemediationRunPage() {
   // 无守卫会弹两条相同 toast —— fire-and-forget 的 .then 先于 allSettled 续体执行，
   // 路径 1 已 navigate 离开、组件卸载也拦不住模块级的 toast。
   const completedRef = useRef(false);
+  // setCompleted 只置标记、不立即导航：先让学生看结果页（主观题自评），
+  // 结果页「完成」时再走 handleCompleted。与 completedRef 分开，后者是导航幂等守卫。
+  const pendingCompletedRef = useRef(false);
   const pushPoints = usePointsStore((s) => s.push);
 
   const handleCompleted = useCallback(() => {
@@ -124,7 +128,7 @@ export default function RemediationRunPage() {
       try {
         const res = await submitRemediationAnswer({ questionId: Number(q.n), studentAnswer: answer });
         handlePoints(res);
-        if (res.setCompleted) handleCompleted();
+        if (res.setCompleted) pendingCompletedRef.current = true;
         // RemediationAnswerResult 是 RunnerJudgeOutcome 的结构超集，直接返回合法
         return res;
       } catch (err) {
@@ -138,16 +142,16 @@ export default function RemediationRunPage() {
         throw err;
       }
     },
-    [handlePoints, handleCompleted],
+    [handlePoints],
   );
 
   const handleSelfAssess = useCallback(
     async (q: RunnerQuestion, assessment: 'correct' | 'incorrect') => {
       const res = await selfAssessRemediation({ questionId: Number(q.n), assessment });
       handlePoints(res);
-      if (res.setCompleted) handleCompleted();
+      if (res.setCompleted) pendingCompletedRef.current = true;
     },
-    [handlePoints, handleCompleted],
+    [handlePoints],
   );
 
   const handleRequestHint = useCallback(async (q: RunnerQuestion) => {
@@ -157,12 +161,11 @@ export default function RemediationRunPage() {
     return res.hint;
   }, []);
 
-  // onFinish 传入的本地 results 快照这里用不上：重拉服务端状态更权威，
-  // 还能覆盖「题目被下线批量标对」这类服务端行为
-  const handleFinish = useCallback(async () => {
-    // 已由 setCompleted 触发完成并 navigate 离开：runner 在末题提交后仍会再触发一次 onFinish，
-    // 此时重拉纯属多余（套题已清，重拉结果必然是空），更要紧的是这次请求若失败会把
-    // 已完成的学生拖进下面那条失败路径。completedRef 是同步 ref，卸载拦不住、但能拦住这次多余请求。
+  // 结果页「完成」且未置完成标记时走这里：onFinish 传入的本地 results 快照用不上，
+  // 重拉服务端状态更权威，还能覆盖「题目被下线批量标对」这类服务端行为。
+  const reloadOrLeave = useCallback(async () => {
+    // 已由 pendingCompleted 分支触发 handleCompleted：completedRef 是同步幂等守卫，
+    // 拦住完成后的任何多余重拉（套题已清，重拉必然是空；请求若失败反而会把学生拖进失败路径）。
     if (completedRef.current) return;
     try {
       const res = await getRemediationQuestions();
@@ -182,7 +185,59 @@ export default function RemediationRunPage() {
     }
   }, [handleCompleted, navigate]);
 
+  // 结果阶段：runner 交来本轮作答快照后先展示结果页（主观题在此统一自评），
+  // 「完成」才决定收尾（套题清零 → 首页 / 仍有错题 → 重拉换轮次）。null = 仍在答题阶段。
+  const [resultAnswers, setResultAnswers] = useState<Record<string, RunnerAnswerRecord> | null>(null);
+
+  // 结果页统一自评：落库后把结论写回作答快照，消除「待自评」并即时刷新对错状态。
+  const handleResultSelfAssess = useCallback(
+    async (n: string, assessment: 'correct' | 'incorrect') => {
+      const res = await selfAssessRemediation({ questionId: Number(n), assessment });
+      handlePoints(res);
+      if (res.setCompleted) pendingCompletedRef.current = true;
+      setResultAnswers((prev) => prev ? {
+        ...prev,
+        [n]: { ...prev[n], isCorrect: assessment === 'correct', method: 'self_assess', needsSelfAssess: false, selfAssessment: assessment },
+      } : prev);
+    },
+    [handlePoints],
+  );
+
+  const finishAfterResult = useCallback(async () => {
+    setResultAnswers(null);
+    if (pendingCompletedRef.current) {
+      // 本轮已在 submit/自评里置了完成标记：走清零收尾（导航回首页），不再重拉。
+      pendingCompletedRef.current = false;
+      handleCompleted();
+      return;
+    }
+    await reloadOrLeave();
+  }, [handleCompleted, reloadOrLeave]);
+
+  // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
+  const referenceAnswers = useMemo(
+    () => Object.fromEntries(Object.entries(resultAnswers ?? {}).map(([n, r]) => [n, r.referenceAnswer ?? null])),
+    [resultAnswers],
+  );
+
   if (!loaded || !data) return null;
+
+  if (resultAnswers) {
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <div className="relative h-screen flex flex-col p-4 sm:p-6 bg-[var(--bg-page)] text-[var(--text-primary)]">
+          <AnswerResultList
+            questions={questions.map((q, i) => ({ n: q.n, text: q.text, noLabel: String(i + 1) }))}
+            answers={resultAnswers}
+            onSelfAssess={handleResultSelfAssess}
+            referenceAnswers={referenceAnswers}
+            onClose={() => void finishAfterResult()}
+            primaryLabel="完成"
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="student-theme-container" data-theme="student-day" data-school="junior">
@@ -210,7 +265,8 @@ export default function RemediationRunPage() {
               headerActions={(q) => <DiscussIconButton onClick={() => setDiscussQ(q)} />}
               onSubmit={handleSubmit}
               onSelfAssess={handleSelfAssess}
-              onFinish={handleFinish}
+              deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
+              onFinish={(answers) => setResultAnswers(answers)}
               onQuestionChange={setCurrentQ}
               onClose={(answered) => setExitConfirm({ open: true, answered })}
             />
