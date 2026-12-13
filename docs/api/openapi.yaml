@@ -6207,8 +6207,9 @@ paths:
         答对 -> 清零该题所有未清记录（不限 source）。判错同时后台异步生成解析
         入 questions.explanation（ExplanationCacheService，不阻塞判题响应，详见
         /training/questions/explanations）。训练题必来自题库（无「未命中
-        AI + 结构化入库」分支）：题目不存在 400（code=4004）；AI 判定失败 503
-        （code=5001，不写错题本）。
+        AI + 结构化入库」分支）：题目不存在 400（code=4004）；模型不可用/判定失败
+        不再 503：降级 self_assess（method='self_assess'、needsSelfAssessment=true、
+        带参考答案，不写错题本，2026-12-13）。
         主观题默认错（2026-11-26）：source 为 targeted|error_practice 且带 sessionUid
         时，主观题（self_assess 分支，含语文非客观题）提交即按错结算——响应
         isCorrect=false（不带 uid 时为 null）/ method='self_assess' /
@@ -6245,19 +6246,74 @@ paths:
           description: >-
             带 sessionUid 的主观题重复提交但答案不同，或作答行已确认
             （self_assess_state 为 confirmed_correct / confirmed_incorrect），code=1001
-        '503':
-          description: AI 判定失败
+
+  /training/judge-mode:
+    get:
+      tags: [Training]
+      summary: 判题模式查询（本地 / 云端 / 自评）
+      description: >-
+        判题模式与云端一次性同意状态（student JWT，@Roles('student')）。
+        subjectId 必填，非专项学科（isTargetedSubject 白名单外）400。
+        mode 取值 local|cloud|self_assess：本地模型可用 = local；本地不可用、
+        该学科已配置云端模型且学生已同意 = cloud；否则 self_assess
+        （needsConsent=true 时同样按 self_assess 返回，待选择后重取）。
+        consent 是学生级设置；cloudModelKey 仅调试/后台核对，前端不展示。
+      operationId: getTrainingJudgeMode
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: subjectId
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: 学科 id（必填；非专项学科 400）
+      responses:
+        '200':
+          description: 判题模式状态
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  code:
-                    type: integer
-                    example: 5001
-                  message:
-                    type: string
-                    example: 判定失败，请重试
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/JudgeModeStatus'
+        '400':
+          description: subjectId 非法（非专项学科）
+
+  /training/judge-consent:
+    post:
+      tags: [Training]
+      summary: 云端判题一次性同意
+      description: >-
+        记录学生是否同意使用云端模型判题（student JWT）。请求体 {consent}，
+        只允许 allowed|denied（其余 400）。状态迁移类 POST 显式 200；
+        按 student_settings.cloud_judge_consent upsert，重复调用幂等。
+        响应只回 {consent}——同意是学生级、mode/cloudConfigured 是学科级，
+        故不回 mode；需要时重新 GET /training/judge-mode?subjectId=。
+      operationId: setTrainingJudgeConsent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JudgeConsentRequest'
+      responses:
+        '200':
+          description: 同意状态已记录
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/JudgeConsentResult'
+        '400':
+          description: consent 非 allowed|denied
 
   /training/self-assess:
     post:
@@ -8132,8 +8188,9 @@ paths:
         不要求自评（2026-11-24；英语 974 卷 35 题全无答案）；② 自评学科
         （语文 / 物理 / 化学 / 道法 / 英语）非客观题 -> self_assess（不判错、
         不入本）；③ 未作答 -> 直接判错入错题本（method='unanswered'，无答案可判
-        不走判题）；④ 在途（有作答、is_correct NULL）-> JudgeCore 补判，失败按错计
-        （method='failed'）仍入错题本；⑤ 已判题 -> 跳过。最后
+        不走判题）；④ 在途（有作答、is_correct NULL）-> JudgeCore 补判，客观题失败按错计
+        （method='failed'）仍入错题本，非客观题失败降级 self_assess（is_correct=NULL、
+        needsSelfAssessment，不按错计，2026-12-13）；⑤ 已判题 -> 跳过。最后
         markSubmitted 并返回汇总（accuracy 为百分比一位小数；totalCount 为有效题数，
         已扣除 unscoredCount）。
       operationId: submitExam
@@ -12416,6 +12473,53 @@ components:
           type: string
           description: 学生提交的答案文本
 
+    JudgeModeStatus:
+      type: object
+      description: 判题模式与云端一次性同意状态（GET /training/judge-mode）
+      required: [mode, localAvailable, cloudConfigured, cloudModelKey, consent, needsConsent]
+      properties:
+        mode:
+          type: string
+          enum: [local, cloud, self_assess]
+          description: >-
+            本地可用=local；本地不可用且学科已配置云端模型 + 学生已同意=cloud；
+            否则 self_assess（needsConsent=true 时同样为 self_assess）
+        localAvailable:
+          type: boolean
+          description: 本地模型探测是否可用（学科级）
+        cloudConfigured:
+          type: boolean
+          description: 该学科 judgment 路由是否配置了云端模型（学科级）
+        cloudModelKey:
+          type: string
+          nullable: true
+          description: 云端模型 key；模型条目不存在时为 null，可用性以 cloudConfigured 为准；前端不展示
+        consent:
+          type: string
+          enum: [unasked, allowed, denied]
+          description: 学生级云端判题同意状态
+        needsConsent:
+          type: boolean
+          description: 本地不可用 + 云端已配置 + 尚未表态时为 true，前端弹一次性同意弹窗
+
+    JudgeConsentRequest:
+      type: object
+      required: [consent]
+      properties:
+        consent:
+          type: string
+          enum: [allowed, denied]
+          description: allowed=同意云端判题；denied=拒绝并走结果页自评（其余值 400）
+
+    JudgeConsentResult:
+      type: object
+      required: [consent]
+      properties:
+        consent:
+          type: string
+          enum: [allowed, denied]
+          description: 回显已记录的同意状态（同意是学生级，故不回 mode）
+
     JudgeResult:
       type: object
       properties:
@@ -14376,7 +14480,7 @@ components:
 
     ExamSummary:
       type: object
-      description: 交卷汇总（submit 响应；results 内嵌同构字段）——主观题不计对错，correctCount/accuracy 只算客观题；无参考答案题既不进对错也不进主观，单列 unscoredCount
+      description: 交卷汇总（submit 响应；results 内嵌同构字段）——客观正确率按题型排除 short_answer/proof（即使模型判过也不计入），correctCount/accuracy 只算客观题；无参考答案题既不进对错也不进主观，单列 unscoredCount
       properties:
         correctCount:
           type: integer
@@ -14386,17 +14490,20 @@ components:
           description: 有效题数 = 题单长度 − unscoredCount（无参考答案题已剔除）
         accuracy:
           type: number
-          description: 正确率（百分比一位小数，如 33.3；分母为客观题数，客观题为 0 时取 0）
+          description: 正确率（百分比一位小数，如 33.3；分母为 objectiveCount，客观题为 0 时取 0）
+        objectiveCount:
+          type: integer
+          description: 有定论（is_correct 非 NULL）且非主观题型的题数——按题型排除 short_answer/proof，即使模型判过也不计入；accuracy 的分母
         subjectiveCount:
           type: integer
-          description: 主观题数（is_correct NULL 且 method!='no_standard_answer'；self_assess 模式不判对错；遗留 ai 模式已判主观行按客观错题计）
+          description: 待自评题数（is_correct NULL 且 method!='no_standard_answer'；self_assess 模式下 fill_blank/calculation 也可能在此）
         partialCount:
           type: integer
           description: 多选部分得分题数（0 < score < 1）
         unscoredCount:
           type: integer
           description: 无参考答案、不判不计的题数（method='no_standard_answer'，已从 totalCount 与 accuracy 分母剔除）
-      required: [correctCount, totalCount, accuracy, subjectiveCount, partialCount, unscoredCount]
+      required: [correctCount, totalCount, accuracy, objectiveCount, subjectiveCount, partialCount, unscoredCount]
 
     ExamSubmitResult:
       description: >-
