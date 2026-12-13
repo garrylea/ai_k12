@@ -226,7 +226,7 @@ export function AnswerResultList({
             {subjectiveCount > 0 && (
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[var(--brand-500)]" />
-                <span className="text-[13px] text-[var(--text-secondary)]">主观 {subjectiveCount}</span>
+                <span className="text-[13px] text-[var(--text-secondary)]">待自评 {subjectiveCount}</span>
               </div>
             )}
             {unscoredCount > 0 && (

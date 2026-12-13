@@ -231,6 +231,7 @@ describe('AnswerResultList 每题状态图标', () => {
     expect(icon).toHaveAttribute('data-status', 'pending');
     expect(icon.querySelector('svg[data-icon="status-pending"]')).not.toBeNull();
     expect(icon.querySelector('svg[data-icon="status-wrong"]')).toBeNull();
+    expect(screen.getByText('待自评 1')).toBeTruthy();
   });
 
   it('主观题自评做对：状态改成对勾', () => {
@@ -297,10 +298,10 @@ describe('AnswerResultList 无参考答案（method=no_standard_answer）', () =
     expect(screen.getByText('无参考答案 1 题')).toBeTruthy();
     // 不计分：不渲染自评按钮，也不出「查看解析」的对错分支
     expect(screen.queryAllByRole('button', { name: /自评|做对|做错/ })).toHaveLength(0);
-    // 计数：题面 2 道，只算 1 道答对，无错题/主观题
+    // 计数：题面 2 道，只算 1 道答对，无错题/待自评
     expect(screen.getByText(/对\s*1/)).toBeTruthy();
     expect(screen.getByText(/错\s*0/)).toBeTruthy();
-    expect(screen.queryByText(/主观\s*\d/)).toBeNull();
+    expect(screen.queryByText(/待自评\s*\d/)).toBeNull();
   });
 
   it('普通记录（不传 unscored）计数保持原样', () => {
