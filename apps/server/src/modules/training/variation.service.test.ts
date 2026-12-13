@@ -135,6 +135,7 @@ describe('VariationService.submitAnswer', () => {
     const r = await h.service.submitAnswer(STUDENT_ID, { questionId: QUESTION_ID, studentAnswer: 'A' });
     expect(h.judgeCore.judgeQuestion).toHaveBeenCalledWith({
       studentId: STUDENT_ID, subjectId: 1, questionId: QUESTION_ID, studentAnswer: 'A', source: 'variation',
+      judgeSessionKey: `variation:${STUDENT_ID}`,
     });
     expect(h.variationRepo.markAnswered).toHaveBeenCalledWith(VARIATION_ID, true);
     expect(r).toEqual({

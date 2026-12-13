@@ -323,6 +323,7 @@ describe('ExamsService.submitAnswer', () => {
     expect(outcome.kind).toBe('returned');
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({
       studentId: 1, subjectId: 1, questionId: 10, studentAnswer: 'A', source: 'exam', sourceRefId: 77,
+      judgeSessionKey: 'exam:77',
     });
     // 在返回时只落「在途行」，模型结果尚未回填。
     expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledTimes(1);
@@ -368,6 +369,7 @@ describe('ExamsService.submitAnswer', () => {
     const r = await mkSvc(deps).submitAnswer(1, 77, { questionId: 12, answerText: '因为 AB 平行...' });
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({
       studentId: 1, subjectId: 1, questionId: 12, studentAnswer: '因为 AB 平行...', source: 'exam', sourceRefId: 77,
+      judgeSessionKey: 'exam:77',
     });
     expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(expect.objectContaining({
       sessionId: 77, questionId: 12, isCorrect: 1, method: 'ai',
@@ -504,6 +506,7 @@ describe('ExamsService 语文考试（subject_id=2，2026-10-28）', () => {
 
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({
       studentId: 1, subjectId: 2, questionId: 10, studentAnswer: 'A', source: 'exam', sourceRefId: 77,
+      judgeSessionKey: 'exam:77',
     });
     expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(expect.objectContaining({
       sessionId: 77, questionId: 10, isCorrect: 1, method: 'exact',
