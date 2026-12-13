@@ -244,6 +244,9 @@ export class TrainingService {
     const useDefaultIncorrect = !!input.sessionUid;
     const result = await this.judgeCore.judgeQuestion({
       ...judgeInput, sourceRefId: sourceRefId ?? null, defaultIncorrect: useDefaultIncorrect,
+      judgeSessionKey: input.sessionUid
+        ? `sp:${input.studentId}:${input.sessionUid}`
+        : `redo:${input.studentId}`,
       // 仅在需要压制且入参未带 true 时补写，避免改变普通会话的既有调用形状。
       ...(suppressErrorFixPoints && judgeInput.suppressErrorFixPoints !== true
         ? { suppressErrorFixPoints: true }

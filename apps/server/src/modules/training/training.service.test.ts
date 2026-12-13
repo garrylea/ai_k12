@@ -194,7 +194,7 @@ describe('TrainingService.judgeTraining', () => {
     const deps = mk({ judgeCore: { judgeQuestion: vi.fn().mockResolvedValue({ questionId: 10, isCorrect: true, method: 'exact', errorType: null, errorBookId: undefined }) } });
     const svc = mkSvc(deps);
     await svc.judgeTraining({ studentId: 1, questionId: 10, subjectId: 1, studentAnswer: 'A', source: 'error_practice' });
-    expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({ studentId: 1, questionId: 10, subjectId: 1, studentAnswer: 'A', source: 'error_practice', sourceRefId: null, defaultIncorrect: false });
+    expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({ studentId: 1, questionId: 10, subjectId: 1, studentAnswer: 'A', source: 'error_practice', sourceRefId: null, defaultIncorrect: false, judgeSessionKey: 'redo:1' });
   });
 
   it('featured session 即使客户端传 false，也强制 suppressErrorFixPoints=true', async () => {
@@ -1513,6 +1513,7 @@ describe('TrainingService.judgeTraining — 默认错事务结算', () => {
 
     expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith(expect.objectContaining({
       questionId: 100, source: 'targeted', sourceRefId: null, defaultIncorrect: true,
+      judgeSessionKey: 'sp:7:abc-123',
     }));
     expect(deps.settlement.submitDefaultIncorrect).toHaveBeenCalledWith({
       studentId: 7, subjectId: 1, questionId: 100, answerText: 'B',

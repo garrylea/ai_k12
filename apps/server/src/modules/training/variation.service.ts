@@ -102,6 +102,7 @@ export class VariationService {
       questionId: input.questionId,
       studentAnswer: input.studentAnswer,
       source: 'variation',
+      judgeSessionKey: `variation:${studentId}`,
     });
     // 主观题路由（judge-core 1c）早退 isCorrect=null：不落定，原样带回等自评端点落定
     if (judged.isCorrect === null) {

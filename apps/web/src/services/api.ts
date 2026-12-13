@@ -1443,6 +1443,30 @@ export function judgeTraining(payload: {
   });
 }
 
+export interface JudgeModeStatus {
+  localAvailable: boolean;
+  cloudConfigured: boolean;
+  cloudModelKey: string | null;
+  consent: 'unasked' | 'allowed' | 'denied';
+  needsConsent: boolean;
+  mode: 'local' | 'cloud' | 'self_assess';
+}
+
+export type JudgeConsentChoice = 'allowed' | 'denied';
+
+export function getJudgeMode(subjectId: number): Promise<JudgeModeStatus> {
+  return fetchApi<JudgeModeStatus>(`/training/judge-mode?subjectId=${subjectId}`);
+}
+
+export function setJudgeConsent(
+  consent: JudgeConsentChoice,
+): Promise<{ consent: JudgeConsentChoice }> {
+  return fetchApi<{ consent: JudgeConsentChoice }>('/training/judge-consent', {
+    method: 'POST',
+    body: JSON.stringify({ consent }),
+  });
+}
+
 export function bumpTrainingErrorLevels(errorBookIds: number[]): Promise<void> {
   return fetchApi<void>('/training/bump-error-levels', {
     method: 'POST',
@@ -2529,6 +2553,8 @@ export interface ExamSummary {
   accuracy: number;
   /** 主观题题数（self_assess 模式不判对错） */
   subjectiveCount?: number;
+  /** 有定论且非主观题型的题数（模型判过的主观题不计入）。 */
+  objectiveCount?: number;
   /** 多选「选对不全」的题数（各记 0.5 分，已计入 accuracy） */
   partialCount?: number;
   /** 无参考答案、不判不计的题数（method='no_standard_answer'，已从 totalCount 剔除） */

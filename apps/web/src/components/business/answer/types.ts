@@ -34,6 +34,10 @@ export interface RunnerAnswerRecord {
   referenceAnswer?: string | null;
   /** 判题请求失败（网络/服务端错误），区别于答错 */
   failed?: boolean;
+  /** 训练轨延迟自评：该题待结果页自评 */
+  needsSelfAssess?: boolean;
+  /** 结果页已自评结论 */
+  selfAssessment?: 'correct' | 'incorrect' | null;
 }
 
 /** onSubmit 的最小返回契约（JudgeResult 的结构子集；method 宽化为 string 以兼容旧 AnswerModal 回调签名）。 */

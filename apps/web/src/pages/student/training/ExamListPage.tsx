@@ -13,6 +13,7 @@ import {
   type PaperPracticeStatusItem,
 } from '@/services/api';
 import { getTrainingSubject, parseSubjectId, subjectHomePath } from '@/constants';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /** 时长档（分钟）；推荐时长四舍五入到最近档位。 */
 const DURATION_OPTIONS = [60, 75, 90, 120] as const;
@@ -101,6 +102,8 @@ export default function ExamListPage() {
   const [searchParams] = useSearchParams();
   const subjectId = parseSubjectId(searchParams.get('subjectId'));
   const supportsPaperPractice = getTrainingSubject(subjectId)?.supportsPaperPractice === true;
+  // 云端判题首次开考/开练前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
 
   // 筛选条件
   const [year, setYear] = useState('');
@@ -221,6 +224,7 @@ export default function ExamListPage() {
     setStarting(true);
     setStartError(null);
     try {
+      await ensureJudgeConsent(subjectId);
       const session = await createExamSession(selectedPaper.id, duration);
       // 会话交给 run 页（Task 5 实现），避免 URL 传参
       sessionStorage.setItem('exam:session', JSON.stringify(session));
@@ -236,6 +240,7 @@ export default function ExamListPage() {
     setStarting(true);
     setStartError(null);
     try {
+      await ensureJudgeConsent(subjectId);
       const { sessionId } = await startPaperPractice(selectedPaper.id, practiceBatchSize);
       navigate(`/student/training/paper-practice/run/${sessionId}?subjectId=${subjectId}`);
     } catch (err) {

@@ -50,9 +50,9 @@ interface Props {
   initialExplanations?: Record<string, string | null>;
   /** 与解析同批拉取的解题思路，展开时先于详解展示；key = q.n；缺省 {} */
   initialApproaches?: Record<string, string | null>;
-  /** 主观题参考答案（key = q.n；考试结果页传，训练结果页不传——自评时已看过） */
+  /** 主观题参考答案（key = q.n；考试与训练结果页都传，训练轨延迟自评时对照展示） */
   referenceAnswers?: Record<string, string | null>;
-  /** 结果页自评提交（考试结果页传）；返回后父层更新 answers 消除 needsSelfAssess */
+  /** 结果页自评提交（考试与训练结果页都传）；返回后父层更新 answers 消除 needsSelfAssess */
   onSelfAssess?: (n: string, assessment: 'correct' | 'incorrect') => Promise<void>;
   /** 结果页导出当前题单为 PDF（专项/错题页传；考试结果页不传） */
   onExport?: () => void;
@@ -140,6 +140,9 @@ export function AnswerResultList({
   const [explanations, setExplanations] = useState<Record<string, string | null>>(initialExplanations);
   const [approaches, setApproaches] = useState<Record<string, string | null>>(initialApproaches);
   const [assessingN, setAssessingN] = useState<string | null>(null);
+  // 自评落库失败：必须给学生可见反馈（调用方是 fire-and-forget，不能只留 unhandled rejection）。
+  // 带题号：多道待自评题时只在该题行下显示，不能把错误扩散到所有主观题。
+  const [assessError, setAssessError] = useState<{ n: string; message: string } | null>(null);
 
   // 父层异步补拉（如考试结果页 mount 后补拉）到达时合并：只接受非空值，
   // 不覆盖已展示/已刷新的解析。父层须 memoize/set-once 保持引用稳定，避免每渲染重置。
@@ -174,8 +177,11 @@ export function AnswerResultList({
   const handleSelfAssess = async (n: string, assessment: 'correct' | 'incorrect') => {
     if (!onSelfAssess || assessingN) return;
     setAssessingN(n);
+    setAssessError(null);
     try {
       await onSelfAssess(n, assessment);
+    } catch {
+      setAssessError({ n, message: '自评提交失败，请重试' });
     } finally {
       setAssessingN(null);
     }
@@ -220,7 +226,7 @@ export function AnswerResultList({
             {subjectiveCount > 0 && (
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[var(--brand-500)]" />
-                <span className="text-[13px] text-[var(--text-secondary)]">主观 {subjectiveCount}</span>
+                <span className="text-[13px] text-[var(--text-secondary)]">待自评 {subjectiveCount}</span>
               </div>
             )}
             {unscoredCount > 0 && (
@@ -364,6 +370,9 @@ export function AnswerResultList({
                                 我做对了
                               </button>
                             </div>
+                          )}
+                          {assessError?.n === q.n && (
+                            <span className="text-xs text-[var(--error)]">{assessError.message}</span>
                           )}
                         </div>
                       )}

@@ -5,7 +5,7 @@ import { CloseIcon, NextGroupIcon } from '@/components/business/answer/resultNav
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
 import { RunExitGuard } from '@/components/business/answer/RunExitGuard';
 import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
-import { BackButton, Button, Card } from '@/components/base';
+import { BackButton, Button, Card, toast } from '@/components/base';
 import { CelebrationOverlay } from '@/components/business';
 import { DraftIconButton, DraftPanel } from '@/components/business/DraftPanel';
 import RecommendFeaturedSetButton from '@/components/business/RecommendFeaturedSetButton';
@@ -234,6 +234,14 @@ export default function PaperPracticeRunPage() {
     [batchResults],
   );
 
+  // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
+  const referenceAnswers = useMemo(
+    () => Object.fromEntries(
+      Object.entries(batchResults ?? {}).map(([n, r]) => [n, r.referenceAnswer ?? null]),
+    ),
+    [batchResults],
+  );
+
   const batchQuestionIds = useMemo(
     () => batchQuestions
       .map((q) => Number(q.n))
@@ -346,23 +354,46 @@ export default function PaperPracticeRunPage() {
     });
   }, [questionById, session]);
 
-  const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]) => {
+  // 结果页统一自评：落库后 patch batchResults（resultAnswers 由它派生），
+  // 让结果页即时消除「待自评」并刷新对错状态。
+  const handleResultSelfAssess = useCallback(async (n: string, assessment: 'correct' | 'incorrect') => {
+    if (!session) throw new Error('会话数据异常');
+    await selfAssessTraining({
+      questionId: Number(n), subjectId: session.subjectId, assessment,
+      source: 'paper_practice', sessionUid: session.sessionUid,
+    });
+    setBatchResults((prev) => prev ? {
+      ...prev,
+      [n]: {
+        ...prev[n],
+        isCorrect: assessment === 'correct',
+        method: 'self_assess',
+        needsSelfAssess: false,
+        selfAssessment: assessment,
+      },
+    } : prev);
+  }, [session]);
+
+  const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]): Promise<boolean> => {
     const questionIds = batch
       .map((q) => Number(q.n))
       .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
-    if (questionIds.length === 0) return;
+    // 没有可上报的题目时视为已保存，避免挡住“继续下一组”。
+    if (questionIds.length === 0) return true;
     setRecordingBatch(true);
     setRecordError(false);
     try {
       await recordPaperPracticeGroup(sid, questionIds);
+      return true;
     } catch {
       setRecordError(true);
+      return false;
     } finally {
       setRecordingBatch(false);
     }
   }, [sid]);
 
-  const handleFinish = useCallback(async (results: Record<string, RunnerAnswerRecord>) => {
+  const handleFinish = useCallback((results: Record<string, RunnerAnswerRecord>) => {
     guardRef.current = false;
     const completedBatch = questions;
     setBatchQuestions(completedBatch);
@@ -372,7 +403,10 @@ export default function PaperPracticeRunPage() {
     setApproaches({});
     setError(null);
     setPhase('batch_result');
-    void saveBatchRecord(completedBatch);
+
+    // 只负责渲染结果页与拉解析；保存本组记录、抽下一组/整卷结算一律推迟到
+    // 结果页自评完成、学生点“继续下一组”之后（见 advanceAfterResult）。
+    // 自评模式下未确认的 default_incorrect 仍属未完成，提前记组会 409 并重抽同组。
 
     // 结果页先渲染；解析只读库中已有内容，到达后再合并，不能挡住“继续下一组”。
     const wrongQuestionIds: number[] = [];
@@ -405,25 +439,10 @@ export default function PaperPracticeRunPage() {
           // 解析拉取失败只影响“查看解析”入口，不影响结果列表与继续作答。
         });
     }
+  }, [questions]);
 
-    try {
-      const next = await getPaperPracticeSession(sid);
-      setSession(next);
-      if (next.status === 'completed') {
-        setCompletion(next.summary ? { completed: true, summary: next.summary } : null);
-        setPhase('completed');
-      } else if (next.needsCompletion) {
-        await runComplete();
-      } else {
-        setPhase('batch_result');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
-      setPhase('batch_result');
-    }
-  }, [questions, runComplete, saveBatchRecord, sid]);
-
-  const continueNext = () => {
+  // 判题失败时“重新作答本组”：不保存记录、不取下一组，原题重新跑一遍。
+  const resetBatchForRetry = useCallback(() => {
     guardRef.current = true;
     setBatchResults(null);
     setBatchQuestions([]);
@@ -434,7 +453,30 @@ export default function PaperPracticeRunPage() {
     setRecordError(false);
     setRunnerKey((key) => key + 1);
     setPhase('answering');
-  };
+  }, []);
+
+  // 结果页主操作：自评已确认后保存本组记录 → 抽下一组 / 完成整卷 / 进入下一组。
+  const advanceAfterResult = useCallback(async () => {
+    if (recordingBatch) return;
+    // 必须先保存：服务端要求本组每道题都已确认（主观题未确认视为未完成）。
+    const saved = await saveBatchRecord(batchQuestions);
+    if (!saved) return; // 留在结果页，BatchRecordNotice 提供重试
+    try {
+      const next = await getPaperPracticeSession(sid);
+      setSession(next);
+      if (next.status === 'completed') {
+        setCompletion(next.summary ? { completed: true, summary: next.summary } : null);
+        setPhase('completed');
+      } else if (next.needsCompletion) {
+        await runComplete();
+      } else {
+        resetBatchForRetry();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
+      // 留在结果页，主按钮显示“重试加载”。
+    }
+  }, [batchQuestions, recordingBatch, resetBatchForRetry, runComplete, saveBatchRecord, sid]);
 
   const exitToList = () => {
     guardRef.current = false;
@@ -475,6 +517,8 @@ export default function PaperPracticeRunPage() {
             answers={resultAnswers}
             initialExplanations={explanations}
             initialApproaches={approaches}
+            onSelfAssess={handleResultSelfAssess}
+            referenceAnswers={referenceAnswers}
             headerExtra={(
               <div>
                 <CompletionSummary summary={summary} paperTitle={session?.paperTitle ?? ''} />
@@ -583,6 +627,7 @@ export default function PaperPracticeRunPage() {
 
     const records = Object.values(batchResults ?? {});
     const hasFailed = records.some((r) => r.failed);
+    const pendingSelfAssessCount = records.filter((r) => r.needsSelfAssess === true).length;
     return (
       <div className="student-theme-container" data-theme="student-day" data-school="junior">
         <AnswerResultList
@@ -590,8 +635,10 @@ export default function PaperPracticeRunPage() {
           answers={resultAnswers}
           initialExplanations={explanations}
           initialApproaches={approaches}
+          onSelfAssess={handleResultSelfAssess}
+          referenceAnswers={referenceAnswers}
           headerExtra={
-            error || hasFailed || recordError ? (
+            error || hasFailed || recordError || pendingSelfAssessCount > 0 ? (
               <div className="space-y-2 px-5 py-3 text-sm">
                 {recordError && (
                   <BatchRecordNotice
@@ -599,10 +646,15 @@ export default function PaperPracticeRunPage() {
                     onRetry={() => void saveBatchRecord(batchQuestions)}
                   />
                 )}
+                {pendingSelfAssessCount > 0 && (
+                  <p className="text-[var(--warning)]">
+                    还有 {pendingSelfAssessCount} 题未自评，完成后才能继续
+                  </p>
+                )}
                 {error && <p className="text-[var(--error)]">{error}</p>}
                 {hasFailed && (
                   <p className="text-[var(--text-secondary)]">
-                    有题目未完成判定，可稍后从第一道未完成题继续。
+                    有题目未完成判定，请重新作答本组。
                   </p>
                 )}
               </div>
@@ -625,12 +677,23 @@ export default function PaperPracticeRunPage() {
             </div>
           )}
           onClose={() => {
-            if (error) void load();
-            else continueNext();
+            if (error) {
+              void advanceAfterResult();
+              return;
+            }
+            if (pendingSelfAssessCount > 0) {
+              toast('info', '请先完成本组自评');
+              return;
+            }
+            if (hasFailed) {
+              resetBatchForRetry();
+              return;
+            }
+            void advanceAfterResult();
           }}
-          primaryLabel={error ? '重试加载' : '继续下一组'}
-          primaryIcon={error ? undefined : <NextGroupIcon />}
-          primaryIconOnly={!error}
+          primaryLabel={error ? '重试加载' : hasFailed ? '重新作答本组' : '继续下一组'}
+          primaryIcon={error || hasFailed ? undefined : <NextGroupIcon />}
+          primaryIconOnly={!error && !hasFailed}
         />
       </div>
     );
@@ -659,6 +722,7 @@ export default function PaperPracticeRunPage() {
               draftKeyPrefix={`paper-practice-${session.sessionId}`}
               variant="embedded"
               draftDisabled
+              deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
               enableHint
               hints={hints}
               onRequestHint={async (q) => {

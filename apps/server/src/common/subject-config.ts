@@ -86,11 +86,6 @@ export function selfAssessSkipsJudging(subjectId: number, type: string): boolean
   return false;
 }
 
-/** 新学科：fill_blank/calculation 先归一化比对，不等才自评；语文不做（2026-10-28 裁决）。 */
-export function prefersExactBeforeSelfAssess(subjectId: number): boolean {
-  const id = Number(subjectId);
-  return id === SUBJECT_PHYSICS || id === SUBJECT_CHEMISTRY || id === SUBJECT_POLITICS;
-}
 
 /**
  * subject_id → AI 路由学科档位（2026-11-01）。

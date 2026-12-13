@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS student_settings (
   font_size_level VARCHAR(10) NOT NULL DEFAULT 'medium',
   motion_enabled TINYINT(1) NOT NULL DEFAULT 1,
   sound_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  cloud_judge_consent VARCHAR(10) NOT NULL DEFAULT 'unasked' COMMENT 'unasked|allowed|denied：云端判题一次性同意',
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   UNIQUE KEY uniq_student_settings_student_id (student_id),

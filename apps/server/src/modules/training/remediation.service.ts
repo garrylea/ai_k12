@@ -241,6 +241,7 @@ export class RemediationService {
       questionId: input.questionId,
       studentAnswer: input.studentAnswer,
       source: 'remediation',
+      judgeSessionKey: `remediation:${studentId}:${ctx.set.id}`,
     });
     return this.applyOutcome(ctx, judged.isCorrect, judged);
   }

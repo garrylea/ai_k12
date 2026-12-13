@@ -500,6 +500,7 @@ describe('submitAnswer', () => {
       questionId: QUESTION_ID,
       studentAnswer: 'B',
       source: 'remediation', // 套题自清零：判题入口必须带 remediation 来源
+      judgeSessionKey: `remediation:${STUDENT_ID}:${SET_ID}`,
     });
     expect(remediationRepo.recordAttempt).toHaveBeenCalledWith(ITEM_ID);
     expect(remediationRepo.markItemCorrect).toHaveBeenCalledWith(ITEM_ID);

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
-import type { RunnerQuestion } from '@/components/business/answer/types';
+import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
+import { AnswerResultList } from '@/components/business/AnswerResultList';
 import { DiscussDrawer, DiscussIconButton } from '@/components/business/DiscussDrawer';
 import { DraftPanel, DraftIconButton } from '@/components/business/DraftPanel';
 import { PrintIconButton } from '@/components/business/print/PrintIconButton';
@@ -17,6 +18,7 @@ import {
   submitVariationAnswer,
 } from '@/services/api';
 import type { TrainingVariationItem, VariationAnswerResult } from '@/services/api';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /** 数学 subject_id（tools/db/schema.sql subjects seed 首行）——训练轨 MVP 仅数学。 */
 const MATH_SUBJECT_ID = 1;
@@ -44,6 +46,8 @@ export default function VariationRunPage() {
   const [draftOpen, setDraftOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [discussQ, setDiscussQ] = useState<RunnerQuestion | null>(null);
+  // 云端判题首次开始前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
   const [exitConfirm, setExitConfirm] = useState<{ open: boolean; answered: number }>({
     open: false,
     answered: 0,
@@ -52,6 +56,13 @@ export default function VariationRunPage() {
   const bootstrappedRef = useRef(false);
   // 完成/离开处理幂等：finish 重拉为空与异常路径都会 navigate，守卫防双 toast 双跳
   const leavingRef = useRef(false);
+  // 结果阶段：runner 交来本轮作答快照后先展示结果页（主观题在此统一自评），
+  // 「完成」才走重拉/离开。null = 仍在答题阶段。
+  const [resultAnswers, setResultAnswers] = useState<Record<string, RunnerAnswerRecord> | null>(null);
+  // 结果页是否仍处于打开态：迟到的自评返回时据此丢弃 state/完成标记（DB 写入照常）。
+  const resultOpenRef = useRef(false);
+  // 完成处理在途守卫：重拉未返回前结果页仍可点「完成」，防重复请求/双导航。
+  const finishingRef = useRef(false);
 
   // query 一次解析进 ref：NaN/<1 一律按缺省（练全部 pending）处理，与后端口径一致
   const errorBookIdRef = useRef<number | undefined>(undefined);
@@ -91,7 +102,8 @@ export default function VariationRunPage() {
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
     void load();
-  }, [load]);
+    void ensureJudgeConsent(MATH_SUBJECT_ID);
+  }, [load, ensureJudgeConsent]);
 
   // 必须 useMemo：QuestionRunner 的切题 effect 依赖 questions 身份（同 RemediationRunPage 注释）
   const questions: RunnerQuestion[] = useMemo(
@@ -155,7 +167,7 @@ export default function VariationRunPage() {
     return res.hint;
   }, [questionIdOf]);
 
-  const handleFinish = useCallback(async () => {
+  const reloadOrLeave = useCallback(async () => {
     // 完成处理幂等（同 RemediationRunPage completedRef 的理由）
     if (leavingRef.current) return;
     try {
@@ -163,7 +175,9 @@ export default function VariationRunPage() {
       if (res.variations.length === 0) {
         leave('变式练习完成');
       } else {
-        // 还有 pending（并发生成的新变式落进来了）：换轮次重挂再答
+        // 还有 pending（并发生成的新变式落进来了）：先关结果页再换轮次重挂。
+        // 结果页在重拉期间保持展示（finishAfterResult 不提前清），避免闪回旧一轮作答页。
+        setResultAnswers(null);
         setData(res.variations);
         setRound((r) => r + 1);
       }
@@ -174,7 +188,65 @@ export default function VariationRunPage() {
     }
   }, [leave]);
 
+  const handleRunnerFinish = useCallback((answers: Record<string, RunnerAnswerRecord>) => {
+    resultOpenRef.current = true;
+    setResultAnswers(answers);
+  }, []);
+
+  // 「完成」：重拉未返回前保持结果页展示，避免闪回旧一轮作答页/允许重交。
+  // 双击完成由 finishingRef 拦住（同一个重拉不会发两次）。
+  const finishAfterResult = useCallback(async () => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    resultOpenRef.current = false;
+    try {
+      await reloadOrLeave();
+    } finally {
+      finishingRef.current = false;
+    }
+  }, [reloadOrLeave]);
+
+  // 结果页统一自评：落库后把结论写回作答快照，消除「待自评」并即时刷新对错状态。
+  // 迟到返回（学生已点「完成」离开结果页）只保留 DB 写入，不再改 state/完成标记。
+  const handleResultSelfAssess = useCallback(
+    async (n: string, assessment: 'correct' | 'incorrect') => {
+      await selfAssessVariation({ questionId: questionIdOf(n), assessment });
+      if (!resultOpenRef.current) return;
+      setResultAnswers((prev) => {
+        if (!prev?.[n]) return prev;
+        return {
+          ...prev,
+          [n]: { ...prev[n], isCorrect: assessment === 'correct', method: 'self_assess', needsSelfAssess: false, selfAssessment: assessment },
+        };
+      });
+    },
+    [questionIdOf],
+  );
+
+  // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
+  const referenceAnswers = useMemo(
+    () => Object.fromEntries(Object.entries(resultAnswers ?? {}).map(([n, r]) => [n, r.referenceAnswer ?? null])),
+    [resultAnswers],
+  );
+
   if (!loaded || !data) return null;
+
+  if (resultAnswers) {
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <div className="relative h-screen flex flex-col p-4 sm:p-6 bg-[var(--bg-page)] text-[var(--text-primary)]">
+          <AnswerResultList
+            questions={questions.map((q, i) => ({ n: q.n, text: q.text, noLabel: String(i + 1) }))}
+            answers={resultAnswers}
+            onSelfAssess={handleResultSelfAssess}
+            referenceAnswers={referenceAnswers}
+            onClose={() => void finishAfterResult()}
+            primaryLabel="完成"
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="student-theme-container" data-theme="student-day" data-school="junior">
@@ -201,7 +273,8 @@ export default function VariationRunPage() {
               headerActions={(q) => <DiscussIconButton onClick={() => setDiscussQ(q)} />}
               onSubmit={handleSubmit}
               onSelfAssess={handleSelfAssess}
-              onFinish={handleFinish}
+              deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
+              onFinish={handleRunnerFinish}
               onQuestionChange={setCurrentQ}
               onClose={(answered) => setExitConfirm({ open: true, answered })}
             />

@@ -68,6 +68,20 @@ describe('paper-practice logic', () => {
     ])).completedQuestionCount).toBe(1);
   });
 
+  it('still selects a group with an unconfirmed default-incorrect answer', () => {
+    const groups = groupPaperQuestions([
+      row({ questionId: 1, questionNo: 1 }),
+      row({ questionId: 2, questionNo: 2 }),
+    ]);
+
+    const selected = selectNextPaperPracticeGroups(groups, new Map([
+      [1, done({ method: 'self_assess', selfAssessState: 'default_incorrect' })],
+    ]), 2);
+
+    // spec：未确认的 default_incorrect 仍属未完成，会被重新抽到。
+    expect(selected.map((g) => g.questionNo)).toEqual([1, 2]);
+  });
+
   it('counts a submitted no-standard-answer row as completed', () => {
     const groups = groupPaperQuestions([row({ questionId: 1, questionNo: 1, hasAnswer: 0 })]);
 

@@ -119,6 +119,13 @@ routes:
     - subject: politics
       primary: local
       fallback: qwen3.8-max
+    # 2026-12-13：语文/英语判题也本地优先；本地不可用经一次性同意后回退云端。
+    - subject: chinese
+      primary: local
+      fallback: gemini-3.1-pro
+    - subject: english
+      primary: local
+      fallback: kimi
 
   explanation:
     - subject: math

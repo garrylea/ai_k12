@@ -422,7 +422,7 @@ describe('PracticeHistoryDetailPage', () => {
     expect(approachLabel.compareDocumentPosition(explanationLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('思路与解析都没有时显示解析生成中', async () => {
+  it('思路与解析都没有时不显示解析生成中或替代占位', async () => {
     getDetailMock.mockResolvedValue({
       session: EXAM_SESSION,
       questions: [{
@@ -438,7 +438,9 @@ describe('PracticeHistoryDetailPage', () => {
       }],
     });
     renderAt('exam', '1');
-    await waitFor(() => expect(screen.getByText('解析生成中…')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('题面')).toBeInTheDocument());
+    expect(screen.queryByText('解析生成中…')).toBeNull();
+    expect(screen.queryByText('暂无解析')).toBeNull();
     expect(screen.queryByText('思路')).toBeNull();
     expect(screen.queryByText('解析')).toBeNull();
     expect(screen.getByText('未判定')).toBeInTheDocument();

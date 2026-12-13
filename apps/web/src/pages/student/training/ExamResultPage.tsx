@@ -15,6 +15,14 @@ import {
 import { usePointsFeedback } from './points-feedback';
 import { parseSubjectId, getTrainingSubject, subjectName } from '@/constants';
 
+/**
+ * 客观题总数。优先用后端 `objectiveCount`（模型判过的主观题不计入）；老服务端没有
+ * 该字段时回退成 `totalCount - subjectiveCount`（旧口径）。
+ */
+function objectiveTotal(summary: ExamSummary): number {
+  return summary.objectiveCount ?? summary.totalCount - (summary.subjectiveCount ?? 0);
+}
+
 const SPINNER_SVG = (
   <svg
     className="animate-spin text-[var(--brand-500)]"
@@ -162,8 +170,12 @@ export default function ExamResultPage() {
         title: '本套试卷已交卷！',
         subtitle: summary.totalCount === 0
           ? `本次无可计分题${(summary.unscoredCount ?? 0) > 0 ? ` · 无参考答案 ${summary.unscoredCount} 题` : ''}`
-          : `客观题 ${summary.correctCount}/${summary.totalCount} · 正确率 ${summary.accuracy}%`
-            + ((summary.partialCount ?? 0) > 0 ? `（含 ${summary.partialCount} 题部分得分）` : ''),
+          : objectiveTotal(summary) === 0
+            // 全主观卷（含模型判过、subjectiveCount 为 0 的情形）：没有客观题可报，
+            // 不能渲染「客观题 0/0 · 正确率 0%」——那看起来像考砸了。
+            ? `本次无客观题${(summary.subjectiveCount ?? 0) > 0 ? ` · 待自评 ${summary.subjectiveCount} 题` : ''}`
+            : `客观题 ${summary.correctCount}/${objectiveTotal(summary)} · 正确率 ${summary.accuracy}%`
+              + ((summary.partialCount ?? 0) > 0 ? `（含 ${summary.partialCount} 题部分得分）` : ''),
         primaryLabel: '查看成绩',
       },
     });
@@ -339,6 +351,21 @@ export default function ExamResultPage() {
                         </div>
                       )}
                     </div>
+                  ) : objectiveTotal(summary) === 0 ? (
+                    // 全主观卷：没有客观题可计，不渲染 0/0 与 0% 的分数卡。
+                    <div className="text-center">
+                      <div className="text-base font-semibold text-[var(--text-secondary)]">本次无客观题</div>
+                      {(summary.subjectiveCount ?? 0) > 0 && (
+                        <div className="mt-1.5 text-xs text-[var(--text-tertiary)]">
+                          {`待自评 ${summary.subjectiveCount} 题`}
+                        </div>
+                      )}
+                      {(summary.unscoredCount ?? 0) > 0 && (
+                        <div className="mt-1.5 text-xs text-[var(--text-tertiary)]">
+                          {`无参考答案 ${summary.unscoredCount} 题 · 不计分`}
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <>
                       <div className="text-center">
@@ -348,7 +375,7 @@ export default function ExamResultPage() {
                       <div className="h-10 w-px bg-[var(--bg-subtle)]" aria-hidden="true" />
                       <div className="text-center">
                         <div className="font-mono text-4xl font-bold leading-none text-[var(--text-primary)]">
-                          {summary.totalCount - (summary.subjectiveCount ?? 0)}
+                          {objectiveTotal(summary)}
                         </div>
                         <div className="mt-1.5 text-xs text-[var(--text-secondary)]">客观题总数</div>
                       </div>
@@ -362,7 +389,7 @@ export default function ExamResultPage() {
                           <div className="h-10 w-px bg-[var(--bg-subtle)]" aria-hidden="true" />
                           <div className="text-center">
                             <div className="font-mono text-4xl font-bold leading-none text-[var(--brand-500)]">{summary.subjectiveCount}</div>
-                            <div className="mt-1.5 text-xs text-[var(--text-secondary)]">主观题（自评）</div>
+                            <div className="mt-1.5 text-xs text-[var(--text-secondary)]">待自评</div>
                           </div>
                         </>
                       )}

@@ -31,6 +31,7 @@ import {
   SUBJECT_MATH,
 } from '@/constants';
 import type { TargetedMode } from '@/subjectConfig';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 const selectClassName =
   'h-10 px-3 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] ' +
@@ -124,6 +125,8 @@ export default function TargetedConfigPage() {
   const targetedModes = subject?.targetedModes ?? ['kp'];
   const extras = subject?.targetedExtras ?? [];
   const subjectQuery = `?subjectId=${subjectId}`;
+  // 云端判题首次开练前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染，这里只等待选择
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
 
   // KP 平铺列表（mount 拉一次）
   const [kps, setKps] = useState<TrainingKnowledgePoint[] | null>(null);
@@ -389,6 +392,7 @@ export default function TargetedConfigPage() {
     setStartError(null);
     setEmptyHint(false);
     try {
+      await ensureJudgeConsent(subjectId);
       const res = await startTargetedPractice({
         subjectId,
         category: selectedModel.category,
@@ -431,6 +435,7 @@ export default function TargetedConfigPage() {
     setStartError(null);
     setEmptyHint(false);
     try {
+      await ensureJudgeConsent(subjectId);
       const res = await startTargetedPractice({
         subjectId,
         grade: paperGrade,
@@ -462,6 +467,7 @@ export default function TargetedConfigPage() {
 
   // 按题型：题单 + 会话 id + 标题 + 分组由 hook 一并产出，页面只负责交接与跳转
   const startPaperType = async () => {
+    await ensureJudgeConsent(subjectId);
     const handoff = await paperType.start();
     if (!handoff) return;
     sessionStorage.setItem('training:targeted', JSON.stringify(handoff));
@@ -470,6 +476,7 @@ export default function TargetedConfigPage() {
 
   // 按板块：与按题型同一交接口径
   const startPaperSection = async () => {
+    await ensureJudgeConsent(subjectId);
     const handoff = await paperSection.start();
     if (!handoff) return;
     sessionStorage.setItem('training:targeted', JSON.stringify(handoff));
@@ -502,6 +509,7 @@ export default function TargetedConfigPage() {
     setStartError(null);
     setEmptyHint(false);
     try {
+      await ensureJudgeConsent(subjectId);
       const res = await startTargetedPractice({
         subjectId,
         kpId: childKpId,

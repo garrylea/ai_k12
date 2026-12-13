@@ -215,6 +215,104 @@ describe('ExamResultPage 交卷发分庆祝', () => {
   });
 
   /**
+   * 客观题口径：totalCount 含主观题（模型判过的主观题也在里面），
+   * 卡片与庆祝横幅的分母都必须用 objectiveCount，否则主观题会抬高分母。
+   */
+  it('客观题总数用 objectiveCount；主观题卡片叫待自评', async () => {
+    const wrongObjective: ExamResultItem = {
+      ...ITEM, questionId: 102, questionNo: 2, isCorrect: 0, answerText: 'A',
+    };
+    const subjective: ExamResultItem = {
+      ...ITEM, questionId: 103, questionNo: 3, type: 'short_answer', options: null,
+      isCorrect: null, needsSelfAssessment: true, selfAssessment: null,
+      answerText: '我的作答', answer: '参考答案',
+    };
+    resultsMock.mockResolvedValue({
+      ...SUMMARY, correctCount: 1, totalCount: 3, accuracy: 50,
+      subjectiveCount: 1, objectiveCount: 2,
+      items: [ITEM, wrongObjective, subjective],
+    });
+
+    renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
+
+    expect(await screen.findByText('客观题总数')).toBeTruthy();
+    // 卡片数值用 objectiveCount（2），不是 totalCount（3）
+    expect(screen.getByText('客观题总数').previousElementSibling?.textContent).toBe('2');
+    // 主观题卡片的文案改为「待自评」
+    expect(screen.getByText('待自评')).toBeTruthy();
+    // 庆祝横幅的分母同样用 objectiveCount：客观题 1/2，不是 1/3
+    expect(screen.getByText(/客观题 1\/2/)).toBeTruthy();
+  });
+
+  /**
+   * 全主观卷：没有客观题可计。不能渲染「客观题 0/0 · 正确率 0%」，
+   * 否则看起来像考砸了（模型判过的全主观卷 subjectiveCount 也会是 0）。
+   */
+  it('全主观卷（待自评）：卡片与庆祝横幅都是中性文案，不出现客观题 0/0、正确率 0%', async () => {
+    const subjective = (n: number): ExamResultItem => ({
+      ...ITEM, questionId: 100 + n, questionNo: n, type: 'short_answer', options: null,
+      isCorrect: null, needsSelfAssessment: true, selfAssessment: null,
+      answerText: '我的作答', answer: '参考答案',
+    });
+    resultsMock.mockResolvedValue({
+      correctCount: 0, totalCount: 3, accuracy: 0, subjectiveCount: 3, objectiveCount: 0,
+      items: [subjective(1), subjective(2), subjective(3)],
+    });
+
+    renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
+
+    // 成绩卡片区 + 庆祝副标题各一处。findAllByText 只等到「至少 1 个」就返回，
+    // 庆祝层晚一拍时会误得 1，必须用 waitFor 等两处都渲染完。
+    await waitFor(() => expect(screen.getAllByText(/本次无客观题/)).toHaveLength(2));
+    expect(screen.getAllByText(/待自评 3 题/)).toHaveLength(2);
+    expect(screen.queryByText(/正确率 0%/)).toBeNull();
+    expect(screen.queryByText('客观题答对')).toBeNull();
+    expect(screen.queryByText('客观题总数')).toBeNull();
+  });
+
+  it('模型判过的全主观卷（subjectiveCount=0）：同样中性，不出现 0/0 与全 0 卡片', async () => {
+    const judged = (n: number): ExamResultItem => ({
+      ...ITEM, questionId: 200 + n, questionNo: n, type: 'short_answer', options: null,
+      isCorrect: 0, method: 'ai', needsSelfAssessment: false, selfAssessment: null,
+      answerText: '我的作答', answer: '参考答案',
+    });
+    resultsMock.mockResolvedValue({
+      correctCount: 0, totalCount: 3, accuracy: 0, subjectiveCount: 0, objectiveCount: 0,
+      items: [judged(1), judged(2), judged(3)],
+    });
+
+    renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
+
+    await waitFor(() => expect(screen.getAllByText(/本次无客观题/)).toHaveLength(2));
+    expect(screen.queryByText(/待自评 \d+ 题/)).toBeNull();
+    expect(screen.queryByText(/客观题 0\/0/)).toBeNull();
+    expect(screen.queryByText(/正确率 0%/)).toBeNull();
+    expect(screen.queryByText('客观题总数')).toBeNull();
+  });
+
+  it('旧服务端没有 objectiveCount：回退 totalCount - subjectiveCount（卡片与横幅同口径）', async () => {
+    const wrongObjective: ExamResultItem = {
+      ...ITEM, questionId: 102, questionNo: 2, isCorrect: 0, answerText: 'A',
+    };
+    const subjective: ExamResultItem = {
+      ...ITEM, questionId: 103, questionNo: 3, type: 'short_answer', options: null,
+      isCorrect: null, needsSelfAssessment: true, selfAssessment: null,
+      answerText: '我的作答', answer: '参考答案',
+    };
+    // 故意不传 objectiveCount，模拟老服务端
+    resultsMock.mockResolvedValue({
+      ...SUMMARY, correctCount: 1, totalCount: 3, accuracy: 50, subjectiveCount: 1,
+      items: [ITEM, wrongObjective, subjective],
+    });
+
+    renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
+
+    expect(await screen.findByText('客观题总数')).toBeTruthy();
+    expect(screen.getByText('客观题总数').previousElementSibling?.textContent).toBe('2');
+    expect(screen.getByText(/客观题 1\/2/)).toBeTruthy();
+  });
+
+  /**
    * 无参考答案（method='no_standard_answer'）：英语 974 卷 35 题全部无答案。
    * 这些题 isCorrect 也是 null，但**不能**被当成待自评：横幅不数、列表不给自评按钮。
    */

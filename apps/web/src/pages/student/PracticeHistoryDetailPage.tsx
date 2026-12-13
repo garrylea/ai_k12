@@ -380,9 +380,7 @@ function QuestionCard({
             </div>
           )}
         </div>
-      ) : (
-        <p className="mt-2 text-xs text-[var(--text-tertiary)]">解析生成中…</p>
-      )}
+      ) : null}
     </li>
   );
 }

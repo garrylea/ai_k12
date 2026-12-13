@@ -17,10 +17,18 @@ const getKnowledgeGraphMastery = vi.hoisted(() => vi.fn());
 const getWeakPoints = vi.hoisted(() => vi.fn());
 const getMyPointRules = vi.hoisted(() => vi.fn());
 const startTargetedPractice = vi.hoisted(() => vi.fn());
+const getJudgeMode = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
-  return { ...actual, getKnowledgeGraphMastery, getWeakPoints, getMyPointRules, startTargetedPractice };
+  return {
+    ...actual,
+    getKnowledgeGraphMastery,
+    getWeakPoints,
+    getMyPointRules,
+    startTargetedPractice,
+    getJudgeMode,
+  };
 });
 
 afterEach(() => {
@@ -34,6 +42,15 @@ beforeEach(() => {
   getWeakPoints.mockReset();
   getMyPointRules.mockReset();
   startTargetedPractice.mockReset();
+  getJudgeMode.mockReset();
+  getJudgeMode.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    consent: 'unasked',
+    needsConsent: false,
+    mode: 'local',
+  });
   localStorage.setItem('userId', '7');
   getMyPointRules.mockResolvedValue({
     tasks: [{ taskCode: 'math_targeted', taskName: '数学专项', tiers: [{ tierKey: '1' }, { tierKey: '3' }, { tierKey: '10' }] }],

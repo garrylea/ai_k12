@@ -69,8 +69,13 @@ export class PromptBuilder {
       return `grading/${subject}-reading.md`;
     }
     if (capability === 'judgment') {
+      // 数学走原有模板；语文/英语/物化道按学科走通用判题模板（2026-12-13）。
+      if (subject === 'chinese') return 'judgment/chinese.md';
+      if (subject === 'english') return 'judgment/english.md';
+      if (subject === 'physics' || subject === 'chemistry' || subject === 'politics') {
+        return 'judgment/general.md';
+      }
       if (questionType === 'proof') return `judgment/math-proof.md`;
-      if (questionType === 'calculation') return `judgment/math-calculation.md`;
       return `judgment/math-calculation.md`;
     }
     if (capability === 'explanation') {

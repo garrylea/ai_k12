@@ -203,7 +203,9 @@ export default function TargetedRunPage() {
 
   // 补偿套题用：本轮真正答错（且判题成功）的题号。
   // - isCorrect !== true 覆盖「客观题答错」与「主观题自评做错」；
-  // - !r.failed 排除判题请求失败的题（没判过 ≠ 答错，后端也不会为它建组）。
+  // - !r.failed 排除判题请求失败的题（没判过 ≠ 答错，后端也不会为它建组）；
+  // - needsSelfAssess !== true 排除**待自评**的题：自评前还不知道对错，
+  //   否则结果页会把「即将自评」的题算成错题、卡片上的 N 虚高（自评 patch 后自动重算）。
   // 后端不信任这些题号（逐个回查错题本，只认 source==='targeted' 的未清错题），
   // 但前端要尽量对齐，否则卡片上的 N 会虚高。
   const remediationWrongIds = useMemo(() => {
@@ -211,7 +213,7 @@ export default function TargetedRunPage() {
     return questions
       .filter((q) => {
         const r = finalResults[q.n];
-        return r && r.isCorrect !== true && !r.failed;
+        return r && r.isCorrect !== true && !r.failed && r.needsSelfAssess !== true;
       })
       .map((q) => Number(q.n));
   }, [finalResults, questions]);
@@ -272,6 +274,52 @@ export default function TargetedRunPage() {
       return res.hint;
     },
     [entryByN],
+  );
+
+  // 结果页自评的参考答案映射（key = q.n）：判题时已随记录带出，缺省 null。
+  const referenceAnswersFor = useCallback((answers: Record<string, RunnerAnswerRecord>) =>
+    Object.fromEntries(Object.entries(answers).map(([n, r]) => [n, r.referenceAnswer ?? null])), []);
+
+  // 结果页统一自评：落库后把结论写回三份作答快照（整单 / 组结果 / 已累计组），
+  // 让结果页即时消除「待自评」状态，补偿错题计数也随之重算。
+  const handleResultSelfAssess = useCallback(async (n: string, assessment: 'correct' | 'incorrect') => {
+    const entry = entryByN.get(n);
+    if (!entry) throw new Error('题单条目缺失，无法自评');
+    await selfAssessTraining({
+      questionId: entry.questionId,
+      subjectId,
+      assessment,
+      source: 'targeted',
+      ...(mode === 'redo' ? {} : { sessionUid }),
+      suppressErrorFixPoints: mode === 'redo' || mode === 'featured',
+    });
+    const patch = (prev: Record<string, RunnerAnswerRecord>) => {
+      const r = prev[n];
+      if (!r) return prev;
+      return {
+        ...prev,
+        [n]: {
+          ...r,
+          isCorrect: assessment === 'correct',
+          method: 'self_assess',
+          needsSelfAssess: false,
+          selfAssessment: assessment,
+        },
+      };
+    };
+    setFinalResults((prev) => (prev ? patch(prev) : prev));
+    setGroupResult((prev) => (prev ? { ...prev, answers: patch(prev.answers) } : prev));
+    setGroupAccum((prev) => (prev[n] ? patch(prev) : prev));
+  }, [entryByN, subjectId, mode, sessionUid]);
+
+  // 参考答案映射只在渲染期读取；memoize 避免每次渲染新建对象。
+  const groupReferenceAnswers = useMemo(
+    () => referenceAnswersFor(groupResult?.answers ?? {}),
+    [referenceAnswersFor, groupResult],
+  );
+  const finalReferenceAnswers = useMemo(
+    () => referenceAnswersFor(finalResults ?? {}),
+    [referenceAnswersFor, finalResults],
   );
 
   // 批量拉取解析/思路并合并进结果页缓存（整单收尾与组结果页共用）。
@@ -378,6 +426,8 @@ export default function TargetedRunPage() {
             answers={groupResult.answers}
             initialExplanations={explanations}
             initialApproaches={approaches}
+            onSelfAssess={handleResultSelfAssess}
+            referenceAnswers={groupReferenceAnswers}
             headerExtra={(
               <div className="flex flex-wrap items-center gap-4 px-5 py-3 text-sm text-[var(--text-secondary)]">
                 <span>已完成 {groupResult.end}/{questions.length} 题</span>
@@ -435,6 +485,8 @@ export default function TargetedRunPage() {
             answers={finalResults ?? {}}
             initialExplanations={explanations}
             initialApproaches={approaches}
+            onSelfAssess={handleResultSelfAssess}
+            referenceAnswers={finalReferenceAnswers}
             // 发分失败时挂在结果弹窗顶部：可重试的（网络 / award_failed）给出口；
             // 客户端 4xx（token 失效 / 会话被删）重试必然失败，只给诚实说明
             headerExtra={
@@ -494,6 +546,7 @@ export default function TargetedRunPage() {
                   draftKeyPrefix="tp"
                   variant="embedded"
                   draftDisabled  // 内嵌草稿由页面级草稿面板替代（2026-09-07）
+                  deferSelfAssess  // 训练轨统一在结果页自评（不在答题区内联自评）
                   enableHint
                   hints={hints}
                   onRequestHint={handleRequestHint}
