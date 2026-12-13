@@ -1148,7 +1148,7 @@ import { SUBJECT_LABELS } from './explanation.capability.js';
 export interface JudgmentOptions {
   /** auto=按路由 primary→fallback；local=只用本地；cloud=只用云端。 */
   prefer?: 'auto' | 'local' | 'cloud';
-  /** 是否允许 capability 内部自动走 fallback。训练/考试链路传 false，由 judge-core 编排。 */
+  /** 是否允许 capability 内部自动走 fallback。默认仅 auto 为 true；local/cloud 默认 false，避免未经同意的云端回退。 */
   allowFallback?: boolean;
 }
 ```
@@ -1173,7 +1173,7 @@ export class JudgmentCapability {
       scene: 'judgment',
       subject: request.subject,
     });
-    const { primary, fallback } = this.pickModels(routeResult, options);
+    const { primary, fallback } = this.pickModels(routeResult, options, request.subject);
 
     const promptResult = await this.promptBuilder.build({
       capability: 'judgment',
@@ -1208,25 +1208,47 @@ export class JudgmentCapability {
     }
   }
 
+  /** 全局 `models.local` 兜底：学科路由还没配 local（如 Task 9 前的 chinese/english）时也能本地判。 */
+  private globalLocalModel(subject: JudgmentRequest['subject']): RoutedModel | null {
+    const model = getModelConfigRegistry()?.getSnapshot().models['local'];
+    return model ? { ...model, scene: 'judgment', subject, modelKey: 'local' } : null;
+  }
+
   private pickModels(
     routeResult: { primary: RoutedModel; fallback?: RoutedModel },
     options: JudgmentOptions,
+    subject: JudgmentRequest['subject'],
   ): { primary: RoutedModel; fallback?: RoutedModel } {
     const prefer = options.prefer ?? 'auto';
-    const allowFallback = options.allowFallback !== false;
+    const allowFallback = options.allowFallback ?? (prefer === 'auto');
     const isLocal = (m: RoutedModel) => m.provider === 'local';
+    // 选中的主模型不能带 isFallbackEntry（否则云端判题被记成 fallback）；
+    // 选中的备选必须带标记（否则真正的 fallback 被少记）。
+    const asPrimary = (m: RoutedModel): RoutedModel => {
+      const { isFallbackEntry, ...rest } = m;
+      return rest;
+    };
+    const asFallback = (m: RoutedModel): RoutedModel => ({ ...m, isFallbackEntry: true });
+
     if (prefer === 'auto') {
-      return { primary: routeResult.primary, fallback: allowFallback ? routeResult.fallback : undefined };
+      return {
+        primary: asPrimary(routeResult.primary),
+        fallback: allowFallback && routeResult.fallback ? asFallback(routeResult.fallback) : undefined,
+      };
     }
     if (prefer === 'local') {
-      const local = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && isLocal(m));
+      const local = [routeResult.primary, routeResult.fallback]
+        .find((m): m is RoutedModel => !!m && isLocal(m)) ?? this.globalLocalModel(subject);
       if (!local) throw new Error('judgment: no local model configured');
       const cloud = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && !isLocal(m));
-      return { primary: local, fallback: allowFallback ? cloud : undefined };
+      return {
+        primary: asPrimary(local),
+        fallback: allowFallback && cloud ? asFallback(cloud) : undefined,
+      };
     }
     const cloud = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && !isLocal(m));
     if (!cloud) throw new Error('judgment: no cloud model configured');
-    return { primary: cloud, fallback: undefined };
+    return { primary: asPrimary(cloud), fallback: undefined };
   }
 ```
 
