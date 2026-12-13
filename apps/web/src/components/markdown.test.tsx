@@ -155,6 +155,34 @@ describe('图注（图片 + 紧跟的短说明）', () => {
     const html = render('图 1 所示的电路中，开关 S 闭合后三盏灯并联的是');
     expect(html).not.toContain('<figure');
   });
+
+  it('图注是行内公式（$R_1$）时也渲染成 figcaption，公式不落到图下另起段落', () => {
+    const html = render('![](a.jpg)\n$R_1$');
+    const caption = /<figcaption[^>]*>(.*?)<\/figcaption>/.exec(html)?.[1] ?? '';
+    expect(caption).toContain('katex');
+    expect(html.match(/class="katex"/g)?.length).toBe(1);
+  });
+
+  it('图注是「文字 + 行内公式」时整行都进 figcaption，不能被截成半截', () => {
+    const html = render('![](a.jpg)\n图1 $R_1$');
+    const caption = /<figcaption[^>]*>(.*?)<\/figcaption>/.exec(html)?.[1] ?? '';
+    expect(caption).toContain('图1');
+    expect(caption).toContain('katex');
+    // 整段只应有一份公式，且必须留在图注里
+    expect(html.match(/class="katex"/g)?.length).toBe(1);
+    expect(html.slice(html.indexOf('</figure>'))).not.toContain('katex');
+  });
+
+  it('图注带加粗（**图1**）也识别为图注（行内 markdown 不丢）', () => {
+    const html = render('![](a.jpg)\n**图1**');
+    const caption = /<figcaption[^>]*>(.*?)<\/figcaption>/.exec(html)?.[1] ?? '';
+    expect(caption).toContain('<strong>图1</strong>');
+  });
+
+  it('公式图注的可见文字超过 20 字仍按正文渲染', () => {
+    const html = render('![](a.jpg)\n$R_{1}+R_{2}+R_{3}+R_{4}+R_{5}+R_{6}+R_{7}$');
+    expect(html).not.toContain('<figcaption');
+  });
 });
 
 

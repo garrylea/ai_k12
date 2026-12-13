@@ -667,14 +667,41 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
  *
  * 图注只认图片后的下一行文字；`![alt](url)` 的 alt 是图片替代文本，不作为图注。
  * 图片后与图同行的文字、空行后的文字，以及超过 20 字的文字都仍按正文处理。
+ * 图注行可以含行内 markdown/LaTeX（`$R_1$`、`**图1**`、反引号等），这些会被解析成
+ * React 元素而不是字符串，必须整行收集成节点后再渲染（2026-12-13 修复）。
  */
 /** 纯图号（「图5」），后面可能还跟一个分格小标「乙」，要合成「图5乙」。 */
 const FIG_NO_ONLY_RE = /^图\s*[0-9一二三四五六七八九十]+(?:[-－—]\s*[0-9]+)?$/;
 const PANEL_LETTER_RE = /^[甲乙丙丁]$/;
 
+/** 节点里的可见文字：长度判据用（KaTeX 的 output 是 'html'，只取到一层文字）。 */
+function reactNodeText(c: ReactNode): string {
+  if (typeof c === 'string') return c;
+  if (typeof c === 'number') return String(c);
+  if (Array.isArray(c)) return c.map(reactNodeText).join('');
+  if (isValidElement(c)) return reactNodeText((c.props as { children?: ReactNode }).children);
+  return '';
+}
+
+/** 只去图注首尾空白，保留「图1 $R_1$」中间的空格。 */
+function trimCaptionNodes(nodes: ReactNode[]): ReactNode[] {
+  const out = [...nodes];
+  for (let n = 0; n < out.length; n += 1) {
+    if (typeof out[n] !== 'string') continue;
+    out[n] = (out[n] as string).trimStart();
+    break;
+  }
+  for (let n = out.length - 1; n >= 0; n -= 1) {
+    if (typeof out[n] !== 'string') continue;
+    out[n] = (out[n] as string).trimEnd();
+    break;
+  }
+  return out;
+}
+
 type ParaBlock =
   | { kind: 'text'; nodes: ReactNode[] }
-  | { kind: 'figure'; images: ReactNode[]; caption: string | null };
+  | { kind: 'figure'; images: ReactNode[]; caption: ReactNode[] | null };
 
 export function MarkdownParagraph({ children, className }: { children?: ReactNode; className?: string }) {
   const items = Children.toArray(children);
@@ -727,40 +754,74 @@ export function MarkdownParagraph({ children, className }: { children?: ReactNod
       break;
     }
     // 紧跟其后的短说明（可能和前后的软换行粘在同一个文本节点里：
-    // `乙\n图22` 是「乙」这行 + 下一行的图号，只能取第一行当图注）
+    // `乙\n图22` 是「乙」这行 + 下一行的图号，只能取第一行当图注）。
+    // 图注行可能由多个 children 组成（`图1 $R_1$` = 文本 + KaTeX 元素），
+    // 逐项收到行尾为止，不能只看第一个节点是不是字符串。
     let k = j;
     while (k < items.length && (isBlank(items[k]) || isBreak(items[k]))) k += 1;
-    const tail = k < items.length ? items[k] : null;
-    const tailText = typeof tail === 'string' ? tail : '';
-    const firstNonWhitespace = tailText.search(/\S/);
-    if (
-      firstNonWhitespace >= 0
-      && tailText.slice(0, firstNonWhitespace).includes('\n')
-    ) {
-      captionOnNextLine = true;
+    let captionNodes: ReactNode[] = [];
+    let nextI = k;
+    let rest = '';
+    while (nextI < items.length) {
+      const item = items[nextI];
+      if (isBreak(item)) {           // 硬换行：图注行到此为止
+        nextI += 1;
+        break;
+      }
+      if (typeof item !== 'string') { // 行内元素（公式/加粗/代码/链接…）
+        captionNodes.push(item);
+        nextI += 1;
+        continue;
+      }
+      if (captionNodes.length === 0) {
+        // 首个文本节点：软换行会让它以 "\n" 开头（`!\[](...)\n图1` → "\n 图1"），
+        // 先跳过空行取第一行有效文本；该节点里还有后续行时，余下仍归段落。
+        const lines = (item as string).split('\n');
+        let li = 0;
+        while (li < lines.length && !lines[li].trim()) li += 1;
+        if (li > 0) captionOnNextLine = true;
+        if (li >= lines.length) {
+          nextI += 1;
+          continue;
+        }
+        captionNodes.push(lines[li]);
+        nextI += 1;
+        if (li + 1 < lines.length) {
+          rest = lines.slice(li + 1).join('\n');
+          break;
+        }
+        continue;
+      }
+      // 图注行中途的文本：出现换行说明图注行结束，余下内容仍归段落
+      const nl = (item as string).indexOf('\n');
+      if (nl < 0) {
+        captionNodes.push(item);
+        nextI += 1;
+        continue;
+      }
+      const head = (item as string).slice(0, nl);
+      if (head) captionNodes.push(head);
+      rest = (item as string).slice(nl + 1);
+      nextI += 1;
+      break;
     }
-    // 软换行会让文本节点以 "\n" 开头（`!\[](...)\n图1` → "\n 图1"），
-    // 先跳过空行取第一行有效文本当图注，剩下的还归原段落。
-    const lines = tailText.split('\n');
-    let li = 0;
-    while (li < lines.length && !lines[li].trim()) li += 1;
-    let caption = (lines[li] ?? '').trim();
-    let consumed = li + 1;
-    let rest = lines.slice(consumed).join('\n');
-    let nextI = k + 1;
+    captionNodes = trimCaptionNodes(captionNodes);
+    let captionText = captionNodes.map(reactNodeText).join('');
 
     // 原卷把「图5」和分格小标「乙」上下叠着排（人大附题7：中间那幅图下面是 图5 / 乙
     // 两行），拆开渲染会剩一个孤零零的「乙」飘在两张图之间 —— 合成「图5乙」。
     // 两种情况都要收：① 同一个文本节点里 `图5\n乙`（软换行）；
-    // ② 行尾两个空格造成硬换行（`图11  \n乙`），「乙」被拆到下一个 item（<br> 之后）。
-    if (FIG_NO_ONLY_RE.test(caption)) {
-      if (consumed < lines.length && PANEL_LETTER_RE.test((lines[consumed] ?? '').trim())) {
-        caption = `${caption}${lines[consumed].trim()}`;
-        consumed += 1;
-        rest = lines.slice(consumed).join('\n');
-      } else {
-        // 跨 <br>/空白找下一个文本节点：行尾两空格 → 硬换行 → 「乙」在下一个 item
-        let ni = k + 1;
+    // ② 行尾两个空格造成硬换行（`图11  \n乙`），「乙」被拆到后面的 item（<br> 之后）。
+    if (FIG_NO_ONLY_RE.test(captionText)) {
+      const restLines = rest.split('\n');
+      let ri = 0;
+      while (ri < restLines.length && !restLines[ri].trim()) ri += 1;
+      if (ri < restLines.length && PANEL_LETTER_RE.test(restLines[ri].trim())) {
+        captionNodes.push(restLines[ri].trim());
+        captionText += restLines[ri].trim();
+        rest = restLines.slice(ri + 1).join('\n');
+      } else if (!rest.trim()) {
+        let ni = nextI;
         while (ni < items.length && (isBlank(items[ni]) || isBreak(items[ni]))) ni += 1;
         if (ni < items.length && typeof items[ni] === 'string') {
           const nextLines = (items[ni] as string).split('\n');
@@ -768,7 +829,8 @@ export function MarkdownParagraph({ children, className }: { children?: ReactNod
           while (nli < nextLines.length && !nextLines[nli].trim()) nli += 1;
           const nextLine = (nextLines[nli] ?? '').trim();
           if (PANEL_LETTER_RE.test(nextLine)) {
-            caption = `${caption}${nextLine}`;
+            captionNodes.push(nextLine);
+            captionText += nextLine;
             rest = nextLines.slice(nli + 1).join('\n');
             nextI = ni + 1;
           }
@@ -776,10 +838,10 @@ export function MarkdownParagraph({ children, className }: { children?: ReactNod
       }
     }
     const hasCaption = captionOnNextLine
-      && caption.length > 0
-      && caption.length <= FIG_CAPTION_MAX_LENGTH;
+      && captionText.length > 0
+      && captionText.length <= FIG_CAPTION_MAX_LENGTH;
     flushText();
-    blocks.push({ kind: 'figure', images, caption: hasCaption ? caption : null });
+    blocks.push({ kind: 'figure', images, caption: hasCaption ? captionNodes : null });
     if (hasCaption) {
       if (rest.trim()) buf.push(rest);   // 图注后面的正文还归原段落
       i = nextI;

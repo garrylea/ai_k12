@@ -4892,3 +4892,15 @@ MDM 描述文件（`com.apple.applicationaccess` 的 `allowAssistant=false`，ma
 - `ExamResultPage.tsx`：客观题（choice/multi_choice/true_false）判完的 method 从 `''` 改回 `'exact'`（原先一律写空串，结果页无法区分客观题），并补 `referenceAnswer: it.answer`；主观题与跳题（method='unanswered'）口径不变。
 
 **验证**：server `judge-core` 76 用例、web 全量 2090 用例通过；`AnswerResultList.test.tsx` 补 3 条（错题显示 / 答对不显示 / failed 与无答案不显示），`judge-core.service.test.ts` 钉住客观题 `referenceAnswer`。API 文档与 openapi 的 `JudgeResult.referenceAnswer` 已同步。
+
+---
+
+## 2026-12-13 · 图注含行内公式/加粗时漏判（`$R_1$` 掉到图下）
+
+**现象**：图片下一行是 `图1` 能渲染成 `<figcaption>`，但 `$R_1$` 不能；`图1 $R_1$` 更糟 —— 图注只剩「图1」，公式被丢到图下方的独立段落。
+
+**根因**：`MarkdownParagraph`（`apps/web/src/components/markdown.tsx`）认图注时要求「图片后尾节点是纯字符串」，并按字符串内的 `\n` 切第一行；行内 LaTeX / 加粗 / 代码 / 链接会被 react-markdown 解析成 React 元素，`typeof tail === 'string'` 不成立 → 图注漏判；混合行只取到公式前面的半截文字。预处理侧（`preprocessMaterialMarkdown`）判定正常，图与图注仍在同一 `<p>`。
+
+**改动**：图注改为按「图片后下一行」逐项收集 ReactNode（文本 + 行内元素），到换行/`<br>` 为止；长度上限用节点的可见文字（`reactNodeText`，KaTeX `output: 'html'` 只取一层）计算，首尾空白单独裁剪。「图5 / 乙」合成逻辑保留：同节点下一行走 `rest` 分支、硬换行跨 item 走原搜索分支。`ParaBlock.figure.caption` 类型改为 `ReactNode[] | null`。
+
+**验证**：`markdown.test.tsx` 补 4 条（纯公式图注、文字+公式不截断且公式唯一、加粗图注、公式图注 >20 字仍按正文）；web 全量 211 文件 / 2249 用例通过，`tsc` 通过。
