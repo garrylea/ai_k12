@@ -1443,6 +1443,28 @@ export function judgeTraining(payload: {
   });
 }
 
+export interface JudgeModeStatus {
+  localAvailable: boolean;
+  cloudConfigured: boolean;
+  cloudModelKey: string | null;
+  consent: 'unasked' | 'allowed' | 'denied';
+  needsConsent: boolean;
+  mode: 'local' | 'cloud' | 'self_assess';
+}
+
+export function getJudgeMode(subjectId: number): Promise<JudgeModeStatus> {
+  return fetchApi<JudgeModeStatus>(`/training/judge-mode?subjectId=${subjectId}`);
+}
+
+export function setJudgeConsent(
+  consent: 'allowed' | 'denied',
+): Promise<{ consent: 'allowed' | 'denied' }> {
+  return fetchApi<{ consent: 'allowed' | 'denied' }>('/training/judge-consent', {
+    method: 'POST',
+    body: JSON.stringify({ consent }),
+  });
+}
+
 export function bumpTrainingErrorLevels(errorBookIds: number[]): Promise<void> {
   return fetchApi<void>('/training/bump-error-levels', {
     method: 'POST',
