@@ -292,6 +292,34 @@ describe('主观题自评（self_assess 模式）', () => {
     expect(await screen.findByText('第二题题干')).toBeTruthy();
   });
 
+  it('deferSelfAssess：needsSelfAssessment 仍立即下一题，记录待自评', async () => {
+    const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({
+      isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '参考答案',
+    }));
+    const onFinish = vi.fn();
+    render(
+      <QuestionRunner
+        questions={[{ n: '1', text: '第一题', type: 'short_answer' }, { n: '2', text: '第二题', type: 'short_answer' }]}
+        subjectId={1}
+        draftKeyPrefix="test"
+        variant="embedded"
+        deferSelfAssess
+        onSubmit={onSubmit}
+        onFinish={onFinish}
+      />,
+    );
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '我的答案' } });
+    fireEvent.click(screen.getByRole('button', { name: /提交/ }));
+    expect(await screen.findByText('第二题')).toBeTruthy();
+    expect(screen.queryByText('对照参考答案，自评这道题')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '我的答案2' } });
+    fireEvent.click(screen.getByRole('button', { name: /提交/ }));
+    await waitFor(() => expect(onFinish).toHaveBeenCalled());
+    const results = onFinish.mock.calls[0][0];
+    expect(results['1'].needsSelfAssess).toBe(true);
+    expect(results['1'].method).toBe('self_assess');
+  });
+
   it('未提供 onSelfAssess 也强制选择（自评不落库但不可跳过）', async () => {
     const user = userEvent.setup();
     const onFinish = vi.fn();

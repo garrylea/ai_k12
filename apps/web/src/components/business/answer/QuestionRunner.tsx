@@ -100,6 +100,8 @@ export interface QuestionRunnerProps {
   onRequestHint?: (q: RunnerQuestion) => Promise<string>;
   /** 默认 true；考试置 false（不渲染判题对错反馈，judging 文案用「正在提交」） */
   showResultFeedback?: boolean;
+  /** 训练轨：提交后立即下一题，自评统一到结果页（默认 false，保留主线内联自评）。 */
+  deferSelfAssess?: boolean;
   /** true = 等提交成功后再生效切题；失败停留本题、保留输入/草稿并提示。考试专用，缺省 false 保持既有 fire-and-forget。 */
   blockingSubmit?: boolean;
   onSubmit: (q: RunnerQuestion, answer: string) => Promise<RunnerJudgeOutcome>;
@@ -146,6 +148,7 @@ export function QuestionRunner({
   hints,
   onRequestHint,
   showResultFeedback = true,
+  deferSelfAssess = false,
   blockingSubmit = false,
   onSubmit,
   onSelfAssess,
@@ -310,7 +313,7 @@ export function QuestionRunner({
     // 形参要求 string——空串既不在 OBJECTIVE_TYPES、也不是 short_answer/proof，
     // 数学返回 false（fire-and-forget，与历史 `undefined === 'short_answer'` 行为一致），
     // 非数学返回 true（走自评），符合旧逻辑。
-    const inlineSelfAssess = showResultFeedback && selfAssessEligible(subjectId, question.type ?? '');
+    const inlineSelfAssess = !deferSelfAssess && showResultFeedback && selfAssessEligible(subjectId, question.type ?? '');
 
     // P1：回退到已作答的自评题再次提交，会让后端结算撞「已有不同作答/已确认」409。
     // 前端在入口拦住：不发请求、不写失败结果、不 advance，停留本题并提示重做入口。
@@ -428,6 +431,7 @@ export function QuestionRunner({
           errorType: res.errorType ?? null,
           studentAnswer: submittedAnswer,
           referenceAnswer: res.referenceAnswer ?? null,
+          needsSelfAssess: res.needsSelfAssessment === true,
         };
         return res;
       })
@@ -446,7 +450,7 @@ export function QuestionRunner({
     submittedRef.current.add(question.n);
 
     advance(thisIdx);
-  }, [answer, phase, saving, q, idx, draftKeyPrefix, showResultFeedback, blockingSubmit, subjectId, onSubmit, advance]);
+  }, [answer, phase, saving, q, idx, draftKeyPrefix, showResultFeedback, deferSelfAssess, blockingSubmit, subjectId, onSubmit, advance]);
 
   // 自评提交：学生点「我做对了/我做错了」——先经父层落库（onSelfAssess 可缺省），
   // 成功后本地记录布尔结果并放行；落库失败留在自评视图可重试。
