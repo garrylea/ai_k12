@@ -1,5 +1,6 @@
 import { routeConfig } from '../config.js';
 import type { ModelConfig, Provider } from '../types.js';
+import { normalizeModelBaseUrl } from './base-url.util.js';
 import type { LlmModelsRepository } from '../../database/repositories/llm-models.repo.js';
 import type { LlmRoutesRepository } from '../../database/repositories/llm-routes.repo.js';
 
@@ -63,7 +64,7 @@ export class ModelConfigRegistry {
         next.models[m.modelKey] = {
           provider: mapProviderType(m.providerType),
           modelId: m.modelId,
-          baseUrl: m.baseUrl,
+          baseUrl: normalizeModelBaseUrl(m.baseUrl),
           apiKey: m.apiKey,
           contextWindow: m.contextWindow,
           maxOutputTokens: m.maxOutputTokens,

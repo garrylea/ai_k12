@@ -4,6 +4,7 @@ import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import yaml from 'js-yaml';
 import type { ModelConfig, RetryOptions } from './types.js';
+import { normalizeModelBaseUrl } from './infra/base-url.util.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -60,6 +61,9 @@ interface FallbackConfig {
 }
 
 export const routeConfig = loadYaml<RouteConfig>('model-routes.yaml');
+for (const model of Object.values(routeConfig.models)) {
+  if (model.baseUrl) model.baseUrl = normalizeModelBaseUrl(model.baseUrl);
+}
 export const timeoutConfig = loadYaml<TimeoutConfig>('retry.yaml');
 export const safetyConfig = loadYaml<SafetyConfig>('safety.yaml');
 export const fallbackConfig = loadYaml<FallbackConfig>('fallback.yaml');
