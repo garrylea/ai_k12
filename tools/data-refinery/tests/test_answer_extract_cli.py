@@ -230,6 +230,40 @@ def test_main_uses_external_question_numbers_for_standalone_answers(
     }
 
 
+def test_main_strips_qr_images_from_standalone_answers(
+    tmp_path: Path, monkeypatch
+):
+    md_dir = tmp_path / "md"
+    answer_dir = md_dir / "物理/初中/first/2026/海淀-答案"
+    (answer_dir / "images").mkdir(parents=True)
+    qr_fixture = Path(__file__).parent / "fixtures" / "qr_weixin.jpg"
+    (answer_dir / "images" / "qr.jpg").write_bytes(qr_fixture.read_bytes())
+    (answer_dir / "海淀-答案.md").write_text(
+        "## 参考答案\n\n1. 前文 ![](images/qr.jpg) 后文\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "answer_extract_cli.refine_answers_with_local_llm",
+        lambda answers, *args, **kwargs: (answers, None),
+    )
+    out_doc = tmp_path / "answer.md"
+
+    rc = main([
+        "--file", "海淀-答案",
+        "--input-dir", str(md_dir),
+        "--output-dir", str(tmp_path / "out"),
+        "--out", str(out_doc),
+        "--subject", "physics",
+        "--question-numbers", "1",
+    ])
+
+    assert rc == 0
+    parsed = parse_answer_doc(out_doc.read_text(encoding="utf-8"))
+    assert "images/qr.jpg" not in parsed.items[0].answer
+    assert "前文" in parsed.items[0].answer
+    assert "后文" in parsed.items[0].answer
+
+
 ANSWER_MD_WITH_CROSS_PAGE_FOOTER = """# 海淀区2026年九年级
 
 # 语文试卷答案及评分参考

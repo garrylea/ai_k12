@@ -22,6 +22,7 @@ from answer_gap_arbiter import refine_answers_with_local_llm
 from config import RefineryConfig
 from page_markers import strip_page_markers
 from paper_meta import parse_paper_meta
+from qr_detect import strip_qr_images
 from scope_filter import build_scope, match_keyword, match_scope
 from subject_codes import subject_code_for_path
 from subject_strategies import UnknownStrategyError, get_strategy
@@ -188,6 +189,7 @@ def main(argv=None) -> int:
     if manual:
         print(f"[WARN] [page-marker] {rel_md}: 未处理 {len(manual)} 处"
               f"（表格/标签/围栏内）", flush=True)
+    text = strip_qr_images(text, md_path.parent)
     try:
         question_numbers = parse_question_numbers(args.question_numbers)
     except ValueError as exc:
