@@ -421,7 +421,12 @@ describe('ErrorPracticeRunPage 结果页统一自评', () => {
     expect(screen.getByText('证明过程')).toBeInTheDocument();
   });
 
-  it('「我做错了」→ 自评落库并递增该错题级别', async () => {
+  it('「我做错了」→ 自评落库、递增错题级别，并补查变式提示卡', async () => {
+    variationsMock.mockResolvedValue({
+      variations: [
+        { variationId: 501, questionId: 88, errorBookId: 9002, text: '变式一', type: 'choice', options: null, difficulty: 1 },
+      ],
+    });
     const user = await submitProofToResult();
 
     await user.click(screen.getByRole('button', { name: '我做错了' }));
@@ -432,5 +437,9 @@ describe('ErrorPracticeRunPage 结果页统一自评', () => {
     expect(await screen.findByText('已自评：做错了')).toBeInTheDocument();
     // 自评做错保持原内联语义：递增错题级别（key 是 errorBookId，不是 questionId）
     await waitFor(() => expect(bumpMock).toHaveBeenCalledWith([9002]));
+    // 首轮收尾因待自评未查变式，自评做错后必须按本题补查一次
+    await waitFor(() => expect(variationsMock).toHaveBeenCalledWith({ errorBookId: 9002 }));
+    expect(await screen.findByTestId('variation-offer-slot')).toBeInTheDocument();
+    expect(screen.getByText(/已为本次仍错的错题生成 1 道变式练习/)).toBeInTheDocument();
   });
 });

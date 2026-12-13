@@ -179,6 +179,26 @@ export default function ErrorPracticeRunPage() {
     [entryByN],
   );
 
+  // 变式提示卡（PRD §7.10）：错题 bump 后服务端已 fire-and-forget 生成变式（LLM 10-30s），
+  // 立即查大概率还没落库——立即查一次，空则 8s 后补查一次（D7，非轮询），仍未命中静默
+  //（错题本条目入口是兜底，不承诺）。errorBookId 缺省 = 查当前用户全部 pending 变式；
+  // 结果页自评做错时只查这道题。查询失败 = null = 卡不渲染。
+  const refreshVariationOffer = useCallback((errorBookId?: number) => {
+    const fetchVarPending = () =>
+      getTrainingVariations(errorBookId != null ? { errorBookId } : undefined)
+        .then((r) => r.variations)
+        .catch(() => null);
+    void fetchVarPending().then((v) => {
+      setVarPending(v);
+      if ((v ?? []).length === 0) {
+        if (varRetryTimerRef.current != null) clearTimeout(varRetryTimerRef.current);
+        varRetryTimerRef.current = setTimeout(() => {
+          void fetchVarPending().then((late) => setVarPending(late));
+        }, 8000);
+      }
+    });
+  }, []);
+
   const handleFinish = useCallback(
     async (results: Record<string, RunnerAnswerRecord>) => {
       setFinalResults(results);
@@ -208,25 +228,9 @@ export default function ErrorPracticeRunPage() {
         }
       }
 
-      // 变式提示卡（PRD §7.10）：bump 后服务端已 fire-and-forget 生成变式（LLM 10-30s），
-      // 立即查大概率还没落库——立即查一次，空则 8s 后补查一次（D7，非轮询），仍未命中静默
-      //（错题本条目入口是兜底，不承诺）。卡片文案是「本次仍错的错题」，故仅在仍错 >0 时走整套
-      //（无仍错不查：查到旧 pending 也会因文案不符而不该弹）。查询失败 = null = 卡不渲染。
-      if (stillWrongIds.length > 0) {
-        const fetchVarPending = () =>
-          getTrainingVariations()
-            .then((r) => r.variations)
-            .catch(() => null);
-        void fetchVarPending().then((v) => {
-          setVarPending(v);
-          if ((v ?? []).length === 0) {
-            if (varRetryTimerRef.current != null) clearTimeout(varRetryTimerRef.current);
-            varRetryTimerRef.current = setTimeout(() => {
-              void fetchVarPending().then((late) => setVarPending(late));
-            }, 8000);
-          }
-        });
-      }
+      // 卡片文案是「本次仍错的错题」，故仅在仍错 >0 时走整套
+      //（无仍错不查：查到旧 pending 也会因文案不符而不该弹）。
+      if (stillWrongIds.length > 0) refreshVariationOffer();
 
       // 结果页先渲染：解析是后台补的（接口只读库，有就给、没有给 null），拉到再合并。
       // 以前 await 在 setPhase 之前，加上后端等在途生成，末题会卡在「判题中」60 秒
@@ -258,7 +262,7 @@ export default function ErrorPracticeRunPage() {
           });
       }
     },
-    [entries, sessionUid],
+    [entries, sessionUid, refreshVariationOffer],
   );
 
   // 结果页自评的参考答案映射（key = q.n）：判题记录已带出，缺省 null。
@@ -279,6 +283,9 @@ export default function ErrorPracticeRunPage() {
     if (assessment === 'incorrect') {
       // 保持原内联自评语义：自评做错仍递增错题级别（best-effort，不阻断结果页）
       await bumpTrainingErrorLevels([entry.errorBookId]).catch(() => {});
+      // 旧内联流程里这题在 handleFinish 前已是「判错」，会走变式查询；延迟自评后
+      // 首轮收尾把它排除在 stillWrongIds 外，故这里补一次（只查本题，可能还在生成）。
+      refreshVariationOffer(entry.errorBookId);
     }
     setFinalResults((prev) => {
       if (!prev?.[n]) return prev;
@@ -293,7 +300,7 @@ export default function ErrorPracticeRunPage() {
         },
       };
     });
-  }, [entryByN, subjectId, sessionUid]);
+  }, [entryByN, subjectId, sessionUid, refreshVariationOffer]);
 
   // mount 读取中 / 空题单（正在被踢回列表页）：不渲染内容
   if (entries == null || entries.length === 0) return null;
