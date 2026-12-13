@@ -312,6 +312,7 @@ export class ExamsService {
         studentAnswer: answerText,
         source: 'exam',
         sourceRefId: session.id,
+        judgeSessionKey: `exam:${session.id}`,
       });
       if (this.judgeVersions.get(session.id)?.get(questionId) !== judgeVersion) return;
       await this.examSessionsRepo.upsertAnswer({
