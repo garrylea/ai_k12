@@ -2904,6 +2904,13 @@ import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/a
 5. 结果阶段（同 VariationRunPage 结构，`questions`/`resultAnswers`/`handleResultSelfAssess`/`referenceAnswers`/`finishAfterResult`）；`QuestionRunner` 增加 `onFinish={(answers) => setResultAnswers(answers)}` 与 `deferSelfAssess`。
 6. `handleSubmit` 的完成判定不变（只改「置标记 vs 立即 navigate」）；`completedRef` 的幂等守卫仍由 `handleCompleted` 负责。
 
+**结果页收尾时序（两个页面都要）**：
+- `finishAfterResult` **不要提前** `setResultAnswers(null)`；只在 `reloadOrLeave` 的「有新一组」分支里清空并 `setData`/`setRound`（空/错误分支会 navigate 卸载）。
+- 加 `finishingRef` 防双击「完成」重复重拉。
+- `onFinish` 置 `resultOpenRef.current = true`；`finishAfterResult` 开头置 false；`handleResultSelfAssess` 在 `await` 后若 `!resultOpenRef.current` 直接 return（DB 写入照常，不改 state/pending）。
+- 新一组分支重置 `pendingCompletedRef.current = false`，防迟到自评把下一轮误判完成。
+- 可选：`AnswerResultList` 底部主按钮在 `assessingN != null` 时禁用。
+
 - [ ] **Step 3: 测试与提交**
 
 ```bash
