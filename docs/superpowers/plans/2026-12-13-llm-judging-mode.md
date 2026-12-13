@@ -2983,6 +2983,7 @@ git commit -m "feat(web): 考试结果页客观题口径与待自评文案"
 - Modify: `apps/web/src/pages/student/training/WeakPointGraphPage.tsx`
 - Modify: `apps/web/src/pages/student/training/ExamListPage.tsx`
 - Modify: `apps/web/src/pages/student/training/TrainingHomePage.tsx`
+- Modify: `apps/web/src/components/business/FeaturedSetsCard.tsx`（`open`，精选题单列表页入口）
 - Modify: `apps/web/src/pages/student/training/VariationRunPage.tsx`（mount）
 - Modify: `apps/web/src/pages/student/training/RemediationRunPage.tsx`（mount）
 
@@ -3011,6 +3012,7 @@ const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
 | `ExamListPage.tsx` | `startExam` | `createExamSession` 之前（时长弹窗确认后） |
 | `ExamListPage.tsx` | `startPractice` | `startPaperPractice` 之前 |
 | `TrainingHomePage.tsx` | 精选题单打开处理 | `openFeaturedSet` 之前 |
+| `FeaturedSetsCard.tsx` | `open` | `openFeaturedSet` 之前（用 `item.subjectId`） |
 | `VariationRunPage.tsx` | bootstrapped effect | `void load()` 同侧加 `void ensureJudgeConsent(MATH_SUBJECT_ID);` |
 | `RemediationRunPage.tsx` | bootstrapped effect | `void load()` 同侧加 `void ensureJudgeConsent(MATH_SUBJECT_ID);` |
 
