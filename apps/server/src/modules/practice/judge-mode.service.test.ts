@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { JudgeModeService } from './judge-mode.service.js';
+import { getModelConfigRegistry, setModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
 
 const local = { provider: 'local', modelId: 'Qwen3.8-27B', baseUrl: 'http://local:12345', apiKey: 'x' };
 const qwen = { provider: 'qwen', modelId: 'qwen3.8-max', baseUrl: 'https://qwen', apiKey: 'sk-q' };
@@ -92,5 +93,46 @@ describe('JudgeModeService', () => {
     const r = await svc.status(1, 1);
     expect(r.needsConsent).toBe(false);
     expect(r.mode).toBe('self_assess');
+  });
+
+  it('运行时注册表在调用时生效（不在构造时捕获）', async () => {
+    const fake = registryWith(
+      [{ subject: 'math', primary: 'local', fallback: 'qwen3.8-max' }],
+      { local, 'qwen3.8-max': qwen },
+    );
+    const original = getModelConfigRegistry();
+    setModelConfigRegistry(fake);
+    try {
+      const probe = { isAvailable: vi.fn().mockResolvedValue(false), invalidate: vi.fn() };
+      const settingsRepo = { getCloudJudgeConsent: vi.fn().mockResolvedValue('unasked') };
+      const svc = new JudgeModeService(settingsRepo as any, probe as any);
+      const r = await svc.status(1, 1);
+      expect(r.cloudConfigured).toBe(true);
+      expect(r.cloudModelKey).toBe('qwen3.8-max');
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
+  });
+
+  it('会话降级 cloud 仍需要当前同意', async () => {
+    const denied = make({ localOk: false, consent: 'denied' }).svc;
+    denied.markDegraded('sp:1:u', 'cloud');
+    expect((await denied.resolve(1, 1, 'sp:1:u')).mode).toBe('self_assess');
+
+    const allowed = make({ localOk: false, consent: 'allowed' }).svc;
+    allowed.markDegraded('sp:1:u', 'cloud');
+    expect((await allowed.resolve(1, 1, 'sp:1:u')).mode).toBe('cloud');
+  });
+
+  it('降级 TTL 6h 后失效', async () => {
+    vi.useFakeTimers();
+    try {
+      const { svc } = make({ localOk: true });
+      svc.markDegraded('sp:1:u', 'self_assess');
+      vi.setSystemTime(Date.now() + 6 * 60 * 60 * 1000 + 1);
+      expect((await svc.resolve(1, 1, 'sp:1:u')).mode).toBe('local');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -13,6 +13,7 @@ export interface JudgeModeStatus {
   mode: JudgeMode;
   localAvailable: boolean;
   cloudConfigured: boolean;
+  /** 仅调试用；是否可用以 `cloudConfigured` 为准（缺 baseUrl/apiKey 时为 null）。 */
   cloudModelKey: string | null;
   consent: CloudJudgeConsent;
   needsConsent: boolean;
@@ -31,7 +32,9 @@ const DEGRADE_TTL_MS = 6 * 60 * 60 * 1000;
 export class JudgeModeService {
   private readonly logger = new Logger(JudgeModeService.name);
   private readonly probe: LocalModelProbe;
-  private readonly registry: ModelConfigRegistry;
+  private readonly registryIn?: ModelConfigRegistry;
+  private yamlFallback?: ModelConfigRegistry;
+  private readonly warnedMissingRoute = new Set<string>();
   private readonly degraded = new Map<string, { mode: 'cloud' | 'self_assess'; expiresAt: number }>();
 
   constructor(
@@ -40,24 +43,27 @@ export class JudgeModeService {
     @Optional() registryIn?: ModelConfigRegistry,
   ) {
     this.probe = probeIn ?? new LocalModelProbe();
-    this.registry = registryIn ?? getModelConfigRegistry() ?? new ModelConfigRegistry();
+    this.registryIn = registryIn;
+  }
+
+  /**
+   * 运行时注册表必须在**调用时**取：ConfigModule.onModuleInit 才 setModelConfigRegistry，
+   * 而 Nest 先构造全部 provider 再跑 onModuleInit。构造时取会永远拿到 undefined 并回落
+   * YAML，导致 DB/后台配置的 judgment 路由被忽略。
+   */
+  private getRegistry(): ModelConfigRegistry {
+    return this.registryIn
+      ?? getModelConfigRegistry()
+      ?? (this.yamlFallback ??= new ModelConfigRegistry());
   }
 
   async status(studentId: number, subjectId: number): Promise<JudgeModeStatus> {
     const route = this.routeModels(subjectId);
-    const localAvailable = route.localBaseUrl
-      ? await this.probe.isAvailable(route.localBaseUrl)
-      : false;
-    // 同意读取失败：按 unasked 处理但**不弹窗**、本题按自评（spec §11 失败安全）。
-    // 注意不能简单 catch 成 unasked 就完事——那样 needsConsent 会变 true 反而弹窗。
-    let consent: CloudJudgeConsent = 'unasked';
-    let readFailed = false;
-    try {
-      consent = await this.settingsRepo.getCloudJudgeConsent(studentId);
-    } catch (err) {
-      readFailed = true;
-      this.logger.warn(`read cloud_judge_consent failed (student=${studentId}): ${err}`);
-    }
+    const [localAvailable, consentResult] = await Promise.all([
+      this.probeLocal(route.localBaseUrl),
+      this.readConsentSafe(studentId),
+    ]);
+    const { consent, readFailed } = consentResult;
     const needsConsent = !localAvailable && route.cloudConfigured && consent === 'unasked' && !readFailed;
     const mode: JudgeMode = localAvailable
       ? 'local'
@@ -80,7 +86,8 @@ export class JudgeModeService {
     const degraded = sessionKey ? this.getDegraded(sessionKey) : null;
     if (degraded === 'self_assess') return { ...status, mode: 'self_assess' };
     if (degraded === 'cloud') {
-      return { ...status, mode: status.cloudConfigured ? 'cloud' : 'self_assess' };
+      // 降级到云端仍必须满足当前同意；管理员重置为 denied/unasked 后不得继续用云端。
+      return { ...status, mode: status.cloudConfigured && status.consent === 'allowed' ? 'cloud' : 'self_assess' };
     }
     return status;
   }
@@ -89,10 +96,29 @@ export class JudgeModeService {
   async cloudAllowed(studentId: number, subjectId: number): Promise<boolean> {
     const route = this.routeModels(subjectId);
     if (!route.cloudConfigured) return false;
+    const { consent, readFailed } = await this.readConsentSafe(studentId);
+    return !readFailed && consent === 'allowed';
+  }
+
+  /** 同意读取失败：按 unasked 处理但**不弹窗**、本题按自评（spec §11 失败安全）。 */
+  private async readConsentSafe(
+    studentId: number,
+  ): Promise<{ consent: CloudJudgeConsent; readFailed: boolean }> {
     try {
-      return (await this.settingsRepo.getCloudJudgeConsent(studentId)) === 'allowed';
+      return { consent: await this.settingsRepo.getCloudJudgeConsent(studentId), readFailed: false };
     } catch (err) {
       this.logger.warn(`read cloud_judge_consent failed (student=${studentId}): ${err}`);
+      return { consent: 'unasked', readFailed: true };
+    }
+  }
+
+  /** 探测失败一律按离线，不让注入 probe 的意外异常打断 status。 */
+  private async probeLocal(baseUrl: string | null): Promise<boolean> {
+    if (!baseUrl) return false;
+    try {
+      return await this.probe.isAvailable(baseUrl);
+    } catch (err) {
+      this.logger.warn(`local probe failed (baseUrl=${baseUrl}): ${err}`);
       return false;
     }
   }
@@ -127,13 +153,12 @@ export class JudgeModeService {
    * - 路由缺失：默认路由 primary 作云端；全局 models.local 作本地。
    */
   private routeModels(subjectId: number): RouteModels {
-    const snap = this.registry.getSnapshot();
+    const snap = this.getRegistry().getSnapshot();
     const subject = subjectCodeOf(subjectId);
     const rules = snap.routes['judgment'] ?? [];
     const rule = rules.find((r) => r.subject === subject) ?? rules.find((r) => r.subject === '*');
 
-    const pick = (key: string | null | undefined) =>
-      key ? (snap.models[key] as { provider?: string; baseUrl?: string; apiKey?: string } | undefined) : undefined;
+    const pick = (key: string | null | undefined) => (key ? snap.models[key] : undefined);
 
     let localKey: string | null = null;
     let cloudKey: string | null = null;
@@ -147,6 +172,10 @@ export class JudgeModeService {
         else cloudKey ??= key;
       }
     } else {
+      if (!this.warnedMissingRoute.has(subject)) {
+        this.warnedMissingRoute.add(subject);
+        this.logger.warn(`judgment route missing for subject=${subject}; falling back to default cloud model`);
+      }
       const defaultModel = pick(snap.default.primary);
       if (defaultModel && defaultModel.provider !== 'local') cloudKey = snap.default.primary;
       if (snap.models['local']) localKey = 'local';
