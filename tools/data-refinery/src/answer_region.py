@@ -13,6 +13,7 @@ from answer_blocks import (
     answer_table_numbers,
     parse_answer_table,
     parse_compact_choice,
+    parse_grouped_answer_block,
     parse_numbered_block,
     prepare_answer_lines,
     split_answer_blocks,
@@ -57,6 +58,9 @@ def _parse_block(
 
     if block.kind == "compact_choice":
         return parse_compact_choice(block, expected)
+
+    if block.kind == "grouped":
+        return parse_grouped_answer_block(block, expected)
 
     if block.kind == "numbered":
         # 块首题号是本题答案的起点，绝不回头去匹配更小的题号：否则本块解析

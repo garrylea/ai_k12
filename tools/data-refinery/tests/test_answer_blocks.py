@@ -334,6 +334,33 @@ def test_region_with_no_assignments_has_sentinel_issue():
     )
 
 
+def test_grouped_range_answers_expand_single_and_multi_choice():
+    result = parse_answer_region(
+        [
+            AnswerLine(1, "1-3: A B C"),
+            AnswerLine(2, "4-5: AD BCD"),
+        ],
+        [AnswerQuestion(no=n, group_id=None) for n in range(1, 6)],
+        first_line_no=1,
+    )
+    assert {f.question_no: f.text for f in result.fragments} == {
+        1: "A", 2: "B", 3: "C", 4: "AD", 5: "BCD",
+    }
+
+
+def test_grouped_range_answer_count_mismatch_does_not_guess():
+    result = parse_answer_region(
+        [AnswerLine(1, "1-3: AB")],
+        [AnswerQuestion(no=n, group_id=None) for n in range(1, 4)],
+        first_line_no=1,
+    )
+    assert result.fragments == []
+    assert any(
+        issue.code == "grouped_answer_count_mismatch"
+        for issue in result.issues
+    )
+
+
 CHINESE_ANSWER_PAPER = """# 参考答案
 
 1. 答案：B

@@ -71,6 +71,10 @@ _SECTION_HEADER_RE = re.compile(
     r"^#{0,6}\s*[（(]\s*[一二三四五六七八九十]+\s*[）)]"
 )
 _ANSWER_HEADING_PREFIX_RE = re.compile(r"^#{0,6}\s*")
+_GROUPED_ANSWER_RE = re.compile(
+    r"^\s*#{0,6}\s*(?P<start>\d{1,2})\s*[-–—~～至]\s*"
+    r"(?P<end>\d{1,2})\s*[:：]\s*(?P<answers>.+?)\s*$"
+)
 
 
 def is_answer_structure_line(line: str) -> bool:
@@ -276,6 +280,11 @@ def split_answer_blocks(
             index = end
             continue
 
+        if _GROUPED_ANSWER_RE.match(text):
+            blocks.append(AnswerBlock("grouped", (line,), group_id))
+            index += 1
+            continue
+
         if re.fullmatch(r"[A-Da-d](?:\s*[A-Da-d])+", text):
             blocks.append(AnswerBlock("compact_choice", (line,), group_id))
             index += 1
@@ -290,8 +299,10 @@ def split_answer_blocks(
                 if allow_group_headers and \
                         _split_group_header_with_tail(next_text)[0] is not None:
                     break
-                if next_text.startswith("<table") or re.fullmatch(
-                    r"[A-Da-d](?:\s*[A-Da-d])+", next_text
+                if (
+                    next_text.startswith("<table")
+                    or _GROUPED_ANSWER_RE.match(next_text)
+                    or re.fullmatch(r"[A-Da-d](?:\s*[A-Da-d])+", next_text)
                 ):
                     break
                 # 只认题号比当前块更大的行。答案正文里的 `11.4 - 3 = 8.4`
@@ -312,8 +323,10 @@ def split_answer_blocks(
             if allow_group_headers and \
                     _split_group_header_with_tail(next_text)[0] is not None:
                 break
-            if next_text.startswith("<table") or re.fullmatch(
-                r"[A-Da-d](?:\s*[A-Da-d])+", next_text
+            if (
+                next_text.startswith("<table")
+                or _GROUPED_ANSWER_RE.match(next_text)
+                or re.fullmatch(r"[A-Da-d](?:\s*[A-Da-d])+", next_text)
             ):
                 break
             if _next_question_no(next_text) is not None:
@@ -580,6 +593,74 @@ def parse_compact_choice(
             line_end=line_end,
         )
         for number, letter in zip(expected_numbers, letters)
+    ], []
+
+
+def parse_grouped_answer_block(
+    block: AnswerBlock,
+    expected_numbers: list[int],
+) -> tuple[list[AnswerFragment], list[AnswerIssue]]:
+    """展开 `起始-结束: 答案串`；数量或范围不一致时整块不写。"""
+    text = "\n".join(line.text for line in block.lines).strip()
+    match = _GROUPED_ANSWER_RE.match(text)
+    line_start = block.lines[0].line_no
+    line_end = block.lines[-1].line_no
+    if match is None:
+        return [], [AnswerIssue(
+            code="answer_block_unparsed",
+            severity="error",
+            message="未知答案块，未做猜测",
+            question_no=None,
+            line_start=line_start,
+            line_end=line_end,
+            excerpt=text[:200],
+        )]
+
+    start, end = int(match.group("start")), int(match.group("end"))
+    numbers = list(range(start, end + 1))
+    allowed = set(expected_numbers)
+    if start > end or any(number not in allowed for number in numbers):
+        return [], [AnswerIssue(
+            code="grouped_answer_out_of_scope",
+            severity="error",
+            message=f"区间答案 {start}-{end} 超出目标试卷题号",
+            question_no=None,
+            line_start=line_start,
+            line_end=line_end,
+            excerpt=text[:200],
+        )]
+
+    raw = match.group("answers").strip()
+    tokens = [token for token in re.split(r"[\s,，、]+", raw) if token]
+    if len(tokens) != len(numbers):
+        compact = re.sub(r"[\s,，、]+", "", raw)
+        if re.fullmatch(r"[A-Ha-h]+", compact):
+            tokens = list(compact)
+    if len(tokens) != len(numbers) or any(
+        not re.fullmatch(r"[A-Ha-h]{1,4}", token) for token in tokens
+    ):
+        return [], [AnswerIssue(
+            code="grouped_answer_count_mismatch",
+            severity="error",
+            message=(
+                f"区间答案 {start}-{end} 声明 {len(numbers)} 题，"
+                f"实际 {len(tokens)} 个答案，整段不展开"
+            ),
+            question_no=None,
+            line_start=line_start,
+            line_end=line_end,
+            excerpt=text[:200],
+        )]
+
+    return [
+        AnswerFragment(
+            question_no=number,
+            text=token.upper(),
+            block_kind="grouped",
+            line_start=line_start,
+            line_end=line_end,
+        )
+        for number, token in zip(numbers, tokens)
     ], []
 
 
