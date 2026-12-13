@@ -18,6 +18,7 @@ import {
   submitVariationAnswer,
 } from '@/services/api';
 import type { TrainingVariationItem, VariationAnswerResult } from '@/services/api';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /** 数学 subject_id（tools/db/schema.sql subjects seed 首行）——训练轨 MVP 仅数学。 */
 const MATH_SUBJECT_ID = 1;
@@ -45,6 +46,8 @@ export default function VariationRunPage() {
   const [draftOpen, setDraftOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [discussQ, setDiscussQ] = useState<RunnerQuestion | null>(null);
+  // 云端判题首次开始前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
   const [exitConfirm, setExitConfirm] = useState<{ open: boolean; answered: number }>({
     open: false,
     answered: 0,
@@ -99,7 +102,8 @@ export default function VariationRunPage() {
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
     void load();
-  }, [load]);
+    void ensureJudgeConsent(MATH_SUBJECT_ID);
+  }, [load, ensureJudgeConsent]);
 
   // 必须 useMemo：QuestionRunner 的切题 effect 依赖 questions 身份（同 RemediationRunPage 注释）
   const questions: RunnerQuestion[] = useMemo(

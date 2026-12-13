@@ -16,10 +16,17 @@ const getRemediationQuestions = vi.hoisted(() => vi.fn());
 const submitRemediationAnswer = vi.hoisted(() => vi.fn());
 const selfAssessRemediation = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => vi.fn());
+const getJudgeMode = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
-  return { ...actual, getRemediationQuestions, submitRemediationAnswer, selfAssessRemediation };
+  return {
+    ...actual,
+    getRemediationQuestions,
+    submitRemediationAnswer,
+    selfAssessRemediation,
+    getJudgeMode,
+  };
 });
 // toast 是模块级函数（Toast.tsx）：桩掉它才能断言「只弹一次」
 vi.mock('@/components/base/Toast', () => ({ toast: toastMock }));
@@ -36,6 +43,16 @@ beforeEach(() => {
   submitRemediationAnswer.mockReset();
   selfAssessRemediation.mockReset();
   toastMock.mockReset();
+  getJudgeMode.mockReset();
+  // 作答页 mount 即查询判题模式：默认无需同意，不改变既有加载/作答节奏
+  getJudgeMode.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    consent: 'unasked',
+    needsConsent: false,
+    mode: 'local',
+  });
 });
 
 function deferred<T>() {

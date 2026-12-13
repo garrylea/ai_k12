@@ -16,6 +16,7 @@ import { getTrainingSubject, parseSubjectId, SUBJECT_MATH, subjectHomePath, subj
 import { MATH_TASK_CODE, pickPracticeCount, usePointTiers } from './point-tiers';
 import { heatForNode, isDashedBorder, summarizeParent } from './weak-point-heat';
 import type { TargetedRunHandoff } from './run-handoff';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /** 作答页读的 sessionStorage 键（与 TargetedConfigPage 同键，勿另起）。 */
 const TARGETED_SESSION_KEY = 'training:targeted';
@@ -46,6 +47,8 @@ export default function WeakPointGraphPage() {
   const [searchParams] = useSearchParams();
   const subjectId = parseSubjectId(searchParams.get('subjectId'));
   const studentId = Number(getAuthItem('userId')) || 0;
+  // 云端判题首次开练前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
 
   // 数学保持既有不带参链接；其它学科每个跳转都必须带上学科，否则会落回数学链路。
   const subjectQuery = subjectId === SUBJECT_MATH ? '' : `?subjectId=${subjectId}`;
@@ -146,6 +149,7 @@ export default function WeakPointGraphPage() {
     setStarting(true);
     setStartNotice(null);
     try {
+      await ensureJudgeConsent(subjectId);
       const res = await startTargetedPractice({
         subjectId,
         kpId,

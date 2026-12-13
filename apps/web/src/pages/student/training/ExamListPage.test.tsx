@@ -16,6 +16,8 @@ import { getTrainingSubject } from '@/constants';
  * 英语/语文走 `getTrainingSubject().examListTitle`，防止新增学科时标题回落成「考试」。
  */
 
+const getJudgeModeMock = vi.hoisted(() => vi.fn());
+
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
   return {
@@ -24,6 +26,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     getExamPaperDetail: vi.fn(),
     getPaperPracticeStatuses: vi.fn(),
     startPaperPractice: vi.fn(),
+    getJudgeMode: getJudgeModeMock,
   };
 });
 
@@ -33,6 +36,15 @@ const getPaperPracticeStatusesMock = vi.mocked(getPaperPracticeStatuses);
 const startPaperPracticeMock = vi.mocked(startPaperPractice);
 
 beforeEach(() => {
+  getJudgeModeMock.mockReset();
+  getJudgeModeMock.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    consent: 'unasked',
+    needsConsent: false,
+    mode: 'local',
+  });
   getExamPapersMock.mockReset();
   getExamPapersMock.mockResolvedValue([]);
   getExamPaperDetailMock.mockReset();

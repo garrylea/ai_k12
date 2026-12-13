@@ -22,10 +22,18 @@ const submitVariationAnswer = vi.hoisted(() => vi.fn());
 const selfAssessVariation = vi.hoisted(() => vi.fn());
 const getTrainingHint = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => vi.fn());
+const getJudgeMode = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
-  return { ...actual, getTrainingVariations, submitVariationAnswer, selfAssessVariation, getTrainingHint };
+  return {
+    ...actual,
+    getTrainingVariations,
+    submitVariationAnswer,
+    selfAssessVariation,
+    getTrainingHint,
+    getJudgeMode,
+  };
 });
 // toast 是模块级函数（Toast.tsx）：桩掉它才能断言「只弹一次」
 vi.mock('@/components/base/Toast', () => ({ toast: toastMock }));
@@ -43,6 +51,16 @@ beforeEach(() => {
   selfAssessVariation.mockReset();
   getTrainingHint.mockReset();
   toastMock.mockReset();
+  getJudgeMode.mockReset();
+  // 作答页 mount 即查询判题模式：默认无需同意，不改变既有加载/作答节奏
+  getJudgeMode.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    consent: 'unasked',
+    needsConsent: false,
+    mode: 'local',
+  });
 });
 
 /** RunExitGuard 用 useBlocker —— 必须是 data router（createMemoryRouter），且要传 initialEntries。 */

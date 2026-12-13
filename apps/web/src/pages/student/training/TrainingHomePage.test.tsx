@@ -18,6 +18,7 @@ const getRemediationOverview = vi.hoisted(() => vi.fn());
 const getTrainingErrorBook = vi.hoisted(() => vi.fn());
 const getFeaturedUnreadSummary = vi.hoisted(() => vi.fn());
 const openFeaturedSet = vi.hoisted(() => vi.fn());
+const getJudgeMode = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
@@ -27,6 +28,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     getTrainingErrorBook,
     getFeaturedUnreadSummary,
     openFeaturedSet,
+    getJudgeMode,
   };
 });
 
@@ -40,6 +42,15 @@ beforeEach(() => {
   getTrainingErrorBook.mockReset();
   getFeaturedUnreadSummary.mockReset();
   openFeaturedSet.mockReset();
+  getJudgeMode.mockReset();
+  getJudgeMode.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    consent: 'unasked',
+    needsConsent: false,
+    mode: 'local',
+  });
   getTrainingErrorBook.mockResolvedValue([]);
   // mockReset 会清掉实现：给两个「默认静默」的桩，单个用例再按需覆盖
   getRemediationOverview.mockResolvedValue({

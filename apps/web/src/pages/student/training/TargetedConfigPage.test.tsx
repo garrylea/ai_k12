@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
 import TargetedConfigPage from './TargetedConfigPage';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 import {
+  getJudgeMode,
   getKnowledgePoints,
   getModelSpecials,
   getMyPointRules,
@@ -37,6 +39,7 @@ vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
   return {
     ...actual,
+    getJudgeMode: vi.fn(),
     getKnowledgePoints: vi.fn(),
     getMyPointRules: vi.fn(),
     getModelSpecials: vi.fn(),
@@ -50,6 +53,7 @@ vi.mock('@/services/api', async (importOriginal) => {
   };
 });
 
+const getJudgeModeMock = vi.mocked(getJudgeMode);
 const getKpsMock = vi.mocked(getKnowledgePoints);
 const getRulesMock = vi.mocked(getMyPointRules);
 const getModelSpecialsMock = vi.mocked(getModelSpecials);
@@ -75,6 +79,16 @@ const HAND_SPECIAL: TrainingModelSpecial = {
 beforeEach(() => {
   getModelSpecialsMock.mockReset();
   getModelSpecialsMock.mockResolvedValue({ specials: [MODEL_SPECIAL] });
+  // 默认不需要同意：开练链路保持原有的「点击即请求」节奏
+  getJudgeModeMock.mockReset();
+  getJudgeModeMock.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    consent: 'unasked',
+    needsConsent: false,
+    mode: 'local',
+  });
 });
 
 const KPS: TrainingKnowledgePoint[] = [
@@ -918,6 +932,52 @@ describe('按题型模式', () => {
     fireEvent.click(screen.getByRole('button', { name: '按题型' }));
     expect(screen.getByRole('checkbox', { name: /2026 海淀/ }))
       .toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('TargetedConfigPage 云端判题同意', () => {
+  beforeEach(() => {
+    getKpsMock.mockReset();
+    getRulesMock.mockReset();
+    startMock.mockReset();
+    getKpsMock.mockResolvedValue(KPS);
+    getRulesMock.mockResolvedValue(rulesOf(MATH_TIERS));
+    startMock.mockResolvedValue({ questions: [STARTED_QUESTION], sessionId: 77 });
+  });
+
+  it('开练前先查询判题模式（getJudgeMode），再发起专项请求', async () => {
+    await renderPage();
+    selectKps();
+    await clickStart();
+
+    expect(getJudgeModeMock).toHaveBeenCalledWith(1);
+    expect(startMock).toHaveBeenCalled();
+    expect(getJudgeModeMock.mock.invocationCallOrder[0])
+      .toBeLessThan(startMock.mock.invocationCallOrder[0]);
+  });
+
+  it('needsConsent=true：等学生做出选择后才真正开练', async () => {
+    getJudgeModeMock.mockResolvedValue({
+      localAvailable: true,
+      cloudConfigured: true,
+      cloudModelKey: 'cloud-default',
+      consent: 'unasked',
+      needsConsent: true,
+      mode: 'cloud',
+    });
+    await renderPage();
+    selectKps();
+    await clickStart();
+
+    // 弹窗等待期间不得先发开练请求（全局 host 未挂载，直接驱动 store 完成选择）
+    expect(startMock).not.toHaveBeenCalled();
+    await act(async () => {
+      useJudgeConsentStore.getState().skip();
+    });
+
+    await waitFor(() => expect(startMock).toHaveBeenCalledWith(
+      expect.objectContaining({ subjectId: 1, kpId: 2 }),
+    ));
   });
 });
 

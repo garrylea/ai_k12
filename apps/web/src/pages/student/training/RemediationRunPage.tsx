@@ -19,6 +19,7 @@ import {
   submitRemediationAnswer,
 } from '@/services/api';
 import type { RemediationAnswerResult, RemediationQuestionsResult } from '@/services/api';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /** 数学 subject_id（tools/db/schema.sql subjects seed 首行）——训练轨 MVP 仅数学。 */
 const MATH_SUBJECT_ID = 1;
@@ -42,6 +43,8 @@ export default function RemediationRunPage() {
   const [draftOpen, setDraftOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [discussQ, setDiscussQ] = useState<RunnerQuestion | null>(null);
+  // 云端判题首次开始前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
   // 退出确认（X 按钮）：answered 由 QuestionRunner 传出
   const [exitConfirm, setExitConfirm] = useState<{ open: boolean; answered: number }>({
     open: false,
@@ -99,7 +102,8 @@ export default function RemediationRunPage() {
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
     void load();
-  }, [load]);
+    void ensureJudgeConsent(MATH_SUBJECT_ID);
+  }, [load, ensureJudgeConsent]);
 
   // 必须 useMemo：QuestionRunner 的切题 effect 依赖 questions 身份，每渲染换新数组会把
   // 提示面板状态反复重置（提示永远展不开）
