@@ -178,10 +178,13 @@ describe('PaperPracticeRunPage', () => {
     await submitCurrentChoice();
 
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    // 非最后一组：结果页渲染时不保存，避免自评模式下的重复同组。
+    expect(recordGroupMock).not.toHaveBeenCalled();
     const next = screen.getByRole('button', { name: '继续下一组' });
     expect(next.textContent).toBe('');
     expect(next).toHaveAttribute('title', '继续下一组');
     fireEvent.click(screen.getByRole('button', { name: '继续下一组' }));
+    await waitFor(() => expect(recordGroupMock).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('第 2 题')).toBeInTheDocument();
   });
 
@@ -307,6 +310,9 @@ describe('PaperPracticeRunPage', () => {
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
     expect((await screen.findAllByText('整卷完成')).length).toBeGreaterThan(0);
     expect(completeMock).toHaveBeenCalledWith(88);
+    // 最后一组不走 continueNext，完成路径补写 batch record（恰好一次）。
+    await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101]));
+    expect(recordGroupMock).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText('3/3').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '返回试卷列表' })).toBeInTheDocument();
   });

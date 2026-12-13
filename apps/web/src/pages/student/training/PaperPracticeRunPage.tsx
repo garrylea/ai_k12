@@ -442,6 +442,11 @@ export default function PaperPracticeRunPage() {
     try {
       const next = await getPaperPracticeSession(sid);
       setSession(next);
+      if (next.status === 'completed' || next.needsCompletion) {
+        // 最后一组不会走 continueNext；server 已把 default_incorrect 视为 complete，
+        // 这里补写 batch record（correctCount 为默认值快照，可接受）。
+        void saveBatchRecord(completedBatch);
+      }
       if (next.status === 'completed') {
         setCompletion(next.summary ? { completed: true, summary: next.summary } : null);
         setPhase('completed');
@@ -454,7 +459,7 @@ export default function PaperPracticeRunPage() {
       setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
       setPhase('batch_result');
     }
-  }, [questions, runComplete, sid]);
+  }, [questions, runComplete, saveBatchRecord, sid]);
 
   const continueNext = useCallback(async () => {
     // 结果页自评已完成（或学生选择不确认），此时再保存本组记录：
