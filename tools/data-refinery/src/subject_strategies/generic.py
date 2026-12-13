@@ -10,7 +10,12 @@
 from pathlib import Path
 
 from answer_blocks import AnswerLine, AnswerParseResult, AnswerQuestion
-from question_splitter import is_main_stem, split_options, split_page_result
+from question_splitter import (
+    is_answer_keyword,
+    is_main_stem,
+    split_options,
+    split_page_result,
+)
 from subject_strategies.types import ExtractedAnswer, MaterialPolicy, NO_MATERIAL
 
 
@@ -66,6 +71,88 @@ def extract_generic_answers(text: str, md_path: Path,
     return answers
 
 
+def extract_answers_with_numbers(
+    text: str,
+    md_path: Path,
+    numbers: list[int],
+    strategy,
+) -> list[ExtractedAnswer]:
+    """纯答案文件：用外部题号集合解析答案区，不创建题干。"""
+    lines = text.splitlines()
+    answer_index = next(
+        (index for index, line in enumerate(lines) if is_answer_keyword(line)),
+        None,
+    )
+    if answer_index is None:
+        issue = {
+            "code": "answer_region_missing",
+            "severity": "error",
+            "message": f"{md_path.name} 未找到参考答案段",
+            "question_no": None,
+            "line_start": None,
+            "line_end": None,
+            "excerpt": "",
+        }
+        return [ExtractedAnswer(
+            no=0,
+            issues=[issue["message"]],
+            issue_details=[issue],
+        )]
+
+    questions = [
+        AnswerQuestion(no=number, group_id=None)
+        for number in sorted(set(numbers))
+    ]
+    answer_lines = [
+        AnswerLine(line_no=index + 1, text=line)
+        for index, line in enumerate(lines[answer_index:], start=answer_index)
+    ]
+    parse_result = strategy.parse_answers(
+        answer_lines,
+        questions,
+        first_line_no=answer_index + 1,
+    )
+    by_no: dict[int, list] = {}
+    for fragment in parse_result.fragments:
+        by_no.setdefault(fragment.question_no, []).append(fragment)
+
+    answers: list[ExtractedAnswer] = []
+    for question in questions:
+        fragments = by_no.get(question.no, [])
+        details = [
+            _issue_detail(issue)
+            for issue in parse_result.issues
+            if issue.question_no == question.no
+        ]
+        answers.append(ExtractedAnswer(
+            no=question.no,
+            answer="\n".join(
+                fragment.text for fragment in fragments if fragment.text
+            ).strip(),
+            approach="\n\n".join(
+                fragment.approach for fragment in fragments if fragment.approach
+            ).strip(),
+            explanation="\n\n".join(
+                fragment.explanation for fragment in fragments
+                if fragment.explanation
+            ).strip(),
+            issues=[detail["message"] for detail in details],
+            issue_details=details,
+        ))
+
+    global_issues = [
+        issue for issue in parse_result.issues if issue.question_no is None
+    ]
+    if global_issues:
+        details = [_issue_detail(issue) for issue in global_issues]
+        answers.append(ExtractedAnswer(
+            no=0,
+            issues=[detail["message"] for detail in details],
+            issue_details=details,
+        ))
+    return answers
+
+
 class BlockAnswerMixin:
     """generic 答案链：答案区统一走块解析。"""
 
@@ -83,6 +170,14 @@ class BlockAnswerMixin:
             answer_lines, questions, first_line_no=first_line_no,
             allow_group_headers=allow_group_headers,
         )
+
+    def extract_answers_with_numbers(
+        self,
+        text: str,
+        md_path: Path,
+        numbers: list[int],
+    ) -> list[ExtractedAnswer]:
+        return extract_answers_with_numbers(text, md_path, numbers, self)
 
 
 class GenericStrategy(BlockAnswerMixin):

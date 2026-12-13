@@ -42,6 +42,8 @@ def parse_args(argv=None):
     p.add_argument("--dry-run", action="store_true", help="只打印统计与预览，不写文件")
     p.add_argument("--no-llm", action="store_true",
                    help="规则抽不到答案时，不调用本地 LLM 兜底")
+    p.add_argument("--question-numbers",
+                   help="内部选项：目标试卷题号，逗号分隔；用于无题干的纯答案文件")
     return p.parse_args(argv)
 
 
@@ -136,6 +138,23 @@ def has_no_answer_assignments(answers) -> bool:
     )
 
 
+def parse_question_numbers(spec: str | None) -> list[int] | None:
+    if spec is None:
+        return None
+    numbers: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        number = int(part)
+        if number <= 0:
+            raise ValueError(f"题号必须为正整数：{number}")
+        numbers.add(number)
+    if not numbers:
+        raise ValueError("题号清单为空")
+    return sorted(numbers)
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     config = RefineryConfig.from_env(input_dir=None, output_dir=None)
@@ -169,7 +188,19 @@ def main(argv=None) -> int:
     if manual:
         print(f"[WARN] [page-marker] {rel_md}: 未处理 {len(manual)} 处"
               f"（表格/标签/围栏内）", flush=True)
-    answers = strategy.extract_answers(text, md_path)
+    try:
+        question_numbers = parse_question_numbers(args.question_numbers)
+    except ValueError as exc:
+        print(f"错误：--question-numbers 非法：{exc}", file=sys.stderr)
+        return 2
+    if question_numbers is None:
+        answers = strategy.extract_answers(text, md_path)
+    else:
+        extractor = getattr(strategy, "extract_answers_with_numbers", None)
+        if not callable(extractor):
+            print(f"错误：学科 {subject} 不支持纯答案解析", file=sys.stderr)
+            return 2
+        answers = extractor(text, md_path, question_numbers)
     title = paper_title(rel_md, text)
     # 规则抽不到答案、但答案区确实存在时，让本地 LLM 做最后一次缺口抽取。
     # 只补空、证据必须来自原文；失败/非本地模型时原样返回。
@@ -189,6 +220,10 @@ def main(argv=None) -> int:
         for reason in a.issues:
             print(f"  [issue] {reason}")
 
+    if question_numbers is not None and not with_answer:
+        print("[ERROR] 纯答案文件没有解析出可写入答案，未写答案文档",
+              file=sys.stderr)
+        return 2
     if not with_answer and has_no_answer_assignments(answers):
         print("[ERROR] 答案区存在但未解析出任何答案，未写答案文档", file=sys.stderr)
         return 2

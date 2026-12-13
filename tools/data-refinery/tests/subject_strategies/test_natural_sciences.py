@@ -60,3 +60,23 @@ def test_math_extracts_all_fill_blank_answers_from_html_table():
         "35",
         "123",
     ]
+
+
+def test_physics_standalone_answers_use_external_question_numbers():
+    text = """## 参考答案
+
+1-2: A BD
+
+3. 第三题答案
+"""
+    answers = get_strategy("physics").extract_answers_with_numbers(
+        text,
+        Path("物理/初中/first/2026/答案.md"),
+        [1, 2, 3],
+    )
+
+    assert {item.no: item.answer for item in answers if item.no > 0} == {
+        1: "A",
+        2: "BD",
+        3: "第三题答案",
+    }
