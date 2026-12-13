@@ -361,6 +361,53 @@ def test_grouped_range_answer_count_mismatch_does_not_guess():
     )
 
 
+def test_single_missing_number_repeated_subquestion_splits_without_pollution():
+    result = parse_answer_region(
+        [
+            AnswerLine(1, "29. (1) q29-step"),
+            AnswerLine(2, ""),
+            AnswerLine(3, "(2) q29-final"),
+            AnswerLine(4, ""),
+            AnswerLine(5, "(2) q30-step"),
+            AnswerLine(6, ""),
+            AnswerLine(7, "(3) q30-table"),
+            AnswerLine(8, ""),
+            AnswerLine(9, "31. q31"),
+        ],
+        [AnswerQuestion(no=n, group_id=None) for n in (29, 30, 31)],
+        first_line_no=1,
+    )
+    got = {fragment.question_no: fragment.text for fragment in result.fragments}
+
+    assert got[29] == "(1) q29-step\n\n(2) q29-final"
+    assert got[30] == "(2) q30-step\n\n(3) q30-table"
+    assert "q30" not in got[29]
+    assert any(
+        issue.code == "answer_number_gap_repaired"
+        for issue in result.issues
+    )
+    assert any(
+        issue.code == "answer_subquestion_missing"
+        for issue in result.issues
+    )
+
+
+def test_missing_number_without_structure_is_ambiguous_and_skipped():
+    result = parse_answer_region(
+        [AnswerLine(1, "29. q29\n\nunknown q30\n\n31. q31")],
+        [AnswerQuestion(no=n, group_id=None) for n in (29, 30, 31)],
+        first_line_no=1,
+    )
+    got = {fragment.question_no for fragment in result.fragments}
+
+    assert 29 not in got
+    assert got == {31}
+    assert any(
+        issue.code == "answer_number_gap_ambiguous"
+        for issue in result.issues
+    )
+
+
 CHINESE_ANSWER_PAPER = """# 参考答案
 
 1. 答案：B

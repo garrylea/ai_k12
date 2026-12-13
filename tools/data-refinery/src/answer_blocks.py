@@ -75,6 +75,9 @@ _GROUPED_ANSWER_RE = re.compile(
     r"^\s*#{0,6}\s*(?P<start>\d{1,2})\s*[-–—~～至]\s*"
     r"(?P<end>\d{1,2})\s*[:：]\s*(?P<answers>.+?)\s*$"
 )
+_TOP_SUBQUESTION_RE = re.compile(
+    r"(?m)^\s*[（(]\s*(?P<label>\d{1,2})\s*[）)]"
+)
 
 
 def is_answer_structure_line(line: str) -> bool:
@@ -525,14 +528,122 @@ def parse_numbered_block(
         line_start = block.lines[0].line_no
         line_end = block.lines[-1].line_no
         answer_parts = [(number, answer)]
+        next_marker_no = markers[index + 1][0] if has_next else None
         next_expected = next(
             (candidate for candidate in expected_numbers if candidate > number),
             None,
         )
-        if (
-            has_next and markers[index + 1][0] == number + 2
-        ) or (
-            not has_next and next_expected == number + 1
+        missing_numbers = (
+            [candidate for candidate in expected_numbers
+             if number < candidate < next_marker_no]
+            if next_marker_no is not None
+            else []
+        )
+        if missing_numbers:
+            boundary = _SCORE_BOUNDARY_RE.search(answer)
+            if len(missing_numbers) == 1 and boundary is not None:
+                head = answer[:boundary.end()].strip()
+                tail = _strip_answer_prefix(answer[boundary.end():])
+                answer_parts = [(number, head), (missing_numbers[0], tail)]
+            elif len(missing_numbers) == 1:
+                split = _split_missing_number_by_subquestion(
+                    answer, missing_numbers[0],
+                )
+                if split is None:
+                    issues.append(AnswerIssue(
+                        code="answer_number_gap_ambiguous",
+                        severity="error",
+                        message=(
+                            f"第 {number} 与 {next_marker_no} 题之间缺少"
+                            f"第 {missing_numbers[0]} 题号，边界不确定，当前块不写入"
+                        ),
+                        question_no=missing_numbers[0],
+                        line_start=line_start,
+                        line_end=line_end,
+                        excerpt=answer[:200],
+                    ))
+                    continue
+                head, tail = split
+                answer_parts = [(number, head), (missing_numbers[0], tail)]
+                issues.append(AnswerIssue(
+                    code="answer_number_gap_repaired",
+                    severity="warning",
+                    message=(
+                        f"第 {missing_numbers[0]} 题号缺失，"
+                        "依据重复小问号拆分"
+                    ),
+                    question_no=missing_numbers[0],
+                    line_start=line_start,
+                    line_end=line_end,
+                    excerpt=tail[:200],
+                ))
+                first_sub = _TOP_SUBQUESTION_RE.search(tail)
+                if first_sub and int(first_sub.group("label")) > 1:
+                    issues.append(AnswerIssue(
+                        code="answer_subquestion_missing",
+                        severity="warning",
+                        message=(
+                            f"第 {missing_numbers[0]} 题答案从"
+                            f"小问({first_sub.group('label')})开始，"
+                            "前序小问缺失"
+                        ),
+                        question_no=missing_numbers[0],
+                        line_start=line_start,
+                        line_end=line_end,
+                        excerpt=tail[:200],
+                    ))
+            else:
+                for missing_no in missing_numbers:
+                    issues.append(AnswerIssue(
+                        code="answer_number_gap_ambiguous",
+                        severity="error",
+                        message=(
+                            f"第 {number} 与 {next_marker_no} 题之间缺少"
+                            f"第 {missing_no} 题号，边界不确定，当前块不写入"
+                        ),
+                        question_no=missing_no,
+                        line_start=line_start,
+                        line_end=line_end,
+                        excerpt=answer[:200],
+                    ))
+                continue
+        elif not has_next and next_expected == number + 1:
+            split = _split_missing_number_by_subquestion(
+                answer, next_expected,
+            )
+            if split is not None:
+                head, tail = split
+                answer_parts = [(number, head), (next_expected, tail)]
+                issues.append(AnswerIssue(
+                    code="answer_number_gap_repaired",
+                    severity="warning",
+                    message=(
+                        f"第 {next_expected} 题号缺失，"
+                        "依据重复小问号拆分"
+                    ),
+                    question_no=next_expected,
+                    line_start=line_start,
+                    line_end=line_end,
+                    excerpt=tail[:200],
+                ))
+                first_sub = _TOP_SUBQUESTION_RE.search(tail)
+                if first_sub and int(first_sub.group("label")) > 1:
+                    issues.append(AnswerIssue(
+                        code="answer_subquestion_missing",
+                        severity="warning",
+                        message=(
+                            f"第 {next_expected} 题答案从"
+                            f"小问({first_sub.group('label')})开始，"
+                            "前序小问缺失"
+                        ),
+                        question_no=next_expected,
+                        line_start=line_start,
+                        line_end=line_end,
+                        excerpt=tail[:200],
+                    ))
+        if len(answer_parts) == 1 and not missing_numbers and (
+            (has_next and markers[index + 1][0] == number + 2)
+            or (not has_next and next_expected == number + 1)
         ):
             boundary = _SCORE_BOUNDARY_RE.search(answer)
             if boundary is not None:
@@ -559,6 +670,23 @@ def parse_numbered_block(
                 line_end=line_end,
             ))
     return fragments, issues
+
+
+def _split_missing_number_by_subquestion(
+    answer: str,
+    missing_no: int,
+) -> tuple[str, str] | None:
+    """用重复顶层小问号拆出缺失题；没有结构证据时返回 None。"""
+    seen: set[int] = set()
+    for match in _TOP_SUBQUESTION_RE.finditer(answer):
+        label = int(match.group("label"))
+        if label in seen:
+            head = answer[:match.start()].rstrip()
+            tail = answer[match.start():].strip()
+            if head and tail:
+                return head, tail
+        seen.add(label)
+    return None
 
 
 def parse_compact_choice(
