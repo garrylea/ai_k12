@@ -504,14 +504,18 @@ describe('JudgeModeService', () => {
     expect(r.mode).toBe('self_assess');
   });
 
-  it('本地离线 + 同意 -> cloud', async () => {
+  it('本地离线 + 同意 -> cloud，但每次仍提醒', async () => {
     const { svc } = make({ localOk: false, consent: 'allowed' });
-    expect((await svc.status(1, 1)).mode).toBe('cloud');
+    const r = await svc.status(1, 1);
+    expect(r.mode).toBe('cloud');
+    expect(r.needsConsent).toBe(true);
   });
 
-  it('本地离线 + 拒绝 -> self_assess', async () => {
+  it('本地离线 + 拒绝 -> self_assess，但每次仍提醒', async () => {
     const { svc } = make({ localOk: false, consent: 'denied' });
-    expect((await svc.status(1, 1)).mode).toBe('self_assess');
+    const r = await svc.status(1, 1);
+    expect(r.mode).toBe('self_assess');
+    expect(r.needsConsent).toBe(true);
   });
 
   it('显式 local-only 路由 -> 云端未配置，不回落默认', async () => {
@@ -522,13 +526,15 @@ describe('JudgeModeService', () => {
     const r = await svc.status(1, 1);
     expect(r.cloudConfigured).toBe(false);
     expect(r.mode).toBe('self_assess');
+    expect(r.needsConsent).toBe(false);
   });
 
-  it('路由缺失 -> 默认路由兜底云端', async () => {
+  it('路由缺失 -> 默认路由兜底云端，本地离线仍提醒', async () => {
     const { svc } = make({ localOk: false, consent: 'denied', routes: [] });
     const r = await svc.status(1, 2);
     expect(r.cloudConfigured).toBe(true);
     expect(r.mode).toBe('self_assess');
+    expect(r.needsConsent).toBe(true);
   });
 
   it('会话降级 self_assess 优先于本地在线', async () => {
@@ -544,11 +550,17 @@ describe('JudgeModeService', () => {
     expect(await denied.cloudAllowed(1, 1)).toBe(false);
   });
 
-  it('同意读取失败 -> 不弹窗、按自评（失败安全）', async () => {
+  it('同意读取失败 -> 仍提醒（本地离线），模式按自评', async () => {
     const { svc } = make({ localOk: false, consentReadFails: true });
     const r = await svc.status(1, 1);
-    expect(r.needsConsent).toBe(false);
+    expect(r.needsConsent).toBe(true);
     expect(r.mode).toBe('self_assess');
+  });
+
+  it('setConsent 后清本地探测缓存（用户可能在弹窗后启动本地模型）', async () => {
+    const { svc, probe } = make({ localOk: false });
+    await svc.setConsent(1, 'allowed');
+    expect(probe.invalidate).toHaveBeenCalled();
   });
 
   it('运行时注册表在调用时生效（不在构造时捕获）', async () => {
@@ -672,7 +684,9 @@ export class JudgeModeService {
       this.readConsentSafe(studentId),
     ]);
     const { consent, readFailed } = consentResult;
-    const needsConsent = !localAvailable && route.cloudConfigured && consent === 'unasked' && !readFailed;
+    // 提醒弹窗的目的是让用户及时开启本地模型、避免误用云端产生费用：
+    // 本地离线 + 云端已配置时**每次都提醒**，与上次 consent 无关；consent 只决定模式。
+    const needsConsent = !localAvailable && route.cloudConfigured;
     const mode: JudgeMode = localAvailable
       ? 'local'
       : !readFailed && route.cloudConfigured && consent === 'allowed'
@@ -708,7 +722,7 @@ export class JudgeModeService {
     return !readFailed && consent === 'allowed';
   }
 
-  /** 同意读取失败：按 unasked 处理但**不弹窗**、本题按自评（spec §11 失败安全）。 */
+  /** 同意读取失败：按 unasked 处理、模式按自评；提醒仍按「本地离线 + 云端已配置」弹出。 */
   private async readConsentSafe(
     studentId: number,
   ): Promise<{ consent: CloudJudgeConsent; readFailed: boolean }> {
@@ -733,6 +747,8 @@ export class JudgeModeService {
 
   async setConsent(studentId: number, consent: 'allowed' | 'denied'): Promise<void> {
     await this.settingsRepo.setCloudJudgeConsent(studentId, consent);
+    // 用户可能在弹窗后才启动本地模型：清探测缓存，下一次判题重新探测，本地可用即走本地。
+    this.probe.invalidate();
   }
 
   markDegraded(sessionKey: string | null | undefined, mode: 'cloud' | 'self_assess'): void {
@@ -827,7 +843,7 @@ import { StudentSettingsRepository } from '../../database/repositories/index.js'
 cd apps/server && npm test -- src/modules/practice/judge-mode.service.test.ts
 ```
 
-Expected: PASS（12 个用例）。
+Expected: PASS（15 个用例）。
 
 - [ ] **Step 6: 提交**
 

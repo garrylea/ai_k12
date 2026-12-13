@@ -64,7 +64,10 @@ export class JudgeModeService {
       this.readConsentSafe(studentId),
     ]);
     const { consent, readFailed } = consentResult;
-    const needsConsent = !localAvailable && route.cloudConfigured && consent === 'unasked' && !readFailed;
+    // 提醒弹窗的目的：本地模型没开时提醒用户去开、避免误用云端产生费用。
+    // 因此**每次本地离线 + 云端已配置都会提醒**，与上次同意状态无关；
+    // consent 只决定用户在弹窗里选择后走云端还是自评。
+    const needsConsent = !localAvailable && route.cloudConfigured;
     const mode: JudgeMode = localAvailable
       ? 'local'
       : !readFailed && route.cloudConfigured && consent === 'allowed'
@@ -100,7 +103,10 @@ export class JudgeModeService {
     return !readFailed && consent === 'allowed';
   }
 
-  /** 同意读取失败：按 unasked 处理但**不弹窗**、本题按自评（spec §11 失败安全）。 */
+  /**
+ * 同意读取失败：按 unasked 处理、模式按自评；
+ * 但提醒弹窗只看「本地离线 + 云端已配置」，与 consent 读取是否成功无关（用户仍需要被提醒去开本地）。
+ */
   private async readConsentSafe(
     studentId: number,
   ): Promise<{ consent: CloudJudgeConsent; readFailed: boolean }> {
@@ -125,6 +131,9 @@ export class JudgeModeService {
 
   async setConsent(studentId: number, consent: 'allowed' | 'denied'): Promise<void> {
     await this.settingsRepo.setCloudJudgeConsent(studentId, consent);
+    // 用户可能在弹窗出现后才启动本地模型：清掉探测缓存，让下一次判题重新探测本地。
+    // 本地优先的逻辑不变——本地一旦可用，即使 consent=allowed 也走本地。
+    this.probe.invalidate();
   }
 
   markDegraded(sessionKey: string | null | undefined, mode: 'cloud' | 'self_assess'): void {

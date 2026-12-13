@@ -4,10 +4,10 @@
 
 ## 2026-12-13 · 判题模型路由与结果页统一自评（所有非客观题）
 
-**用户裁决**：所有非客观题优先本地模型判；本地不可用经学生一次性同意后用按学科配置的云端模型；仍不可用则结果页自评。作答过程不阻塞（取消训练轨一题一判的内联自评），模型结论即最终结论、不允许学生覆盖；考试计分口径不变（主观题不计入客观题正确率/分数）。
+**用户裁决**：所有非客观题优先本地模型判；本地不可用时每次专项/考试开始前提醒学生选择是否允许按学科配置的云端模型（提醒本身是为了让用户及时开启本地模型、避免误用云端产生费用）；仍不可用或拒绝则结果页自评。作答过程不阻塞（取消训练轨一题一判的内联自评），模型结论即最终结论、不允许学生覆盖；考试计分口径不变（主观题不计入客观题正确率/分数）。
 
 **后端**：
-- 新增 `JudgeModeService`：本地探测 `GET /v1/models`（在线 30s / 离线 60s 缓存，判题失败 `invalidate`）；按学科从 `llm_routes` 的 `judgment` 路由解析本地/云端模型；一次性同意存 `student_settings.cloud_judge_consent`（`unasked|allowed|denied`，upsert 幂等）；会话级降级 map（`cloud`/`self_assess`，TTL 6h，覆盖考试最长 300 分钟）；同意读取失败 fail-safe 按自评且不弹窗。
+- 新增 `JudgeModeService`：本地探测 `GET /v1/models`（在线 30s / 离线 60s 缓存，判题失败 `invalidate`/`markOffline`）；按学科从 `llm_routes` 的 `judgment` 路由解析本地/云端模型；同意状态存 `student_settings.cloud_judge_consent`（`unasked|allowed|denied`，upsert 幂等），但**本地离线 + 云端已配置时每次都会提醒**（`needsConsent` 不看 consent；写 consent 后清本地探测缓存，用户在弹窗后启动本地模型可立即走本地）；会话级降级 map（`cloud`/`self_assess`，TTL 6h，覆盖考试最长 300 分钟）；同意读取失败按自评，但提醒仍按本地离线/云端配置弹出。
 - 新增 `GET /api/training/judge-mode?subjectId=` 与 `POST /api/training/judge-consent`（状态迁移显式 200；响应只回 `consent`）。
 - 训练 `judgeQuestion` 按模式分流：`choice/multi_choice/true_false` exact 不变；`fill_blank/calculation` 先归一化判等（相等 `exact`），不等才进模型；`short_answer/proof` 模型判或自评。模型不可用/失败降级 `needsSelfAssessment`（不 503）。`judgeForPractice` 不受影响（仍只跑数学、按 `JUDGE_SUBJECTIVE_MODE`）。
 - 考试按模式：仅 `self_assess` 对 `short_answer/proof` 直接自评，`fill_blank/calculation` 仍归一化先判；finalize 只补判在途 `method IS NULL` 行，已判行不覆盖，客观题判题失败仍 `failed`；汇总 `objectiveCount` 按题型排除 `short_answer/proof`（即使模型判过也不计入）。
@@ -15,7 +15,7 @@
 
 **前端**：
 - `QuestionRunner` 新增 `deferSelfAssess`：训练轨提交即下一题，不在答题区内联自评；专项/错题/试卷分段/变式/补偿统一在结果页按 `needsSelfAssessment` 自评。
-- 待自评题在结果页不算错、不 bump 错题等级；自评失败按行反馈；新增 `JudgeConsentHost` + `judgeConsentStore`，各训练/考试入口开始前接入一次性同意弹窗（不可点遮罩/Esc 关闭，必须二选一）。
+- 待自评题在结果页不算错、不 bump 错题等级；自评失败按行反馈；新增 `JudgeConsentHost` + `judgeConsentStore`，各训练/考试入口开始前接入云端判题提醒弹窗（本地离线+云端已配置时每次都提醒；不可点遮罩/Esc 关闭，必须二选一：不允许/允许；灰色小字提示会产生费用）。
 
 **验证**：server 3229、web 2283 用例通过；两端 `npm run build` 通过；curl `judge-mode` 200 / 非法 `subjectId` 400、`judge-consent` 200 / 非法 `consent` 400。设计见 `docs/superpowers/specs/2026-12-13-llm-judging-mode-design.md`。
 

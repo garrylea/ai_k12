@@ -26,6 +26,7 @@ function make(opts: {
       opts.consentReadFails
         ? Promise.reject(new Error('db down'))
         : Promise.resolve(opts.consent ?? 'unasked')),
+    setCloudJudgeConsent: vi.fn().mockResolvedValue(undefined),
   };
   const registry = registryWith(
     opts.routes ?? [{ subject: 'math', primary: 'local', fallback: 'qwen3.8-max' }],
@@ -52,14 +53,18 @@ describe('JudgeModeService', () => {
     expect(r.mode).toBe('self_assess');
   });
 
-  it('本地离线 + 同意 -> cloud', async () => {
+  it('本地离线 + 同意 -> cloud，但每次仍提醒（提醒与 consent 无关）', async () => {
     const { svc } = make({ localOk: false, consent: 'allowed' });
-    expect((await svc.status(1, 1)).mode).toBe('cloud');
+    const r = await svc.status(1, 1);
+    expect(r.mode).toBe('cloud');
+    expect(r.needsConsent).toBe(true);
   });
 
-  it('本地离线 + 拒绝 -> self_assess', async () => {
+  it('本地离线 + 拒绝 -> self_assess，但每次仍提醒', async () => {
     const { svc } = make({ localOk: false, consent: 'denied' });
-    expect((await svc.status(1, 1)).mode).toBe('self_assess');
+    const r = await svc.status(1, 1);
+    expect(r.mode).toBe('self_assess');
+    expect(r.needsConsent).toBe(true);
   });
 
   it('显式 local-only 路由 -> 云端未配置，不回落默认', async () => {
@@ -70,13 +75,15 @@ describe('JudgeModeService', () => {
     const r = await svc.status(1, 1);
     expect(r.cloudConfigured).toBe(false);
     expect(r.mode).toBe('self_assess');
+    expect(r.needsConsent).toBe(false);
   });
 
-  it('路由缺失 -> 默认路由兜底云端', async () => {
+  it('路由缺失 -> 默认路由兜底云端，本地离线仍提醒', async () => {
     const { svc } = make({ localOk: false, consent: 'denied', routes: [] });
     const r = await svc.status(1, 2);
     expect(r.cloudConfigured).toBe(true);
     expect(r.mode).toBe('self_assess');
+    expect(r.needsConsent).toBe(true);
   });
 
   it('会话降级 self_assess 优先于本地在线', async () => {
@@ -106,11 +113,17 @@ describe('JudgeModeService', () => {
     expect(await denied.cloudAllowed(1, 1)).toBe(false);
   });
 
-  it('同意读取失败 -> 不弹窗、按自评（失败安全）', async () => {
+  it('同意读取失败 -> 仍提醒（本地离线），模式按自评', async () => {
     const { svc } = make({ localOk: false, consentReadFails: true });
     const r = await svc.status(1, 1);
-    expect(r.needsConsent).toBe(false);
+    expect(r.needsConsent).toBe(true);
     expect(r.mode).toBe('self_assess');
+  });
+
+  it('setConsent 后清本地探测缓存（用户可能在弹窗后启动本地模型）', async () => {
+    const { svc, probe } = make({ localOk: false });
+    await svc.setConsent(1, 'allowed');
+    expect(probe.invalidate).toHaveBeenCalled();
   });
 
   it('运行时注册表在构造后才设置也生效', async () => {

@@ -6254,11 +6254,12 @@ paths:
       tags: [Training]
       summary: 判题模式查询（本地 / 云端 / 自评）
       description: >-
-        判题模式与云端一次性同意状态（student JWT，@Roles('student')）。
+        判题模式与云端判题同意状态（student JWT，@Roles('student')）。
         subjectId 必填，非专项学科（isTargetedSubject 白名单外）400。
         mode 取值 local|cloud|self_assess：本地模型可用 = local；本地不可用、
-        该学科已配置云端模型且学生已同意 = cloud；否则 self_assess
-        （needsConsent=true 时同样按 self_assess 返回，待选择后重取）。
+        该学科已配置云端模型且当前 consent=allowed = cloud；否则 self_assess。
+        needsConsent=true 表示本地离线且该学科已配置云端模型，前端在每次专项/考试
+        开始前弹提醒（与上次 consent 无关，目的是提醒开启本地、避免误用云端产生费用）；
         consent 是学生级设置；cloudModelKey 仅调试/后台核对，前端不展示。
       operationId: getTrainingJudgeMode
       security: [{ bearerAuth: [] }]
@@ -6287,11 +6288,12 @@ paths:
   /training/judge-consent:
     post:
       tags: [Training]
-      summary: 云端判题一次性同意
+      summary: 云端判题同意
       description: >-
         记录学生是否同意使用云端模型判题（student JWT）。请求体 {consent}，
         只允许 allowed|denied（其余 400）。状态迁移类 POST 显式 200；
-        按 student_settings.cloud_judge_consent upsert，重复调用幂等。
+        按 student_settings.cloud_judge_consent upsert，重复调用幂等；
+        写后清本地探测缓存，下一次判题重新探测本地（用户可能在弹窗后启动本地模型）。
         响应只回 {consent}——同意是学生级、mode/cloudConfigured 是学科级，
         故不回 mode；需要时重新 GET /training/judge-mode?subjectId=。
       operationId: setTrainingJudgeConsent
@@ -12482,15 +12484,15 @@ components:
 
     JudgeModeStatus:
       type: object
-      description: 判题模式与云端一次性同意状态（GET /training/judge-mode）
+      description: 判题模式与云端判题同意状态（GET /training/judge-mode）
       required: [mode, localAvailable, cloudConfigured, cloudModelKey, consent, needsConsent]
       properties:
         mode:
           type: string
           enum: [local, cloud, self_assess]
           description: >-
-            本地可用=local；本地不可用且学科已配置云端模型 + 学生已同意=cloud；
-            否则 self_assess（needsConsent=true 时同样为 self_assess）
+            本地可用=local；本地不可用且学科已配置云端模型 + 当前 consent=allowed=cloud；
+            否则 self_assess；needsConsent 只表示本地离线+云端已配置（每次提醒），不影响 mode 计算
         localAvailable:
           type: boolean
           description: 本地模型探测是否可用（学科级）
@@ -12507,7 +12509,7 @@ components:
           description: 学生级云端判题同意状态
         needsConsent:
           type: boolean
-          description: 本地不可用 + 云端已配置 + 尚未表态时为 true，前端弹一次性同意弹窗
+          description: 本地离线 + 云端已配置时为 true（每次专项/考试都提醒，与上次 consent 无关），前端弹云端判题提醒弹窗
 
     JudgeConsentRequest:
       type: object
