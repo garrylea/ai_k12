@@ -9,7 +9,8 @@ import { PointsService, type AwardResult } from '../points/points.service.js';
 import { EventsService } from '../analytics/events.service.js';
 import { computeContentHash } from '../../common/utils/content-hash.util.js';
 import { evaluateDictation, type DictationDiffOp } from '../../common/utils/normalize-chinese.util.js';
-import { isSelfAssessSubject, isExplicitSelfAssessType, prefersExactBeforeSelfAssess, subjectCodeOf } from '../../common/subject-config.js';
+import { subjectCodeOf } from '../../common/subject-config.js';
+import { JudgeModeService, type JudgeMode } from './judge-mode.service.js';
 import type { QuestionRow } from '../../database/repositories/types.js';
 
 /** 仅走 exact 比对的客观题：选项/判断标签形式固定，可靠，不等即判错。
@@ -135,6 +136,8 @@ export interface JudgeCoreQuestionInput {
   studentAnswer: string;
   source: string;            // 'targeted' | 'error_practice' | 'paper_practice' | 'exam' | 'remediation' | 'variation'
   sourceRefId?: number | null; // 考试传 session_id；practice 沿用现结构不经过此变体
+  /** 会话级降级 key（服务端派生：sp:/exam:/redo:/variation:/remediation:）。 */
+  judgeSessionKey?: string;
   /** 单题重做（历史记录重做 / 快速练习，2026-11-06）：清错误题照做，但不发 `error_fix`。
    *  客户端传入的布尔值，**不是安全边界**——置 true 只会压制调用者自己的订正分，
    *  没有越权面（题/错题归属仍全由 JWT + SQL 谓词守）。缺省/false 保持既有发分行为。 */
@@ -159,24 +162,10 @@ export interface JudgeDictationOutput {
 }
 
 /**
- * 判题核心：三路由（exact / fill_blank 归一 / AI）+ 错题本写入/清零。
+ * 判题核心：训练轨按会话模式分流（local/cloud/self_assess）+ 错题本写入/清零。
  * 从 PracticeService.judge 抽取，供 practice（card 中心）与训练模块（题中心）复用。
  * 不写 practice_results（card_id NOT NULL 的卡上下文持久化留在 PracticeService）。
  */
-/**
- * 闸门②：该学科的非客观题在归一化比对失败后一律自评。
- * 语文自 2026-10-28 起如此（语文填空/简答的参考答案多为「示例：…」句式，归一化全等几乎不可能；
- * 且 AI 判题模板目前只有数学 prompts，走 AI 会被数学提示词误判）；
- * 物理/化学/道法沿用同一口径（spec 2026-10-31 §3.5）。选择题/判断题仍走 exact。
- * 英语（2026-11-24）走 `isExplicitSelfAssessType` 的**显式**自评：只放 short_answer/proof，
- * fill_blank 仍先做归一化比对（相等判对、不等交 AI 复核），防止辨析填空被无判据甩给自评。
- */
-function isSelfAssessNonObjective(q: { subject_id?: number | null; type: string }): boolean {
-  const sid = Number(q.subject_id);
-  return isExplicitSelfAssessType(sid, q.type)
-    || (isSelfAssessSubject(sid) && !EXACT_ONLY_TYPES.has(q.type));
-}
-
 @Injectable()
 export class JudgeCoreService {
   private readonly logger = new Logger(JudgeCoreService.name);
@@ -193,6 +182,8 @@ export class JudgeCoreService {
     private readonly events?: EventsService, // 埋点 Phase 2：可选注入（旧测试不传即全 no-op；生产由 DI 提供）
     // 素材库文章读取（整篇材料题）：可选注入，未提供时退化为只用题内 material_text。
     @Optional() private readonly materialDoc?: MaterialDocService,
+    // 训练/考试判题模式（本地/云端/自评）与会话级降级：可选注入，未提供时按自评。
+    @Optional() private readonly judgeMode?: JudgeModeService,
   ) {}
 
   /**
@@ -204,6 +195,73 @@ export class JudgeCoreService {
   private async resolveMaterial(q: Pick<QuestionRow, 'material_url' | 'material_text'> | null): Promise<string | null> {
     const docText = await this.materialDoc?.getText(q?.material_url ?? null);
     return [docText, q?.material_text].filter(Boolean).join('\n\n') || null;
+  }
+
+  /** 自评结果（模型不可用或模式为自评时统一出口）。 */
+  private selfAssessOut(q: QuestionRow | null, questionId: number | null, defaultIncorrect?: boolean): JudgeOutput {
+    return {
+      questionId: questionId ?? q?.id ?? null,
+      isCorrect: defaultIncorrect ? false : null,
+      method: 'self_assess',
+      errorType: null,
+      errorBookId: undefined,
+      needsSelfAssessment: true,
+      referenceAnswer: q?.answer ?? null,
+      explanation: q?.explanation ?? null,
+      pointsAwarded: 0,
+    };
+  }
+
+  /**
+   * 模型判题 + 会话级兜底。返回 null 表示应走自评。
+   * 本地失败 -> 云端（若已同意且配置）-> 仍失败则标记 self_assess。
+   */
+  private async judgeModel(
+    q: QuestionRow,
+    input: JudgeCoreQuestionInput,
+    mode: JudgeMode,
+  ): Promise<{ isCorrect: boolean; errorType: JudgeOutput['errorType'] } | null> {
+    if (!this.judgeMode || mode === 'self_assess') return null;
+    const request = {
+      questionContent: q.content,
+      standardAnswer: q.answer ?? '',
+      reference: q.explanation ?? '',
+      studentAnswer: input.studentAnswer,
+      subject: subjectCodeOf(q.subject_id),
+      material: await this.resolveMaterial(q),
+      questionType: (q.type === 'proof' ? 'proof' : 'calculation') as 'proof' | 'calculation',
+    };
+    const call = (prefer: 'local' | 'cloud') =>
+      this.judgment.judge(request, { prefer, allowFallback: false });
+
+    try {
+      if (mode === 'local') {
+        try {
+          const r = await call('local');
+          return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
+        } catch (localErr) {
+          this.logger.warn(`judgment local failed (q=${q.id}): ${localErr}`);
+          this.judgeMode.invalidateLocal();
+          if (await this.judgeMode.cloudAllowed(input.studentId, Number(q.subject_id))) {
+            try {
+              const r = await call('cloud');
+              this.judgeMode.markDegraded(input.judgeSessionKey, 'cloud');
+              return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
+            } catch (cloudErr) {
+              this.logger.warn(`judgment cloud failed (q=${q.id}): ${cloudErr}`);
+            }
+          }
+          this.judgeMode.markDegraded(input.judgeSessionKey, 'self_assess');
+          return null;
+        }
+      }
+      const r = await call('cloud');
+      return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
+    } catch (err) {
+      this.logger.warn(`judgment cloud failed (q=${q.id}): ${err}`);
+      this.judgeMode.markDegraded(input.judgeSessionKey, 'self_assess');
+      return null;
+    }
   }
 
   // ---- 埋点 Phase 2（行为事件流）--------------------------------------------
@@ -317,6 +375,13 @@ export class JudgeCoreService {
       return this.finishJudge(input.studentId, out);
     }
 
+    // 会话级判题模式：本地优先 / 云端 / 自评。无 judgeMode（旧测试/未接线）按自评，
+    // 与「模型不可用降级自评」同一出口。
+    const status = this.judgeMode
+      ? await this.judgeMode.resolve(input.studentId, Number(q.subject_id), input.judgeSessionKey ?? null)
+      : null;
+    const mode: JudgeMode = status?.mode ?? 'self_assess';
+
     let score: number | undefined;
     if (EXACT_ONLY_TYPES.has(q.type)) {
       // 路由 1：choice/multi_choice/true_false -> exact 比对（标签形式固定，可靠）
@@ -325,33 +390,17 @@ export class JudgeCoreService {
         ? multiChoiceScore(input.studentAnswer, q.answer)
         : (isCorrect ? 1 : 0);
       method = 'exact';
-    } else if (prefersExactBeforeSelfAssess(Number(q.subject_id))
-               && (q.type === 'fill_blank' || q.type === 'calculation')
+    } else if ((q.type === 'fill_blank' || q.type === 'calculation')
                && compareAnswer(input.studentAnswer, q.answer, q.options)) {
-      // 新学科：填空/计算先做归一化比对，命中即判对（语文不走这里，仍直接自评）
+      // 路由 1b：fill_blank/calculation 归一化相等 -> exact 判对（省模型调用）。
+      // 语文 fill_blank 也先做归一化短路（2026-12-13）；不等再按会话模式处理。
       isCorrect = true;
       method = 'exact';
-    } else if (isSelfAssessNonObjective(q) ||
-               (SUBJECTIVE_TYPES.has(q.type) && subjectiveJudgeMode() === 'self_assess')) {
-      // 路由 1c（判题体系重构 2026-09-09）：主观题 self_assess 模式 -> 不判对错。
-      // 语文/物理/化学/道法的非客观题经 isSelfAssessNonObjective 也落这里（新学科填空/计算
-      // 已在上一个分支命中才判对，未命中的差异答案交还学生自评，见 spec 2026-10-31 §3.5）。
-      // 参考答案/解析随判题返回（前端当场展开自评）；错题本与清零由自评端点处理。
-      // 埋点：该分支只发 self_assess_answered（自评结果由 recordSelfAssessment 后续产生，
+    } else if (mode === 'self_assess') {
+      // 自评模式（或模型不可用降级）：不判对错，参考答案/解析随判题返回。
+      // 埋点：只发 self_assess_answered（自评结果由 recordSelfAssessment 后续产生，
       // 此时还没有 assessment），不发 answer_submitted。
-      const out: JudgeOutput = {
-        questionId: q.id,
-        // 默认错：前端据此先按错展示，结算由 SelfAssessmentSettlementService 在事务内完成。
-        // 不带标志时保持原语义 isCorrect=null（自评未判）。
-        isCorrect: input.defaultIncorrect ? false : null,
-        method: 'self_assess',
-        errorType: null,
-        errorBookId: undefined,
-        needsSelfAssessment: true,
-        referenceAnswer: q.answer,
-        explanation: q.explanation,
-        pointsAwarded: 0,
-      };
+      const out = this.selfAssessOut(q, q.id, input.defaultIncorrect);
       this.events?.track({
         event: 'self_assess_answered', source: 'server', studentId: input.studentId,
         module: moduleName, refType: 'question', refId: input.questionId,
@@ -363,39 +412,21 @@ export class JudgeCoreService {
         return out;
       }
       return this.finishJudge(input.studentId, out);
-    } else if ((q.type === 'fill_blank' || q.type === 'calculation')
-               && compareAnswer(input.studentAnswer, q.answer, q.options)) {
-      // 路由 1b：fill_blank/calculation 归一化相等 -> exact 判对（省 AI）；不等走 AI 复核。
-      // 语文/物理/化学/道法/英语已在上面分支处理（自评或先比对）；走到这里的分支会有
-      // 英语/数学的 fill_blank（归一化不等）与表外学科（无训练入口，口径回落数学）。
-      isCorrect = true;
-      method = 'exact';
     } else {
-      // 路由 2：fill_blank 不等 / short_answer / proof -> AI 判定
-      const questionType = q.type === 'proof' ? 'proof' : 'calculation';
-      // spec §11: AI 判定失败 -> 503，不进错题本，前端可区分处理。
-      try {
-        const result = await this.judgment.judge({
-          questionContent: q.content,
-          standardAnswer: q.answer ?? '',
-          reference: q.explanation ?? '',
-          studentAnswer: input.studentAnswer,
-          // 2026-11-01：按题目学科取路由档位（此前写死 math，物化道永远走数学档）。
-          subject: subjectCodeOf(q.subject_id),
-          // 2026-11-02：阅读理解/题内材料随题交给模型
-          // 2026-11-20：整篇文章改由 material_url 指向的素材文件提供（读不到就只有题内材料）。
-          material: await this.resolveMaterial(q),
-          questionType,
+      // 模型判题（local/cloud）+ 会话级降级；返回 null 表示降级到自评。
+      const judged = await this.judgeModel(q, input, mode);
+      if (!judged) {
+        const out = this.selfAssessOut(q, q.id, input.defaultIncorrect);
+        this.events?.track({
+          event: 'self_assess_answered', source: 'server', studentId: input.studentId,
+          module: moduleName, refType: 'question', refId: input.questionId,
+          props: { assessment: null },
         });
-        isCorrect = result.isCorrect;
-        errorType = result.errorType ?? null;
-      } catch (err) {
-        this.logger.error(`judgment.judge failed: ${err}`);
-        throw new HttpException(
-          { code: 5001, message: '判定失败，请重试' },
-          503,
-        );
+        if (input.defaultIncorrect) return out;
+        return this.finishJudge(input.studentId, out);
       }
+      isCorrect = judged.isCorrect;
+      errorType = judged.errorType;
       method = 'ai';
     }
 

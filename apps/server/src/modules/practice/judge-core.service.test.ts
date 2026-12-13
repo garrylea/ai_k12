@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HttpException } from '@nestjs/common';
 import { JudgeCoreService, compareAnswer, multiChoiceScore, subjectiveJudgeMode } from './judge-core.service';
 import type { QuestionsRepository } from '../../database/repositories/questions.repo.js';
 import type { MainErrorBooksRepository } from '../../database/repositories/main-error-books.repo.js';
@@ -32,11 +31,22 @@ const mk = (overrides: any = {}) => ({
   },
   // Task 9 新增第 10 参：整篇素材读取（默认读不到，只保留题内 material_text）
   materialDoc: { getText: vi.fn().mockResolvedValue(null) },
+  // Task 5 新增第 11 参：判题模式分流（默认未接线 = 自评）
+  judgeMode: undefined as any,
+  ...overrides,
+});
+
+/** 判题模式 mock：默认本地可用。 */
+const mkJudgeMode = (overrides: any = {}) => ({
+  resolve: vi.fn().mockResolvedValue({ mode: 'local', cloudConfigured: true }),
+  cloudAllowed: vi.fn().mockResolvedValue(false),
+  markDegraded: vi.fn(),
+  invalidateLocal: vi.fn(),
   ...overrides,
 });
 
 const mkSvc = (deps: ReturnType<typeof mk>) =>
-  new JudgeCoreService(deps.questionsRepo, deps.mainErrorRepo, deps.structuring, deps.judgment as any, deps.explanationCache as any, deps.selfAssessRepo as any, deps.pointsService as any, deps.masteryService as any, undefined, deps.materialDoc as any);
+  new JudgeCoreService(deps.questionsRepo, deps.mainErrorRepo, deps.structuring, deps.judgment as any, deps.explanationCache as any, deps.selfAssessRepo as any, deps.pointsService as any, deps.masteryService as any, undefined, deps.materialDoc as any, (deps as any).judgeMode);
 
 describe('JudgeCoreService.judgeQuestion', () => {
   it('choice 命中 -> exact 比对，答错入错题本（source 透传）', async () => {
@@ -134,29 +144,6 @@ describe('JudgeCoreService.judgeQuestion', () => {
     expect(r.isCorrect).toBe(true);
   });
 
-  it('AI 判定失败 -> 503，不入错题本', async () => {
-    // 判题体系重构（2026-09-09）：proof 默认 self_assess 早退，AI 失败路径须显式切回（finally 复原防泄漏）。
-    // answer 须非空：路由 0 空答案守卫（Task 3 code review）会先于 AI 路径早退。
-    process.env.JUDGE_SUBJECTIVE_MODE = 'ai';
-    try {
-      const deps = mk({
-        questionsRepo: {
-          findById: vi.fn().mockResolvedValue({ id: 10, type: 'proof', answer: '证明过程', options: null }),
-          findByContentHash: vi.fn(),
-          findOrCreate: vi.fn(),
-          deleteById: vi.fn(),
-        },
-        judgment: { judge: vi.fn().mockRejectedValue(new Error('boom')) },
-      });
-      const svc = mkSvc(deps);
-      await expect(svc.judgeQuestion({ studentId: 1, subjectId: 1, questionId: 10, studentAnswer: 'x', source: 'exam' }))
-        .rejects.toMatchObject({ status: 503 });
-      expect(deps.mainErrorRepo.create).not.toHaveBeenCalled();
-    } finally {
-      delete process.env.JUDGE_SUBJECTIVE_MODE;
-    }
-  });
-
   const subjectQuestion = (subjectId: number, type: string, answer: string) => ({
     questionsRepo: {
       findById: vi.fn().mockResolvedValue({ id: 30, subject_id: subjectId, type, answer, options: null }),
@@ -197,23 +184,72 @@ describe('JudgeCoreService.judgeQuestion', () => {
     expect(deps.judgment.judge).not.toHaveBeenCalled();
   });
 
-  it('语文填空仍直接自评（回归钉子：第 3 步不抢语文）', async () => {
+  it('语文填空：归一化相等 -> exact 短路（2026-12-13 起不抢在自评前）', async () => {
     const deps = mk(subjectQuestion(2, 'fill_blank', '春风又绿江南岸'));
     const r = await mkSvc(deps).judgeQuestion({
       studentId: 1, subjectId: 2, questionId: 30, studentAnswer: '春风又绿江南岸', source: 'targeted',
     });
-    expect(r.method).toBe('self_assess');
-    expect(r.isCorrect).toBeNull();
+    expect(r.method).toBe('exact');
+    expect(r.isCorrect).toBe(true);
+    expect(deps.judgment.judge).not.toHaveBeenCalled();
   });
 
-  it('数学填空不等仍走 AI（回归钉子：数学分支不变）', async () => {
-    const deps = mk(subjectQuestion(1, 'fill_blank', '2/3'));
+  it('数学填空不等 -> 按模式调本地判题（judgeMode=local）', async () => {
+    const deps = mk({ ...subjectQuestion(1, 'fill_blank', '2/3'), judgeMode: mkJudgeMode() });
     deps.judgment.judge.mockResolvedValue({ isCorrect: true, errorType: null });
     const r = await mkSvc(deps).judgeQuestion({
       studentId: 1, subjectId: 1, questionId: 30, studentAnswer: '0.66', source: 'targeted',
     });
-    expect(deps.judgment.judge).toHaveBeenCalled();
+    expect(deps.judgment.judge).toHaveBeenCalledWith(expect.anything(), { prefer: 'local', allowFallback: false });
     expect(r.method).toBe('ai');
+  });
+});
+
+describe('judgeQuestion 按会话模式分流与降级（Task 5）', () => {
+  it('模型模式：fill_blank 归一化不等 -> 调本地判题', async () => {
+    const deps = mk({
+      questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, type: 'fill_blank', answer: '2/3', options: null, subject_id: 1, content: 'q', explanation: '' }) },
+      judgeMode: mkJudgeMode({ resolve: vi.fn().mockResolvedValue({ mode: 'local', cloudConfigured: true }) }),
+      judgment: { judge: vi.fn().mockResolvedValue({ isCorrect: true, errorType: null }) },
+    });
+    const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 1, questionId: 10, studentAnswer: '0.666', source: 'targeted' });
+    expect(r.isCorrect).toBe(true);
+    expect(r.method).toBe('ai');
+    expect(deps.judgment.judge).toHaveBeenCalledWith(expect.anything(), { prefer: 'local', allowFallback: false });
+  });
+
+  it('模型失败且云端不可用 -> 降级自评，不抛 503', async () => {
+    const deps = mk({
+      questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, type: 'short_answer', answer: '参考答案', options: null, subject_id: 2, content: 'q', explanation: '解析' }) },
+      judgeMode: mkJudgeMode({
+        resolve: vi.fn().mockResolvedValue({ mode: 'local', cloudConfigured: false }),
+        cloudAllowed: vi.fn().mockResolvedValue(false),
+      }),
+      judgment: { judge: vi.fn().mockRejectedValue(new Error('local down')) },
+    });
+    const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 2, questionId: 10, studentAnswer: '我的答案', source: 'targeted', judgeSessionKey: 'sp:1:u' });
+    expect(r.isCorrect).toBeNull();
+    expect(r.method).toBe('self_assess');
+    expect(r.needsSelfAssessment).toBe(true);
+    expect(r.referenceAnswer).toBe('参考答案');
+    expect(deps.judgeMode.markDegraded).toHaveBeenCalledWith('sp:1:u', 'self_assess');
+  });
+
+  it('本地失败但云端已同意 -> 切云端成功，会话标记 cloud', async () => {
+    const deps = mk({
+      questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, type: 'fill_blank', answer: '答案', options: null, subject_id: 1, content: 'q', explanation: '' }) },
+      judgeMode: mkJudgeMode({
+        resolve: vi.fn().mockResolvedValue({ mode: 'local', cloudConfigured: true }),
+        cloudAllowed: vi.fn().mockResolvedValue(true),
+      }),
+      judgment: { judge: vi.fn()
+        .mockRejectedValueOnce(new Error('local down'))
+        .mockResolvedValueOnce({ isCorrect: false, errorType: 'missing' }) },
+    });
+    const r = await mkSvc(deps).judgeQuestion({ studentId: 1, subjectId: 1, questionId: 10, studentAnswer: '错', source: 'targeted', judgeSessionKey: 'sp:1:u' });
+    expect(r.isCorrect).toBe(false);
+    expect(deps.judgeMode.invalidateLocal).toHaveBeenCalled();
+    expect(deps.judgeMode.markDegraded).toHaveBeenCalledWith('sp:1:u', 'cloud');
   });
 });
 
@@ -226,6 +262,7 @@ describe('judgeQuestion 材料注入（material_url 指向素材文件，Task 9�
   };
   const mkDeps = (getText: any) => mk({
     materialDoc: { getText },
+    judgeMode: mkJudgeMode(),
     questionsRepo: {
       findById: vi.fn().mockResolvedValue(materialQ),
       findByContentHash: vi.fn(), findOrCreate: vi.fn(), deleteById: vi.fn(),
@@ -259,7 +296,7 @@ describe('judgeQuestion 材料注入（material_url 指向素材文件，Task 9�
 });
 
 /** 构造带 mock 依赖的 JudgeCoreService（capabilities 不会被 self_assess 路径触达，占位即可）。 */
-function makeService(overrides: Partial<Record<'questions' | 'mainError' | 'selfAssess' | 'points' | 'mastery' | 'events' | 'explanationCache', any>> = {}) {
+function makeService(overrides: Partial<Record<'questions' | 'mainError' | 'selfAssess' | 'points' | 'mastery' | 'events' | 'explanationCache' | 'judgeMode', any>> = {}) {
   const questions = overrides.questions ?? {
     findById: vi.fn(async () => null),
   };
@@ -287,6 +324,8 @@ function makeService(overrides: Partial<Record<'questions' | 'mainError' | 'self
     pointsService as any, // PointsService（Task 10 错题订正发分）
     masteryService as any, // MasteryService（埋点 Phase 1B 掌握度回写）
     events as any, // EventsService（埋点 Phase 2 行为事件流）
+    undefined, // MaterialDocService（Task 9 第 10 参）
+    overrides.judgeMode, // JudgeModeService（Task 5 第 11 参）
   );
   return { svc, questions, mainError, selfAssess, pointsService, masteryService, events, explanationCache };
 }
@@ -325,28 +364,35 @@ describe('judgeQuestion 四路由（self_assess 模式）', () => {
     expect(out).toMatchObject({ isCorrect: true, method: 'exact' });
   });
 
-  it('short_answer + JUDGE_SUBJECTIVE_MODE=ai：走 AI 判定（mock judgment）', async () => {
+  it('short_answer + judgeMode=local：走模型判定（mock judgment）', async () => {
     const { svc } = makeService({
       questions: { findById: vi.fn(async () => q('short_answer')) },
+      judgeMode: mkJudgeMode(),
     });
     // 动态替换 judgment capability（构造时传了 {}，运行时挂上）
     (svc as any).judgment = { judge: vi.fn(async () => ({ isCorrect: true, errorType: null })) };
-    process.env.JUDGE_SUBJECTIVE_MODE = 'ai';
     const out = await svc.judgeQuestion({ studentId: 7, subjectId: 1, questionId: 10, studentAnswer: 'ans', source: 'targeted' });
     expect(out).toMatchObject({ isCorrect: true, method: 'ai' });
-    expect((svc as any).judgment.judge).toHaveBeenCalledWith(expect.objectContaining({ questionType: 'calculation' }));
+    expect((svc as any).judgment.judge).toHaveBeenCalledWith(
+      expect.objectContaining({ questionType: 'calculation' }),
+      { prefer: 'local', allowFallback: false },
+    );
   });
 
-  it('calculation 归一化不等（0.5 vs 1/2）-> 落路由 2 AI 复核，questionType=calculation', async () => {
-    // 归一后 '0.5' vs '1/2' 不等（路由 1b 不命中），交 AI 复核等价性
+  it('calculation 归一化不等（0.5 vs 1/2）-> 交模型复核，questionType=calculation', async () => {
+    // 归一后 '0.5' vs '1/2' 不等（路由 1b 不命中），交模型复核等价性
     //（0.5 与 1/2 数值相等，AI 判对是合理转换，非 exact 误判错）。
     const { svc } = makeService({
       questions: { findById: vi.fn(async () => q('calculation', '1/2')) },
+      judgeMode: mkJudgeMode(),
     });
     (svc as any).judgment = { judge: vi.fn(async () => ({ isCorrect: true, errorType: null })) };
     const out = await svc.judgeQuestion({ studentId: 7, subjectId: 1, questionId: 10, studentAnswer: '0.5', source: 'targeted' });
     expect(out).toMatchObject({ isCorrect: true, method: 'ai' });
-    expect((svc as any).judgment.judge).toHaveBeenCalledWith(expect.objectContaining({ questionType: 'calculation', standardAnswer: '1/2', studentAnswer: '0.5' }));
+    expect((svc as any).judgment.judge).toHaveBeenCalledWith(
+      expect.objectContaining({ questionType: 'calculation', standardAnswer: '1/2', studentAnswer: '0.5' }),
+      { prefer: 'local', allowFallback: false },
+    );
   });
 });
 
@@ -406,7 +452,7 @@ describe('judgeQuestion 语文（subject_id=2）非客观题自评（2026-10-28 
     expect(mainError.create).not.toHaveBeenCalled();
   });
 
-  it('语文 fill_blank 即使与标准答案逐字相同也自评（不能先被 1b 归一化判等截走）', async () => {
+  it('语文 fill_blank 归一化相等 -> exact 短路（2026-12-13 起先判等）', async () => {
     const { svc, mainError } = makeService({
       questions: { findById: vi.fn(async () => cn('fill_blank', '会当凌绝顶')) },
     });
@@ -415,8 +461,8 @@ describe('judgeQuestion 语文（subject_id=2）非客观题自评（2026-10-28 
       studentId: 7, subjectId: 2, questionId: 10, studentAnswer: '会当凌绝顶', source: 'targeted',
     });
 
-    expect(out).toMatchObject({ isCorrect: null, method: 'self_assess' });
-    expect(mainError.clearUnclearedByStudentQuestionId).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ isCorrect: true, method: 'exact' });
+    expect(mainError.clearUnclearedByStudentQuestionId).toHaveBeenCalledWith(7, 10);
   });
 
   it('语文 choice / true_false 仍走 exact 比对（客观题不甩给自评）', async () => {
@@ -489,9 +535,10 @@ describe('judgeQuestion 英语（subject_id=3）闸门②显式自评（2026-11-
     expect((svc as any).judgment.judge).not.toHaveBeenCalled();
   });
 
-  it('fill_blank 不落自评：归一化不等 -> 交 AI 复核', async () => {
+  it('fill_blank 不落自评：归一化不等 -> 按模式交模型复核', async () => {
     const { svc } = makeService({
       questions: { findById: vi.fn(async () => en('fill_blank', 'important')) },
+      judgeMode: mkJudgeMode(),
     });
     (svc as any).judgment = { judge: vi.fn(async () => ({ isCorrect: false, errorType: 'missing' })) };
 
@@ -503,6 +550,7 @@ describe('judgeQuestion 英语（subject_id=3）闸门②显式自评（2026-11-
     expect(out.method).not.toBe('self_assess');
     expect((svc as any).judgment.judge).toHaveBeenCalledWith(
       expect.objectContaining({ subject: 'english', studentAnswer: 'importantly' }),
+      { prefer: 'local', allowFallback: false },
     );
   });
 });
