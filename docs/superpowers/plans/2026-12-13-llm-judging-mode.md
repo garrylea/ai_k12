@@ -2662,6 +2662,12 @@ it('结果页待自评项可自评，状态即时更新', async () => {
 
 在 `QuestionRunner` 上增加 `deferSelfAssess`。
 
+**延迟自评必须保留 409 重交守卫**：`QuestionRunner` 的守卫条件改为
+`(inlineSelfAssess || deferSelfAssess) && prior && !prior.failed`；
+否则学生回看已答主观题、改答案再提交，后端 409 会被 fire-and-forget catch 记成 `failed`，覆盖原待自评记录。
+
+**结果页自评失败要可见**：`AnswerResultList.handleSelfAssess` 加 `catch`，显示「自评提交失败，请重试」，不要让 reject 变成 unhandled rejection。
+
 **待自评不能算错**：`remediationWrongIds` 的过滤条件改为
 
 ```ts
