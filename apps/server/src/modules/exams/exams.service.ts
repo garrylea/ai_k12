@@ -8,6 +8,7 @@ import { MainErrorBooksRepository } from '../../database/repositories/main-error
 import { QuestionSelfAssessmentsRepository } from '../../database/repositories/index.js';
 import { JudgeCoreService } from '../practice/judge-core.service.js';
 import { JudgeModeService } from '../practice/judge-mode.service.js';
+import type { JudgeMode } from '../practice/judge-mode.service.js';
 import { PointsService } from '../points/points.service.js';
 import type { AwardResult } from '../points/points.service.js';
 import { toPointsAwardDto } from '../points/dto/points.dto.js';
@@ -28,9 +29,14 @@ const MAX_DURATION = 300;
 /** 客观题型：无论判题模式如何都走精确判题，绝不能退化为自评。 */
 const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 
-/** 自评模式 + 非客观题型 -> 不判对错，交结果页对照参考答案自评。 */
+/** 真正主观的题型：自评模式下直接不判对错，交结果页对照参考答案自评。
+ *  fill_blank/calculation 不在此列——它们必须先进 judgeQuestion 做归一化判等，
+ *  只有不等且模式为 self_assess 时才降级自评。 */
+const SUBJECTIVE_TYPES = new Set(['short_answer', 'proof']);
+
+/** 自评模式 + 真正主观题型 -> 不判对错，交结果页对照参考答案自评。 */
 export function selfAssessByMode(mode: 'local' | 'cloud' | 'self_assess', type: string): boolean {
-  return mode === 'self_assess' && !EXACT_ONLY_TYPES.has(type);
+  return mode === 'self_assess' && SUBJECTIVE_TYPES.has(type);
 }
 
 /**
@@ -232,11 +238,12 @@ export class ExamsService {
       questionOrder: q.questionNo,
       answerText: dto.answerText,
     });
-    // 自评（按判题模式：自评模式下非客观题不判题）：作答已落库；结果页对照参考答案自评。
-    const mode = this.judgeMode
-      ? await this.judgeMode.resolve(session.student_id, session.subject_id, `exam:${session.id}`)
-      : { mode: 'self_assess' as const };
-    if (selfAssessByMode(mode.mode, q.type)) {
+    // 每次提交都 bump 版本：即使本次走自评早退，也要让此前在途的后台判题失效，
+    // 否则旧结果会覆盖本次新作答。
+    const judgeVersion = this.nextJudgeVersion(session.id, q.questionId);
+    // 自评（按判题模式：自评模式下主观题不判题）：作答已落库；结果页对照参考答案自评。
+    const mode = await this.resolveJudgeMode(session);
+    if (selfAssessByMode(mode, q.type)) {
       await this.examSessionsRepo.upsertAnswer({
         sessionId,
         questionId: dto.questionId,
@@ -249,7 +256,6 @@ export class ExamsService {
       return { saved: true };
     }
 
-    const judgeVersion = this.nextJudgeVersion(session.id, q.questionId);
     // HTTP 只负责确认答案已保存。模型判题在服务端后台继续，避免把模型延迟暴露为
     // 逐题“正在提交”；交卷前由 finalizeSession 等待在途任务，进程重启等丢失场景
     // 仍由 is_correct=NULL 的在途行走既有补判路径。
@@ -428,9 +434,27 @@ export class ExamsService {
     return session;
   }
 
+  /** 解析会话判题模式：异常/缺依赖一律按自评兜底，绝不阻断保存/交卷。 */
+  private async resolveJudgeMode(
+    session: Pick<ExamSessionRow, 'id' | 'student_id' | 'subject_id'>,
+  ): Promise<JudgeMode> {
+    if (!this.judgeMode) return 'self_assess';
+    try {
+      return (await this.judgeMode.resolve(
+        session.student_id,
+        session.subject_id,
+        `exam:${session.id}`,
+      )).mode;
+    } catch (err) {
+      this.logger.warn(`judge mode resolve failed (session=${session.id}): ${err}`);
+      return 'self_assess';
+    }
+  }
+
   /** 收卷核心（手动交卷与超时自动收卷共用）：
    *  无参考答案题落 no_standard_answer（不判不计、不入错题本、不要求自评）；
-   *  自评模式下非客观题（含未作答）统一落 self_assess，不按错计；
+   *  自评模式下主观题（含未作答）直接落 self_assess，不按错计；
+   *  填空/计算先由 judgeQuestion 归一化判等（不等才自评），非客观题未作答保持自评；
    *  客观题未作答按错计入错题本；在途题 judgeCore 补判，客观题失败按错计、非客观题降级自评；
    *  最后 markSubmitted 并汇总。 */
   private async finalizeSession(session: ExamSessionRow): Promise<ExamSummaryDto> {
@@ -439,9 +463,7 @@ export class ExamsService {
     const questions = await this.examPapersRepo.findQuestionsByPaperId(session.paper_id);
     const answers = await this.examSessionsRepo.findAnswersBySession(session.id);
     const byQuestion = new Map(answers.map((a) => [a.question_id, a]));
-    const mode = this.judgeMode
-      ? await this.judgeMode.resolve(session.student_id, session.subject_id, `exam:${session.id}`)
-      : { mode: 'self_assess' as const };
+    const mode = await this.resolveJudgeMode(session);
 
     for (const q of questions) {
       // 1. 无参考答案（hasAnswer=0，如英语 974 卷 35 题全无答案）：优先级最高——
@@ -463,10 +485,12 @@ export class ExamsService {
         });
         continue;
       }
-      // 2. 自评模式：所有非客观题（含未作答）落 self_assess，不判题不按错计，
-      //    结果页对照参考答案自评。
-      if (selfAssessByMode(mode.mode, q.type)) {
+      // 2. 自评模式：主观题（含未作答）直接落 self_assess，不判题不按错计，
+      //    结果页对照参考答案自评；填空/计算继续走 judgeQuestion 判等。
+      if (selfAssessByMode(mode, q.type)) {
         const a0 = byQuestion.get(q.questionId);
+        // 已判出定论（如降级前模型判过）的结果不能被自评覆盖。
+        if (a0 && a0.is_correct !== null) continue;
         await this.examSessionsRepo.upsertAnswer({
           sessionId: session.id,
           questionId: q.questionId,
@@ -479,7 +503,7 @@ export class ExamsService {
         continue;
       }
       const a = byQuestion.get(q.questionId);
-      // 3. 模型模式下，非客观题未作答也保持自评，不按错计。
+      // 3. 非客观题未作答保持自评（含 fill_blank/calculation），不按错计。
       if (!EXACT_ONLY_TYPES.has(q.type) && (!a || (a.answer_text == null && a.is_correct == null))) {
         await this.examSessionsRepo.upsertAnswer({
           sessionId: session.id,

@@ -70,7 +70,7 @@ export interface ExamSummaryDto {
   accuracy: number; // 百分比，一位小数（如 33.3）；分母只算客观题
   /** 有定论且非主观题型的题数（模型判过的主观题不计入）。 */
   objectiveCount: number;
-  subjectiveCount: number; // 主观题题数（self_assess 模式不判对错，单独计数）
+  subjectiveCount: number; // 待自评题数（含 self_assess 的 fill_blank/calculation）
   /** 多选「选对不全」的题数（各记 0.5 分，已计入 accuracy）。 */
   partialCount?: number;
   /** 无参考答案、不判不计的题数（method='no_standard_answer'）；不计入 totalCount/subjectiveCount，

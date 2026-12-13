@@ -457,6 +457,54 @@ describe('ExamsService.submitAnswer', () => {
     );
   });
 
+  it('同题重交：第二次走自评早退时，旧后台判题不得覆盖新作答', async () => {
+    const first = deferred<any>();
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: { ...mk().examSessionsRepo, findById: vi.fn().mockResolvedValue(sessionRow()) },
+      judgeCore: { judgeQuestion: vi.fn().mockReturnValueOnce(first.promise) },
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn()
+          .mockResolvedValueOnce({ mode: 'cloud', cloudConfigured: true })
+          .mockResolvedValue({ mode: 'self_assess', cloudConfigured: false }),
+      },
+    });
+    const svc = mkSvc(deps);
+    // 第一次：cloud 模式 -> 后台判题在途（q12 proof）
+    await svc.submitAnswer(1, 77, { questionId: 12, answerText: 'A' });
+    // 第二次：模式降级 self_assess -> 自评早退（必须先 bump judge version）
+    await svc.submitAnswer(1, 77, { questionId: 12, answerText: 'B' });
+
+    first.resolve({ questionId: 12, isCorrect: true, method: 'exact', errorType: null });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // 最后一次 q12 落库是新作答的自评行，旧判题结果被版本检查丢弃
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith({
+      sessionId: 77, questionId: 12, questionOrder: 3, answerText: 'B',
+      isCorrect: null, method: 'self_assess', judgedAt: expect.any(Date),
+    });
+    expect(deps.examSessionsRepo.upsertAnswer).not.toHaveBeenCalledWith(
+      expect.objectContaining({ questionId: 12, answerText: 'A', isCorrect: 1 }),
+    );
+  });
+
+  it('judgeMode.resolve 异常 -> 按自评兜底，保存不失败', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: { ...mk().examSessionsRepo, findById: vi.fn().mockResolvedValue(sessionRow()) },
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockRejectedValue(new Error('probe down')),
+      },
+    });
+    await expect(mkSvc(deps).submitAnswer(1, 77, { questionId: 12, answerText: '因为...' }))
+      .resolves.toEqual({ saved: true });
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(expect.objectContaining({
+      sessionId: 77, questionId: 12, isCorrect: null, method: 'self_assess',
+    }));
+  });
+
   it('会话已 submitted -> 409，不再判题', async () => {
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
@@ -500,15 +548,35 @@ describe('ExamsService 语文考试（subject_id=2，2026-10-28）', () => {
       ...over,
     });
 
-  it('单题提交：语文填空题不调 judgeCore，直接落 self_assess 行', async () => {
-    const deps = cnDeps();
-    await mkSvc(deps).submitAnswer(1, 77, { questionId: 11, answerText: '会当凌绝顶' });
-
-    expect(deps.judgeCore.judgeQuestion).not.toHaveBeenCalled();
-    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith({
-      sessionId: 77, questionId: 11, questionOrder: 2, answerText: '会当凌绝顶',
-      isCorrect: null, method: 'self_assess', judgedAt: expect.any(Date),
+  it('单题提交：语文填空题交给 judgeQuestion 归一化判等（相等走 exact）', async () => {
+    const deps = cnDeps({
+      judgeCore: {
+        judgeQuestion: vi.fn().mockResolvedValue({ questionId: 11, isCorrect: true, method: 'exact' }),
+      },
     });
+    const r = await mkSvc(deps).submitAnswer(1, 77, { questionId: 11, answerText: '会当凌绝顶' });
+
+    expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith({
+      studentId: 1, subjectId: 2, questionId: 11, studentAnswer: '会当凌绝顶', source: 'exam', sourceRefId: 77,
+      judgeSessionKey: 'exam:77',
+    });
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(expect.objectContaining({
+      sessionId: 77, questionId: 11, isCorrect: 1, method: 'exact',
+    }));
+    expect(r).toEqual({ saved: true });
+  });
+
+  it('单题提交：语文填空题归一化不等 -> judgeQuestion 返回 self_assess，按自评落库', async () => {
+    const deps = cnDeps({
+      judgeCore: {
+        judgeQuestion: vi.fn().mockResolvedValue({ questionId: 11, isCorrect: null, method: 'self_assess' }),
+      },
+    });
+    await mkSvc(deps).submitAnswer(1, 77, { questionId: 11, answerText: '会当凌绝顶（写错）' });
+
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(expect.objectContaining({
+      sessionId: 77, questionId: 11, isCorrect: null, method: 'self_assess',
+    }));
   });
 
   it('单题提交：语文选择题仍走 exact 判题（judgeQuestion 收到真实 subjectId=2）', async () => {
@@ -863,6 +931,72 @@ describe('ExamsService.submit', () => {
   });
 });
 
+describe('ExamsService.finalizeSession 模式降级保护', () => {
+  it('已由模型判出定论的主观题，不因交卷时降级为 self_assess 而被覆盖', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow()),
+        findAnswersBySession: vi.fn().mockResolvedValue([
+          { id: 1, session_id: 77, question_id: 10, question_order: 1, answer_text: 'A', is_correct: 1, method: 'exact', analysis: null, error_type: null, judged_at: new Date() },
+          { id: 3, session_id: 77, question_id: 12, question_order: 3, answer_text: '因为...', is_correct: 1, method: 'ai', analysis: null, error_type: null, judged_at: new Date() },
+        ]),
+      },
+      // 缺省 mock -> self_assess：模拟交卷时本地探测失败降级
+    });
+    const r = await mkSvc(deps).submit(1, 77);
+
+    expect(deps.judgeMode.resolve).toHaveBeenCalledWith(1, 1, 'exam:77');
+    // q12 已判对，不得被降级写成 self_assess
+    expect(deps.examSessionsRepo.upsertAnswer).not.toHaveBeenCalledWith(
+      expect.objectContaining({ questionId: 12, method: 'self_assess' }),
+    );
+    // 客观题统计只含 q10（q12 是主观题型）
+    expect(r.correctCount).toBe(1);
+    expect(r.objectiveCount).toBe(1);
+  });
+
+  it('预存 method=self_assess 的行（模型模式）不再补判', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWith([paperQuestions[2]]), // 仅 proof
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow()),
+        findAnswersBySession: vi.fn().mockResolvedValue([
+          { id: 3, session_id: 77, question_id: 12, question_order: 3, answer_text: '因为...', is_correct: null, method: 'self_assess', analysis: null, error_type: null, judged_at: new Date() },
+        ]),
+      },
+      judgeCore: { judgeQuestion: vi.fn() },
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }),
+      },
+    });
+    await mkSvc(deps).submit(1, 77);
+
+    expect(deps.judgeCore.judgeQuestion).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.upsertAnswer).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(77);
+  });
+
+  it('judgeMode.resolve 异常 -> 交卷按自评兜底，不 500', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow()),
+      },
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockRejectedValue(new Error('probe down')),
+      },
+    });
+    await expect(mkSvc(deps).submit(1, 77)).resolves.toMatchObject({ totalCount: 3 });
+    expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(77);
+  });
+});
+
 // ============================================================
 // Task 9：交卷发分（math_paper）
 // ============================================================
@@ -1137,14 +1271,15 @@ describe('ExamsService.getResults', () => {
 // ============================================================
 
 describe('ExamsService.selfAssessByMode', () => {
-  it('self_assess 模式：只有精确题型走客观判题，其余题型一律自评', () => {
+  it('self_assess 模式：只有 short_answer/proof 直接自评；填空/计算交由 judgeQuestion 判等', () => {
+    expect(selfAssessByMode('self_assess', 'short_answer')).toBe(true);
+    expect(selfAssessByMode('self_assess', 'proof')).toBe(true);
+    // fill_blank/calculation 必须先归一化判等（相等 exact、不等才自评）
+    expect(selfAssessByMode('self_assess', 'fill_blank')).toBe(false);
+    expect(selfAssessByMode('self_assess', 'calculation')).toBe(false);
     expect(selfAssessByMode('self_assess', 'choice')).toBe(false);
     expect(selfAssessByMode('self_assess', 'multi_choice')).toBe(false);
     expect(selfAssessByMode('self_assess', 'true_false')).toBe(false);
-    expect(selfAssessByMode('self_assess', 'fill_blank')).toBe(true);
-    expect(selfAssessByMode('self_assess', 'calculation')).toBe(true);
-    expect(selfAssessByMode('self_assess', 'short_answer')).toBe(true);
-    expect(selfAssessByMode('self_assess', 'proof')).toBe(true);
   });
 
   it('local/cloud 模式一律不自评（即使主观题）', () => {
