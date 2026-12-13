@@ -223,7 +223,10 @@ git commit -m "feat(judge): 学生云端判题同意字段与仓储"
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalModelProbe } from './local-model-probe.js';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe('LocalModelProbe', () => {
   it('2xx 视为在线，30s 内不再请求', async () => {
@@ -255,6 +258,32 @@ describe('LocalModelProbe', () => {
     const probe = new LocalModelProbe();
     await probe.isAvailable('http://x:1');
     probe.invalidate();
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('在线缓存 30s 过期后重新探测', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    const probe = new LocalModelProbe();
+    await probe.isAvailable('http://x:1');
+    vi.setSystemTime(Date.now() + 29_000);
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 2_000);
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('离线缓存 60s 内不重复探测', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 503 }));
+    const probe = new LocalModelProbe();
+    await probe.isAvailable('http://x:1');
+    vi.setSystemTime(Date.now() + 59_000);
+    await probe.isAvailable('http://x:1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 2_000);
     await probe.isAvailable('http://x:1');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -314,13 +343,103 @@ export class LocalModelProbe {
 cd apps/server && npm test -- src/ai-core/infra/local-model-probe.test.ts
 ```
 
-Expected: PASS（4 个用例）。
+Expected: PASS（6 个用例）。
 
 - [ ] **Step 5: 提交**
 
 ```bash
 git add apps/server/src/ai-core/infra/local-model-probe.ts apps/server/src/ai-core/infra/local-model-probe.test.ts
 git commit -m "feat(judge): 本地判题模型可用性探测"
+```
+
+---
+
+## Task 2b: 统一模型 baseUrl 归一化（探测与调用共用同一个根）
+
+**Files:**
+- Create: `apps/server/src/ai-core/infra/base-url.util.ts`
+- Test: `apps/server/src/ai-core/infra/base-url.util.test.ts`
+- Modify: `apps/server/src/ai-core/config.ts`
+- Modify: `apps/server/src/ai-core/infra/model-config-registry.ts`
+
+**Why:** `LocalModelProbe` 容忍 baseUrl 以 `/v1` 结尾，但 `OpenAICompatibleClient.chat()` 无条件拼 `${baseUrl}/v1/chat/completions`。若 `LOCAL_LLM_BASE_URL=http://host:12345/v1`（或带尾斜杠），探测会报在线，实际每次判题都打到 `/v1/v1/...` 而失败。配置加载时统一归一化成裸根，探测与调用共用同一个 baseUrl。
+
+- [ ] **Step 1: 写失败测试**
+
+`apps/server/src/ai-core/infra/base-url.util.test.ts`：
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { normalizeModelBaseUrl } from './base-url.util.js';
+
+describe('normalizeModelBaseUrl', () => {
+  it('去掉末尾斜杠与 /v1', () => {
+    expect(normalizeModelBaseUrl('http://host:12345')).toBe('http://host:12345');
+    expect(normalizeModelBaseUrl('http://host:12345/')).toBe('http://host:12345');
+    expect(normalizeModelBaseUrl('http://host:12345/v1')).toBe('http://host:12345');
+    expect(normalizeModelBaseUrl('http://host:12345/v1/')).toBe('http://host:12345');
+  });
+});
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+```bash
+cd apps/server && npm test -- src/ai-core/infra/base-url.util.test.ts
+```
+
+Expected: FAIL（模块不存在）。
+
+- [ ] **Step 3: 实现 util**
+
+```ts
+/** 模型 baseUrl 统一为裸根：客户端自己拼 /v1/...，末尾 /v1 或斜杠会导致 /v1/v1。 */
+export function normalizeModelBaseUrl(url: string): string {
+  return url.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+```
+
+- [ ] **Step 4: 在 config.ts 应用**
+
+在 `apps/server/src/ai-core/config.ts` 顶部 import：
+
+```ts
+import { normalizeModelBaseUrl } from './infra/base-url.util.js';
+```
+
+在 `export const routeConfig = loadYaml<RouteConfig>('model-routes.yaml');` 之后加：
+
+```ts
+for (const model of Object.values(routeConfig.models)) {
+  if (model.baseUrl) model.baseUrl = normalizeModelBaseUrl(model.baseUrl);
+}
+```
+
+- [ ] **Step 5: 在 registry reload 应用**
+
+`apps/server/src/ai-core/infra/model-config-registry.ts` 顶部 import：
+
+```ts
+import { normalizeModelBaseUrl } from './base-url.util.js';
+```
+
+`reload()` 里 DB 模型映射改：
+
+```ts
+          baseUrl: normalizeModelBaseUrl(m.baseUrl),
+```
+
+- [ ] **Step 6: 运行测试并提交**
+
+```bash
+cd apps/server && npm test -- src/ai-core/infra/base-url.util.test.ts src/ai-core/infra/model-config-registry.test.ts src/ai-core/infra/model-router.test.ts
+```
+
+Expected: PASS。提交：
+
+```bash
+git add apps/server/src/ai-core/infra/base-url.util.ts apps/server/src/ai-core/infra/base-url.util.test.ts apps/server/src/ai-core/config.ts apps/server/src/ai-core/infra/model-config-registry.ts
+git commit -m "fix(ai-core): 统一模型 baseUrl 归一化，避免探测与调用根不一致"
 ```
 
 ---
