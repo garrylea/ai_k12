@@ -95,20 +95,21 @@ describe('JudgeModeService', () => {
     expect(r.mode).toBe('self_assess');
   });
 
-  it('运行时注册表在调用时生效（不在构造时捕获）', async () => {
-    const fake = registryWith(
-      [{ subject: 'math', primary: 'local', fallback: 'qwen3.8-max' }],
-      { local, 'qwen3.8-max': qwen },
-    );
+  it('运行时注册表在构造后才设置也生效', async () => {
     const original = getModelConfigRegistry();
-    setModelConfigRegistry(fake);
+    setModelConfigRegistry(undefined as any);
     try {
       const probe = { isAvailable: vi.fn().mockResolvedValue(false), invalidate: vi.fn() };
       const settingsRepo = { getCloudJudgeConsent: vi.fn().mockResolvedValue('unasked') };
-      const svc = new JudgeModeService(settingsRepo as any, probe as any);
-      const r = await svc.status(1, 1);
+      const svc = new JudgeModeService(settingsRepo as any, probe as any); // 构造时全局不存在
+      const fakeCloud = { provider: 'qwen', modelId: 'fake-cloud', baseUrl: 'https://x', apiKey: 'k' };
+      setModelConfigRegistry(registryWith(
+        [{ subject: 'chinese', primary: 'local', fallback: 'fake-cloud' }],
+        { local, 'fake-cloud': fakeCloud },
+      ));
+      const r = await svc.status(1, 2); // chinese 不在 YAML judgment 里
+      expect(r.cloudModelKey).toBe('fake-cloud'); // 旧实现会回落 YAML → qwen3.8-max
       expect(r.cloudConfigured).toBe(true);
-      expect(r.cloudModelKey).toBe('qwen3.8-max');
     } finally {
       setModelConfigRegistry(original as any);
     }

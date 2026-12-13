@@ -13,7 +13,7 @@ export interface JudgeModeStatus {
   mode: JudgeMode;
   localAvailable: boolean;
   cloudConfigured: boolean;
-  /** 仅调试用；是否可用以 `cloudConfigured` 为准（缺 baseUrl/apiKey 时为 null）。 */
+  /** 模型条目不存在时为 null；是否可用以 `cloudConfigured` 为准。 */
   cloudModelKey: string | null;
   consent: CloudJudgeConsent;
   needsConsent: boolean;
