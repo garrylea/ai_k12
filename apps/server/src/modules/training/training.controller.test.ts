@@ -223,7 +223,7 @@ describe('TrainingController.judge — paper_practice 来源', () => {
 });
 
 describe('TrainingController — 判题模式 / 云端同意', () => {
-  it('GET /judge-mode 返回模式；POST /judge-consent 只回 consent', async () => {
+  function make() {
     const judgeMode = {
       status: vi.fn().mockResolvedValue({
         mode: 'self_assess', localAvailable: false, cloudConfigured: true,
@@ -234,9 +234,31 @@ describe('TrainingController — 判题模式 / 云端同意', () => {
     const ctrl = new TrainingController(
       {} as any, {} as any, {} as any, {} as any, undefined, undefined, judgeMode as any,
     );
-    expect(await ctrl.judgeMode(1, { sub: 7 } as any)).toMatchObject({ needsConsent: true });
-    expect(await ctrl.setJudgeConsent({ consent: 'denied' }, { sub: 7 } as any)).toEqual({ consent: 'denied' });
+    return { ctrl, judgeMode };
+  }
+
+  it('GET /judge-mode 返回模式、参数顺序 (studentId, subjectId)；POST /judge-consent 只回 consent', async () => {
+    const { ctrl, judgeMode } = make();
+    expect(await ctrl.judgeMode(1, USER)).toMatchObject({ needsConsent: true });
+    // 防 status(subjectId, user.sub) 之类的交换（student isolation 边界）
+    expect(judgeMode.status).toHaveBeenCalledWith(7, 1);
+    expect(await ctrl.setJudgeConsent({ consent: 'denied' }, USER)).toEqual({ consent: 'denied' });
     expect(judgeMode.setConsent).toHaveBeenCalledWith(7, 'denied');
+  });
+
+  it('judge-mode：subjectId 非专项学科 400，且不查询', async () => {
+    const { ctrl, judgeMode } = make();
+    await expect(ctrl.judgeMode(6, USER)).rejects.toThrow('subjectId');
+    expect(judgeMode.status).not.toHaveBeenCalled();
+  });
+
+  it('judge-consent：consent 非 allowed|denied 一律 400，且不写库', async () => {
+    const { ctrl, judgeMode } = make();
+    for (const consent of ['unknown', 'ALLOWED', undefined]) {
+      await expect(ctrl.setJudgeConsent({ consent }, USER)).rejects.toThrow('consent');
+    }
+    await expect(ctrl.setJudgeConsent({}, USER)).rejects.toThrow('consent');
+    expect(judgeMode.setConsent).not.toHaveBeenCalled();
   });
 });
 
