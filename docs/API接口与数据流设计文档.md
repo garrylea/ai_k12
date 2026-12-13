@@ -566,7 +566,7 @@
 
 ### 4.19 Exams — `/api/exams`
 
-真题试卷考试（试卷库来自 data-refinery 抽取的真题卷，`exam_papers`/`paper_questions`）。全部端点 student JWT（`@Roles('student')`，家长/管理员 token 调用返回 403/1005）。判题复用 Practice 的 JudgeCore（`source='exam'`，`sourceRefId=sessionId`，答错入错题本与练习同语义）。**英语真题复用同一组端点（`subjectId=3`，2026-11-24）**：无英语专用分叉，七端点与参数形状完全一致。**自评口径（语文 2026-10-28 首发；物理/化学/道法 2026-10-31 扩展；英语 2026-11-24）**：自评学科（语文 / 物理 / 化学 / 道法 / 英语）的非客观题不走判题——语文 = 非 `choice`/`multi_choice`/`true_false`；物 / 化 / 道 = 仅 `short_answer`/`proof`（**闸门①**，与 §5.17 finalize 五分支中的自评分支一致），作答落 `is_correct=NULL` + `method='self_assess'`，结果页对照参考答案自评（与数学主观题同款）；物 / 化 / 道的 `fill_blank`/`calculation` 仍进 JudgeCore：归一化相等 `exact` 判对、不等才落 `self_assess`（**闸门②**）；`choice`/`multi_choice`/`true_false` 一律走 exact。**英语的 `short_answer`/`proof` 走**同一闸门①**，但是显式学科规则（`subject-config.ts` 的 `isExplicitSelfAssessType`），**不依赖 `JUDGE_SUBJECTIVE_MODE` 的值**；英语 `fill_blank` 将来出现时仍先进 JudgeCore 做归一化比对。**无参考答案的题（`questions.answer` 空）统一落 `method='no_standard_answer'`**：不判、不计分、不入错题本、不要求自评（见 §5.17）。**考试防作弊设计**：考试结束前的一切响应（试卷详情/会话状态/单题提交）均为白名单序列化——`answer`/`explanation` 与对错信息一律剥离，对错只在交卷后的 results 出现。
+真题试卷考试（试卷库来自 data-refinery 抽取的真题卷，`exam_papers`/`paper_questions`）。全部端点 student JWT（`@Roles('student')`，家长/管理员 token 调用返回 403/1005）。判题复用 Practice 的 JudgeCore（`source='exam'`，`sourceRefId=sessionId`，答错入错题本与练习同语义）。**英语真题复用同一组端点（`subjectId=3`，2026-11-24）**：无英语专用分叉，七端点与参数形状完全一致。**判题口径（2026-12-13 模式化）**：交卷/单题提交均按 `JudgeModeService` 解析的会话模式分流（本地 → 已同意云端 → 结果页自评）。`mode==='local'|'cloud'` 时，任意学科的非客观题都可调用 `JudgmentCapability`（按 `subjectCodeOf` 选学科 Prompt）；`mode==='self_assess'` 时仅 `short_answer`/`proof` 直接落 `is_correct=NULL` + `method='self_assess'`（结果页对照参考答案自评），`fill_blank`/`calculation` 仍先进 JudgeCore 归一化判等（相等 `exact`、不等才 `self_assess`）。`choice`/`multi_choice`/`true_false` 一律走 exact；模型不可用/判定失败降级 `self_assess`（不 503）。主线 `judgeForPractice` 不受影响：仍只跑数学、按 `JUDGE_SUBJECTIVE_MODE` 分流。**无参考答案的题（`questions.answer` 空）统一落 `method='no_standard_answer'`**：不判、不计分、不入错题本、不要求自评（见 §5.17）。**考试防作弊设计**：考试结束前的一切响应（试卷详情/会话状态/单题提交）均为白名单序列化——`answer`/`explanation` 与对错信息一律剥离，对错只在交卷后的 results 出现。
 
 | 方法 | 路径 | 说明 | 阶段 |
 |---|---|---|---|
@@ -575,7 +575,7 @@
 | POST | `/api/exams/sessions` | 开考/续考。请求体：`{paperId, durationMinutes}`；`durationMinutes` 限 10-300 整数（越界/非整数 400）；试卷不存在 404。**续考语义**：同学生同卷已有 `in_progress` 会话直接返回既有会话（`deadlineAt` 不变、**不重置时长**），否则新建（deadline = now + duration）；命中的续考会话**已超时**则先自动收卷（与 GET 会话同语义）再返回 `status='submitted'`（不新建，前端据此直接踢结果页）。响应（新建/续考同构）：`{sessionId, paperTitle, status?('submitted' 仅命中超时会话时返回，缺省视为 in_progress), deadlineAt, remainingSeconds, questions}`；`paperTitle` 取 `exam_papers.title`，供打印页眉展示试卷来源。 | MVP |
 | GET | `/api/exams/sessions/{id}` | 会话状态（断线恢复）。会话不存在 404；非本人 403。响应：`{sessionId, paperTitle, status: 'in_progress'\|'submitted', deadlineAt, remainingSeconds, questions, answered}`（`paperTitle` 取 `exam_papers.title`，供打印页眉展示试卷来源）；`deadlineAt` 为服务端权威绝对截止时间，前端每次计时都必须由它反推，不能只拿 `remainingSeconds` 后本地递减（页面隐藏/挂起会让 interval 节流失真）。`answered` 为 `questionId -> {answerText}` map（**只含作答文本，判题字段一律剥离**）。发现已超 deadline 的 `in_progress` 会话时服务端**自动收卷**（与手动交卷同一 finalize 逻辑）后返回 `status='submitted'`、`remainingSeconds=0`。 | MVP |
 | POST | `/api/exams/sessions/{id}/answers` | 单题提交（**保存后立即返回，服务端后台判题**）。请求体：`{questionId, answerText}`；题目不在该卷题单 400；已交卷再提交 409（`code=4101`）；超 deadline **先自动收卷再 409**（`code=4102`，未作答按错计一并落库）。请求先写「在途行」（`answerText` + `is_correct=NULL`）并立即响应，不等待模型；后台判题走 JudgeCore（客观题 exact 即返，AI 判定最长 90s per-scene timeout），完成后回填同一条作答。服务端按会话跟踪在途任务，交卷/超时自动收卷前先等待其完成；进程中断遗留的 NULL 行仍走既有交卷补判。**自评按会话模式（`JudgeModeService`）而非静态学科规则（2026-12-13）**：模式解析为 `self_assess` 时，`short_answer`/`proof`（真正主观题型）直接落 `is_correct=NULL + method='self_assess'` 供结果页自评；`fill_blank`/`calculation` 仍先进 JudgeCore 归一化判等，相等 `exact` 判对、不等才落 `self_assess`；`local`/`cloud` 模式则调模型判题（语文 `fill_blank` 同样先归一化短路）。后台判题失败只记服务端告警并保留在途行供交卷补判，不影响本题保存响应；同题重交时只允许最新提交的后台结果回填，旧请求迟到不会覆盖新答案。**模型不可用/判定失败不返回 503**（2026-12-13）：后台判题降级，客观题交卷补判仍按错计，非客观题落 `self_assess` 供结果页自评。响应（**白名单，不回传对错——考试防作弊设计**）：`{saved: true}`。 | MVP |
-| POST | `/api/exams/sessions/{id}/submit` | 交卷（**幂等**：已 submitted 直接重算汇总返回）。进入 finalize 时**先等待本场考试在途后台判题全部结束**，再按下述优先级收卷：① **无参考答案优先**——`questions.answer` 为空（`hasAnswer=0`）时**任何科目**都落 `is_correct=NULL + score=NULL + method='no_standard_answer'`，**不判、不计分、不入错题本、不要求自评**（英语 974 卷 35 题全无答案，2026-11-24 用户裁决；有作答文本的也保留 `answerText` 但同样不计分）；② 自评学科（语文/物理/化学/道法/英语）非客观题：无论是否作答统一落 `self_assess`（不判错、不入本）；③ 未作答 -> 客观题直接判错入错题本（`method='unanswered'`，无答案可判不走判题）；④ 仍在途（后台任务异常或进程中断遗留）-> JudgeCore 补判，客观题失败按错计（`method='failed'`）仍入错题本，非客观题失败降级 `self_assess`（`is_correct=NULL`、`needsSelfAssessment`，不按错计，2026-12-13）；⑤ 已判题 -> 跳过。响应：`{correctCount, totalCount, accuracy, objectiveCount, subjectiveCount, partialCount, unscoredCount, points?}`（`accuracy` 为百分比一位小数，如 33.3；`totalCount` 为**有效题数** = 题单长度 − `unscoredCount`；`objectiveCount` 为**有定论且非主观题型**的题数——按题型排除 `short_answer`/`proof`，即使模型判过也不计入，客观正确率 `accuracy` 只以它为分母；`subjectiveCount` 为待自评题数（`self_assess` 模式下不计对错）；`unscoredCount` 为无参考答案题数，**已从 `totalCount` 与 accuracy 分母剔除**；`partialCount` 为多选部分得分题数）。`points` = `{awarded, balance, levelUp: {from, to}\|null}`（`from`/`to` 是**段位 code 字符串**），为交卷发分结果（丙类：按学科 `math_paper` / `cn_paper` / `physics_paper` / `chemistry_paper` / `politics_paper` / `en_paper`；数学/语文 2026-09-17 首发，物理/化学/道法 2026-10-31，英语 2026-11-24，英语 50 分/套、不限次）。**仅 submit 响应带 `points`**——结果页 `GET /api/exams/sessions/{id}/results` 只读已交卷汇总、不补发分，其内嵌汇总里该键缺省；交卷未发分（如超时自动收卷的补判路径）或发分故障时同样缺省（JSON 里没有，不是 0）。 | MVP |
+| POST | `/api/exams/sessions/{id}/submit` | 交卷（**幂等**：已 submitted 直接重算汇总返回）。进入 finalize 时**先等待本场考试在途后台判题全部结束**，再按下述优先级收卷：① **无参考答案优先**——`questions.answer` 为空（`hasAnswer=0`）时**任何科目**都落 `is_correct=NULL + score=NULL + method='no_standard_answer'`，**不判、不计分、不入错题本、不要求自评**（英语 974 卷 35 题全无答案，2026-11-24 用户裁决；有作答文本的也保留 `answerText` 但同样不计分）；② `mode==='self_assess'` 时 `short_answer`/`proof`：无论是否作答统一落 `self_assess`（不判错、不入本）；`fill_blank`/`calculation` 仍补判归一化判等（相等 `exact`、不等才 `self_assess`）；③ 未作答 -> 客观题直接判错入错题本（`method='unanswered'`，无答案可判不走判题）；④ 仍在途（后台任务异常或进程中断遗留）-> JudgeCore 补判，客观题失败按错计（`method='failed'`）仍入错题本，非客观题失败降级 `self_assess`（`is_correct=NULL`、`needsSelfAssessment`，不按错计，2026-12-13）；⑤ 已判题 -> 跳过。响应：`{correctCount, totalCount, accuracy, objectiveCount, subjectiveCount, partialCount, unscoredCount, points?}`（`accuracy` 为百分比一位小数，如 33.3；`totalCount` 为**有效题数** = 题单长度 − `unscoredCount`；`objectiveCount` 为**有定论且非主观题型**的题数——按题型排除 `short_answer`/`proof`，即使模型判过也不计入，客观正确率 `accuracy` 只以它为分母；`subjectiveCount` 为待自评题数（`self_assess` 模式下不计对错）；`unscoredCount` 为无参考答案题数，**已从 `totalCount` 与 accuracy 分母剔除**；`partialCount` 为多选部分得分题数）。`points` = `{awarded, balance, levelUp: {from, to}\|null}`（`from`/`to` 是**段位 code 字符串**），为交卷发分结果（丙类：按学科 `math_paper` / `cn_paper` / `physics_paper` / `chemistry_paper` / `politics_paper` / `en_paper`；数学/语文 2026-09-17 首发，物理/化学/道法 2026-10-31，英语 2026-11-24，英语 50 分/套、不限次）。**仅 submit 响应带 `points`**——结果页 `GET /api/exams/sessions/{id}/results` 只读已交卷汇总、不补发分，其内嵌汇总里该键缺省；交卷未发分（如超时自动收卷的补判路径）或发分故障时同样缺省（JSON 里没有，不是 0）。 | MVP |
 | GET | `/api/exams/sessions/{id}/results` | 结果页：仅 `submitted` 会话可查（`in_progress` 409，`code=4103`）。响应：`{correctCount, totalCount, accuracy, objectiveCount, subjectiveCount, partialCount, unscoredCount, items: [{questionId, questionNo, text, type, options, materialText(nullable, 题中素材；文章题为 null), materialUrl(nullable, 文章 Markdown 相对地址 materials/chinese/{doc_key}/content.md；无文章为 null), subNo(number, 小问序号；0=非小问), materialPosition(nullable, 'before'=题干上方；null=题干下方；由学科推导、不存库), answerText(nullable), isCorrect(0\|1\|null), method(string\|null, 落库判题方式；`no_standard_answer` 即无参考答案), hasStandardAnswer(boolean, 该题是否有参考答案；实现口径 = 答案列当前非空 && `method!=='no_standard_answer'`——答案列后来被清空也会 false), answer(nullable, 参考答案——自评对照展示), needsSelfAssessment(boolean, 待自评 = `hasStandardAnswer && method==='self_assess'`), selfAssessment(correct\|incorrect\|null, 该生最近一次自评留痕), analysis(nullable), explanation(nullable)}]}`（items JOIN questions 带解析；`objectiveCount` 口径同交卷汇总——按题型排除 `short_answer`/`proof`，模型判过的主观题**不**计入客观正确率）。**主观题口径（self_assess 模式）**：主观题 `is_correct=NULL` 不计对错——`correctCount`/`accuracy` 只算客观题（accuracy 分母为客观题数），`subjectiveCount` 单列（结果页展示「客观题 X/Y · 主观题 N 题」）；`selfAssessment` 从 `question_self_assessments` 恢复该生最近一次自评（刷新/重进不丢自评态）。**无参考答案口径**：`method='no_standard_answer'` 的题 `isCorrect=null`、`hasStandardAnswer=false`、`needsSelfAssessment=false`，既不进对错也不进 `subjectiveCount`，单列 `unscoredCount` 并从 `totalCount`/accuracy 分母剔除（前端显示「无参考答案 · 不计分」，不渲染自评按钮、不进「未自评」横幅）。跨模式口径：`subjectiveCount` 按 `is_correct NULL` 且 `method!=='no_standard_answer'` 推断，遗留 `ai` 模式已判主观行（`is_correct` 非 NULL）计为客观错题。 | MVP |
 
 ### 4.20 Points — `/api/points`（学生端积分，只读）
@@ -1844,16 +1844,17 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   │
   ▼
 考试进行页逐题作答 -> POST /api/exams/sessions/{id}/answers {questionId, answerText}
-  ├─ 自评学科的非客观题（闸门①，2026-10-31；英语 2026-11-24）-> 不判题，落 is_correct=NULL + method='self_assess'
-  │    语文 = 非 choice/multi_choice/true_false（结果页对照参考答案自评；2026-10-28 起语文不接中文 AI 判题）
-  │    物理/化学/道法/英语 = 仅 short_answer/proof（fill_blank/calculation 仍进 JudgeCore：相等 exact、不等 self_assess）
-  ├─ 其余 -> 先保存在途行并立即响应，服务端后台走 JudgeCore（source='exam', sourceRefId=sessionId）
-  │    客观题 exact 即返；数学主观题 AI 判定（judgment per-scene 90s）
-  │    **不变量：物理/化学/道法任意题型都不调用 JudgmentCapability**（AI 判题写死 subject:'math'）；
-  │    英语当前只有 choice/short_answer：choice 走 exact、short_answer 走自评，同样不进 AI 判题
+  ├─ 按 JudgeModeService 会话模式分流（2026-12-13；本地 → 已同意云端 → 结果页自评）
+  │    mode='self_assess'：仅 short_answer/proof 不判题，落 is_correct=NULL + method='self_assess'
+  │      （结果页对照参考答案自评）；fill_blank/calculation 仍进 JudgeCore：相等 exact、不等 self_assess
+  │    mode='local'|'cloud'：任意学科非客观题都可调用 JudgmentCapability（按学科 Prompt，judgment per-scene 90s）
+  │    主线 judgeForPractice 不受影响：仍只跑数学、按 JUDGE_SUBJECTIVE_MODE 分流
+  ├─ 先保存在途行并立即响应，服务端后台走 JudgeCore（source='exam', sourceRefId=sessionId）
+  │    客观题/多选 exact 即返
   ├─ 后台判题结果回填同一 exam_answers 行（is_correct 0|1 / method / analysis / errorType）
   ├─ 答错 -> JudgeCore 写 main_error_books（source='exam'，与练习同语义）
-  ├─ 判题失败 -> 保留在途行（is_correct NULL）并记服务端告警；交卷时补判
+  ├─ 模型不可用/判题失败 -> 降级 self_assess（非客观题不再作为在途行补判）；
+  │    exact 类型交卷补判仍落 method='failed' 并按错入错题本
   ├─ 同题重交 -> 只有最新提交的后台结果允许回填，旧请求迟到丢弃
   └─ 响应 {saved:true}——白名单不回传对错（考试防作弊：对错只在 results 出现）
      超时点提交 -> 服务端先自动收卷再 409（code=4102）
@@ -1874,15 +1875,15 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
           + method='no_standard_answer'：不判、不计、不写 main_error_books、不要求自评
           （英语 974 卷 35 题全无答案，2026-11-24 用户裁决；有作答文本也保留 answerText）；
           统计时从 totalCount / accuracy 分母剔除，单列 unscoredCount
-       ② 自评学科（语文 / 物理 / 化学 / 道法 / 英语）非客观题：无论是否作答落 self_assess
-          （不判错、不入本；英语 = 仅 short_answer/proof，显式学科规则、不看 JUDGE_SUBJECTIVE_MODE）
+       ② mode='self_assess' 时 short_answer/proof：无论是否作答落 self_assess
+          （不判错、不入本）；fill_blank/calculation 仍补判归一化判等（相等 exact、不等才 self_assess）
        ③ 未作答 -> 客观题直接判错（method='unanswered'）+ 写 main_error_books
-       ④ 在途（有作答、is_correct NULL）-> JudgeCore 补判；
-          失败按错计（method='failed'）仍入题本
+       ④ 在途（有作答、is_correct NULL）-> JudgeCore 补判；客观题失败按错计
+          （method='failed'）仍入题本，非客观题失败降级 self_assess（不按错计，2026-12-13）
        ⑤ 已判题 -> 跳过
        发分：按学科取 taskCode —— 数学 math_paper / 语文 cn_paper / 物理 physics_paper
                  / 化学 chemistry_paper / 道法 politics_paper / 英语 en_paper（dedupeKey=paper:<sessionId>）
-     markSubmitted + 汇总 {correctCount, totalCount(有效题数), accuracy, subjectiveCount, partialCount, unscoredCount}
+     markSubmitted + 汇总 {correctCount, totalCount(有效题数), accuracy, objectiveCount, subjectiveCount, partialCount, unscoredCount}
   │
   ▼
 结果页 -> GET /api/exams/sessions/{id}/results（in_progress 409/code=4103）

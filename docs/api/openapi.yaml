@@ -8115,15 +8115,19 @@ paths:
         服务端按会话后台走 JudgeCore（source='exam', sourceRefId=sessionId）并回填
         同一条 exam_answers。交卷或超时自动收卷前会先等待本场考试在途判题；
         进程中断遗留的 is_correct=NULL 行仍走既有交卷补判。同题重交时仅最新
-        提交的后台结果允许回填，旧请求迟到不会覆盖新答案。客观题 exact 即返；自评学科的非客观题
-        不判题，直接落 is_correct=NULL + method='self_assess'（语文 =
-        非 choice/multi_choice/true_false；物理/化学/道法/英语 = 仅
-        short_answer/proof，英语为显式学科规则、不依赖 JUDGE_SUBJECTIVE_MODE）。
+        提交的后台结果允许回填，旧请求迟到不会覆盖新答案。交卷/提交均按
+        JudgeModeService 解析出的判题模式处理（2026-12-13）：mode='self_assess'
+        时仅 short_answer/proof 直接落 is_correct=NULL + method='self_assess'
+        （结果页对照参考答案自评），fill_blank/calculation 仍先进 JudgeCore
+        归一化判等（相等 exact、不等才 self_assess）；mode='local'|'cloud' 时
+        所有非客观题都走模型判题。
         无参考答案的题（questions.answer 空）在此不判，交卷时统一落
         method='no_standard_answer'——不判、不计分、不入错题本、不要求自评。
-        其余主观题后台 AI 判定（judgment per-scene 90s）；判题结果全量落
-        exam_answers，答错由 JudgeCore 写 main_error_books。后台判题失败只记
-        服务端告警并保留在途行供交卷补判，不影响保存响应。
+        其余非客观题后台 AI 判定（judgment per-scene 90s）；判题结果全量落
+        exam_answers，答错由 JudgeCore 写 main_error_books。模型不可用/判定失败
+        降级：非客观题直接落 self_assess（is_correct=NULL、needsSelfAssessment），
+        不再作为在途行等补判；exact 类型仍交卷补判落 method='failed' 并按错
+        入错题本。保存响应不受影响。
         响应白名单 {saved:true}——不回传对错（考试防作弊设计，
         对错只在交卷后的 results 出现）。错误：题目不在题单 400；
         已交卷再提交 409（code=4101）；超 deadline 先自动收卷再 409
@@ -8185,9 +8189,10 @@ paths:
         收卷分支（手动交卷与超时自动收卷共用 finalize，按优先级）：①
         无参考答案（questions.answer 为空，任何科目）-> is_correct=NULL +
         score=NULL + method='no_standard_answer'，不判、不计分、不入错题本、
-        不要求自评（2026-11-24；英语 974 卷 35 题全无答案）；② 自评学科
-        （语文 / 物理 / 化学 / 道法 / 英语）非客观题 -> self_assess（不判错、
-        不入本）；③ 未作答 -> 直接判错入错题本（method='unanswered'，无答案可判
+        不要求自评（2026-11-24；英语 974 卷 35 题全无答案）；② mode='self_assess'
+        时 short_answer/proof 无论是否作答 -> self_assess（不判错、不入本）；
+        fill_blank/calculation 仍补判归一化判等（相等 exact、不等才 self_assess）；
+        ③ 未作答 -> 直接判错入错题本（method='unanswered'，无答案可判
         不走判题）；④ 在途（有作答、is_correct NULL）-> JudgeCore 补判，客观题失败按错计
         （method='failed'）仍入错题本，非客观题失败降级 self_assess（is_correct=NULL、
         needsSelfAssessment，不按错计，2026-12-13）；⑤ 已判题 -> 跳过。最后
