@@ -170,8 +170,12 @@ export default function ExamResultPage() {
         title: '本套试卷已交卷！',
         subtitle: summary.totalCount === 0
           ? `本次无可计分题${(summary.unscoredCount ?? 0) > 0 ? ` · 无参考答案 ${summary.unscoredCount} 题` : ''}`
-          : `客观题 ${summary.correctCount}/${objectiveTotal(summary)} · 正确率 ${summary.accuracy}%`
-            + ((summary.partialCount ?? 0) > 0 ? `（含 ${summary.partialCount} 题部分得分）` : ''),
+          : objectiveTotal(summary) === 0
+            // 全主观卷（含模型判过、subjectiveCount 为 0 的情形）：没有客观题可报，
+            // 不能渲染「客观题 0/0 · 正确率 0%」——那看起来像考砸了。
+            ? `本次无客观题${(summary.subjectiveCount ?? 0) > 0 ? ` · 待自评 ${summary.subjectiveCount} 题` : ''}`
+            : `客观题 ${summary.correctCount}/${objectiveTotal(summary)} · 正确率 ${summary.accuracy}%`
+              + ((summary.partialCount ?? 0) > 0 ? `（含 ${summary.partialCount} 题部分得分）` : ''),
         primaryLabel: '查看成绩',
       },
     });
@@ -341,6 +345,21 @@ export default function ExamResultPage() {
                   {summary.totalCount === 0 ? (
                     <div className="text-center">
                       <div className="text-base font-semibold text-[var(--text-secondary)]">本次无可计分题</div>
+                      {(summary.unscoredCount ?? 0) > 0 && (
+                        <div className="mt-1.5 text-xs text-[var(--text-tertiary)]">
+                          {`无参考答案 ${summary.unscoredCount} 题 · 不计分`}
+                        </div>
+                      )}
+                    </div>
+                  ) : objectiveTotal(summary) === 0 ? (
+                    // 全主观卷：没有客观题可计，不渲染 0/0 与 0% 的分数卡。
+                    <div className="text-center">
+                      <div className="text-base font-semibold text-[var(--text-secondary)]">本次无客观题</div>
+                      {(summary.subjectiveCount ?? 0) > 0 && (
+                        <div className="mt-1.5 text-xs text-[var(--text-tertiary)]">
+                          {`待自评 ${summary.subjectiveCount} 题`}
+                        </div>
+                      )}
                       {(summary.unscoredCount ?? 0) > 0 && (
                         <div className="mt-1.5 text-xs text-[var(--text-tertiary)]">
                           {`无参考答案 ${summary.unscoredCount} 题 · 不计分`}
