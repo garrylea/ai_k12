@@ -348,11 +348,17 @@ function registryWith(routes: any[], models: Record<string, any>, defaultKey = '
 function make(opts: {
   localOk?: boolean;
   consent?: 'unasked' | 'allowed' | 'denied';
+  consentReadFails?: boolean;
   routes?: any[];
   models?: Record<string, any>;
 }) {
   const probe = { isAvailable: vi.fn().mockResolvedValue(opts.localOk ?? false), invalidate: vi.fn() };
-  const settingsRepo = { getCloudJudgeConsent: vi.fn().mockResolvedValue(opts.consent ?? 'unasked') };
+  const settingsRepo = {
+    getCloudJudgeConsent: vi.fn().mockImplementation(() =>
+      opts.consentReadFails
+        ? Promise.reject(new Error('db down'))
+        : Promise.resolve(opts.consent ?? 'unasked')),
+  };
   const registry = registryWith(
     opts.routes ?? [{ subject: 'math', primary: 'local', fallback: 'qwen3.8-max' }],
     opts.models ?? { local, 'qwen3.8-max': qwen },
@@ -416,6 +422,13 @@ describe('JudgeModeService', () => {
     expect(await allowed.cloudAllowed(1, 1)).toBe(true);
     const denied = make({ localOk: false, consent: 'denied' }).svc;
     expect(await denied.cloudAllowed(1, 1)).toBe(false);
+  });
+
+  it('同意读取失败 -> 不弹窗、按自评（失败安全）', async () => {
+    const { svc } = make({ localOk: false, consentReadFails: true });
+    const r = await svc.status(1, 1);
+    expect(r.needsConsent).toBe(false);
+    expect(r.mode).toBe('self_assess');
   });
 });
 ```
@@ -483,11 +496,20 @@ export class JudgeModeService {
     const localAvailable = route.localBaseUrl
       ? await this.probe.isAvailable(route.localBaseUrl)
       : false;
-    const consent = await this.settingsRepo.getCloudJudgeConsent(studentId);
-    const needsConsent = !localAvailable && route.cloudConfigured && consent === 'unasked';
+    // 同意读取失败：按 unasked 处理但**不弹窗**、本题按自评（spec §11 失败安全）。
+    // 注意不能简单 catch 成 unasked 就完事——那样 needsConsent 会变 true 反而弹窗。
+    let consent: CloudJudgeConsent = 'unasked';
+    let readFailed = false;
+    try {
+      consent = await this.settingsRepo.getCloudJudgeConsent(studentId);
+    } catch (err) {
+      readFailed = true;
+      this.logger.warn(`read cloud_judge_consent failed (student=${studentId}): ${err}`);
+    }
+    const needsConsent = !localAvailable && route.cloudConfigured && consent === 'unasked' && !readFailed;
     const mode: JudgeMode = localAvailable
       ? 'local'
-      : route.cloudConfigured && consent === 'allowed'
+      : !readFailed && route.cloudConfigured && consent === 'allowed'
         ? 'cloud'
         : 'self_assess';
     return {
@@ -511,11 +533,16 @@ export class JudgeModeService {
     return status;
   }
 
-  /** 本地失败后是否允许改用云端：必须已同意且该学科配置了云端模型。 */
+  /** 本地失败后是否允许改用云端：必须已同意且该学科配置了云端模型。读取失败按不允许。 */
   async cloudAllowed(studentId: number, subjectId: number): Promise<boolean> {
     const route = this.routeModels(subjectId);
     if (!route.cloudConfigured) return false;
-    return (await this.settingsRepo.getCloudJudgeConsent(studentId)) === 'allowed';
+    try {
+      return (await this.settingsRepo.getCloudJudgeConsent(studentId)) === 'allowed';
+    } catch (err) {
+      this.logger.warn(`read cloud_judge_consent failed (student=${studentId}): ${err}`);
+      return false;
+    }
   }
 
   async setConsent(studentId: number, consent: 'allowed' | 'denied'): Promise<void> {
