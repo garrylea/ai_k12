@@ -16,9 +16,17 @@ const fallbackModel: RoutedModel = {
   provider: 'deepseek', modelId: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', apiKey: 'sk-x',
   contextWindow: 131072, maxOutputTokens: 65536, costPer1K: { input: 0.001, output: 0.004 }, supportsStreaming: true,
 };
+const secondLocalModel: RoutedModel = { ...primaryModel, modelId: 'Qwen3.8-27B-alt' };
 
 function routerWith(primary: RoutedModel, fallback?: RoutedModel): ModelRouter {
-  return { route: () => ({ primary, fallback, reason: 'test' }) } as unknown as ModelRouter;
+  // 与真实 ModelRouter 一致：fallback 条目带 isFallbackEntry=true。
+  return {
+    route: () => ({
+      primary,
+      fallback: fallback ? { ...fallback, isFallbackEntry: true } : undefined,
+      reason: 'test',
+    }),
+  } as unknown as ModelRouter;
 }
 
 const judgeRequest = {
@@ -126,6 +134,66 @@ describe('JudgmentCapability', () => {
     mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
     await cap.judge(judgeRequest, { prefer: 'cloud', allowFallback: false });
     expect(mockChat.mock.calls[0][0].model.modelId).toBe('deepseek-flash');
+  });
+
+  it('反向路由 primary=cloud、fallback=local：prefer=local/cloud 各自选中', async () => {
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(fallbackModel, primaryModel) });
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    await cap.judge(judgeRequest, { prefer: 'local', allowFallback: false });
+    expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B');
+
+    mockChat.mockReset();
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    await cap.judge(judgeRequest, { prefer: 'cloud', allowFallback: false });
+    expect(mockChat.mock.calls[0][0].model.modelId).toBe('deepseek-flash');
+  });
+
+  it('双 local 路由下 prefer=cloud 抛错', async () => {
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel, secondLocalModel) });
+    await expect(cap.judge(judgeRequest, { prefer: 'cloud' })).rejects.toThrow('judgment: no cloud model configured');
+    expect(mockChat).not.toHaveBeenCalled();
+  });
+
+  it('路由无 local 时 prefer=local 回落全局 models.local', async () => {
+    const original = getModelConfigRegistry();
+    try {
+      setModelConfigRegistry({
+        getSnapshot: () => ({
+          models: { 'fake-cloud': fallbackModel, local: primaryModel },
+          routes: { judgment: [{ subject: '*', primary: 'fake-cloud', fallback: null }] },
+          default: { primary: 'fake-cloud', fallback: null },
+        }),
+      } as any);
+      const cap = new JudgmentCapability({ modelClient: mockModelClient });
+      mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+      const r = await cap.judge({ ...judgeRequest, subject: 'chinese' }, { prefer: 'local' });
+      expect(r.isCorrect).toBe(true);
+      expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B');
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
+  });
+
+  it('{prefer:local} 未显式 allowFallback 时默认不回退云端', async () => {
+    mockChat.mockRejectedValueOnce(new Error('local down'));
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel, fallbackModel) });
+    await expect(cap.judge(judgeRequest, { prefer: 'local' })).rejects.toThrow('local down');
+    expect(mockChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('换位后归一化 isFallbackEntry（主模型不标 fallback）', async () => {
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel, fallbackModel) });
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    await cap.judge(judgeRequest, { prefer: 'cloud' });
+    expect(mockChat.mock.calls[0][0].model.isFallbackEntry).not.toBe(true);
+
+    mockChat.mockReset();
+    mockChat
+      .mockRejectedValueOnce(new Error('local down'))
+      .mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    await cap.judge(judgeRequest, { prefer: 'local', allowFallback: true });
+    expect(mockChat.mock.calls[0][0].model.isFallbackEntry).not.toBe(true);
+    expect(mockChat.mock.calls[1][0].model.isFallbackEntry).toBe(true);
   });
 
   it('运行时注册表在构造后才设置也生效（不在构造时捕获）', async () => {

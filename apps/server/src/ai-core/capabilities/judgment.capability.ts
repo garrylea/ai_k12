@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { JudgmentRequest, JudgmentResult, RoutedModel, PromptBuildResult } from '../types.js';
+import type { JudgmentRequest, JudgmentResult, RouteResult, RoutedModel, PromptBuildResult } from '../types.js';
 import { timeoutConfig } from '../config.js';
 import { ModelRouter } from '../infra/model-router.js';
 import { getModelConfigRegistry } from '../infra/model-config-registry.js';
@@ -27,7 +27,11 @@ export interface JudgmentCapabilityDeps {
 export interface JudgmentOptions {
   /** auto=按路由 primary→fallback；local=只用本地；cloud=只用云端。 */
   prefer?: 'auto' | 'local' | 'cloud';
-  /** 是否允许 capability 内部自动走 fallback。训练/考试链路传 false，由 judge-core 编排。 */
+  /**
+   * 是否允许 capability 内部自动走 fallback。默认仅 auto 为 true；
+   * local/cloud 默认 false，避免未经同意的云端回退。训练/考试链路可显式传 false，
+   * 由 judge-core 编排。
+   */
   allowFallback?: boolean;
 }
 
@@ -55,7 +59,7 @@ export class JudgmentCapability {
       scene: 'judgment',
       subject: request.subject,
     });
-    const { primary, fallback } = this.pickModels(routeResult, options);
+    const { primary, fallback } = this.pickModels(routeResult, options, request.subject);
 
     const promptResult = await this.promptBuilder.build({
       capability: 'judgment',
@@ -76,8 +80,8 @@ export class JudgmentCapability {
       },
     });
 
-    // primary（默认本地模型）任何失败 -> 回退 fallback（qwen3.8-max）一次，
-    // 除非调用方显式关闭自动 fallback（训练/考试链路由 judge-core 编排）。
+    // primary 任何失败 -> 回退 fallback 一次；allowFallback=false 时不回退
+    // （训练/考试链路由 judge-core 编排）。
     try {
       return await this.callModel(primary, promptResult);
     } catch (primaryErr) {
@@ -93,25 +97,46 @@ export class JudgmentCapability {
     }
   }
 
+  /**
+   * 路由里没有 judgment 学科的 local 条目时（语文/英语路由待 Task 9 补），
+   * 回落到全局 `models.local`——与 JudgeModeService 的兜底口径一致。
+   */
+  private globalLocalModel(subject: JudgmentRequest['subject']): RoutedModel | null {
+    const model = getModelConfigRegistry()?.getSnapshot().models['local'];
+    return model ? { ...model, scene: 'judgment', subject, modelKey: 'local' } : null;
+  }
+
   private pickModels(
-    routeResult: { primary: RoutedModel; fallback?: RoutedModel },
+    routeResult: RouteResult,
     options: JudgmentOptions,
+    subject: JudgmentRequest['subject'],
   ): { primary: RoutedModel; fallback?: RoutedModel } {
     const prefer = options.prefer ?? 'auto';
-    const allowFallback = options.allowFallback !== false;
+    const allowFallback = options.allowFallback ?? (prefer === 'auto');
     const isLocal = (m: RoutedModel) => m.provider === 'local';
+    // 模型被提升/降级换位时要归一化 fallback 标记：账本按 isFallbackEntry 记
+    // llm_call_logs.is_fallback，换位后仍带旧标记会让云端判题被误记为 fallback。
+    const asPrimary = (m: RoutedModel): RoutedModel => {
+      const { isFallbackEntry, ...rest } = m;
+      return rest;
+    };
+    const asFallback = (m: RoutedModel): RoutedModel => ({ ...m, isFallbackEntry: true });
     if (prefer === 'auto') {
-      return { primary: routeResult.primary, fallback: allowFallback ? routeResult.fallback : undefined };
+      return {
+        primary: asPrimary(routeResult.primary),
+        fallback: allowFallback && routeResult.fallback ? asFallback(routeResult.fallback) : undefined,
+      };
     }
     if (prefer === 'local') {
-      const local = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && isLocal(m));
+      const local = [routeResult.primary, routeResult.fallback]
+        .find((m): m is RoutedModel => !!m && isLocal(m)) ?? this.globalLocalModel(subject);
       if (!local) throw new Error('judgment: no local model configured');
       const cloud = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && !isLocal(m));
-      return { primary: local, fallback: allowFallback ? cloud : undefined };
+      return { primary: asPrimary(local), fallback: allowFallback && cloud ? asFallback(cloud) : undefined };
     }
     const cloud = [routeResult.primary, routeResult.fallback].find((m): m is RoutedModel => !!m && !isLocal(m));
     if (!cloud) throw new Error('judgment: no cloud model configured');
-    return { primary: cloud, fallback: undefined };
+    return { primary: asPrimary(cloud), fallback: undefined };
   }
 
   private async callModel(model: RoutedModel, promptResult: PromptBuildResult): Promise<JudgmentResult> {
