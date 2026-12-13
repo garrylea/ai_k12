@@ -2735,8 +2735,10 @@ git commit -m "feat(web): 专项结果页统一自评"
 - **待自评不能先按错 bump**：`handleFinish` 里的 `stillWrongIds` 过滤条件改为
   `return r && !r.isCorrect && !r.failed && r.needsSelfAssess !== true;`
   否则结果页还没自评时，主观题会先被 `bumpTrainingErrorLevels` 提升错题级别。
-- **自评做错仍要补 bump**（保持原内联自评语义）：`handleResultSelfAssess` 里 `assessment === 'incorrect'` 时
-  `await bumpTrainingErrorLevels([entry.errorBookId]).catch(() => {})`（best-effort，不阻断结果页）。
+- **自评做错仍要补 bump + 变式查询**（保持原内联自评语义）：`handleResultSelfAssess` 里 `assessment === 'incorrect'` 时
+  `await bumpTrainingErrorLevels([entry.errorBookId]).catch(() => {})`（best-effort，不阻断结果页），
+  并复用 `handleFinish` 的 `fetchVarPending` 逻辑查该题的变式（bump 端点内部 fire-and-forget 生成变式，不查就永远不弹卡）。
+  把 `handleFinish` 的变式查询/8s 补查抽成 helper。
 - `QuestionRunner` 增加 `deferSelfAssess`。
 - `AnswerResultList` 增加 `onSelfAssess={handleResultSelfAssess}` + `referenceAnswers`（从 `finalResults` 汇总）。
 
