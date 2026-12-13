@@ -317,11 +317,13 @@ export function QuestionRunner({
 
     // P1：回退到已作答的自评题再次提交，会让后端结算撞「已有不同作答/已确认」409。
     // 前端在入口拦住：不发请求、不写失败结果、不 advance，停留本题并提示重做入口。
-    // deferSelfAssess（训练轨延迟到结果页自评）同样受此守卫保护：判题走 fire-and-forget，
-    // 若放行重交，409 会被记成 failed 覆盖原待自评记录，该题就再也自评不了。
+    // deferSelfAssess（训练轨延迟到结果页自评）只拦**真正会走自评结算的记录**：
+    // 判题走 fire-and-forget，若放行自评题重交，409 会被记成 failed 覆盖原待自评记录，
+    // 该题就再也自评不了；客观题重交不触发自评结算，保持既有允许行为。
     // failed:true 是网络/5xx 失败、题从未落库，不能当「已作答」拦住回退重试（spec §1 硬约束 6）。
     const prior = resultsRef.current[question.n];
-    if ((inlineSelfAssess || deferSelfAssess) && prior && !prior.failed) {
+    const priorIsSelfAssess = prior?.method === 'self_assess' || prior?.needsSelfAssess === true;
+    if (prior && !prior.failed && (inlineSelfAssess || (deferSelfAssess && priorIsSelfAssess))) {
       setSubmitBlocked('本题已作答，如需重做请重新进入练习');
       return;
     }

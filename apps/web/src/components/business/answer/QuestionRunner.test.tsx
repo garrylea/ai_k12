@@ -1160,6 +1160,10 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
     { n: '1', text: '第一道自评题', type: 'proof' },
     { n: '2', text: '第二道自评题', type: 'proof' },
   ];
+  const CHOICE_TWO: RunnerQuestion[] = [
+    { n: '1', text: '第一道选择题', type: 'choice', options: [{ label: 'A', text: '选项A' }, { label: 'B', text: '选项B' }] },
+    { n: '2', text: '第二道选择题', type: 'choice', options: [{ label: 'A', text: '选项A' }, { label: 'B', text: '选项B' }] },
+  ];
   const BLOCK_MSG = '本题已作答，如需重做请重新进入练习';
 
   it('回看已自评题可用「下一题」返回，不触发重复提交拦截', async () => {
@@ -1277,6 +1281,39 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
       studentAnswer: '第一题答案', needsSelfAssess: true,
     });
     expect(records['1'].failed).toBeFalsy();
+  });
+
+  it('deferSelfAssess：客观题回看改答案再提交不被拦（重交不触发自评结算）', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({
+      isCorrect: true, method: 'exact',
+    }));
+    render(
+      <QuestionRunner
+        questions={CHOICE_TWO}
+        subjectId={1}
+        draftKeyPrefix="p1-defer-choice"
+        variant="embedded"
+        draftDisabled
+        deferSelfAssess
+        onSubmit={onSubmit}
+        onFinish={() => {}}
+      />,
+    );
+
+    // 第一题选 A 提交 → 进入第二题
+    await user.click(screen.getAllByRole('radio')[0]);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    expect(await screen.findByText('第二道选择题')).toBeTruthy();
+
+    // 回看第一题、改选 B 再提交：客观题重交必须放行
+    await user.click(screen.getByRole('button', { name: '上一题' }));
+    expect(screen.getByText('第一道选择题')).toBeTruthy();
+    await user.click(screen.getAllByRole('radio')[1]);
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('submit-blocked')).toBeNull();
   });
 
   it('judge 返回 409：停留当前题、不 advance、显示提示', async () => {
