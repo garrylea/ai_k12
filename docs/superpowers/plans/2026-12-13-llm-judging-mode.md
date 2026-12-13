@@ -2242,10 +2242,12 @@ export function getJudgeMode(subjectId: number): Promise<JudgeModeStatus> {
   return fetchApi<JudgeModeStatus>(`/training/judge-mode?subjectId=${subjectId}`);
 }
 
+export type JudgeConsentChoice = 'allowed' | 'denied';
+
 export function setJudgeConsent(
-  consent: 'allowed' | 'denied',
-): Promise<{ consent: 'allowed' | 'denied' }> {
-  return fetchApi<{ consent: 'allowed' | 'denied' }>('/training/judge-consent', {
+  consent: JudgeConsentChoice,
+): Promise<{ consent: JudgeConsentChoice }> {
+  return fetchApi<{ consent: JudgeConsentChoice }>('/training/judge-consent', {
     method: 'POST',
     body: JSON.stringify({ consent }),
   });
@@ -2326,6 +2328,8 @@ describe('JudgeConsentHost', () => {
 ```
 ```
 
+> 实现时测试扩展为 9 个：并发 `ensure` 只查一次且两个 promise 都 settle；`getJudgeMode` reject 不弹窗；`choose` 失败保持弹窗 + error + `resolving=false`；点「本轮先自评」resolve 且不再调 `setJudgeConsent`；不可绕过（无关闭按钮、点遮罩不关）；打开聚焦第一个按钮。
+
 - [ ] **Step 3: 实现 store**
 
 `apps/web/src/store/judgeConsentStore.ts`：
@@ -2333,30 +2337,48 @@ describe('JudgeConsentHost', () => {
 ```ts
 import { create } from 'zustand';
 import { getJudgeMode, setJudgeConsent } from '@/services/api';
+import type { JudgeConsentChoice } from '@/services/api';
 
 interface JudgeConsentState {
-  subjectId: number | null;
   open: boolean;
   resolving: boolean;
   error: string | null;
   resolve: (() => void) | null;
   ensure: (subjectId: number) => Promise<void>;
-  choose: (consent: 'allowed' | 'denied') => Promise<void>;
+  choose: (consent: JudgeConsentChoice) => Promise<void>;
+  /** 写入失败后的逃生口：不持久化同意，本轮按自评继续。 */
+  skip: () => void;
 }
 
+/**
+ * 共享 in-flight promise：防重入（双击开始按钮 / StrictMode 双跑）。
+ * 必须在 `ensure` 第一次调用时**同步**赋值——不能等 `getJudgeMode` 返回才赋值，
+ * 否则并发调用会各自发一次请求并互相覆盖 `resolve`。
+ */
+let pending: Promise<void> | null = null;
+
 export const useJudgeConsentStore = create<JudgeConsentState>((set, get) => ({
-  subjectId: null, open: false, resolving: false, error: null, resolve: null,
+  open: false,
+  resolving: false,
+  error: null,
+  resolve: null,
 
   /** 开始专项/考试前调用：需要同意时弹窗并等待选择；查询失败按自评放行。 */
-  ensure: async (subjectId) => {
-    try {
-      const status = await getJudgeMode(subjectId);
-      if (!status.needsConsent) return;
-      set({ subjectId, open: true, error: null });
-      await new Promise<void>((resolve) => set({ resolve }));
-    } catch {
-      // 失败安全：不弹窗、不阻塞；服务端按自评处理
-    }
+  ensure: (subjectId) => {
+    if (pending) return pending;
+    pending = (async () => {
+      try {
+        const status = await getJudgeMode(subjectId);
+        if (!status.needsConsent) return;
+        set({ open: true, error: null });
+        await new Promise<void>((resolve) => set({ resolve }));
+      } catch {
+        // 失败安全：不弹窗、不阻塞；服务端按自评处理
+      } finally {
+        pending = null;
+      }
+    })();
+    return pending;
   },
 
   choose: async (consent) => {
@@ -2364,11 +2386,17 @@ export const useJudgeConsentStore = create<JudgeConsentState>((set, get) => ({
     set({ resolving: true, error: null });
     try {
       await setJudgeConsent(consent);
-      set({ open: false, resolving: false, subjectId: null, resolve: null });
+      set({ open: false, resolving: false, resolve: null });
       resolve?.();
     } catch {
       set({ resolving: false, error: '保存失败，请重试' });
     }
+  },
+
+  skip: () => {
+    const { resolve } = get();
+    set({ open: false, resolving: false, error: null, resolve: null });
+    resolve?.();
   },
 }));
 ```
@@ -2378,26 +2406,46 @@ export const useJudgeConsentStore = create<JudgeConsentState>((set, get) => ({
 `apps/web/src/components/business/JudgeConsentHost.tsx`：
 
 ```tsx
+import { useEffect, useRef } from 'react';
 import { Modal } from '@/components/base';
 import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
-/** 云端判题一次性同意弹窗。不可关闭，必须二选一。 */
+/** 云端判题一次性同意弹窗。不可关闭，必须二选一；写入失败时给出「本轮先自评」逃生口。 */
 export function JudgeConsentHost() {
   const open = useJudgeConsentStore((s) => s.open);
   const resolving = useJudgeConsentStore((s) => s.resolving);
   const error = useJudgeConsentStore((s) => s.error);
   const choose = useJudgeConsentStore((s) => s.choose);
+  const skip = useJudgeConsentStore((s) => s.skip);
+  const firstButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (open) firstButtonRef.current?.focus();
+  }, [open]);
 
   return (
     <Modal open={open} onClose={() => {}}>
-      <div className="space-y-4">
-        <h2 className="text-xl font-semibold text-[var(--text-primary)]">使用云端大模型判题？</h2>
+      <div role="dialog" aria-modal="true" aria-labelledby="judge-consent-title" className="space-y-4">
+        <h2 id="judge-consent-title" className="text-xl font-semibold text-[var(--text-primary)]">
+          使用云端大模型判题？
+        </h2>
         <p className="text-sm leading-[1.7] text-[var(--text-secondary)]">
           本地判题模型未启动。使用云端大模型可以自动判断填空、简答等题目；不使用则由你在结果页对照参考答案自评。该选择只需确认一次。
         </p>
         {error && <p className="text-sm text-[var(--error)]">{error}</p>}
         <div className="flex justify-end gap-3 pt-2">
+          {error && (
+            <button
+              ref={firstButtonRef}
+              type="button"
+              onClick={skip}
+              className="h-10 px-4 rounded-[var(--radius-button)] border border-[var(--bg-subtle)] text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)]"
+            >
+              本轮先自评
+            </button>
+          )}
           <button
+            ref={error ? undefined : firstButtonRef}
             type="button"
             disabled={resolving}
             onClick={() => void choose('denied')}
