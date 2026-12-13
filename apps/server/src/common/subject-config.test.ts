@@ -5,7 +5,6 @@ import {
   isSelfAssessSubject,
   materialPositionFor,
   paperTaskCode,
-  prefersExactBeforeSelfAssess,
   selfAssessSkipsJudging,
   subjectCodeOf,
   targetedSessionModule,
@@ -43,10 +42,6 @@ describe('subject-config 自评口径', () => {
     expect(selfAssessSkipsJudging(5, 'fill_blank')).toBe(false);
     expect(selfAssessSkipsJudging(9, 'short_answer')).toBe(true);
     expect(selfAssessSkipsJudging(1, 'short_answer')).toBe(false);
-  });
-
-  it('只有 4/5/9 先做归一化相等再自评', () => {
-    expect([1, 2, 3, 4, 5, 9].filter(prefersExactBeforeSelfAssess)).toEqual([4, 5, 9]);
   });
 });
 

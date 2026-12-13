@@ -145,7 +145,8 @@ export interface JudgeCoreQuestionInput {
   /** 默认错（2026-11-26 自评事务结算）：主观题路由 1c 先回 isCorrect=false，
    *  由调用方（训练轨，带 sessionUid）在事务里落作答行/错题本/掌握度。
    *  仅 targeted/error_practice 由调用方传 true；exam 永不传。
-   *  置 true 时本服务不写掌握度（finishJudge）、不记连错（trackAnswer），避免重复记账。 */
+   *  **仅自评分支生效**：置 true 时本服务不写掌握度（finishJudge）、不记连错（trackAnswer），
+   *  避免重复记账；模型成功判题时仍照常写掌握度/连错。 */
   defaultIncorrect?: boolean;
 }
 
@@ -213,6 +214,31 @@ export class JudgeCoreService {
   }
 
   /**
+   * 自评出口：发 `self_assess_answered` 并收尾。
+   * `defaultIncorrect=true` 时不 trackAnswer / 不 finishJudge（结算事务负责记账）；
+   * 否则走掌握度回写。两处自评调用点共用，避免语义漂移。
+   */
+  private selfAssessAndFinish(
+    q: QuestionRow,
+    input: JudgeCoreQuestionInput,
+    moduleName: string | null,
+    defaultIncorrect?: boolean,
+  ): JudgeOutput {
+    const out = this.selfAssessOut(q, q.id, defaultIncorrect);
+    this.events?.track({
+      event: 'self_assess_answered', source: 'server', studentId: input.studentId,
+      module: moduleName, refType: 'question', refId: input.questionId,
+      props: { assessment: null },
+    });
+    if (defaultIncorrect) {
+      // 不 trackAnswer（避免把未自评的默认错计进连错）、不 finishJudge
+      // （掌握度交给 settlement 事务按每题 KP 记一次，避免重复写）。
+      return out;
+    }
+    return this.finishJudge(input.studentId, out);
+  }
+
+  /**
    * 模型判题 + 会话级兜底。返回 null 表示应走自评。
    * 本地失败 -> 云端（若已同意且配置）-> 仍失败则标记 self_assess。
    */
@@ -258,7 +284,8 @@ export class JudgeCoreService {
       const r = await call('cloud');
       return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
     } catch (err) {
-      this.logger.warn(`judgment cloud failed (q=${q.id}): ${err}`);
+      // 非本地分支的兜底：可能是云端判题失败，也可能是 cloudAllowed 等辅助调用抛错。
+      this.logger.warn(`judgment failed (mode=${mode}, q=${q.id}): ${err}`);
       this.judgeMode.markDegraded(input.judgeSessionKey, 'self_assess');
       return null;
     }
@@ -375,13 +402,6 @@ export class JudgeCoreService {
       return this.finishJudge(input.studentId, out);
     }
 
-    // 会话级判题模式：本地优先 / 云端 / 自评。无 judgeMode（旧测试/未接线）按自评，
-    // 与「模型不可用降级自评」同一出口。
-    const status = this.judgeMode
-      ? await this.judgeMode.resolve(input.studentId, Number(q.subject_id), input.judgeSessionKey ?? null)
-      : null;
-    const mode: JudgeMode = status?.mode ?? 'self_assess';
-
     let score: number | undefined;
     if (EXACT_ONLY_TYPES.has(q.type)) {
       // 路由 1：choice/multi_choice/true_false -> exact 比对（标签形式固定，可靠）
@@ -396,34 +416,26 @@ export class JudgeCoreService {
       // 语文 fill_blank 也先做归一化短路（2026-12-13）；不等再按会话模式处理。
       isCorrect = true;
       method = 'exact';
-    } else if (mode === 'self_assess') {
-      // 自评模式（或模型不可用降级）：不判对错，参考答案/解析随判题返回。
-      // 埋点：只发 self_assess_answered（自评结果由 recordSelfAssessment 后续产生，
-      // 此时还没有 assessment），不发 answer_submitted。
-      const out = this.selfAssessOut(q, q.id, input.defaultIncorrect);
-      this.events?.track({
-        event: 'self_assess_answered', source: 'server', studentId: input.studentId,
-        module: moduleName, refType: 'question', refId: input.questionId,
-        props: { assessment: null },
-      });
-      if (input.defaultIncorrect) {
-        // 不 trackAnswer（避免把未自评的默认错计进连错）、不 finishJudge
-        // （掌握度交给 settlement 事务按每题 KP 记一次，避免重复写）。
-        return out;
-      }
-      return this.finishJudge(input.studentId, out);
     } else {
+      // 只有非精确分支才解析模式：客观题/全等填空题不做 student_settings 查询与本地探测。
+      // resolve 失败按自评兜底（fail-safe），不打断判题。
+      let mode: JudgeMode = 'self_assess';
+      if (this.judgeMode) {
+        try {
+          mode = (await this.judgeMode.resolve(
+            input.studentId, Number(q.subject_id), input.judgeSessionKey ?? null,
+          )).mode;
+        } catch (err) {
+          this.logger.warn(`judge mode resolve failed (q=${q.id}): ${err}`);
+        }
+      }
+      if (mode === 'self_assess') {
+        return this.selfAssessAndFinish(q, input, moduleName, input.defaultIncorrect);
+      }
       // 模型判题（local/cloud）+ 会话级降级；返回 null 表示降级到自评。
       const judged = await this.judgeModel(q, input, mode);
       if (!judged) {
-        const out = this.selfAssessOut(q, q.id, input.defaultIncorrect);
-        this.events?.track({
-          event: 'self_assess_answered', source: 'server', studentId: input.studentId,
-          module: moduleName, refType: 'question', refId: input.questionId,
-          props: { assessment: null },
-        });
-        if (input.defaultIncorrect) return out;
-        return this.finishJudge(input.studentId, out);
+        return this.selfAssessAndFinish(q, input, moduleName, input.defaultIncorrect);
       }
       isCorrect = judged.isCorrect;
       errorType = judged.errorType;
