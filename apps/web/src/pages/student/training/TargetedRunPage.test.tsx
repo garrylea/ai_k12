@@ -612,6 +612,8 @@ describe('TargetedRunPage 结果页统一自评', () => {
     selfAssessMock.mockReset();
     judgeMock.mockResolvedValue(pendingJudge);
     explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    // sessionId 非空时 handleFinish 会调 complete：给确定性结果，避免误入 needsRetry 分支
+    completeMock.mockResolvedValue({ pointsAwarded: 0, balance: 600, totalEarned: 600, levelUp: null });
     completeSpecialMock.mockResolvedValue({ completed: true });
     recommendMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
     selfAssessMock.mockResolvedValue({});
@@ -866,6 +868,52 @@ describe('按题型分组作答', () => {
 
     expect(judgeMock.mock.calls[0][0].plannedQuestionIds).toHaveLength(5);
     expect(judgeMock.mock.calls[1][0].plannedQuestionIds).toBeUndefined();
+  });
+
+  it('组结果页自评后继续：总结果页保留「已自评」且不再提示自评', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({
+      sessionId: 1,
+      questions: [
+        {
+          questionId: 21, text: '主观题一', type: 'short_answer',
+          options: null, materialText: null, materialUrl: null,
+        },
+        { ...QUESTION, questionId: 22, text: '题目 22' },
+      ],
+      groupSize: 1,
+    }));
+    judgeMock
+      .mockResolvedValueOnce({
+        questionId: 21, isCorrect: null, method: 'self_assess', needsSelfAssessment: true,
+        referenceAnswer: '参考答案', pointsAwarded: 0,
+      })
+      .mockResolvedValueOnce({ ...JUDGED, questionId: 22 });
+
+    renderPage('/student/training/targeted/run?subjectId=1');
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: '我的答案' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    // 第一组结果页：自评
+    expect(await screen.findByText(/做对了还是做错了/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '我做对了' }));
+    await waitFor(() => expect(selfAssessMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('已自评：做对了')).toBeInTheDocument();
+
+    // 继续下一组 → 答完最后一题 → 总结果页
+    fireEvent.click(screen.getByRole('button', { name: '继续下一组' }));
+    await screen.findByText('题目 22');
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+    await screen.findByText('答题结果');
+
+    // groupAccum 必须带上自评结论：总结果页不退回「待自评」
+    expect(screen.getByText('已自评：做对了')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '我做对了' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '我做错了' })).toBeNull();
   });
 
   it('不带 groupSize 的旧 handoff 行为不变：一次做完直接进结果页', async () => {

@@ -312,6 +312,16 @@ export default function TargetedRunPage() {
     setGroupAccum((prev) => (prev[n] ? patch(prev) : prev));
   }, [entryByN, subjectId, mode, sessionUid]);
 
+  // 结果页入参必须引用稳定：AnswerResultList 的 effect 依赖它们，每次渲染新建对象会反复重置。
+  const groupReferenceAnswers = useMemo(
+    () => referenceAnswersFor(groupResult?.answers ?? {}),
+    [referenceAnswersFor, groupResult],
+  );
+  const finalReferenceAnswers = useMemo(
+    () => referenceAnswersFor(finalResults ?? {}),
+    [referenceAnswersFor, finalResults],
+  );
+
   // 批量拉取解析/思路并合并进结果页缓存（整单收尾与组结果页共用）。
   // 解析只影响结果页展示，失败不阻断；先渲染结果页再后台补拉（见 handleFinish 注释）。
   const applyExplanations = useCallback(async (
@@ -417,7 +427,7 @@ export default function TargetedRunPage() {
             initialExplanations={explanations}
             initialApproaches={approaches}
             onSelfAssess={handleResultSelfAssess}
-            referenceAnswers={referenceAnswersFor(groupResult.answers)}
+            referenceAnswers={groupReferenceAnswers}
             headerExtra={(
               <div className="flex flex-wrap items-center gap-4 px-5 py-3 text-sm text-[var(--text-secondary)]">
                 <span>已完成 {groupResult.end}/{questions.length} 题</span>
@@ -476,7 +486,7 @@ export default function TargetedRunPage() {
             initialExplanations={explanations}
             initialApproaches={approaches}
             onSelfAssess={handleResultSelfAssess}
-            referenceAnswers={referenceAnswersFor(finalResults ?? {})}
+            referenceAnswers={finalReferenceAnswers}
             // 发分失败时挂在结果弹窗顶部：可重试的（网络 / award_failed）给出口；
             // 客户端 4xx（token 失效 / 会话被删）重试必然失败，只给诚实说明
             headerExtra={

@@ -1229,6 +1229,56 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
     expect(screen.getByTestId('submit-blocked')).toHaveTextContent(BLOCK_MSG);
   });
 
+  it('deferSelfAssess：回看已答主观题改答案再提交，同样被守卫拦下且保留原记录', async () => {
+    const user = userEvent.setup();
+    const onFinish = vi.fn();
+    const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({
+      isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '参考答案',
+    }));
+    render(
+      <QuestionRunner
+        questions={SA_TWO}
+        subjectId={1}
+        draftKeyPrefix="p1-defer-back"
+        variant="embedded"
+        draftDisabled
+        deferSelfAssess
+        onSubmit={onSubmit}
+        onFinish={onFinish}
+      />,
+    );
+
+    // 第一题提交 → 延迟自评：直接进入第二题，不出现内联自评
+    await user.type(screen.getByRole('textbox'), '第一题答案');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    expect(await screen.findByText('第二道自评题')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '我做对了' })).toBeNull();
+
+    // 回看第一题、改答案再交：必须在入口拦下（否则 409 会把原待自评记录覆盖成 failed）
+    await user.click(screen.getByRole('button', { name: '上一题' }));
+    expect(screen.getByText('第一道自评题')).toBeTruthy();
+    await user.clear(screen.getByRole('textbox'));
+    await user.type(screen.getByRole('textbox'), '改后的答案');
+    const callsBefore = onSubmit.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '提交' }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(callsBefore);
+    expect(screen.getByTestId('submit-blocked')).toHaveTextContent(BLOCK_MSG);
+
+    // 答完第二题收尾：第一题仍保留原始作答与待自评状态，未被失败记录覆盖
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(await screen.findByText('第二道自评题')).toBeTruthy();
+    await user.type(screen.getByRole('textbox'), '第二题答案');
+    await user.click(screen.getByRole('button', { name: '提交' }));
+    await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
+
+    const records = onFinish.mock.calls[0][0] as Record<string, { studentAnswer: string; needsSelfAssess?: boolean; failed?: boolean }>;
+    expect(records['1']).toMatchObject({
+      studentAnswer: '第一题答案', needsSelfAssess: true,
+    });
+    expect(records['1'].failed).toBeFalsy();
+  });
+
   it('judge 返回 409：停留当前题、不 advance、显示提示', async () => {
     const user = userEvent.setup();
     const onFinish = vi.fn();

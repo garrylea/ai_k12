@@ -2,7 +2,7 @@
 // 注意：本组件还会渲染题面/解析等多处 Markdown —— 用例里只放一张图（在学生答案里），
 // 也不展开「查看解析」，否则 getByRole('img') 会命中多个。
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AnswerResultList } from './AnswerResultList';
 
@@ -419,5 +419,35 @@ describe('AnswerResultList 客观题正确答案', () => {
     );
     expect(screen.queryByTestId('result-correct-answer-1')).toBeNull();
     expect(screen.queryByTestId('result-correct-answer-2')).toBeNull();
+  });
+});
+
+describe('AnswerResultList 结果页自评失败反馈', () => {
+  it('onSelfAssess reject：显示错误文案，按钮恢复可重试', async () => {
+    const onSelfAssess = vi.fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce(undefined);
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '简答题' }]}
+        answers={{ '1': {
+          isCorrect: false, method: 'self_assess', studentAnswer: '作答', needsSelfAssess: true,
+        } }}
+        referenceAnswers={{ '1': '参考答案' }}
+        onClose={() => {}}
+        onSelfAssess={onSelfAssess}
+      />,
+    );
+
+    const correct = screen.getByRole('button', { name: '我做对了' });
+    await userEvent.click(correct);
+
+    expect(await screen.findByText('自评提交失败，请重试')).toBeInTheDocument();
+    // 失败后按钮恢复可用，学生可直接重试
+    expect(correct).not.toBeDisabled();
+
+    await userEvent.click(correct);
+    await waitFor(() => expect(onSelfAssess).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText('自评提交失败，请重试')).toBeNull());
   });
 });
