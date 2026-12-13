@@ -190,3 +190,81 @@ class TestToRecords:
         assert rec.approach is None
         assert rec.explanation is None
         assert rec.type is None
+
+
+class TestSelfBuiltStyle:
+    """README --self-built 段 / MinerU 直转的 `1.` + `### 答案` 写法。"""
+
+    def test_裸题号与H3字段小标题(self):
+        doc = parse_answer_doc(
+            "# 试卷\n"
+            "\n"
+            "1.\n"
+            "### 答案\n"
+            "A\n"
+            "### 思路\n"
+            "识记基本单位。\n"
+            "### 解析\n"
+            "电功率单位是瓦特。\n"
+            "\n"
+            "2.\n"
+            "### 答案\n"
+            "B\n"
+            "### 解析\n"
+            "能量转化判断。\n"
+        )
+        assert doc.title == "试卷"
+        assert [i.no for i in doc.items] == [1, 2]
+        it = doc.items[0]
+        assert it.answer == "A"
+        assert it.approach == "识记基本单位。"
+        assert it.explanation == "电功率单位是瓦特。"
+        assert doc.items[1].answer == "B"
+        assert doc.items[1].approach == ""
+
+    def test_字段小标题带冒号(self):
+        doc = parse_answer_doc("# 试卷\n1.\n### 答案：\nD\n### 解析：看开口。\n")
+        assert doc.items[0].answer == "D"
+        assert doc.items[0].explanation == "看开口。"
+
+    def test_两种写法混用(self):
+        doc = parse_answer_doc(
+            "# 试卷：X\n"
+            "## 1\n答案：A\n"
+            "2.\n### 答案\nB\n### 思路\n直接判断\n"
+        )
+        assert [i.no for i in doc.items] == [1, 2]
+        assert doc.items[0].answer == "A"
+        assert doc.items[1].answer == "B"
+        assert doc.items[1].approach == "直接判断"
+
+    def test_多行续写与围栏保留(self):
+        doc = parse_answer_doc(
+            "# 试卷\n"
+            "3.\n"
+            "### 答案\n"
+            "(1) 甲\n"
+            "(2) 乙\n"
+            "### 解析\n"
+            "过程：\n"
+            "```xml\n"
+            "<svg></svg>\n"
+            "```\n"
+        )
+        it = doc.items[0]
+        assert it.answer == "(1) 甲\n(2) 乙"
+        assert "```xml" in it.explanation and "<svg></svg>" in it.explanation
+
+    def test_正文编号列表不当题号(self):
+        # `1. 有正文` 不是裸题号标记，应作为上一字段的续行保留。
+        doc = parse_answer_doc(
+            "# 试卷\n1.\n### 解析\n下列步骤：\n1. 第一步\n2. 第二步\n### 答案\nA\n"
+        )
+        assert [i.no for i in doc.items] == [1]
+        assert doc.items[0].answer == "A"
+        assert "1. 第一步" in doc.items[0].explanation
+        assert "2. 第二步" in doc.items[0].explanation
+
+    def test_裸题号缺答案仍报错(self):
+        with pytest.raises(AnswerDocError, match="第 4 题.*答案"):
+            parse_answer_doc("# 试卷\n4.\n### 思路\n只有思路\n")

@@ -10,8 +10,22 @@
     解析：<内容，可多行>         —— 可选；写入 questions.explanation
     题型：calculation           —— 可选；仅需改标时写
 
+另支持 README `--self-built` 段展示、以及答案 PDF 经 MinerU 直转常见的
+「裸题号 + `###` 字段小标题」写法（字段小标题的冒号可有可无）：
+
+    # 试卷
+    1.
+    ### 答案
+    A
+    ### 思路
+    ...
+    ### 解析
+    ...
+
+两种写法可混用；`1.` 与 `## 1` 都对应 paper_questions.question_no。
+
 多行续接：字段行之后的行（含空行）接续到该字段；空行被保留，字段以
-「下一字段行 / `## 题号` / `---` 分隔线 / 文件结束」结束。围栏代码块
+「下一字段行 / 下一题号 / `---` 分隔线 / 文件结束」结束。围栏代码块
 （```）内的内容原样保留（含空行与缩进），用于内嵌 `<svg>` 图示。
 
 字段名允许 Markdown 强调（LLM 生成的答案文档常见）：`**答案：** A`、
@@ -29,11 +43,16 @@ from answer_records import AnswerRecord, VALID_TYPES
 HEADING_PAPER_RE = re.compile(r"^#\s*试卷(?:[:：]\s*(.+?))?\s*$")
 # 题号兼容 `## 1` 与素材直转出的 `### 1`（只认纯数字标题，带文字的小节标题不算题）。
 HEADING_ITEM_RE = re.compile(r"^#{2,3}\s*(\d+)\s*$")
+# README --self-built / MinerU 直转写法：题号是独立一行 `1.`，字段用 `### 答案`
+# 这类小标题（冒号可有可无）。要求 `1.` 后无正文，避开解析正文里的编号列表。
+NUMBERED_ITEM_RE = re.compile(r"^(\d+)[.、]\s*$")
 # 字段行容忍 Markdown 强调与列表前缀：`**答案：** A` / `**答案**：A` / `- **答案：** A`
 FIELD_RE = re.compile(
     r"^(?:[-*+]\s+)?(?:\*\*|__)?\s*(答案|思路|解析|题型)\s*(?:\*\*|__)?\s*"
     r"[:：]\s*(?:\*\*|__)?\s*(.*)$"
 )
+# `### 答案` / `### 思路` 这类小标题式字段（group 与 FIELD_RE 对齐）。
+HEADING_FIELD_RE = re.compile(r"^#{3,6}\s*(答案|思路|解析|题型)\s*[:：]?\s*(.*)$")
 _HR_RE = re.compile(r"^(---|\*\*\*|___)\s*$")
 _FIELD_ATTR = {"答案": "answer", "思路": "approach", "解析": "explanation"}
 _MULTILINE_FIELDS = ("答案", "思路", "解析")
@@ -95,7 +114,7 @@ def parse_answer_doc(text: str) -> AnswerDoc:
             current, field_name, pending_blanks = None, None, 0
             continue
 
-        m = HEADING_ITEM_RE.match(line)
+        m = HEADING_ITEM_RE.match(line) or NUMBERED_ITEM_RE.match(line)
         if m:
             no = int(m.group(1))
             current = by_no.get(no)
@@ -110,7 +129,7 @@ def parse_answer_doc(text: str) -> AnswerDoc:
         if current is None:
             continue  # 标题前的杂项行忽略
 
-        m = FIELD_RE.match(line)
+        m = FIELD_RE.match(line) or HEADING_FIELD_RE.match(line)
         if m:
             field_name = m.group(1)
             value = _strip_emphasis(m.group(2).strip())
