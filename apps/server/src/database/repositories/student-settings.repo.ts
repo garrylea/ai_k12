@@ -13,7 +13,8 @@ export class StudentSettingsRepository {
       'SELECT cloud_judge_consent FROM student_settings WHERE student_id = ?',
       [studentId],
     );
-    const value = (rows[0] as { cloud_judge_consent?: string } | undefined)?.cloud_judge_consent;
+    const value = (rows[0] as (RowDataPacket & { cloud_judge_consent?: string }) | undefined)
+      ?.cloud_judge_consent;
     return value === 'allowed' || value === 'denied' ? value : 'unasked';
   }
 
