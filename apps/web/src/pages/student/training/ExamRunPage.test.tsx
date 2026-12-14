@@ -36,6 +36,10 @@ vi.mock('@/services/api', async (importOriginal) => {
 });
 
 const sessionMock = vi.mocked(getExamSession);
+// jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
+vi.mock('@/components/business/DraftWhiteboard', () => ({
+  DraftWhiteboard: () => <div data-testid="whiteboard" />,
+}));
 const answerMock = vi.mocked(submitExamAnswer);
 const submitMock = vi.mocked(submitExamSession);
 
@@ -350,5 +354,39 @@ describe('ExamRunPage 续考恢复的同题号小问', () => {
     renderPage();
     await waitFor(() => expect(screen.getByText(/已答 2\/2/)).toBeTruthy());
     expect(screen.queryByText(/已答 1\/2/)).toBeNull();
+  });
+});
+
+describe('ExamRunPage 交卷等待态不显示草稿', () => {
+  beforeEach(() => {
+    sessionMock.mockReset();
+    answerMock.mockReset();
+    submitMock.mockReset();
+    answerMock.mockResolvedValue({ saved: true });
+    sessionMock.mockResolvedValue(SESSION);
+    sessionStorage.setItem('exam:session', JSON.stringify(SESSION));
+  });
+
+  it('末题提交后等待交卷接口返回：「正在交卷」视图不保留草稿面板与入口', async () => {
+    let resolveSubmit!: (value: ExamSummary) => void;
+    submitMock.mockReturnValue(new Promise<ExamSummary>((resolve) => { resolveSubmit = resolve; }));
+
+    renderPage();
+    await waitFor(() => expect(screen.getByText('第 1 题')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '草稿' }));
+    expect(await screen.findByRole('dialog', { name: '草稿' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(screen.getByText('正在交卷，请稍候…')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '草稿' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+
+    await act(async () => {
+      resolveSubmit({ correctCount: 1, totalCount: 1, accuracy: 100 });
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import VariationRunPage from './VariationRunPage';
@@ -37,6 +37,10 @@ vi.mock('@/services/api', async (importOriginal) => {
 });
 // toast 是模块级函数（Toast.tsx）：桩掉它才能断言「只弹一次」
 vi.mock('@/components/base/Toast', () => ({ toast: toastMock }));
+// jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
+vi.mock('@/components/business/DraftWhiteboard', () => ({
+  DraftWhiteboard: () => <div data-testid="whiteboard" />,
+}));
 
 const PATH = '/student/training/variations/run';
 
@@ -368,5 +372,33 @@ describe('VariationRunPage', () => {
     const line = await screen.findByTestId('question-source');
     expect(line).toHaveTextContent('来源：变式练习');
     expect(line).toHaveTextContent('试卷第 12 题');
+  });
+
+  it('等待 AI 判题时不显示草稿面板与入口', async () => {
+    const pending = deferred<Record<string, unknown>>();
+    getTrainingVariations.mockResolvedValue({ variations: [VAR_A] });
+    submitVariationAnswer.mockReturnValue(pending.promise);
+
+    renderPage();
+    await screen.findByText('变式一');
+    fireEvent.click(screen.getByRole('button', { name: '草稿' }));
+    expect(await screen.findByRole('dialog', { name: '草稿' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '4' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(screen.getByText('判题中，请稍候…')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '草稿' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+
+    await act(async () => {
+      pending.resolve({
+        isCorrect: true, method: 'exact', errorType: null, needsSelfAssessment: false,
+        referenceAnswer: null, explanation: null, remainingCount: 0,
+      });
+    });
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
   });
 });

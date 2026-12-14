@@ -180,6 +180,8 @@ export default function PaperPracticeRunPage() {
   const [hints, setHints] = useState<Record<string, string>>({});
   const [currentQ, setCurrentQ] = useState<RunnerQuestion | null>(null);
   const [draftOpen, setDraftOpen] = useState(false);
+  // 末题提交后等待判题（本地大模型可能数秒）：等待页是独立视图，草稿面板与入口必须收起
+  const [judging, setJudging] = useState(false);
   const [runnerKey, setRunnerKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
@@ -774,12 +776,13 @@ export default function PaperPracticeRunPage() {
               onSelfAssess={handleSelfAssess}
               onFinish={(results) => { void handleFinish(results); }}
               onQuestionChange={setCurrentQ}
+              onJudgingChange={setJudging}
             />
             <div className="absolute right-0 top-0">
-              {!draftOpen && <DraftIconButton onClick={() => setDraftOpen(true)} />}
+              {!judging && !draftOpen && <DraftIconButton onClick={() => setDraftOpen(true)} />}
             </div>
           </div>
-          {draftOpen && currentQ && (
+          {!judging && draftOpen && currentQ && (
             <DraftPanel
               questionId={currentQ.n}
               draftKeyPrefix={`paper-practice-${session.sessionId}`}

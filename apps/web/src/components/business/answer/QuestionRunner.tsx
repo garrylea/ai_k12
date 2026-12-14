@@ -4,7 +4,7 @@
 // 不做（YAGNI，父层负责）：庆祝页、bumpErrorLevels、DiscussDrawer、结果列表渲染。
 // 收敛扩展（AnswerModal/CleanupPhase 挂载用）：startIndex / onClose / showPrevButton /
 // headerActions / judgingSlot / modalExtras 均为可选，缺省时行为与扩展前完全一致。
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
@@ -131,6 +131,8 @@ export interface QuestionRunnerProps {
   modalExtras?: ReactNode;
   /** 当前题变化时回调（父层追踪当前题，供页面级草稿抽屉做 key 触发清空）；首次 mount 也触发 */
   onQuestionChange?: (q: RunnerQuestion, idx: number) => void;
+  /** 进入/离开判题等待态时回调：父层据此收起作答期侧栏（如页面级草稿面板）；末题等待期间为 true */
+  onJudgingChange?: (judging: boolean) => void;
   /** 初始作答映射（key = q.n）：续考/恢复场景传入后端已存的作答文本，首次 mount 时写入本地
    *  作答映射（answerByNRef），回看已答题目即恢复。仅在挂载时生效一次。 */
   initialAnswers?: Record<string, string>;
@@ -164,6 +166,7 @@ export function QuestionRunner({
   judgingSlot,
   modalExtras,
   onQuestionChange,
+  onJudgingChange,
   initialAnswers,
 }: QuestionRunnerProps) {
   const [idx, setIdx] = useState(startIndex ?? 0);
@@ -231,6 +234,17 @@ export function QuestionRunner({
   useLayoutEffect(() => {
     if (q) onQuestionChangeRef.current?.(q, idx);
   }, [idx, q]);
+
+  // 判题等待态通知父层（等待页切换为独立视图，作答期草稿等侧栏须收起）；卸载时复位
+  const onJudgingChangeRef = useRef(onJudgingChange);
+  onJudgingChangeRef.current = onJudgingChange;
+  useEffect(() => {
+    const judging = phase === 'judging';
+    onJudgingChangeRef.current?.(judging);
+    return () => {
+      if (judging) onJudgingChangeRef.current?.(false);
+    };
+  }, [phase]);
 
   const requestHint = enableHint ? onRequestHint : undefined;
 

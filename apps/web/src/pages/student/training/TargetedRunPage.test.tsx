@@ -59,6 +59,11 @@ vi.mock('@/services/api', async (importOriginal) => {
 });
 
 const judgeMock = vi.mocked(judgeTraining);
+// jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
+vi.mock('@/components/business/DraftWhiteboard', () => ({
+  DraftWhiteboard: () => <div data-testid="whiteboard" />,
+}));
+
 const completeMock = vi.mocked(completeTrainingSession);
 const completeSpecialMock = vi.mocked(completeSpecialSession);
 const explanationsMock = vi.mocked(getTrainingExplanations);
@@ -962,5 +967,45 @@ describe('按题型分组作答', () => {
     }
     await screen.findByText('答题结果');
     expect(screen.queryByTestId('recommend-featured-slot')).toBeNull();
+  });
+});
+
+describe('专项作答页：等待 AI 判题时不显示草稿', () => {
+  beforeEach(() => {
+    judgeMock.mockReset();
+    completeMock.mockReset();
+    completeSpecialMock.mockReset();
+    explanationsMock.mockReset();
+    getMyPointsMock.mockReset();
+    generateMock.mockReset();
+    recommendMock.mockReset();
+    selfAssessMock.mockReset();
+    explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    completeSpecialMock.mockResolvedValue({ completed: true });
+    recommendMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
+  });
+
+  it('末题提交后停在「判题中」等待本地大模型返回：右侧草稿面板与入口都收起', async () => {
+    const pending = deferred<JudgeResult>();
+    judgeMock.mockReturnValue(pending.promise);
+    seed(null);
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '草稿' }));
+    expect(await screen.findByRole('dialog', { name: '草稿' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(screen.getByText('判题中，请稍候…')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '草稿' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+
+    await act(async () => {
+      pending.resolve(JUDGED);
+    });
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
   });
 });

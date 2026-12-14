@@ -73,8 +73,10 @@ export default function ExamRunPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   /** 已答题号集合（n = String(questionNo)）：续考恢复的 answered + 本地成功提交（Set 去重，重交不重复计数）。 */
   const [answeredNs, setAnsweredNs] = useState<Set<string>>(new Set());
-  // 页面级草稿抽屉：考试中始终可见图标；交卷后（currentQ 不再更新）不渲染抽屉
+  // 页面级草稿抽屉：考试中始终可见图标；交卷等待/结果阶段不渲染抽屉
   const [draftOpen, setDraftOpen] = useState(false);
+  // 末题交卷等待（保存答案 / 等交卷接口）：等待页是独立视图，草稿面板与入口必须收起
+  const [judging, setJudging] = useState(false);
   // 导出 PDF：考试中可打印整卷题干（不带答案，避免开考时泄题）
   const [printOpen, setPrintOpen] = useState(false);
   const [currentQ, setCurrentQ] = useState<RunnerQuestion | null>(null);
@@ -323,6 +325,7 @@ export default function ExamRunPage() {
               // 只会让题号跳号（学生知道该题没进本次考试），不会张冠李戴。
               title={(idx) => `第 ${questions[idx]?.n ?? idx + 1} 题`}
               onQuestionChange={setCurrentQ}
+              onJudgingChange={setJudging}
               initialAnswers={initialAnswers}
               // 家长解锁后的出口：贴标题行最左侧（左上角），图标右侧带「退出」二字。
               // 只在这里给入口——未解锁时学生没有任何可见出口（既有设计）。
@@ -353,7 +356,7 @@ export default function ExamRunPage() {
               onFinish={handleFinish}
             />
           </div>
-          {draftOpen && currentQ && (
+          {!judging && draftOpen && currentQ && (
             <DraftPanel
               questionId={currentQ.n}
               draftKeyPrefix={`exam-${sid}`}
@@ -367,7 +370,7 @@ export default function ExamRunPage() {
             DOM 顺序：草稿这行排在最前，交卷失败层（fixed z-[60]）等浮层才能盖住它。 */}
         <div className="absolute top-4 right-4 flex items-center gap-2">
           <PrintIconButton onClick={() => setPrintOpen(true)} />
-          {!draftOpen && <DraftIconButton onClick={() => setDraftOpen(true)} />}
+          {!judging && !draftOpen && <DraftIconButton onClick={() => setDraftOpen(true)} />}
         </div>
 
         {/* 打印预览：整卷题干与选项，不带答案（考试中不泄露答案） */}

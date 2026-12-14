@@ -68,6 +68,17 @@ const variationsMock = vi.mocked(getTrainingVariations);
 const selfAssessMock = vi.mocked(selfAssessTraining);
 const completeSpecialMock = vi.mocked(completeSpecialSession);
 
+// jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
+vi.mock('@/components/business/DraftWhiteboard', () => ({
+  DraftWhiteboard: () => <div data-testid="whiteboard" />,
+}));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
 const ENTRY: TrainingErrorBookEntry = {
   errorBookId: 9001,
   questionId: 101,
@@ -469,5 +480,43 @@ describe('错题重练来源行', () => {
     ]));
     renderPage();
     expect(await screen.findByTestId('question-source')).toHaveTextContent('来源：答疑录入');
+  });
+});
+
+describe('错题重练：等待 AI 判题时不显示草稿', () => {
+  beforeEach(() => {
+    judgeMock.mockReset();
+    bumpMock.mockReset();
+    explanationsMock.mockReset();
+    variationsMock.mockReset();
+    completeSpecialMock.mockReset();
+    bumpMock.mockResolvedValue(undefined);
+    explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    variationsMock.mockResolvedValue({ variations: [] });
+    completeSpecialMock.mockResolvedValue({ completed: true });
+    sessionStorage.setItem('training:errors', JSON.stringify([ENTRY]));
+  });
+
+  it('末题提交后停在「判题中」等待本地大模型返回：右侧草稿面板与入口都收起', async () => {
+    const pending = deferred<JudgeResult>();
+    judgeMock.mockReturnValue(pending.promise);
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '草稿' }));
+    expect(await screen.findByRole('dialog', { name: '草稿' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(screen.getByText('判题中，请稍候…')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '草稿' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+
+    await act(async () => {
+      pending.resolve(judged({ pointsAwarded: 0 }));
+    });
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
   });
 });

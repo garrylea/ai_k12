@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import RemediationRunPage from './RemediationRunPage';
@@ -30,6 +30,10 @@ vi.mock('@/services/api', async (importOriginal) => {
 });
 // toast 是模块级函数（Toast.tsx）：桩掉它才能断言「只弹一次」
 vi.mock('@/components/base/Toast', () => ({ toast: toastMock }));
+// jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
+vi.mock('@/components/business/DraftWhiteboard', () => ({
+  DraftWhiteboard: () => <div data-testid="whiteboard" />,
+}));
 
 const PATH = '/student/training/remediation/run';
 
@@ -586,5 +590,37 @@ describe('RemediationRunPage', () => {
     await waitFor(() =>
       expect(toastMock).toHaveBeenCalledWith('error', '答案提交失败，请检查网络后重试'),
     );
+  });
+
+  it('等待 AI 判题时不显示草稿面板与入口', async () => {
+    const pending = deferred<RemediationAnswerResult>();
+    getRemediationQuestions.mockResolvedValue({
+      questions: [{ questionId: 11, text: '唯一一题', type: 'fill_blank', options: null }],
+      itemCount: 1,
+      correctCount: 0,
+    });
+    submitRemediationAnswer.mockReturnValue(pending.promise);
+
+    renderPage();
+    await screen.findByText('唯一一题');
+    fireEvent.click(screen.getByRole('button', { name: '草稿' }));
+    expect(await screen.findByRole('dialog', { name: '草稿' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '2' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(screen.getByText('判题中，请稍候…')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '草稿' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+
+    await act(async () => {
+      pending.resolve({
+        isCorrect: true, method: 'exact', errorType: null, needsSelfAssessment: false,
+        referenceAnswer: null, explanation: null, points: null, setCompleted: true, remainingCount: 0,
+      });
+    });
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
   });
 });

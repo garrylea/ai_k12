@@ -1512,3 +1512,31 @@ describe('失败保留作答与成功后清空', () => {
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('我的解答');
   });
 });
+
+describe('判题等待态回调 onJudgingChange', () => {
+  it('末题提交后通知父层进入等待态，卸载时复位', async () => {
+    const pending = deferred<RunnerJudgeOutcome>();
+    const onJudgingChange = vi.fn();
+    const { unmount } = render(
+      <QuestionRunner
+        questions={[{ n: '1', text: '唯一一题', type: 'fill_blank' }]}
+        subjectId={1}
+        draftKeyPrefix="judging-cb"
+        variant="embedded"
+        draftDisabled
+        onSubmit={() => pending.promise}
+        onFinish={() => {}}
+        onJudgingChange={onJudgingChange}
+      />,
+    );
+    expect(onJudgingChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '答案' } });
+    fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    await waitFor(() => expect(onJudgingChange).toHaveBeenLastCalledWith(true));
+    expect(screen.getByText('判题中，请稍候…')).toBeInTheDocument();
+
+    unmount();
+    expect(onJudgingChange).toHaveBeenLastCalledWith(false);
+  });
+});

@@ -53,6 +53,10 @@ const getMyPointsMock = vi.mocked(getMyPoints);
 const explanationsMock = vi.mocked(getTrainingExplanations);
 const recordGroupMock = vi.mocked(recordPaperPracticeGroup);
 const recommendMock = vi.mocked(recommendFeaturedSet);
+// jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
+vi.mock('@/components/business/DraftWhiteboard', () => ({
+  DraftWhiteboard: () => <div data-testid="whiteboard" />,
+}));
 
 function question(overrides: Partial<PaperPracticeQuestion> = {}): PaperPracticeQuestion {
   return {
@@ -495,5 +499,29 @@ describe('PaperPracticeRunPage', () => {
     expect(await screen.findByText('第 1 题')).toBeInTheDocument();
     expect(recordGroupMock).not.toHaveBeenCalled();
     expect(getSessionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('等待 AI 判题时不显示草稿面板与入口', async () => {
+    let resolveJudge!: (value: JudgeResult) => void;
+    judgeMock.mockReturnValue(new Promise<JudgeResult>((resolve) => { resolveJudge = resolve; }));
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    fireEvent.click(screen.getByRole('button', { name: '草稿' }));
+    expect(await screen.findByRole('dialog', { name: '草稿' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(screen.getByText('判题中，请稍候…')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '草稿' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+
+    await act(async () => {
+      resolveJudge(judged());
+    });
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
   });
 });

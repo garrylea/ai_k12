@@ -75,6 +75,8 @@ export default function TargetedRunPage() {
   const [discussQ, setDiscussQ] = useState<RunnerQuestion | null>(null);
   // 页面级草稿抽屉：始终可见图标，切题即清空（草稿不保存）；currentQ 由 QuestionRunner.onQuestionChange 喂
   const [draftOpen, setDraftOpen] = useState(false);
+  // 末题提交后等待判题（本地大模型可能数秒）：等待页是独立视图，草稿面板与入口必须收起
+  const [judging, setJudging] = useState(false);
   // 打印预览：答题态与结果态共用同一个入口
   const [printOpen, setPrintOpen] = useState(false);
   const [currentQ, setCurrentQ] = useState<RunnerQuestion | null>(null);
@@ -597,16 +599,17 @@ export default function TargetedRunPage() {
                   }}
                   onFinish={grouped ? handleGroupFinish : handleFinish}
                   onQuestionChange={setCurrentQ}
+                  onJudgingChange={setJudging}
                   onClose={(answered) => setExitConfirm({ open: true, answered })}
                 />
                 {/* 导出常驻；草稿按钮随面板开合。锚在答题列右上角 → 草稿面板展开时随列左移，不会压住面板收起钮 */}
                 <div className="absolute top-0 right-0 flex items-center gap-2">
                   <PrintIconButton onClick={() => setPrintOpen(true)} />
-                  {!draftOpen && <DraftIconButton onClick={() => setDraftOpen(true)} />}
+                  {!judging && !draftOpen && <DraftIconButton onClick={() => setDraftOpen(true)} />}
                 </div>
               </div>
               {/* DOM 顺序：DraftPanel 必须排在 DiscussDrawer 之前（面板内 canvas 是 absolute，抽屉要盖住它） */}
-              {draftOpen && currentQ && (
+              {!judging && draftOpen && currentQ && (
                 <DraftPanel
                   questionId={currentQ.n}
                   draftKeyPrefix="tp"
