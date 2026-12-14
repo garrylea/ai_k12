@@ -129,6 +129,8 @@ export default function ErrorPracticeRunPage() {
         text: e.questionText,
         type: e.type ?? undefined,
         options: normalizeOptions(e.options),
+        source: e.questionSource || e.source,
+        questionNo: e.questionNo ?? undefined,
       })),
     [entries],
   );

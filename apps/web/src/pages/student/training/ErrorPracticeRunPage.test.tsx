@@ -451,3 +451,23 @@ describe('ErrorPracticeRunPage 结果页统一自评', () => {
     expect(screen.getByText(/已为本次仍错的错题生成 1 道变式练习/)).toBeInTheDocument();
   });
 });
+
+describe('错题重练来源行', () => {
+  it('卷名优先，并与试卷题号同行', async () => {
+    sessionStorage.setItem('training:errors', JSON.stringify([
+      { ...ENTRY, questionSource: '2025 海淀期中', questionNo: 26, source: 'freeform' },
+    ]));
+    renderPage();
+    const line = await screen.findByTestId('question-source');
+    expect(line).toHaveTextContent('来源：2025 海淀期中');
+    expect(line).toHaveTextContent('试卷第 26 题');
+  });
+
+  it('q.source 为空时退回错题本渠道标签', async () => {
+    sessionStorage.setItem('training:errors', JSON.stringify([
+      { ...ENTRY, questionSource: null, questionNo: null, source: 'freeform' },
+    ]));
+    renderPage();
+    expect(await screen.findByTestId('question-source')).toHaveTextContent('来源：答疑录入');
+  });
+});

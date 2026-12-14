@@ -1388,6 +1388,10 @@ export interface TrainingErrorBookEntry {
    * 前端据此显示「做题」标签；2026-11-14 起不再按来源禁选，改看 `answerable`。
    */
   source: string | null;
+  /** 题目出处（questions.source：卷名或渠道串）；与上面的错题本渠道码 source 不同，2026-12-14 */
+  questionSource?: string | null;
+  /** 试卷题号；旧响应可能没有 → 可选 */
+  questionNo?: number | null;
   /** 是否有标准答案（false = 纯图片题/标注失败）：false 时不可进错题练习。2026-11-14 */
   answerable: boolean;
 }
