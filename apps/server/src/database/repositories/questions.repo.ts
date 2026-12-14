@@ -893,7 +893,8 @@ export class QuestionsRepository {
     if (ids.length === 0) return [];
     const placeholders = ids.map(() => '?').join(',');
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT * FROM questions WHERE is_active = 1 AND id IN (${placeholders})`,
+      `SELECT q.*, ${PAPER_QUESTION_NO_SQL} AS question_no FROM questions q
+        WHERE q.is_active = 1 AND q.id IN (${placeholders})`,
       ids,
     );
     return rows as QuestionRow[];

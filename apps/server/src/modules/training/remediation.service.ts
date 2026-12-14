@@ -45,6 +45,8 @@ export interface RemediationQuestionDto {
   text: string;
   type: string;
   options: Array<{ label: string; text: string }> | null;
+  source: string | null;
+  questionNo: number | null;
 }
 
 export interface RemediationQuestionsDto {
@@ -229,6 +231,8 @@ export class RemediationService {
         type: q.type,
         // parseOptions 而非裸 JSON.parse：坏 JSON/非数组一律 null（否则作答页整页 500）
         options: parseOptions(q.options) as Array<{ label: string; text: string }> | null,
+        source: q.source ?? null,
+        questionNo: q.question_no ?? null,
       };
     });
 

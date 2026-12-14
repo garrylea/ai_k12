@@ -573,3 +573,16 @@ describe('QuestionsRepository 按题型专项', () => {
     expect((sql.match(/\?/g) ?? []).length).toBe(params.length);
   });
 });
+
+describe('QuestionsRepository.findByIds 的出处字段', () => {
+  it('SQL 带出 source 与试卷题号', async () => {
+    const pool = mockPool([]);
+    const repo = new QuestionsRepository(pool as any);
+    await repo.findByIds([11, 12]);
+    const [sql] = pool.execute.mock.calls[0];
+    expect(sql).toContain('FROM questions q');
+    expect(sql).toContain('paper_questions pq');
+    expect(sql).toContain('AS question_no');
+    expect(sql).toContain('COALESCE(');
+  });
+});

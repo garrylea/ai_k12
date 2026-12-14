@@ -406,23 +406,25 @@ describe('listQuestions', () => {
     expect(questionsRepo.findByIds).not.toHaveBeenCalled();
   });
 
-  it('只下发未答对的题，选项 JSON 解析后透传', async () => {
+  it('只下发未答对的题，选项 JSON 解析后透传，并带出出处与题号', async () => {
     const { service, remediationRepo, questionsRepo } = harness();
     const options = [{ label: 'A', text: '1' }, { label: 'B', text: '2' }];
     remediationRepo.findItemsBySet.mockResolvedValue([
       makeItem({ id: 901, question_id: 11, is_correct: 0 }),
-      makeItem({ id: 902, question_id: 12, is_correct: 1 }), // 已答对：不下发
+      makeItem({ id: 902, question_id: 12, is_correct: 1 }),
     ]);
     questionsRepo.findByIds.mockResolvedValue([
-      makeQuestion({ id: 11, content: '1+1=?', type: 'choice', options: JSON.stringify(options) }),
+      makeQuestion({ id: 11, content: '1+1=?', type: 'choice', options: JSON.stringify(options),
+        source: '2025 海淀期中', question_no: 26 }),
     ]);
 
     await expect(service.listQuestions(STUDENT_ID)).resolves.toEqual({
-      questions: [{ questionId: 11, text: '1+1=?', type: 'choice', options }],
+      questions: [{ questionId: 11, text: '1+1=?', type: 'choice', options,
+        source: '2025 海淀期中', questionNo: 26 }],
       itemCount: 2,
       correctCount: 1,
     });
-    expect(questionsRepo.findByIds).toHaveBeenCalledWith([11]); // 只查未答对的
+    expect(questionsRepo.findByIds).toHaveBeenCalledWith([11]);
   });
 
   it('options 是坏 JSON → 降级为 null（不抛，否则作答页整页 500）', async () => {
@@ -433,7 +435,8 @@ describe('listQuestions', () => {
     ]);
 
     await expect(service.listQuestions(STUDENT_ID)).resolves.toEqual({
-      questions: [{ questionId: 11, text: '1+1=?', type: 'choice', options: null }],
+      questions: [{ questionId: 11, text: '1+1=?', type: 'choice', options: null,
+        source: null, questionNo: null }],
       itemCount: 1,
       correctCount: 0,
     });
