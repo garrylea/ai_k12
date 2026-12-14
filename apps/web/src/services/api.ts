@@ -2678,7 +2678,7 @@ export interface PaperPracticeStatusItem {
   totalQuestionCount: number;
 }
 
-export type PaperPracticeQuestion = ExamQuestion;
+export type PaperPracticeQuestion = ExamQuestion & { source?: string | null };
 
 export interface PaperPracticeSummary {
   completedQuestionCount: number;

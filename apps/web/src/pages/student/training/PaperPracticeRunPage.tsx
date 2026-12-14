@@ -200,6 +200,7 @@ export default function PaperPracticeRunPage() {
       materialPosition: q.materialPosition ?? null,
       questionNo: q.questionNo,
       subNo: q.subNo,
+      source: q.source ?? undefined,
     })),
     [session],
   );

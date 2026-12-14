@@ -157,6 +157,16 @@ afterEach(() => {
 });
 
 describe('PaperPracticeRunPage', () => {
+  it('逐题显示来源与卷内题号', async () => {
+    getSessionMock.mockResolvedValue(session({
+      questions: [question({ source: '2025 海淀一模', questionNo: 26, subNo: 1 })],
+    }));
+    renderPage();
+    const line = await screen.findByTestId('question-source');
+    expect(line).toHaveTextContent('来源：2025 海淀一模');
+    expect(line).toHaveTextContent('试卷第 26 题(1)');
+  });
+
   it('uses original paper question numbers and submits with paper_practice context', async () => {
     getSessionMock.mockResolvedValue(session({
       questions: [
