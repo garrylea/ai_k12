@@ -1884,6 +1884,9 @@ export interface RemediationQuestion {
   text: string;
   type: string;
   options: Array<{ label: string; text: string }> | null;
+  /** 题目出处（questions.source），2026-12-14 */
+  source?: string | null;
+  questionNo?: number | null;
 }
 
 export interface RemediationQuestionsResult {

@@ -86,6 +86,19 @@ describe('RemediationRunPage', () => {
     expect(await screen.findByText('1+1=?')).toBeInTheDocument();
   });
 
+  it('作答页显示来源与试卷题号', async () => {
+    getRemediationQuestions.mockResolvedValue({
+      questions: [{ questionId: 11, text: '1+1=?', type: 'fill_blank', options: null,
+        source: '2025 海淀期中', questionNo: 26 }],
+      itemCount: 1,
+      correctCount: 0,
+    });
+    renderPage();
+    const line = await screen.findByTestId('question-source');
+    expect(line).toHaveTextContent('来源：2025 海淀期中');
+    expect(line).toHaveTextContent('试卷第 26 题');
+  });
+
   it('空套题跳回训练首页', async () => {
     getRemediationQuestions.mockResolvedValue({ questions: [], itemCount: 0, correctCount: 0 });
 

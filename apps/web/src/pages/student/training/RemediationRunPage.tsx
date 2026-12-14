@@ -117,6 +117,8 @@ export default function RemediationRunPage() {
             text: q.text,
             type: q.type,
             options: q.options ?? undefined,
+            source: q.source ?? undefined,
+            questionNo: q.questionNo ?? undefined,
           }))
         : [],
     [data],
