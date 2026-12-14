@@ -100,8 +100,8 @@ describe('VariationService.listPending', () => {
     expect(h.questionsRepo.findByIds).not.toHaveBeenCalled();
   });
 
-  it('组装题面：errorBookId=original_error_item_id，options parseOptions，绝不下发 answer/explanation', async () => {
-    const h = harness();
+  it('组装题面：errorBookId=original_error_item_id，options parseOptions，带出出处/题号且绝不下发 answer/explanation', async () => {
+    const h = harness({ questions: [makeQuestion({ source: '2025 海淀期中', question_no: 26 })] });
     const r = await h.service.listPending(STUDENT_ID);
     expect(r.variations).toHaveLength(1);
     const v = r.variations[0];
@@ -113,6 +113,8 @@ describe('VariationService.listPending', () => {
       type: 'choice',
       options: [{ label: 'A', text: '1' }, { label: 'B', text: '2' }],
       difficulty: 1,
+      source: '2025 海淀期中',
+      questionNo: 26,
     });
     expect(JSON.stringify(r)).not.toContain('"answer"');
     expect(JSON.stringify(r)).not.toContain('explanation');

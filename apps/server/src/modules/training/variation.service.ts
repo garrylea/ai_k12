@@ -19,6 +19,9 @@ export interface VariationItemDto {
   type: string;
   options: Array<{ label: string; text: string }> | null;
   difficulty: number;
+  /** 题目出处（questions.source），2026-12-14 */
+  source: string | null;
+  questionNo: number | null;
 }
 
 export interface VariationListResult {
@@ -89,6 +92,8 @@ export class VariationService {
         // parseOptions 而非裸 JSON.parse：坏 JSON/非数组一律 null（否则作答页整页 500）
         options: parseOptions(q.options) as Array<{ label: string; text: string }> | null,
         difficulty: p.difficulty,
+        source: q.source ?? null,
+        questionNo: q.question_no ?? null,
       };
     });
     return { variations };
