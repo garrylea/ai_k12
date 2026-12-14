@@ -359,4 +359,14 @@ describe('VariationRunPage', () => {
       expect(toastMock).toHaveBeenCalledWith('error', '答案提交失败，请检查网络后重试'),
     );
   });
+
+  it('变式题显示来源标签与试卷题号', async () => {
+    getTrainingVariations.mockResolvedValue({ variations: [
+      { ...VAR_A, source: 'variation', questionNo: 12 },
+    ] });
+    renderPage();
+    const line = await screen.findByTestId('question-source');
+    expect(line).toHaveTextContent('来源：变式练习');
+    expect(line).toHaveTextContent('试卷第 12 题');
+  });
 });

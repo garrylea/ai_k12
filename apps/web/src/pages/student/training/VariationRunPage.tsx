@@ -118,6 +118,8 @@ export default function VariationRunPage() {
             text: v.text,
             type: v.type,
             options: v.options ?? undefined,
+            source: v.source ?? undefined,
+            questionNo: v.questionNo ?? undefined,
           }))
         : [],
     [data],

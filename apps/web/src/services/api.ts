@@ -1948,6 +1948,9 @@ export interface TrainingVariationItem {
   type: string;
   options: Array<{ label: string; text: string }> | null;
   difficulty: number;
+  /** 题目出处（questions.source），2026-12-14 */
+  source?: string | null;
+  questionNo?: number | null;
 }
 
 export function getTrainingVariations(params?: { errorBookId?: number }): Promise<{
