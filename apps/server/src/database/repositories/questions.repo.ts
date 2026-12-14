@@ -192,7 +192,8 @@ export class QuestionsRepository {
   /** 题中心定位：按主键取在用题目（训练模块用，训练题必来自题库）。 */
   async findById(id: number): Promise<QuestionRow | null> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT * FROM questions WHERE id = ? AND is_active = 1`,
+      `SELECT q.*, ${PAPER_QUESTION_NO_SQL} AS question_no FROM questions q
+        WHERE q.id = ? AND q.is_active = 1`,
       [id],
     );
     return (rows[0] as QuestionRow) ?? null;
@@ -870,7 +871,7 @@ export class QuestionsRepository {
                    OR COALESCE(pk3.code, kp3.code) NOT IN (${rootPlaceholders}))
           )`
       : '';
-    const sql = `SELECT q.* FROM questions q
+    const sql = `SELECT q.*, ${PAPER_QUESTION_NO_SQL} AS question_no FROM questions q
       JOIN question_knowledge_points qkp ON qkp.question_id = q.id
       LEFT JOIN student_hidden_questions shq
         ON shq.question_id = q.id AND shq.student_id = ?

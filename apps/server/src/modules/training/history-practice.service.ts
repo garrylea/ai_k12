@@ -22,6 +22,9 @@ export interface HistoryRunQuestion {
   options: unknown[] | null;
   materialText: string | null;
   materialUrl: string | null;
+  /** 题目出处（questions.source），2026-12-14 */
+  source: string | null;
+  questionNo: number | null;
 }
 
 /** 同类型练习结果：`sessionId` 为 null = 本轮不参与发分（题不够 / 无可用档位 / 建会话失败）。 */
@@ -208,6 +211,8 @@ export class HistoryPracticeService {
             options,
             materialText: null,
             materialUrl: null,
+            source: 'history_practice',
+            questionNo: null,
           });
         } catch (err) {
           this.logger.warn(
@@ -251,6 +256,7 @@ export class HistoryPracticeService {
   private toRunQuestion(q: {
     id: number; content: string; type: string; options: string | null;
     material_text: string | null; material_url: string | null;
+    source?: string | null; question_no?: number | null;
   }): HistoryRunQuestion {
     return {
       questionId: q.id,
@@ -259,6 +265,8 @@ export class HistoryPracticeService {
       options: parseOptions(q.options),
       materialText: q.material_text ?? null,
       materialUrl: q.material_url ?? null,
+      source: q.source ?? null,
+      questionNo: q.question_no ?? null,
     };
   }
 }

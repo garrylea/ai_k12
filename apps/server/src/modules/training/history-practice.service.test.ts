@@ -6,7 +6,7 @@ import { computeContentHash } from '../../common/utils/content-hash.util.js';
 const mkQ = (over: any = {}) => ({
   id: 100, subject_id: 1, type: 'choice', difficulty: 2, content: '题干',
   options: '[{"label":"A","text":"1"}]', answer: 'A', explanation: '解析',
-  material_text: null, is_active: 1, ...over,
+  material_text: null, is_active: 1, source: '2025 海淀期中', question_no: 26, ...over,
 });
 
 function make() {
@@ -31,12 +31,13 @@ function make() {
 }
 
 describe('HistoryPracticeService.loadRedoQuestion', () => {
-  it('返回白名单字段，不含答案', async () => {
+  it('返回白名单字段（含出处/题号），不含答案', async () => {
     const { svc } = make();
     const q = await svc.loadRedoQuestion(100);
     expect(q).toEqual({
       questionId: 100, text: '题干', type: 'choice',
       options: [{ label: 'A', text: '1' }], materialText: null, materialUrl: null,
+      source: '2025 海淀期中', questionNo: 26,
     });
     expect(q).not.toHaveProperty('answer');
     expect(q).not.toHaveProperty('explanation');
@@ -411,6 +412,8 @@ describe('HistoryPracticeService.startSimilar — AI 补题', () => {
       ],
       materialText: null,
       materialUrl: null,
+      source: 'history_practice',
+      questionNo: null,
     }]);
     expect(r.questions[0]).not.toHaveProperty('answer');
     expect(r.questions[0]).not.toHaveProperty('explanation');

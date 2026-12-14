@@ -586,3 +586,24 @@ describe('QuestionsRepository.findByIds 的出处字段', () => {
     expect(sql).toContain('COALESCE(');
   });
 });
+
+describe('QuestionsRepository 的出处字段查询', () => {
+  it('findById 带别名 q 与题号', async () => {
+    const pool = mockPool([]);
+    const repo = new QuestionsRepository(pool as any);
+    await repo.findById(100);
+    const [sql] = pool.execute.mock.calls[0];
+    expect(sql).toContain('FROM questions q');
+    expect(sql).toContain('AS question_no');
+  });
+
+  it('findRandomByKpTypeDifficulty 增列题号且继续走 pool.query', async () => {
+    const pool = mockPool([]);
+    const repo = new QuestionsRepository(pool as any);
+    await repo.findRandomByKpTypeDifficulty(7, 1, 3, 'choice', [2], 5, []);
+    expect(pool.execute).not.toHaveBeenCalled();
+    const [sql] = pool.query.mock.calls[0];
+    expect(sql).toContain('AS question_no');
+    expect(sql).toContain('LIMIT ?');
+  });
+});
