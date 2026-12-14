@@ -49,7 +49,6 @@ beforeEach(() => {
     localAvailable: true,
     cloudConfigured: false,
     cloudModelKey: null,
-    consent: 'unasked',
     needsConsent: false,
     mode: 'local',
   });

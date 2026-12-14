@@ -24,6 +24,7 @@ import {
   type PaperPracticeSummary,
 } from '@/services/api';
 import { parseSubjectId } from '@/constants';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 import { formatPaperQuestionNo, paperQuestionKey } from '@/utils/questionSource';
 import { normalizeOptions } from './normalizeOptions';
 import { usePointsFeedback } from './points-feedback';
@@ -313,7 +314,9 @@ export default function PaperPracticeRunPage() {
     if (bootRef.current) return;
     bootRef.current = true;
     void load();
-  }, [load]);
+    // 作答页挂载不 reset：起始页刚做出的选择应沿用；刷新后 store 为空则重新询问。
+    void useJudgeConsentStore.getState().ensure(subjectId);
+  }, [load, subjectId]);
 
   const handleSubmit = useCallback(async (q: RunnerQuestion, answer: string) => {
     const source = questionById.get(Number(q.n));
@@ -324,6 +327,7 @@ export default function PaperPracticeRunPage() {
       subjectId: session.subjectId,
       studentAnswer: answer,
       source: 'paper_practice',
+      judgeConsent: useJudgeConsentStore.getState().consent ?? undefined,
       sessionUid: session.sessionUid,
       questionOrder: source.questionNo,
     });

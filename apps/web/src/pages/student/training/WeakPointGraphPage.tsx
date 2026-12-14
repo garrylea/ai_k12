@@ -49,6 +49,7 @@ export default function WeakPointGraphPage() {
   const studentId = Number(getAuthItem('userId')) || 0;
   // 云端判题首次开练前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
   const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
 
   // 数学保持既有不带参链接；其它学科每个跳转都必须带上学科，否则会落回数学链路。
   const subjectQuery = subjectId === SUBJECT_MATH ? '' : `?subjectId=${subjectId}`;
@@ -149,6 +150,7 @@ export default function WeakPointGraphPage() {
     setStarting(true);
     setStartNotice(null);
     try {
+      resetJudgeConsent();
       await ensureJudgeConsent(subjectId);
       const res = await startTargetedPractice({
         subjectId,

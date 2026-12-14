@@ -104,6 +104,7 @@ export default function ErrorPracticePage() {
   const subjectQuery = `?subjectId=${subjectId}`;
   // 云端判题首次开练前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
   const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [type, setType] = useState('');
@@ -239,6 +240,7 @@ export default function ErrorPracticePage() {
 
   const startPractice = async () => {
     if (selectedCount === 0) return;
+    resetJudgeConsent();
     await ensureJudgeConsent(subjectId);
     const chosen = entries.filter((e) => isSelectable(e) && selected.has(e.errorBookId));
     // 题单交给 run 页（读后即删），避免 URL 超长

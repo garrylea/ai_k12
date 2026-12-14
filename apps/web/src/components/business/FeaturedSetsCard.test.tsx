@@ -105,7 +105,6 @@ beforeEach(() => {
     localAvailable: true,
     cloudConfigured: false,
     cloudModelKey: null,
-    consent: 'unasked',
     needsConsent: false,
     mode: 'local',
   });
@@ -141,7 +140,6 @@ describe('FeaturedSetsCard', () => {
       localAvailable: true,
       cloudConfigured: true,
       cloudModelKey: 'cloud-default',
-      consent: 'unasked',
       needsConsent: true,
       mode: 'cloud',
     });

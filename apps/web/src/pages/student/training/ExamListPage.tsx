@@ -104,6 +104,7 @@ export default function ExamListPage() {
   const supportsPaperPractice = getTrainingSubject(subjectId)?.supportsPaperPractice === true;
   // 云端判题首次开考/开练前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
   const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
 
   // 筛选条件
   const [year, setYear] = useState('');
@@ -224,8 +225,11 @@ export default function ExamListPage() {
     setStarting(true);
     setStartError(null);
     try {
+      resetJudgeConsent();
       await ensureJudgeConsent(subjectId);
-      const session = await createExamSession(selectedPaper.id, duration);
+      // 会话级同意：开考时一并带给服务端，存到本轮考试会话上
+      const consent = useJudgeConsentStore.getState().consent ?? undefined;
+      const session = await createExamSession(selectedPaper.id, duration, consent);
       // 会话交给 run 页（Task 5 实现），避免 URL 传参
       sessionStorage.setItem('exam:session', JSON.stringify(session));
       navigate(`/student/training/exam/run/${session.sessionId}?subjectId=${subjectId}`);
@@ -240,6 +244,7 @@ export default function ExamListPage() {
     setStarting(true);
     setStartError(null);
     try {
+      resetJudgeConsent();
       await ensureJudgeConsent(subjectId);
       const { sessionId } = await startPaperPractice(selectedPaper.id, practiceBatchSize);
       navigate(`/student/training/paper-practice/run/${sessionId}?subjectId=${subjectId}`);

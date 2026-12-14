@@ -112,7 +112,6 @@ vi.mock('@/services/api', async (importOriginal) => {
       localAvailable: true,
       cloudConfigured: false,
       cloudModelKey: null,
-      consent: 'unasked',
       needsConsent: false,
       mode: 'local',
     }),

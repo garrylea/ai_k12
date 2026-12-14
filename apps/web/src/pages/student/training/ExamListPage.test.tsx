@@ -45,7 +45,6 @@ beforeEach(() => {
     localAvailable: true,
     cloudConfigured: false,
     cloudModelKey: null,
-    consent: 'unasked',
     needsConsent: false,
     mode: 'local',
   });
@@ -153,7 +152,6 @@ describe('ExamListPage 分段练习入口', () => {
       localAvailable: true,
       cloudConfigured: true,
       cloudModelKey: 'cloud-default',
-      consent: 'unasked',
       needsConsent: true,
       mode: 'cloud',
     });
@@ -170,7 +168,8 @@ describe('ExamListPage 分段练习入口', () => {
       useJudgeConsentStore.getState().skip();
     });
 
-    await waitFor(() => expect(createExamSessionMock).toHaveBeenCalledWith(12, 90));
+    // 选择「不允许」后按会话带到考试会话创建请求
+    await waitFor(() => expect(createExamSessionMock).toHaveBeenCalledWith(12, 90, 'denied'));
   });
 
   it('语文不显示分段练习入口', async () => {

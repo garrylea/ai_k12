@@ -97,6 +97,7 @@ export default function TrainingHomePage() {
   const isMath = subjectId === SUBJECT_MATH;
   // 云端判题首次开练前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
   const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
   // 数学保持原 URL（不带参），新学科带 subjectId —— 数学的既有链接/测试逐字不变
   const subjectQuery = isMath ? '' : `?subjectId=${subjectId}`;
   // null = 载入中/失败（显示「--」），不阻塞三卡导航
@@ -181,6 +182,7 @@ export default function TrainingHomePage() {
     if (!latest || featuredOpening) return;
     setFeaturedOpening(true);
     try {
+      resetJudgeConsent();
       await ensureJudgeConsent(subjectId);
       const payload = await openFeaturedSet(latest.publicationId);
       saveFeaturedRunHandoff(payload);

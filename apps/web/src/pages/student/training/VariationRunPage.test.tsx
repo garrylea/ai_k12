@@ -57,7 +57,6 @@ beforeEach(() => {
     localAvailable: true,
     cloudConfigured: false,
     cloudModelKey: null,
-    consent: 'unasked',
     needsConsent: false,
     mode: 'local',
   });
@@ -152,7 +151,11 @@ describe('VariationRunPage', () => {
 
     // 提交载荷是 questionId=88（variationId=501 只作 runner key）
     await waitFor(() =>
-      expect(submitVariationAnswer).toHaveBeenCalledWith({ questionId: 88, studentAnswer: '4' }),
+      expect(submitVariationAnswer).toHaveBeenCalledWith({
+        questionId: 88,
+        studentAnswer: '4',
+        judgeConsent: undefined,
+      }),
     );
     // 先出结果页：不立即离开、也不重拉
     await screen.findByText('答题结果');

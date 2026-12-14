@@ -30,6 +30,7 @@ import { useSessionPointsCompletion } from './session-completion';
 import { newSessionUid } from '@/utils/sessionUid';
 import { SessionPointsRetryNotice } from './SessionPointsRetryNotice';
 import { getTrainingSubject, parseSubjectId, subjectName } from '@/constants';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /** 配置页写入的题单键（读后即删，防止刷新后重复进入旧题单）。 */
 const SESSION_KEY = 'training:targeted';
@@ -140,7 +141,10 @@ export default function TargetedRunPage() {
     // featured 的 uid 来自服务端（openFeaturedSet），原样沿用；普通/重做入口不带这个字段，
     // 继续用 mount 时生成的 uid。交接体解析失败时也不会走到这里（entries 空 → 踢回来源页）。
     if (handoff?.sessionUid) setSessionUid(handoff.sessionUid);
-  }, []);
+
+    // 作答页挂载不 reset：起始页刚做出的选择应沿用；刷新后 store 为空则重新询问。
+    void useJudgeConsentStore.getState().ensure(subjectId);
+  }, [subjectId]);
 
   // 空题单（直接访问 / 解析失败 / 刷新后读不到）：回来源页（练习记录详情 / 配置页）
   useEffect(() => {
@@ -237,6 +241,8 @@ export default function TargetedRunPage() {
         subjectId,
         studentAnswer: answer,
         source: 'targeted',
+        // 会话级云端同意：起始页选择后沿用到本轮作答
+        judgeConsent: useJudgeConsentStore.getState().consent ?? undefined,
         // 会话留痕（后端累加 judged_count）；sessionId 为 null 时不带这个字段
         ...(sessionId != null ? { sessionId } : {}),
         // 三种模式分流：redo 只要「不算分不记录」这一个信号；featured 走完整会话链路但

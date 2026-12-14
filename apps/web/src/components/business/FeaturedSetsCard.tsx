@@ -43,6 +43,7 @@ export default function FeaturedSetsCard() {
   const [openFailed, setOpenFailed] = useState(false);
   // 云端判题首次开题前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
   const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +81,7 @@ export default function FeaturedSetsCard() {
     setOpeningId(item.publicationId);
     setOpenFailed(false);
     try {
+      resetJudgeConsent();
       await ensureJudgeConsent(item.subjectId);
       const payload = await openFeaturedSet(item.publicationId);
       saveFeaturedRunHandoff(payload);

@@ -1436,6 +1436,8 @@ export function judgeTraining(payload: {
   suppressErrorFixPoints?: boolean;
   /** 本轮题单的 questionId 顺序快照（答题历史回放用）；重做不带。 */
   plannedQuestionIds?: number[];
+  /** 本轮是否允许云端大模型判题（会话级，由前端同意弹窗决定）。 */
+  judgeConsent?: JudgeConsentChoice;
 }): Promise<JudgeResult> {
   return fetchApi<JudgeResult>('/training/judge', {
     method: 'POST',
@@ -1447,7 +1449,6 @@ export interface JudgeModeStatus {
   localAvailable: boolean;
   cloudConfigured: boolean;
   cloudModelKey: string | null;
-  consent: 'unasked' | 'allowed' | 'denied';
   needsConsent: boolean;
   mode: 'local' | 'cloud' | 'self_assess';
 }
@@ -1456,15 +1457,6 @@ export type JudgeConsentChoice = 'allowed' | 'denied';
 
 export function getJudgeMode(subjectId: number): Promise<JudgeModeStatus> {
   return fetchApi<JudgeModeStatus>(`/training/judge-mode?subjectId=${subjectId}`);
-}
-
-export function setJudgeConsent(
-  consent: JudgeConsentChoice,
-): Promise<{ consent: JudgeConsentChoice }> {
-  return fetchApi<{ consent: JudgeConsentChoice }>('/training/judge-consent', {
-    method: 'POST',
-    body: JSON.stringify({ consent }),
-  });
 }
 
 export function bumpTrainingErrorLevels(errorBookIds: number[]): Promise<void> {
@@ -1915,6 +1907,7 @@ export interface RemediationAnswerResult {
 export function submitRemediationAnswer(payload: {
   questionId: number;
   studentAnswer: string;
+  judgeConsent?: JudgeConsentChoice;
 }): Promise<RemediationAnswerResult> {
   return fetchApi<RemediationAnswerResult>('/training/remediation/answers', {
     method: 'POST',
@@ -1969,6 +1962,7 @@ export interface VariationAnswerResult {
 export function submitVariationAnswer(payload: {
   questionId: number;
   studentAnswer: string;
+  judgeConsent?: JudgeConsentChoice;
 }): Promise<VariationAnswerResult> {
   return fetchApi<VariationAnswerResult>('/training/variations/answers', {
     method: 'POST',
@@ -2621,10 +2615,14 @@ export function getExamPaperDetail(id: number): Promise<ExamPaperDetail> {
   return fetchApi<ExamPaperDetail>(`/exams/papers/${id}`);
 }
 
-export function createExamSession(paperId: number, durationMinutes: number): Promise<ExamSessionInfo> {
+export function createExamSession(
+  paperId: number,
+  durationMinutes: number,
+  judgeConsent?: JudgeConsentChoice,
+): Promise<ExamSessionInfo> {
   return fetchApi<ExamSessionInfo>('/exams/sessions', {
     method: 'POST',
-    body: JSON.stringify({ paperId, durationMinutes }),
+    body: JSON.stringify({ paperId, durationMinutes, judgeConsent }),
   });
 }
 

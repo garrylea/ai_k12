@@ -50,6 +50,14 @@ vi.mock('@/services/api', async (importOriginal) => {
     getTrainingVariations: vi.fn(),
     selfAssessTraining: vi.fn(),
     completeSpecialSession: vi.fn(),
+    // 作答页挂载即查询判题模式：默认无需同意，别在 jsdom 里真发 fetch
+    getJudgeMode: vi.fn().mockResolvedValue({
+      localAvailable: true,
+      cloudConfigured: false,
+      cloudModelKey: null,
+      needsConsent: false,
+      mode: 'local',
+    }),
   };
 });
 

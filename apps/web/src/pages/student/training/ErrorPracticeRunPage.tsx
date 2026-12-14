@@ -25,6 +25,7 @@ import { normalizeOptions } from './normalizeOptions';
 import { newSessionUid } from '@/utils/sessionUid';
 import { usePointsFeedback } from './points-feedback';
 import { parseSubjectId, subjectName } from '@/constants';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 import { PrintIconButton } from '@/components/business/print/PrintIconButton';
 import { PrintPreview } from '@/components/business/print/PrintPreview';
 
@@ -88,7 +89,10 @@ export default function ErrorPracticeRunPage() {
     // 读后即删：无论内容是否有效都清掉，避免刷新/回退后带着旧题单重复进入
     sessionStorage.removeItem(SESSION_KEY);
     setEntries(parsed);
-  }, []);
+
+    // 作答页挂载不 reset：起始页刚做出的选择应沿用；刷新后 store 为空则重新询问。
+    void useJudgeConsentStore.getState().ensure(subjectId);
+  }, [subjectId]);
 
   // 空题单（直接访问 / 解析失败 / 刷新后读不到）回列表页
   useEffect(() => {
@@ -154,6 +158,7 @@ export default function ErrorPracticeRunPage() {
         subjectId,
         studentAnswer: answer,
         source: 'error_practice',
+        judgeConsent: useJudgeConsentStore.getState().consent ?? undefined,
         sessionUid,
         title: '错题练习',
         questionCount: questions.length,

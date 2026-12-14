@@ -1,16 +1,21 @@
 import { create } from 'zustand';
-import { getJudgeMode, setJudgeConsent } from '@/services/api';
+import { getJudgeMode } from '@/services/api';
 import type { JudgeConsentChoice } from '@/services/api';
 
 interface JudgeConsentState {
   open: boolean;
-  resolving: boolean;
-  error: string | null;
+  /**
+   * 本轮会话的选择。**不落库、不跨会话复用**：开始入口在 ensure 前 reset，
+   * 作答页刷新后 store 为空会重新询问。
+   */
+  consent: JudgeConsentChoice | null;
   resolve: (() => void) | null;
   ensure: (subjectId: number) => Promise<void>;
-  choose: (consent: JudgeConsentChoice) => Promise<void>;
-  /** 写入失败后的逃生口：不持久化同意，本轮按自评继续。 */
+  choose: (consent: JudgeConsentChoice) => void;
+  /** 关闭弹窗并按「不允许」继续本轮（保留给宿主/测试的逃生口）。 */
   skip: () => void;
+  /** 新一轮开始前清空选择（并由下一次 ensure 重新查询判题模式）。 */
+  reset: () => void;
 }
 
 /**
@@ -23,18 +28,18 @@ let pending: Promise<void> | null = null;
 
 export const useJudgeConsentStore = create<JudgeConsentState>((set, get) => ({
   open: false,
-  resolving: false,
-  error: null,
+  consent: null,
   resolve: null,
 
-  /** 开始专项/考试前调用：需要同意时弹窗并等待选择；查询失败按自评放行。 */
+  /** 开始专项/考试/作答页挂载时调用：需要同意时弹窗并等待选择；查询失败按自评放行。 */
   ensure: (subjectId) => {
+    if (get().consent) return Promise.resolve();
     if (pending) return pending;
     pending = (async () => {
       try {
         const status = await getJudgeMode(subjectId);
         if (!status.needsConsent) return;
-        set({ open: true, error: null });
+        set({ open: true });
         await new Promise<void>((resolve) => set({ resolve }));
       } catch {
         // 失败安全：不弹窗、不阻塞；服务端按自评处理
@@ -45,21 +50,17 @@ export const useJudgeConsentStore = create<JudgeConsentState>((set, get) => ({
     return pending;
   },
 
-  choose: async (consent) => {
+  choose: (consent) => {
     const { resolve } = get();
-    set({ resolving: true, error: null });
-    try {
-      await setJudgeConsent(consent);
-      set({ open: false, resolving: false, resolve: null });
-      resolve?.();
-    } catch {
-      set({ resolving: false, error: '保存失败，请重试' });
-    }
+    set({ consent, open: false, resolve: null });
+    resolve?.();
   },
 
   skip: () => {
     const { resolve } = get();
-    set({ open: false, resolving: false, error: null, resolve: null });
+    set({ consent: 'denied', open: false, resolve: null });
     resolve?.();
   },
+
+  reset: () => set({ open: false, consent: null, resolve: null }),
 }));

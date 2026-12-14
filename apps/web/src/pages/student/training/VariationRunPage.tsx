@@ -48,6 +48,7 @@ export default function VariationRunPage() {
   const [discussQ, setDiscussQ] = useState<RunnerQuestion | null>(null);
   // 云端判题首次开始前需要学生同意：弹窗由全局 <JudgeConsentHost /> 渲染
   const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
   const [exitConfirm, setExitConfirm] = useState<{ open: boolean; answered: number }>({
     open: false,
     answered: 0,
@@ -102,8 +103,9 @@ export default function VariationRunPage() {
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
     void load();
+    resetJudgeConsent();
     void ensureJudgeConsent(MATH_SUBJECT_ID);
-  }, [load, ensureJudgeConsent]);
+  }, [load, ensureJudgeConsent, resetJudgeConsent]);
 
   // 必须 useMemo：QuestionRunner 的切题 effect 依赖 questions 身份（同 RemediationRunPage 注释）
   const questions: RunnerQuestion[] = useMemo(
@@ -136,6 +138,7 @@ export default function VariationRunPage() {
         const res: VariationAnswerResult = await submitVariationAnswer({
           questionId: questionIdOf(q.n),
           studentAnswer: answer,
+          judgeConsent: useJudgeConsentStore.getState().consent ?? undefined,
         });
         // needsSelfAssessment=true：res 是 RunnerJudgeOutcome 的结构超集，直接返回合法，
         // runner 会据此渲染自评 UI（落定由 onSelfAssess 的 self-assess 端点完成）
