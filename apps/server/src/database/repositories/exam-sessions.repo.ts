@@ -118,6 +118,18 @@ export class ExamSessionsRepository {
     return result.insertId;
   }
 
+  /**
+   * 续考时更新本次云端判题选择（幂等）。
+   * 开考与续考都会写 judge_consent：前端每次进入考试都带当前选择，
+   * 已有 in_progress 会话必须同步，否则会沿用上一次的选择。
+   */
+  async updateJudgeConsent(sessionId: number, consent: 'allowed' | 'denied'): Promise<void> {
+    await this.pool.execute(
+      `UPDATE exam_sessions SET judge_consent = ? WHERE id = ?`,
+      [consent, sessionId],
+    );
+  }
+
   async findById(id: number): Promise<ExamSessionRow | null> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT * FROM exam_sessions WHERE id = ?`,

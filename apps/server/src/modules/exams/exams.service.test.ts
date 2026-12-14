@@ -10,6 +10,7 @@ const mk = (overrides: any = {}) => ({
   // Task 2（会话生命周期）依赖。
   examSessionsRepo: {
     create: vi.fn().mockResolvedValue(1),
+    updateJudgeConsent: vi.fn().mockResolvedValue(undefined),
     findById: vi.fn().mockResolvedValue(null),
     findInProgressByStudentPaper: vi.fn().mockResolvedValue(null),
     markSubmitted: vi.fn().mockResolvedValue(undefined),
@@ -327,6 +328,43 @@ describe('ExamsService.createSession', () => {
       mkSvc(bad).createSession(1, { paperId: 5, durationMinutes: 30, judgeConsent: 'maybe' as any }),
     ).rejects.toMatchObject({ status: 400 });
     expect(bad.examSessionsRepo.create).not.toHaveBeenCalled();
+  });
+
+  describe('续考写入本次 judgeConsent', () => {
+    const existingWith = (judgeConsent: string | null) => mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findInProgressByStudentPaper: vi.fn().mockResolvedValue(
+          sessionRow({ id: 77, deadline_at: new Date(Date.now() + 300000), judge_consent: judgeConsent }),
+        ),
+      },
+    });
+
+    it('existing allowed + 本次 denied -> 更新为 denied', async () => {
+      const deps = existingWith('allowed');
+      await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 30, judgeConsent: 'denied' });
+      expect(deps.examSessionsRepo.updateJudgeConsent).toHaveBeenCalledWith(77, 'denied');
+      expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
+    });
+
+    it('existing NULL + 本次 allowed -> 更新为 allowed', async () => {
+      const deps = existingWith(null);
+      await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 30, judgeConsent: 'allowed' });
+      expect(deps.examSessionsRepo.updateJudgeConsent).toHaveBeenCalledWith(77, 'allowed');
+    });
+
+    it('existing denied + 本次 allowed -> 更新为 allowed', async () => {
+      const deps = existingWith('denied');
+      await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 30, judgeConsent: 'allowed' });
+      expect(deps.examSessionsRepo.updateJudgeConsent).toHaveBeenCalledWith(77, 'allowed');
+    });
+
+    it('旧客户端不带 judgeConsent -> 不更新既有选择', async () => {
+      const deps = existingWith('allowed');
+      await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 30 });
+      expect(deps.examSessionsRepo.updateJudgeConsent).not.toHaveBeenCalled();
+    });
   });
 });
 

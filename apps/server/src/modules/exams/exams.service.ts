@@ -121,6 +121,13 @@ export class ExamsService {
     const existing = await this.examSessionsRepo.findInProgressByStudentPaper(studentId, dto.paperId);
 
     if (existing) {
+      // 续考同样采用**本次**选择：前端每次开考都会带 judgeConsent，
+      // 不更新会沿用上一次（甚至迁移前的 NULL），导致 allowed/denied 互相错位。
+      if (judgeConsent) {
+        await this.examSessionsRepo.updateJudgeConsent(existing.id, judgeConsent);
+        // 同步内存行：同一请求后续的 finalizeSession（超时自动收卷）要读到新值。
+        existing.judge_consent = judgeConsent;
+      }
       if (this.isExpired(existing)) {
         // 命中的 in_progress 会话已超时：先自动收卷（与 getSession 同语义）再返回
         // status='submitted'（前端 ExamRunPage 据此直接踢结果页），不新建会话
@@ -246,7 +253,7 @@ export class ExamsService {
     // 否则旧结果会覆盖本次新作答。
     const judgeVersion = this.nextJudgeVersion(session.id, q.questionId);
     // 自评（按判题模式：自评模式下主观题不判题）：作答已落库；结果页对照参考答案自评。
-    // 客观题恒走精确判题、不读判题模式——省掉一次 student_settings 查询与本地探测。
+    // 客观题恒走精确判题、不读判题模式——省掉一次本地探测。
     const mode = EXACT_ONLY_TYPES.has(q.type)
       ? ('self_assess' as const)
       : await this.resolveJudgeMode(session);

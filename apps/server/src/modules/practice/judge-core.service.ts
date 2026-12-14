@@ -421,7 +421,7 @@ export class JudgeCoreService {
       isCorrect = true;
       method = 'exact';
     } else {
-      // 只有非精确分支才解析模式：客观题/全等填空题不做 student_settings 查询与本地探测。
+      // 只有非精确分支才解析模式：客观题/全等填空题不做本地探测。
       // resolve 失败按自评兜底（fail-safe），不打断判题。
       let mode: JudgeMode = 'self_assess';
       if (this.judgeMode) {

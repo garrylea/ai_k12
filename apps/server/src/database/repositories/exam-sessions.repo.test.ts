@@ -86,6 +86,20 @@ describe('ExamSessionsRepository.create', () => {
   });
 });
 
+describe('ExamSessionsRepository.updateJudgeConsent', () => {
+  it('续考按会话 id 幂等更新 judge_consent', async () => {
+    const pool = mockPool();
+    const repo = new ExamSessionsRepository(pool as any);
+
+    await repo.updateJudgeConsent(77, 'denied');
+
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('UPDATE exam_sessions SET judge_consent = ?');
+    expect(sql).toContain('WHERE id = ?');
+    expect(params).toEqual(['denied', 77]);
+  });
+});
+
 describe('ExamSessionsRepository.findAnswersWithQuestions', () => {
   it('详情查询带出题库解题思路，供练习记录合并展示', async () => {
     const pool = mockPool([]);

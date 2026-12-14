@@ -8017,10 +8017,12 @@ paths:
       summary: 开考/续考
       description: >-
         开考或续考（student JWT）。durationMinutes 限 10-300 整数
-        （越界/非整数 400）；试卷不存在 404。续考语义：同学生同卷已有
-        in_progress 会话直接返回既有会话（deadlineAt 不变、不重置时长），
-        否则新建（deadline = now + duration）。命中的续考会话已超时则
-        先自动收卷再返回 status='submitted'（不新建）。新建/续考响应同构。
+        （越界/非整数 400）；试卷不存在 404。judgeConsent 在开考与续考时
+        都会写入/更新 exam_sessions.judge_consent：命中已有 in_progress
+        会话时，请求携带该字段会同步更新会话，缺省则保留既有值。续考语义：
+        同学生同卷已有 in_progress 会话直接返回既有会话（deadlineAt 不变、
+        不重置时长），否则新建（deadline = now + duration）。命中的续考会话
+        已超时则先自动收卷再返回 status='submitted'（不新建）。新建/续考响应同构。
       operationId: createExamSession
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -14377,8 +14379,9 @@ components:
           nullable: true
           description: >-
             可选（2026-12-14 会话级）：本次考试的云端判题同意，存入 exam_sessions.judge_consent
-            （NULL=未选择）；非法值 400。本次考试的提交/后台判题/交卷补判都读取该会话值，
-            本地离线时只有 allowed 才走云端，否则自评
+            （NULL=未选择）；非法值 400。开考与续考都会写入/更新该字段；命中已有
+            in_progress 会话时携带本字段会同步更新会话，缺省则保留既有值。
+            本次考试的提交/后台判题/交卷补判都读取该会话值，本地离线时只有 allowed 才走云端，否则自评
 
     ExamSessionCreated:
       type: object
