@@ -7731,7 +7731,8 @@ paths:
       summary: 拉取未答对题目（作答页）
       description: >-
         作答页拉取未答对题目（student JWT，白名单序列化 {questionId, text, type,
-        options}）。options 为 JSON 字符串 parse 后的数组，可为 null（题无选项/坏
+        options, source, questionNo}；source 为题目出处、questionNo 为原试卷题号，
+        2026-12-14）。options 为 JSON 字符串 parse 后的数组，可为 null（题无选项/坏
         JSON）。题目被下线（is_active=0）时直接标对（防套题死锁）；全对时后端
         deleteSet 并返回 {questions: [], itemCount: N, correctCount: N}。
       operationId: getRemediationQuestions
@@ -9784,6 +9785,14 @@ components:
           type: string
           nullable: true
           description: 文章 Markdown 相对地址；materialText 只放题中素材
+        source:
+          type: string
+          nullable: true
+          description: 题目出处（questions.source，卷名或渠道串；可为 null）。2026-12-14 新增。
+        questionNo:
+          type: integer
+          nullable: true
+          description: 该题在原试卷中的题号（可为 null）。2026-12-14 新增。
       required: [questionId, text, type]
 
     StarMapData:
@@ -12703,16 +12712,25 @@ components:
           type: string
           nullable: true
           description: >-
-            错题来源（main_error_books.source）：practice / discuss / exam /
+            错题本渠道码（main_error_books.source）：practice / discuss / exam /
             targeted / error_practice / paper_practice / auxiliary / freeform 等；null = 历史行未记。
             2026-11-14 起 source='freeform' 不再特殊禁选：按 `answerable` 决定能否进
             错题练习/专项；家长端错题列表归 training 档（TRACK_SOURCES.training 含 freeform）。
+            与 questionSource（题目出处）不同。
+        questionSource:
+          type: string
+          nullable: true
+          description: 题目出处（questions.source，卷名或渠道串；可为 null）。2026-12-14 新增。
+        questionNo:
+          type: integer
+          nullable: true
+          description: 该题在原试卷中的题号（paper_questions.question_no，老数据退回 questions.group_order；可为 null）。2026-12-14 新增。
         answerable:
           type: boolean
           description: |
             是否有标准答案（questions.answer 非空）。false = 纯图片题 / 标注失败，
             前端置灰不可勾选；true 可进错题练习、知识点专项。2026-11-14 新增。
-      required: [errorBookId, questionId, questionText, type, level, createdAt, kpIds, options, source, answerable]
+      required: [errorBookId, questionId, questionText, type, level, createdAt, kpIds, options, source, questionSource, questionNo, answerable]
 
     TrainingJudgeRequest:
       type: object
@@ -12867,7 +12885,11 @@ components:
         materialText: { type: string, nullable: true }
         materialUrl: { type: string, nullable: true }
         materialPosition: { type: string, nullable: true }
-      required: [questionId, questionNo, subNo, text, type, options, materialText, materialUrl, materialPosition]
+        source:
+          type: string
+          nullable: true
+          description: 题目出处（questions.source，卷名或渠道串；可为 null）。2026-12-14 新增。
+      required: [questionId, questionNo, subNo, text, type, options, materialText, materialUrl, materialPosition, source]
 
     PaperPracticeSummary:
       type: object
@@ -13308,7 +13330,15 @@ components:
           nullable: true
           description: 选项数组（DB JSON 字符串 parse 后）；题无选项/坏 JSON 时为 null
           items: {}
-      required: [questionId, text, type, options]
+        source:
+          type: string
+          nullable: true
+          description: 题目出处（questions.source，卷名或渠道串；可为 null）。2026-12-14 新增。
+        questionNo:
+          type: integer
+          nullable: true
+          description: 该题在原试卷中的题号（可为 null）。2026-12-14 新增。
+      required: [questionId, text, type, options, source, questionNo]
 
     RemediationAnswerRequest:
       type: object
@@ -13379,7 +13409,15 @@ components:
         difficulty:
           type: integer
           description: 难度（取自原错题行，1-3）
-      required: [variationId, questionId, errorBookId, text, type, options, difficulty]
+        source:
+          type: string
+          nullable: true
+          description: 题目出处（questions.source，卷名或渠道串；可为 null）。2026-12-14 新增。
+        questionNo:
+          type: integer
+          nullable: true
+          description: 该题在原试卷中的题号（可为 null）。2026-12-14 新增。
+      required: [variationId, questionId, errorBookId, text, type, options, difficulty, source, questionNo]
 
     VariationAnswerRequest:
       type: object
