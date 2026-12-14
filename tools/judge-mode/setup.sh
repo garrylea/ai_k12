@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="$ROOT/apps/server/.env"
-SQL="$ROOT/tools/db/migrations/2026-12-13_cloud_judge_consent.sql"
+SQL="$ROOT/tools/db/migrations/2026-12-14_session_judge_consent.sql"
 
 read_env() {
   grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- || true
