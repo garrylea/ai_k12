@@ -2,6 +2,24 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-14 · 云端判题同意改为会话级
+
+**背景**：2026-12-13 的按学生持久化同意（`student_settings.cloud_judge_consent` + `POST /api/training/judge-consent`）被会话级选择取代——同意只对本次训练/考试有效，不落学生设置。**本条覆盖上一条的存储细节**，其余判题模式/降级/自评行为不变。
+
+**后端**：
+- `GET /api/training/judge-mode?subjectId=` 响应改为 `{mode, localAvailable, cloudConfigured, cloudModelKey, needsConsent}`，**不再返回 `consent`**；`mode = localAvailable ? 'local' : 'self_assess'`（准备阶段不读取同意），`needsConsent = !localAvailable && cloudConfigured`（本地离线 + 云端已配置时每次会话都提醒）。
+- 删除 `POST /api/training/judge-consent`、`student_settings.cloud_judge_consent` 与 `StudentSettingsRepository`；新增 `common/utils/judge-consent.util.ts`（`parseJudgeConsent` 严格校验非法值 400，`asJudgeConsent` 读库宽松归一）。
+- 请求体新增 `judgeConsent?: 'allowed' | 'denied'`：`POST /api/training/judge`、`POST /api/training/variations/answers`、`POST /api/training/remediation/answers` 直接使用请求值、不落库；`POST /api/exams/sessions` 存入 `exam_sessions.judge_consent`，本次考试的单题提交/后台判题/交卷补判都读会话值。
+- `JudgeModeService.resolve(subjectId, sessionKey?, consent?)`：本地可用 → `local`；否则仅当 `cloudConfigured && consent==='allowed'` → `cloud`；否则 `self_assess`。会话降级仍优先，降级到 `cloud` 也必须本次已同意。
+
+**迁移**：`tools/db/migrations/2026-12-14_session_judge_consent.sql`（幂等）——`exam_sessions` 新增 `judge_consent VARCHAR(10) DEFAULT NULL`，`student_settings` 删除 `cloud_judge_consent`；`tools/db/schema.sql` 同步。
+
+**前端**：
+- `judgeConsentStore` 只在内存保存 `consent: allowed|denied|null`，无网络写入、无持久化：开始入口 `reset()` 后 `ensure`，作答页挂载时 `ensure`（不 reset，刷新会重新询问）；判题 / 变式 / 补偿 / 开考请求携带 `judgeConsent`。
+- `JudgeConsentHost` 文案不变（标题「是否允许使用云端大模型？」、灰色提示「开启云端大模型会产生费用」、按钮「不允许 / 允许」）；删除写入失败逃生口（无「本轮先自评」）。
+
+**验证**：server 3242、web 2289 用例通过。设计见 `docs/superpowers/specs/2026-12-13-llm-judging-mode-design.md`（§4.1/§4.4/§8/§9 已按会话级修订）。
+
 ## 2026-12-13 · 判题模型路由与结果页统一自评（所有非客观题）
 
 **用户裁决**：所有非客观题优先本地模型判；本地不可用时每次专项/考试开始前提醒学生选择是否允许按学科配置的云端模型（提醒本身是为了让用户及时开启本地模型、避免误用云端产生费用）；仍不可用或拒绝则结果页自评。作答过程不阻塞（取消训练轨一题一判的内联自评），模型结论即最终结论、不允许学生覆盖；考试计分口径不变（主观题不计入客观题正确率/分数）。

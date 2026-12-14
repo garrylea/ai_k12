@@ -1,7 +1,7 @@
 # 判题模型路由与结果页统一自评 - 设计文档
 
 - 日期：2026-12-13
-- 状态：已实施（2026-12-13）
+- 状态：已实施（2026-12-13；2026-12-14 云端同意改为会话级）
 - 关联：PRD §7.5 / §7.6；`docs/constraints/ai-core.md`；`docs/constraints/专项子系统.md`；`docs/API接口与数据流设计文档.md`；`docs/api/openapi.yaml`；`docs/superpowers/specs/2026-09-09-judging-rework-design.md`；`docs/superpowers/specs/2026-11-26-self-assess-default-incorrect-design.md`
 
 ## 1. 背景与目标
@@ -17,7 +17,7 @@
 
 本设计的目标：
 
-1. **所有非客观题**（`fill_blank` / `calculation` / `short_answer` / `proof`）优先由本地模型判对错；本地模型不可用时，经学生一次性同意后使用**按学科配置**的云端判题模型；云端不可用或学生不同意时，自动降级为结果页自评。
+1. **所有非客观题**（`fill_blank` / `calculation` / `short_answer` / `proof`）优先由本地模型判对错；本地模型不可用时，经学生**本次会话**同意后使用**按学科配置**的云端判题模型；云端不可用或学生不同意时，自动降级为结果页自评。
 2. 覆盖所有学科，覆盖题库类训练全部入口（专项 / 错题 / 按题型 / 按板块 / 精选题单 / 变式 / 补偿）与考试。
 3. **作答过程不阻塞**：所有非客观题提交后立即进入下一题；对错与自评统一在结果页完成。删除训练轨的「一题一判」内联自评。
 4. 考试计分口径保持不变：主观题即使被模型判出对错，也不计入客观题正确率/分数。
@@ -27,7 +27,7 @@
 | 决策点 | 结论 |
 |---|---|
 | 题型范围 | 所有非客观题；选择题 / 多选 / 对错题仍走程序比对 |
-| 云端同意粒度 | 按学生账号、服务端持久化；只弹一次 |
+| 云端同意粒度 | **会话级**（2026-12-14 修订）：每次开始提醒，选择随本次会话携带，不落学生设置 |
 | 入口范围 | 题库类训练全部 + 考试；主线课堂练习、自由做题、语文默写/解释/含义、英语背单词不变 |
 | 考试计分 | 保持现有口径：主观题不计入客观题正确率/分数 |
 | 弹窗时机 | 专项 / 考试开始前 |
@@ -48,26 +48,27 @@
 | `exams.service.ts` `summarize` | 主观题靠 `is_correct IS NULL` 识别 | 增加 `objectiveCount`，按题型排除主观题 |
 | `QuestionRunner.tsx` | 训练轨内联自评：提交后停在当前题自评 | 训练页改为 `deferSelfAssess`：提交即下一题，结果页自评 |
 | `AnswerResultList.tsx` | 已支持 `needsSelfAssess` + `onSelfAssess` + `referenceAnswers`（考试结果页在用） | 训练结果页接入同一套 |
-| `student_settings` | 已有主题/字号等设置 | 新增 `cloud_judge_consent` |
+| `exam_sessions` | 考试会话表 | 新增 `judge_consent`（`allowed\|denied\|NULL`，本次考试的选择；2026-12-14） |
 | 后台模型路由 | `llm_routes(scene, subject, primary_model_key, fallback_model_key)`，UI 已支持 judgment + 全部学科 | 作为云端判题模型的唯一配置入口 |
 
 ## 4. 目标行为
 
 ### 4.1 模式决策表
 
-本地模型可用性**全局检测**（不按学科）；云端判题模型**按学科配置**。
+本地模型可用性**全局检测**（不按学科）；云端判题模型**按学科配置**。**同意是会话级的**，不持久化、不跨会话复用。
 
-| 本地模型 | 该学科云端判题模型 | 学生同意状态 | 判题模式 |
+| 本地模型 | 该学科云端判题模型 | 本次会话选择 `judgeConsent` | 判题模式 |
 |---|---|---|---|
 | 在线 | 任意 | 任意 | `local`（本地优先，免费，不弹窗） |
 | 离线 | 已配置 | `allowed` | `cloud`（用该学科配置的云端模型）；**仍弹提醒** |
-| 离线 | 已配置 | `unasked` | 弹提醒；允许 → `cloud`，拒绝 → `self_assess` |
+| 离线 | 已配置 | 未选择 | 弹提醒；允许 → `cloud`，拒绝 → `self_assess` |
 | 离线 | 已配置 | `denied` | `self_assess`；**仍弹提醒** |
 | 离线 | 未配置 | 任意 | `self_assess`，不弹 |
 
-- 弹窗目的是**提醒用户本地模型没开**、及时开启并避免误用云端产生费用，因此「本地离线 + 云端已配置」时**每次专项/考试都提醒**，与上次同意状态无关；同意状态只决定用户在弹窗里选择后走云端还是自评。
-- 用户可能在弹窗出现后才启动本地模型：选择允许/不允许后服务端会清掉本地探测缓存，下一次判题重新探测；本地一旦可用即走本地（即使 consent=allowed）。
-- 弹窗出现在专项 / 考试**开始前**；未作出选择前不开始作答。
+- 弹窗目的是**提醒用户本地模型没开**、及时开启并避免误用云端产生费用，因此「本地离线 + 云端已配置」时**每次专项/考试都提醒**，与上次会话的选择无关；选择只决定本次会话走云端还是自评。
+- **无持久化**：`GET judge-mode` 准备阶段只探测本地、给出 `mode = localAvailable ? 'local' : 'self_assess'` 与 `needsConsent`；`cloud` 在真正判题时由请求携带的 `judgeConsent` 决定。`resolve(subjectId, sessionKey?, consent?)`：本地可用 → `local`；否则仅当 `cloudConfigured && consent==='allowed'` → `cloud`；否则 `self_assess`（会话降级仍优先）。
+- 用户可能在弹窗出现后才启动本地模型：每次判题都会重新探测本地（30s 缓存，判题失败失效）；本地一旦可用即走本地（即使 `judgeConsent=allowed`）。
+- 弹窗出现在专项 / 考试**开始前**；未作出选择前不开始作答。作答页刷新后内存选择丢失、会重新询问。
 - 如果本次题单已知不包含任何非客观题，可以不弹窗（可选优化）；未知时按需要弹。
 
 ### 4.2 本地模型检测
@@ -105,18 +106,20 @@
 - seed 脚本只**插入缺失**的 `judgment` 路由，不覆盖管理员已改过的云端模型。
 - 模型是否真的可用（余额/网络）不做预检：首次调用失败即按 §4.5 降级。
 
-### 4.4 云端同意
+### 4.4 云端同意（会话级，2026-12-14 修订）
 
-- 存储：`student_settings.cloud_judge_consent`，取值 `unasked | allowed | denied`，默认 `unasked`。
+- **不存储、不设端点**：不写 `student_settings`，也没有 `POST /api/training/judge-consent`；前端 `judgeConsentStore` 只在内存保存本次会话的选择（`allowed | denied | null`）。
 - 弹窗文案（无 emoji、无装饰）：
 
   > **是否允许使用云端大模型？**
   > 开启云端大模型会产生费用
   > [不允许] [允许]
 
-- 弹窗不可通过点遮罩 / Esc 关闭；必须二选一才能开始。
-- 同意状态是学生账号级；换设备、换浏览器、换 PC App 都生效。
-- 没有学生端设置入口；需要改回时由管理员在数据库重置该字段（本次不做后台 UI）。
+- 弹窗不可通过点遮罩 / Esc 关闭；必须二选一才能开始。没有写入失败逃生口（选择不落库，无需重试）。
+- 选择的作用域：
+  - **训练 / 变式 / 补偿**：随每次判题请求携带 `judgeConsent`（`POST /training/judge`、`POST /training/variations/answers`、`POST /training/remediation/answers`），服务端只读请求值、不读库。
+  - **考试**：`POST /api/exams/sessions` 接受 `judgeConsent` 并存入 `exam_sessions.judge_consent`；本次考试的提交、后台判题、交卷补判都读取该会话值。
+- 前端接线：**开始入口**（专项配置、错题、薄弱点图、考试列表、精选题单、变式/补偿开始）先 `reset()` 再 `ensure(subjectId)`；**作答页**（变式/补偿等可直接进入的 run 页面）挂载时 `ensure(subjectId)` 但**不 reset**——刷新后 store 为空会重新询问（这是预期）。
 - 同意只覆盖「判题」，不改变错题解析生成等其它云端调用。
 
 ### 4.5 会话级降级
@@ -133,8 +136,9 @@
 | 变式 | `variation:<studentId>` |
 | 补偿套题 | `remediation:<studentId>:<setId>` |
 
+- **同意与降级的交互**：降级只决定「本会话允许用哪个模型」，不绕过同意——`local` 失败后只有在**本次请求 `judgeConsent==='allowed'` 且该学科配置了云端模型**时才允许切 `cloud`；未同意一律 `self_assess`。`resolve(subjectId, sessionKey, consent)` 中会话降级优先于实时探测：降级为 `self_assess` 直接自评，降级为 `cloud` 仍需 `cloudConfigured && consent==='allowed'`。
 - 失败处理（**由 judge-core 编排，capability 内部 fallback 在这条链路关闭**；调用 `judgment.judge(..., { allowCloudFallback: false })`）：
-  - `local` 失败 → 标记探测缓存离线 60s；若云端已同意且配置了云端模型，本会话切 `cloud` 重试一次；成功则标记本会话 `cloud`、后续都用云端，失败则切 `self_assess`。
+  - `local` 失败 → 标记探测缓存离线 60s；若**本次已同意**且配置了云端模型，本会话切 `cloud` 重试一次；成功则标记本会话 `cloud`、后续都用云端，失败则切 `self_assess`。
   - `cloud` 失败 → 本会话切 `self_assess`。
   - 任何 `self_assess` 降级 → 当前题与后续题都返回 `needsSelfAssessment: true`（结果页自评），**不再抛 503**。
   - 如果保留 capability 的内部 fallback，本地失败会被它吞掉、judge-core 看到的仍是成功，导致「会话不切 cloud / 探测缓存不失效」——这正是必须关闭内部 fallback 的原因。
@@ -146,7 +150,7 @@
 
 新增内部入参 `judgeSessionKey?: string`（由调用方从 sessionUid/sessionId/来源派生，**不接受客户端任意值直接作为权限边界**）。
 
-每题判题前解析模式（`JudgeModeService.resolve(subjectId, judgeSessionKey)`）。路由顺序：
+每题判题前解析模式（`JudgeModeService.resolve(subjectId, judgeSessionKey, judgeConsent)`，`judgeConsent` 来自本次请求体，缺省视为未选择、只在本地可用时判题）。路由顺序：
 
 1. 空答案守卫：不变（`unanswered`，不计对错）。
 2. `choice` / `multi_choice` / `true_false`：不变（`exact`）。
@@ -168,6 +172,7 @@
 
 ### 5.2 考试
 
+- 同意在 `POST /api/exams/sessions` 时随请求提交，存入 `exam_sessions.judge_consent`（`allowed | denied | NULL`）；单题提交、后台判题、交卷补判都从该会话行读取（`asJudgeConsent` 宽松归一，脏值按未选择），不再读取任何学生设置。
 - 会话判题模式：
   - 模式 `self_assess` → `short_answer` / `proof` 直接自评；`fill_blank` / `calculation` **仍进 `judgeQuestion` 先归一化判等**，相等判 `exact`、不等才自评（保留程序判等，避免「化学填空逐字相同也不判」）；
   - 模式 `local` / `cloud` → 全部非客观题进判题。
@@ -225,16 +230,14 @@
 - 一组只有一道题时，组结果页就在这道题之后出现，行为自然一致。
 - 结果页的「待自评」使用现有钟表图标与「我做对了 / 我做错了」按钮；不新增视觉。
 
-### 6.3 开始前的云端同意
+### 6.3 开始前的云端同意（会话级）
 
-- 统一封装 `ensureJudgeConsent(subjectId)`（服务层 + 全局弹窗），各入口在开始前调用：
-  - `TargetedConfigPage` 的各 start 分支；
-  - `ErrorPracticePage` / `WeakPointGraphPage`；
-  - `ExamListPage` 的开始考试 / 分段练习；
-  - `TrainingHomePage` 的精选题单 open；
-  - `VariationRunPage` / `RemediationRunPage` 进入页面时。
-- `GET judge-mode` 返回 `needsConsent=false` 时直接放行；`true` 时弹窗，选择后调用 `POST judge-consent` 再继续。
-- 弹窗不可关闭，必须二选一。
+- 前端 `judgeConsentStore` 内存保存 `consent: 'allowed' | 'denied' | null`，配合全局 `JudgeConsentHost` 弹窗；**无网络写入、无持久化**。
+- 统一封装 `ensure(subjectId)` / `reset()`：
+  - **开始入口**先 `reset()` 再 `ensure(subjectId)`：`TargetedConfigPage` 的各 start 分支、`ErrorPracticePage` / `WeakPointGraphPage`、`ExamListPage` 的开始考试 / 分段练习、`TrainingHomePage` 的精选题单 open、`VariationRunPage` / `RemediationRunPage` 的开始动作。
+  - **可直接进入的作答页**挂载时 `ensure(subjectId)`，**不 reset**；刷新后 store 为空会重新询问。
+- `GET judge-mode` 返回 `needsConsent=false` 时直接放行；`true` 时弹窗，选择写入内存 store 后继续，并把 `consent` 作为 `judgeConsent` 随后续判题 / 开考请求携带。
+- 弹窗不可关闭，必须二选一；无「本轮先自评」等写入失败逃生口。
 - 不增加常驻状态条或模式标识（页面只显示对用户有实际作用的内容）。
 
 ## 7. 提示词
@@ -259,34 +262,24 @@
   "localAvailable": false,
   "cloudConfigured": true,
   "cloudModelKey": "gemini-3.1-pro",
-  "consent": "unasked",
   "needsConsent": true,
   "mode": "self_assess"
 }
 ```
 
-- `mode`：`local` | `cloud` | `self_assess`；`needsConsent=true` 时按 `self_assess` 返回，待选择后重取。
+- `mode`：`local` | `cloud` | `self_assess`；准备阶段只返回 `local`（本地可用）或 `self_assess`（本地不可用），`cloud` 在真正判题时由请求携带的 `judgeConsent` 决定。
+- **响应不含 `consent`**（2026-12-14）；`needsConsent=true` 表示本地离线 + 云端已配置，每次会话都提醒。
 - `cloudModelKey` 仅用于调试/后台核对，前端不展示。
 
-`POST /api/training/judge-consent`（学生 JWT，200）
-
-```json
-{ "consent": "allowed" }
-```
-
-响应：
-
-```json
-{ "consent": "allowed" }
-```
-
-- `consent` 只允许 `allowed` | `denied`。
-- 同意是学生级、`mode` / `cloudConfigured` 是学科级，POST 不返回 `mode`；前端同意后不需要 mode（作答不阻塞，结果页兜底）。如确需展示，重新 `GET judge-mode?subjectId=`。
-- 状态迁移类 POST 显式 `@HttpCode(200)`（CLAUDE.md 规则）。
-- 服务端按 `student_settings` upsert；重复调用幂等。
+**已删除**：`POST /api/training/judge-consent`、`student_settings.cloud_judge_consent` 与 `StudentSettingsRepository`（同意改为会话级，不再有服务端写入端点）。
 
 ### 8.2 行为变更（路径不变）
 
+- 请求体新增会话级 `judgeConsent?: 'allowed' | 'denied'`（非法值 400，缺省/`null` = 未选择）：
+  - `POST /api/training/judge`（训练判题）
+  - `POST /api/training/variations/answers`（变式逐题提交）
+  - `POST /api/training/remediation/answers`（补偿逐题提交）
+  - `POST /api/exams/sessions`（开考/续考；存入 `exam_sessions.judge_consent`，本次考试后续提交/判题/交卷都用它）
 - `POST /api/training/judge`、`POST /api/exams/sessions/:id/answers` 等判题端点：模型不可用时不再 503，改为该题 `needsSelfAssessment` / 结果页自评。
 - 考试汇总新增 `objectiveCount` 字段。
 - `docs/API接口与数据流设计文档.md` 与 `docs/api/openapi.yaml` 必须同步（端点、字段、错误语义）。
@@ -295,21 +288,25 @@
 ## 9. 数据与迁移
 
 ```sql
--- tools/db/migrations/2026-12-13_cloud_judge_consent.sql（幂等）
+-- tools/db/migrations/2026-12-14_session_judge_consent.sql（幂等）
+ALTER TABLE exam_sessions
+  ADD COLUMN judge_consent VARCHAR(10) DEFAULT NULL
+  COMMENT 'allowed|denied；本次考试云端判题选择；NULL=未选择' AFTER subject_id;
+
 ALTER TABLE student_settings
-  ADD COLUMN cloud_judge_consent VARCHAR(10) NOT NULL DEFAULT 'unasked'
-  COMMENT 'unasked|allowed|denied：云端判题一次性同意';
+  DROP COLUMN cloud_judge_consent;  -- 旧的一次性按学生同意，已废弃
 ```
 
-- 列已存在则跳过（information_schema 检查 + PREPARE，镜像 `2026-11-26_special_answer_self_assess_state.sql`）。
-- 同步更新 `tools/db/schema.sql` 的 `student_settings`。
-- 不新增表；会话降级不落库。
+- 两段 DDL 都以 `information_schema.COLUMNS` + `PREPARE` 守卫幂等（列已存在/已不存在时跳过）。
+- 同步更新 `tools/db/schema.sql`：`exam_sessions` 增列、`student_settings` 删列。
+- 不新增表；训练/变式/补偿的同意随请求携带，不落库；会话降级也不落库。
 - `llm_routes` 的 judgment 路由补齐用 seed 脚本（只插入缺失行）。
 
 ## 10. 考试计分口径（保持现状）
 
 `ExamsService.summarize` 增加 `objectiveCount`，并按题目类型排除主观题：
 
+- 本场考试的判题模式由 `exam_sessions.judge_consent`（开考时写入的会话级选择）解析，交卷补判与结果页自评沿用同一会话值；
 - `subjectiveTypes = short_answer | proof`；
 - `subjectiveCount`（现有语义）= `is_correct IS NULL` 且非 `no_standard_answer` 的题数（待自评）；
 - `objectiveCount` = 有定论（`is_correct IS NOT NULL`）且非主观题型的题数；
@@ -324,7 +321,7 @@ ALTER TABLE student_settings
 - 本地探测失败：静默（debug 日志），按离线处理。
 - 模型判题失败：`warn` 日志（学科、题号、模式、错误摘要），降级自评；不返回 503。
 - 云端未配置：`debug` 日志；按自评处理。
-- 同意状态读取失败：按 `unasked` 处理但**不弹窗**，本题按自评（失败安全），记 warn。
+- 同意缺失/脏值：请求缺省或非 `allowed|denied` 的 `judgeConsent` 视为未选择（请求体非法值 400；读库脏值由 `asJudgeConsent` 宽松归一为 `undefined`），本题按自评（失败安全）。
 - 降级状态仅在内存；进程重启后重试模型一次，可接受。
 - 不新增埋点事件；自评仍发既有 `self_assess_answered`。降级只记服务端日志。
 
@@ -332,11 +329,12 @@ ALTER TABLE student_settings
 
 ### 后端
 
-- `JudgeModeService`：本地在线/离线 × 云端配置/未配置 × 同意三态；probe 缓存与失败失效；降级状态读写与 TTL。
+- `JudgeModeService`：本地在线/离线 × 云端配置/未配置 × 本次请求 `judgeConsent` 三态（`allowed`/`denied`/缺省）；`status` 不返回 `consent`；probe 缓存与失败失效；降级状态读写与 TTL，降级 `cloud` 仍需本次同意。
 - `JudgmentCapability`：`prefer=local/cloud/auto`；`allowCloudFallback=false` 时不调云端；主/备模型选择按学科；语文/英语/物化道模板解析。
 - `JudgeCoreService.judgeQuestion`：四种题型 × 三种模式；fill_blank 全等短路；模型失败降级返回 `needsSelfAssessment`（不再 503）；`judgeForPractice` 回归不变。
 - `ExamsService`：`shouldSelfAssess` 模式化；后台判题失败落自评；交卷未作答主观题自评；`summarize` 的 `objectiveCount` 与主观题排除；模型判过的主观题不影响客观正确率。
-- `student_settings` 同意读写与迁移幂等。
+- 请求体 `judgeConsent` 校验：合法值透传、非法值 400、缺省不带；考试开考写入 `exam_sessions.judge_consent`，提交/交卷读取会话值。
+- 迁移幂等：`2026-12-14_session_judge_consent.sql` 加列/删列可重复执行。
 - 模型路由 seed：只插入缺失 judgment 行，不覆盖已有云端模型。
 
 ### 前端
@@ -344,7 +342,7 @@ ALTER TABLE student_settings
 - `QuestionRunner`：`deferSelfAssess` 下非客观题不弹内联自评、立即下一题，记录 `needsSelfAssess`。
 - 训练各结果页：待自评项展示参考答案与「我做对了/我做错了」，自评后状态/统计更新。
 - 变式/补偿新增结果阶段的完成与自评。
-- 同意弹窗：`needsConsent=false` 不弹；`true` 时不可关闭、二选一后继续；拒绝后走自评。
+- 同意弹窗：`needsConsent=false` 不弹；`true` 时不可关闭、二选一后继续；选择只存内存、开始入口 `reset` 后重新询问、作答页刷新会重新询问；拒绝后走自评。
 - 回归：主线课堂练习内联自评、考试结果页自评、语文专项、英语背单词不变。
 
 ### 手工联调
@@ -358,12 +356,12 @@ ALTER TABLE student_settings
 ## 13. 发布与回滚
 
 - 交付一条命令：`bash tools/judge-mode/setup.sh`
-  - 应用 `2026-12-13_cloud_judge_consent.sql`（幂等）；
+  - 应用 `2026-12-14_session_judge_consent.sql`（幂等：`exam_sessions` 加 `judge_consent`、`student_settings` 删 `cloud_judge_consent`）；
   - 运行 `npx tsx src/scripts/seed-judgment-routes.ts`（upsert `models.local` + 只插入缺失 judgment 路由，幂等，不覆盖管理员已改的云端模型）；
   - 调用 `bash tools/services.sh restart`（构建 + 重启，改完即生效）。
 - 回滚：
   - 代码回滚到上一版本；
-  - 新增列可保留（默认 `unasked`，旧代码不读）；
+  - 新增列 `exam_sessions.judge_consent` 可保留（默认 NULL，旧代码不读）；被删的 `student_settings.cloud_judge_consent` 不回填（旧代码缺列会报错，回滚代码需同时保留/补回该列，或在回滚前手工加回默认值 `'unasked'`）；
   - judgment 路由不删除（旧代码只用 math 路由，不受多余行影响）。
 
 ## 14. 风险与限制

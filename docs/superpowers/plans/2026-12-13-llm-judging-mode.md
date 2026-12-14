@@ -8,6 +8,8 @@
 
 **Tech Stack:** NestJS + TypeScript ESM + Vitest（server）；React 19 + Zustand + Vitest（web）；MySQL 8；Mustache prompts；SSE 不涉及。
 
+> **⚠️ 实施后修订（2026-12-14，云端同意改为会话级，覆盖本计划中的存储/端点细节）**：本计划 Task 1/Task 8/Task 10 里按学生持久化的方案**已废弃**——`student_settings.cloud_judge_consent`、`StudentSettingsRepository.cloud_judge_consent` 与 `POST /api/training/judge-consent` 均已删除；`GET /training/judge-mode` 不再返回 `consent`。现行实现：`judgeConsent?: 'allowed'|'denied'` 随 `POST /training/judge`、`POST /training/variations/answers`、`POST /training/remediation/answers` 请求携带（训练/变式/补偿不落库），`POST /api/exams/sessions` 接受后存入 `exam_sessions.judge_consent` 供本场考试复用；前端 `judgeConsentStore` 仅内存保存选择（开始入口 `reset` + `ensure`，作答页 `ensure` 不 reset）。迁移为 `tools/db/migrations/2026-12-14_session_judge_consent.sql`（加 `exam_sessions.judge_consent`、删学生列）。阅读下方任务时以本条为准，不要再按 `cloud_judge_consent` / `judge-consent` 端点实施。
+
 ---
 
 ## 文件地图（先看这里）
@@ -61,6 +63,8 @@
 ---
 
 ## Task 1: 学生云端判题同意字段与仓储
+
+> **已被 2026-12-14 修订取代**：`student_settings.cloud_judge_consent` 与学生同意仓储已删除，迁移改为 `2026-12-14_session_judge_consent.sql`（`exam_sessions.judge_consent`）。本任务仅作历史参考，勿按此实施。
 
 **Files:**
 - Create: `tools/db/migrations/2026-12-13_cloud_judge_consent.sql`
@@ -445,6 +449,8 @@ git commit -m "fix(ai-core): 统一模型 baseUrl 归一化，避免探测与调
 ---
 
 ## Task 3: JudgeModeService（模式解析 + 会话降级）
+
+> **已被 2026-12-14 修订取代**：`status()` 不再读同意、不返回 `consent`；`resolve(subjectId, sessionKey?, consent?)` 的云端分支改为判断本次请求的 `judgeConsent==='allowed'`。勿按下方的 `StudentSettingsRepository` 实现。
 
 **Files:**
 - Create: `apps/server/src/modules/practice/judge-mode.service.ts`
@@ -1979,6 +1985,8 @@ git commit -m "feat(exams): 考试按会话模式自评并修正客观题统计"
 
 ## Task 8: 判题模式/同意端点与模块接线
 
+> **已被 2026-12-14 修订取代**：`POST /training/judge-consent` 已删除；同意改为请求体 `judgeConsent`（训练/变式/补偿）与 `exam_sessions.judge_consent`（考试）。下方按学生存储的端点实现仅作历史参考。
+
 **Files:**
 - Modify: `apps/server/src/modules/training/training.controller.ts`
 - Modify: `apps/server/src/modules/training/training.module.ts`（如需）
@@ -2233,6 +2241,8 @@ git commit -m "chore(judge): judgment 路由 seed、一键 setup 与文档同步
 ---
 
 ## Task 10: 前端 API 与云端同意弹窗
+
+> **已被 2026-12-14 修订取代**：`judgeConsentStore` 改为仅内存保存选择、判题/开考请求携带 `judgeConsent`；无 `setJudgeConsent` API、无写入失败逃生口。下方实现仅作历史参考。
 
 **Files:**
 - Modify: `apps/web/src/services/api.ts`
@@ -2991,6 +3001,8 @@ git commit -m "feat(web): 考试结果页客观题口径与待自评文案"
 ---
 
 ## Task 16: 各开始入口接入云端同意
+
+> **2026-12-14 修订**：开始入口改为 `reset()` 后 `ensure(subjectId)`；作答页（变式/补偿 run）挂载时 `ensure` 但不 reset。选择只存内存、随判题/开考请求携带，不再调用同意写入端点。
 
 **Files:**
 - Modify: `apps/web/src/pages/student/training/TargetedConfigPage.tsx`

@@ -6206,7 +6206,8 @@ paths:
         calculation 归一化相等 -> exact，不等以及 short_answer/proof 按模式处理——
         local/cloud 调 JudgmentCapability 判对错，self_assess 直接回自评；
         (2) 答错 -> find-or-create 写 main_error_books（source 落库为训练来源）；
-        答对 -> 清零该题所有未清记录（不限 source）。判错同时后台异步生成解析
+        答对 -> 清零该题所有未清记录（不限 source）。本地离线时云端/自评由本次请求的
+        judgeConsent 决定（会话级，allowed 才走云端）；判错同时后台异步生成解析
         入 questions.explanation（ExplanationCacheService，不阻塞判题响应，详见
         /training/questions/explanations）。训练题必来自题库（无「未命中
         AI + 结构化入库」分支）：题目不存在 400（code=4004）；模型不可用/判定失败
@@ -6254,13 +6255,13 @@ paths:
       tags: [Training]
       summary: 判题模式查询（本地 / 云端 / 自评）
       description: >-
-        判题模式与云端判题同意状态（student JWT，@Roles('student')）。
+        判题模式查询（student JWT，@Roles('student')）。
         subjectId 必填，非专项学科（isTargetedSubject 白名单外）400。
-        mode 取值 local|cloud|self_assess：本地模型可用 = local；本地不可用、
-        该学科已配置云端模型且当前 consent=allowed = cloud；否则 self_assess。
+        mode 取值 local|cloud|self_assess：本地模型可用 = local；本地不可用 =
+        self_assess（准备阶段不读取同意，cloud 由判题请求携带的 judgeConsent 决定）。
         needsConsent=true 表示本地离线且该学科已配置云端模型，前端在每次专项/考试
-        开始前弹提醒（与上次 consent 无关，目的是提醒开启本地、避免误用云端产生费用）；
-        consent 是学生级设置；cloudModelKey 仅调试/后台核对，前端不展示。
+        开始时弹提醒（每次都提醒，目的是提醒开启本地、避免误用云端产生费用）。
+        cloudModelKey 仅调试/后台核对，前端不展示。云端同意为会话级，不在本响应返回。
       operationId: getTrainingJudgeMode
       security: [{ bearerAuth: [] }]
       parameters:
@@ -6284,40 +6285,6 @@ paths:
                         $ref: '#/components/schemas/JudgeModeStatus'
         '400':
           description: subjectId 非法（非专项学科）
-
-  /training/judge-consent:
-    post:
-      tags: [Training]
-      summary: 云端判题同意
-      description: >-
-        记录学生是否同意使用云端模型判题（student JWT）。请求体 {consent}，
-        只允许 allowed|denied（其余 400）。状态迁移类 POST 显式 200；
-        按 student_settings.cloud_judge_consent upsert，重复调用幂等；
-        写后清本地探测缓存，下一次判题重新探测本地（用户可能在弹窗后启动本地模型）。
-        响应只回 {consent}——同意是学生级、mode/cloudConfigured 是学科级，
-        故不回 mode；需要时重新 GET /training/judge-mode?subjectId=。
-      operationId: setTrainingJudgeConsent
-      security: [{ bearerAuth: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/JudgeConsentRequest'
-      responses:
-        '200':
-          description: 同意状态已记录
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/CommonResponse'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/JudgeConsentResult'
-        '400':
-          description: consent 非 allowed|denied
 
   /training/self-assess:
     post:
@@ -12484,15 +12451,15 @@ components:
 
     JudgeModeStatus:
       type: object
-      description: 判题模式与云端判题同意状态（GET /training/judge-mode）
-      required: [mode, localAvailable, cloudConfigured, cloudModelKey, consent, needsConsent]
+      description: 判题模式状态（GET /training/judge-mode；云端同意为会话级，不在本响应返回）
+      required: [mode, localAvailable, cloudConfigured, cloudModelKey, needsConsent]
       properties:
         mode:
           type: string
           enum: [local, cloud, self_assess]
           description: >-
-            本地可用=local；本地不可用且学科已配置云端模型 + 当前 consent=allowed=cloud；
-            否则 self_assess；needsConsent 只表示本地离线+云端已配置（每次提醒），不影响 mode 计算
+            本地可用=local；本地不可用=self_assess（准备阶段不读取同意，cloud 由判题请求的
+            judgeConsent 决定）；needsConsent 只表示本地离线+云端已配置（每次提醒），不影响 mode 计算
         localAvailable:
           type: boolean
           description: 本地模型探测是否可用（学科级）
@@ -12503,31 +12470,9 @@ components:
           type: string
           nullable: true
           description: 云端模型 key；模型条目不存在时为 null，可用性以 cloudConfigured 为准；前端不展示
-        consent:
-          type: string
-          enum: [unasked, allowed, denied]
-          description: 学生级云端判题同意状态
         needsConsent:
           type: boolean
-          description: 本地离线 + 云端已配置时为 true（每次专项/考试都提醒，与上次 consent 无关），前端弹云端判题提醒弹窗
-
-    JudgeConsentRequest:
-      type: object
-      required: [consent]
-      properties:
-        consent:
-          type: string
-          enum: [allowed, denied]
-          description: allowed=同意云端判题；denied=拒绝并走结果页自评（其余值 400）
-
-    JudgeConsentResult:
-      type: object
-      required: [consent]
-      properties:
-        consent:
-          type: string
-          enum: [allowed, denied]
-          description: 回显已记录的同意状态（同意是学生级，故不回 mode）
+          description: 本地离线 + 云端已配置时为 true（每次专项/考试都提醒），前端弹云端判题提醒弹窗
 
     JudgeResult:
       type: object
@@ -12818,6 +12763,13 @@ components:
             可选（2026-11-06）：仅当 true 生效（其余值按 false）。单题重做 / 快速练习
             专用——答对仍清零错题本、仍记清零事件，只是不发错题订正分。
             客户端发送，不是安全边界；错题本写入 / 清零逻辑不变
+        judgeConsent:
+          type: string
+          enum: [allowed, denied]
+          nullable: true
+          description: >-
+            可选（2026-12-14 会话级）：本轮云端判题同意。本地离线时只有 allowed 才走云端；
+            缺省/denied 一律结果页自评；非法值 400。随请求携带、不落库，每次会话重新决定
 
     TrainingSelfAssessRequest:
       type: object
@@ -13359,6 +13311,13 @@ components:
         studentAnswer:
           type: string
           description: 学生提交的答案文本（须 string，否则 400）
+        judgeConsent:
+          type: string
+          enum: [allowed, denied]
+          nullable: true
+          description: >-
+            可选（2026-12-14 会话级）：本轮云端判题同意。本地离线时只有 allowed 才走云端；
+            缺省/denied 一律自评；非法值 400。随请求携带、不落库
 
     RemediationSelfAssessRequest:
       type: object
@@ -13423,6 +13382,13 @@ components:
         studentAnswer:
           type: string
           description: 学生提交的答案文本（须 string，否则 400）
+        judgeConsent:
+          type: string
+          enum: [allowed, denied]
+          nullable: true
+          description: >-
+            可选（2026-12-14 会话级）：本轮云端判题同意。本地离线时只有 allowed 才走云端；
+            缺省/denied 一律自评；非法值 400。随请求携带、不落库
 
     VariationSelfAssessRequest:
       type: object
@@ -14398,6 +14364,14 @@ components:
           minimum: 10
           maximum: 300
           description: 考试时长（分钟），限 10-300 整数（越界/非整数 400）
+        judgeConsent:
+          type: string
+          enum: [allowed, denied]
+          nullable: true
+          description: >-
+            可选（2026-12-14 会话级）：本次考试的云端判题同意，存入 exam_sessions.judge_consent
+            （NULL=未选择）；非法值 400。本次考试的提交/后台判题/交卷补判都读取该会话值，
+            本地离线时只有 allowed 才走云端，否则自评
 
     ExamSessionCreated:
       type: object
