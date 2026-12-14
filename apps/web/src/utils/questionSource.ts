@@ -1,12 +1,18 @@
-// 题库 questions.source 的展示口径。
-// 绝大多数是试卷名（如「北京市西城区九年级模拟测试试卷」），原样展示；
-// 少数是入库渠道的机器串（auxiliary/freeform/practice/remediation），
-// 直接给学生看没有意义，换成能读懂的来源标签，仍可用于溯源（2026-11-15）。
+// 题目来源的展示口径：questions.source（卷名或入库渠道串）与错题本 source 都可能到这里，
+// 渠道串直接给学生看没有意义，统一换成能读懂的中文标签（2026-12-14）。
 const SOURCE_LABELS: Record<string, string> = {
   auxiliary: '专项补充题',
   freeform: '答疑录入',
+  freeform_figure: '答疑录入',
   practice: '练习录入',
   remediation: '补偿练习',
+  variation: '变式练习',
+  history_practice: '同类型练习生成',
+  discuss: '主线讨论',
+  exam: '真题考试',
+  targeted: '专项练习',
+  error_practice: '错题重练',
+  paper_practice: '试卷分段练习',
 };
 
 export function formatQuestionSource(source: string | null | undefined): string | null {
