@@ -43,9 +43,13 @@ export class TrainingController {
 
   /** 判题模式（本地/云端/自评）+ 是否需要征求云端判题同意。 */
   @Get('judge-mode')
-  async judgeMode(@Query('subjectId', ParseIntPipe) subjectId: number) {
+  async judgeMode(
+    @Query('subjectId', ParseIntPipe) subjectId: number,
+    @Query('refresh') refresh?: string,
+  ) {
     if (!isTargetedSubject(subjectId)) throw new BadRequestException('subjectId 非法');
-    return this.judgeModeService!.status(subjectId);
+    // refresh=1：弹窗选择后强制重新探测本地（用户可能刚启动本地模型）。
+    return this.judgeModeService!.status(subjectId, { forceProbe: refresh === '1' });
   }
 
   /** 错题练习筛选列表：subjectId 必填；from/to/type 可选 string，kpId 可选 number。 */

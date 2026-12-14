@@ -41,6 +41,8 @@ export const useJudgeConsentStore = create<JudgeConsentState>((set, get) => ({
         if (!status.needsConsent) return;
         set({ open: true });
         await new Promise<void>((resolve) => set({ resolve }));
+        // 用户可能趁弹窗启动本地模型：选择后强制重探一次，下一次判题立即走本地。
+        await getJudgeMode(subjectId, { forceProbe: true }).catch(() => undefined);
       } catch {
         // 失败安全：不弹窗、不阻塞；服务端按自评处理
       } finally {

@@ -57,8 +57,11 @@ export class JudgeModeService {
    * 准备阶段状态：只探测本地、说明云端是否可用，不读取/决定同意。
    * `needsConsent` 每次本地离线 + 云端已配置都为 true（提醒用户去开本地）。
    */
-  async status(subjectId: number): Promise<JudgeModeStatus> {
+  async status(subjectId: number, opts?: { forceProbe?: boolean }): Promise<JudgeModeStatus> {
     const route = this.routeModels(subjectId);
+    // 用户可能在弹窗出现后才启动本地模型：前端选择后带 refresh=1 调用本方法，
+    // 清掉探测缓存重新探测，确保下一次判题立刻走本地（而不是继续吃离线缓存）。
+    if (opts?.forceProbe) this.probe.invalidate();
     const localAvailable = await this.probeLocal(route.localBaseUrl);
     return {
       mode: localAvailable ? 'local' : 'self_assess',

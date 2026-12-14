@@ -70,9 +70,19 @@ describe('judgeConsentStore', () => {
       resolve: null,
     });
 
+    vi.mocked(getJudgeMode).mockClear();
     vi.mocked(getJudgeMode).mockResolvedValue(noConsentStatus);
     await useJudgeConsentStore.getState().ensure(1);
-    expect(getJudgeMode).toHaveBeenCalledTimes(2);
+    expect(getJudgeMode).toHaveBeenCalledTimes(1);
+  });
+
+  it('选择后带 forceProbe 强制重探本地（用户可能刚启动本地模型）', async () => {
+    vi.mocked(getJudgeMode).mockResolvedValue(needsConsentStatus);
+    const wait = useJudgeConsentStore.getState().ensure(1);
+    await vi.waitFor(() => expect(useJudgeConsentStore.getState().open).toBe(true));
+    useJudgeConsentStore.getState().choose('allowed');
+    await wait;
+    expect(getJudgeMode).toHaveBeenLastCalledWith(1, { forceProbe: true });
   });
 
   it('skip 记下 denied 并放行', async () => {

@@ -239,7 +239,13 @@ describe('TrainingController — 判题模式 / 云端同意', () => {
   it('GET /judge-mode 只按 subjectId 查状态（不再按学生读同意）', async () => {
     const { ctrl, judgeMode } = make();
     expect(await ctrl.judgeMode(1)).toMatchObject({ needsConsent: true });
-    expect(judgeMode.status).toHaveBeenCalledWith(1);
+    expect(judgeMode.status).toHaveBeenCalledWith(1, { forceProbe: false });
+  });
+
+  it('GET /judge-mode?refresh=1 强制重探本地', async () => {
+    const { ctrl, judgeMode } = make();
+    await ctrl.judgeMode(1, '1');
+    expect(judgeMode.status).toHaveBeenCalledWith(1, { forceProbe: true });
   });
 
   it('judge-mode：subjectId 非专项学科 400，且不查询', async () => {

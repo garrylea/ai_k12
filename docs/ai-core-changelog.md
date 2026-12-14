@@ -7,7 +7,7 @@
 **背景**：2026-12-13 的按学生持久化同意（`student_settings.cloud_judge_consent` + `POST /api/training/judge-consent`）被会话级选择取代——同意只对本次训练/考试有效，不落学生设置。**本条覆盖上一条的存储细节**，其余判题模式/降级/自评行为不变。
 
 **后端**：
-- `GET /api/training/judge-mode?subjectId=` 响应改为 `{mode, localAvailable, cloudConfigured, cloudModelKey, needsConsent}`，**不再返回 `consent`**；`mode = localAvailable ? 'local' : 'self_assess'`（准备阶段不读取同意），`needsConsent = !localAvailable && cloudConfigured`（本地离线 + 云端已配置时每次会话都提醒）。
+- `GET /api/training/judge-mode?subjectId=` 响应改为 `{mode, localAvailable, cloudConfigured, cloudModelKey, needsConsent}`，**不再返回 `consent`**；`mode = localAvailable ? 'local' : 'self_assess'`（准备阶段不读取同意），`needsConsent = !localAvailable && cloudConfigured`（本地离线 + 云端已配置时每次会话都提醒）。可选 `refresh=1`：清本地探测缓存并重新探测（弹窗选择后调用，确保刚启动的本地模型立即生效）。
 - 删除 `POST /api/training/judge-consent`、`student_settings.cloud_judge_consent` 与 `StudentSettingsRepository`；新增 `common/utils/judge-consent.util.ts`（`parseJudgeConsent` 严格校验非法值 400，`asJudgeConsent` 读库宽松归一）。
 - 请求体新增 `judgeConsent?: 'allowed' | 'denied'`：`POST /api/training/judge`、`POST /api/training/variations/answers`、`POST /api/training/remediation/answers` 直接使用请求值、不落库；`POST /api/exams/sessions` 存入 `exam_sessions.judge_consent`，本次考试的单题提交/后台判题/交卷补判都读会话值。
 - `JudgeModeService.resolve(subjectId, sessionKey?, consent?)`：本地可用 → `local`；否则仅当 `cloudConfigured && consent==='allowed'` → `cloud`；否则 `self_assess`。会话降级仍优先，降级到 `cloud` 也必须本次已同意。
@@ -15,7 +15,7 @@
 **迁移**：`tools/db/migrations/2026-12-14_session_judge_consent.sql`（幂等）——`exam_sessions` 新增 `judge_consent VARCHAR(10) DEFAULT NULL`，`student_settings` 删除 `cloud_judge_consent`；`tools/db/schema.sql` 同步。
 
 **前端**：
-- `judgeConsentStore` 只在内存保存 `consent: allowed|denied|null`，无网络写入、无持久化：开始入口 `reset()` 后 `ensure`，作答页挂载时 `ensure`（不 reset，刷新会重新询问）；判题 / 变式 / 补偿 / 开考请求携带 `judgeConsent`。
+- `judgeConsentStore` 只在内存保存 `consent: allowed|denied|null`，无网络写入、无持久化：开始入口 `reset()` 后 `ensure`，作答页挂载时 `ensure`（不 reset，刷新会重新询问）；判题 / 变式 / 补偿 / 开考请求携带 `judgeConsent`。弹窗选择后前端带 `refresh=1` 再探测一次本地（清缓存），用户趁弹窗启动本地模型时下一次判题立即走本地。
 - `JudgeConsentHost` 文案不变（标题「是否允许使用云端大模型？」、灰色提示「开启云端大模型会产生费用」、按钮「不允许 / 允许」）；删除写入失败逃生口（无「本轮先自评」）。
 
 **验证**：server 3242、web 2289 用例通过。设计见 `docs/superpowers/specs/2026-12-13-llm-judging-mode-design.md`（§4.1/§4.4/§8/§9 已按会话级修订）。

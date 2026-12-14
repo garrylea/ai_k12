@@ -67,7 +67,7 @@
 
 - 弹窗目的是**提醒用户本地模型没开**、及时开启并避免误用云端产生费用，因此「本地离线 + 云端已配置」时**每次专项/考试都提醒**，与上次会话的选择无关；选择只决定本次会话走云端还是自评。
 - **无持久化**：`GET judge-mode` 准备阶段只探测本地、给出 `mode = localAvailable ? 'local' : 'self_assess'` 与 `needsConsent`；`cloud` 在真正判题时由请求携带的 `judgeConsent` 决定。`resolve(subjectId, sessionKey?, consent?)`：本地可用 → `local`；否则仅当 `cloudConfigured && consent==='allowed'` → `cloud`；否则 `self_assess`（会话降级仍优先）。
-- 用户可能在弹窗出现后才启动本地模型：每次判题都会重新探测本地（30s 缓存，判题失败失效）；本地一旦可用即走本地（即使 `judgeConsent=allowed`）。
+- 用户可能在弹窗出现后才启动本地模型：本地探测按 30s（在线）/60s（离线）缓存；**弹窗选择后前端会带 `refresh=1` 调一次 `GET judge-mode`，清缓存重新探测**，下一次判题立即按新结果走。本地一旦可用即走本地（即使 `judgeConsent=allowed`）。
 - 弹窗出现在专项 / 考试**开始前**；未作出选择前不开始作答。作答页刷新后内存选择丢失、会重新询问。
 - 如果本次题单已知不包含任何非客观题，可以不弹窗（可选优化）；未知时按需要弹。
 

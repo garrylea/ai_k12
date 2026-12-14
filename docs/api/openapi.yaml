@@ -6271,6 +6271,13 @@ paths:
           schema:
             type: integer
           description: 学科 id（必填；非专项学科 400）
+        - name: refresh
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['1']
+          description: 传 1 时清本地探测缓存并重新探测（弹窗选择后调用，确保刚启动的本地模型立即生效）
       responses:
         '200':
           description: 判题模式状态

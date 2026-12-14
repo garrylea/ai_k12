@@ -1455,8 +1455,14 @@ export interface JudgeModeStatus {
 
 export type JudgeConsentChoice = 'allowed' | 'denied';
 
-export function getJudgeMode(subjectId: number): Promise<JudgeModeStatus> {
-  return fetchApi<JudgeModeStatus>(`/training/judge-mode?subjectId=${subjectId}`);
+export function getJudgeMode(
+  subjectId: number,
+  opts?: { forceProbe?: boolean },
+): Promise<JudgeModeStatus> {
+  const qs = new URLSearchParams({ subjectId: String(subjectId) });
+  // 弹窗选择后强制重新探测本地：用户可能刚启动本地模型，不能被旧离线缓存挡住。
+  if (opts?.forceProbe) qs.set('refresh', '1');
+  return fetchApi<JudgeModeStatus>(`/training/judge-mode?${qs.toString()}`);
 }
 
 export function bumpTrainingErrorLevels(errorBookIds: number[]): Promise<void> {

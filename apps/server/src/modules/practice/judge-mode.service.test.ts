@@ -36,6 +36,13 @@ describe('JudgeModeService.status', () => {
     expect('consent' in r).toBe(false);
   });
 
+  it('forceProbe 先清本地探测缓存再探测（弹窗选择后刷新本地）', async () => {
+    const { svc, probe } = make({ localOk: true });
+    const r = await svc.status(1, { forceProbe: true });
+    expect(probe.invalidate).toHaveBeenCalled();
+    expect(r.localAvailable).toBe(true);
+  });
+
   it('本地离线 + 云端已配置 -> self_assess 且每次都需要征求同意', async () => {
     const { svc } = make({ localOk: false });
     const r = await svc.status(1);
