@@ -14,6 +14,7 @@ function question(overrides: Partial<PaperPracticeQuestionRow> = {}): PaperPract
     materialUrl: null,
     subjectId: 1,
     hasAnswer: 1,
+    source: '2025 海淀一模',
     ...overrides,
   };
 }
@@ -89,6 +90,26 @@ describe('PaperPracticeService', () => {
     expect(state.questions.map((q) => q.questionNo)).toEqual([1, 2]);
     expect(state.completedQuestionCount).toBe(0);
     expect(state.totalQuestionCount).toBe(3);
+  });
+
+  it('session DTO 带出题目出处', async () => {
+    const { service, repo } = makeService();
+    const started = await service.start(7, { paperId: 12, batchSize: 2 });
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 88,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    const state = await service.getSession(7, started.sessionId);
+    expect(state.questions[0]).toMatchObject({ source: '2025 海淀一模' });
   });
 
   it('resumes an unfinished session instead of creating another', async () => {

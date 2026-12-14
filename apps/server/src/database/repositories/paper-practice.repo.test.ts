@@ -23,6 +23,14 @@ describe('PaperPracticeRepository', () => {
     expect(params).toEqual([12]);
   });
 
+  it('findPaperQuestions 带出题目出处', async () => {
+    const pool = mockPool();
+    pool.execute.mockResolvedValueOnce([[]]);
+    const repo = new PaperPracticeRepository(pool);
+    await repo.findPaperQuestions(12);
+    expect(String(pool.execute.mock.calls[0][0])).toContain('q.source AS source');
+  });
+
   it('loads the latest paper-practice session, preferring an unfinished attempt', async () => {
     const pool = mockPool();
     pool.execute.mockResolvedValueOnce([[{ id: 88 }]]);

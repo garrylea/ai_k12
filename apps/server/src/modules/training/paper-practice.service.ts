@@ -73,6 +73,7 @@ function questionDto(groupQuestions: PaperQuestionGroup['questions']): PaperPrac
     materialText: q.materialText,
     materialUrl: q.materialUrl,
     materialPosition: materialPositionFor(q.subjectId),
+    source: q.source,
   }));
 }
 

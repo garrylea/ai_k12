@@ -13,6 +13,7 @@ export interface PaperPracticeQuestionDto {
   materialText: string | null;
   materialUrl: string | null;
   materialPosition: string | null;
+  source: string | null;
 }
 
 export interface PaperPracticeStartDto {

@@ -57,7 +57,7 @@ export class PaperPracticeRepository {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT q.id AS questionId, pq.question_no AS questionNo, q.content AS text, q.type,
               q.options, q.material_text AS materialText, q.material_url AS materialUrl,
-              q.sub_no AS subNo, q.subject_id AS subjectId,
+              q.sub_no AS subNo, q.subject_id AS subjectId, q.source AS source,
               (q.answer IS NOT NULL AND TRIM(q.answer) <> '') AS hasAnswer
          FROM paper_questions pq
          JOIN questions q ON q.id = pq.question_id

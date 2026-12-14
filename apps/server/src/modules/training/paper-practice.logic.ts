@@ -9,6 +9,7 @@ export interface PaperPracticeQuestionRow {
   materialUrl: string | null;
   subjectId: number;
   hasAnswer: number;
+  source: string | null;
 }
 
 export interface PaperQuestionGroup {
