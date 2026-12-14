@@ -32,12 +32,15 @@ const SYMBOLS: SymbolDef[] = [
   { group: '几何', label: '∥', latex: '\\parallel' },
   { group: '几何', label: '⊥', latex: '\\perp' },
   { group: '几何', label: '°', latex: '^{\\circ}' },
+  { group: '几何', label: '≅', latex: '\\cong' },
+  { group: '几何', label: '∼', latex: '\\sim' },
   { group: '其它', label: '->', latex: '\\rightarrow' },
   { group: '其它', label: 'π', latex: '\\pi' },
+  { group: '物理', label: 'Ω', latex: '\\Omega' },
   { group: '分段', label: '{', latex: CASES_TEMPLATE, title: '分类讨论（分段函数）\\begin{cases}…\\end{cases}' },
 ];
 
-const GROUPS = ['运算', '幂根', '几何', '其它', '分段'];
+const GROUPS = ['运算', '幂根', '几何', '其它', '物理', '分段'];
 
 export function SymbolPalette({ onInsert, disabled = false }: {
   onInsert: (latex: string) => void;
