@@ -63,8 +63,8 @@ export class PracticeHistoryController {
   /**
    * 单题重做（2026-11-06）。
    *
-   * 只回放这一道原题（白名单字段，不含答案/解析），不建会话、不写作答、不发分。
-   * 归属不通过一律 404；题已下架 400（service 抛 BadRequestException）。
+   * 只回放这一道原题（白名单字段，不含答案/解析），不发分；答题页判题时会写一条单题记录
+   * （2026-12-14 起）。归属不通过一律 404；题已下架 400（service 抛 BadRequestException）。
    */
   @Post(':source/:sessionId/questions/:questionId/redo')
   async redo(

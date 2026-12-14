@@ -68,7 +68,7 @@ function parseQuestionIds(raw: number[] | string): number[] {
  *
  * 列表把考试与专项练习合成一个视角（spec §4.2）。**只读**，不改任何学生状态。
  * 归属校验一律按 JWT 的 studentId 过滤（防 IDOR）。
- * 2026-11-06 增加 `redo`（单题重做）：同样只读——回放原题，不建会话、不写作答、不发分。
+ * 2026-11-06 增加 `redo`（单题重做）：同样只读——回放原题；不发分（会话/作答记录由答题页判题时写，2026-12-14 起）。
  */
 @Injectable()
 export class PracticeHistoryService {
@@ -461,9 +461,15 @@ export class PracticeHistoryService {
     const question = await this.historyPractice.loadRedoQuestion(input.questionId);
     // 题目下架 / 被删：会话里有作答行但题已不可练，属可重试的无效请求
     if (!question) throw new BadRequestException({ code: 400, message: '题目已下架' });
+    // 重做记录自身的标题是「重做：… · 第 N 题」（2026-12-14 起重做也落记录），
+    // 对重做记录再重做时剥掉旧前缀/题号后缀，避免标题无限嵌套成「重做：重做：… · 第 1 题 · 第 1 题」。
+    const rawTitle = found.title ?? '练习';
+    const baseTitle = (rawTitle.startsWith('重做：')
+      ? rawTitle.slice('重做：'.length).replace(/ · 第 \d+ 题$/, '')
+      : rawTitle) || '练习';
     return {
       questions: [question],
-      title: `重做：${found.title ?? '练习'} · 第 ${found.order} 题`,
+      title: `重做：${baseTitle} · 第 ${found.order} 题`,
     };
   }
 

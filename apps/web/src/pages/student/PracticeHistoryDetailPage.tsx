@@ -36,7 +36,7 @@ import { useJudgeConsentStore } from '@/store/judgeConsentStore';
  * 练习记录详情（2026-11-01）——逐题回放：题面 + 我的答案 + 正确答案 + 解析 + 对错。
  *
  * 回放是只读的；单题动作按后端下发的 `canRedo` / `canSimilar` 显示
- * （2026-11-06）：重做不建记录、不发分；同类型等同一轮专项训练，走
+ * （2026-11-06）：重做不发分，但自 2026-12-14 起会生成一条单题记录；同类型等同一轮专项训练，走
  * `/student/training/targeted/run` 并在收尾 complete 发档位分。
  * 语文三专项的 questionId 为 null：answerText 是 JSON，题面改为「篇名 + 句原文」。
  * Markdown 一律走 `@/components/markdown` 共享配置（图片 resolveAsset / HTML / 表格带线）。
@@ -514,7 +514,7 @@ export default function PracticeHistoryDetailPage() {
     .map((question) => question.questionId)
     .filter((questionId): questionId is number => questionId != null);
 
-  /** 重做：同一道原题再练一遍——交接体 sessionId 固定 null（不建记录、不发分）。 */
+  /** 重做：同一道原题再练一遍——交接体 sessionId 固定 null（不发分；2026-12-14 起答题页仍会写一条单题记录）。 */
   async function handleRedo(q: PracticeHistoryQuestion) {
     if (!data || q.questionId == null) return;
     try {

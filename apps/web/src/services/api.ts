@@ -1433,9 +1433,9 @@ export function judgeTraining(payload: {
   questionCount?: number;
   questionOrder?: number;
   /**
-   * 单题重做（练习记录详情页「重做」）：只关闭错题本订正积分（`pointsAwarded=0`）。
-   * **不写 `special_answer_records` 靠的是不带 `sessionUid`**，不是靠这个开关 ——
-   * 两者是独立条件，重做必须同时满足（不带 sessionUid + 本字段 true）才不会留下记录。
+   * 单题重做 / 快速练习专用（2026-11-06）：只关闭错题本订正积分（`pointsAwarded=0`）。
+   * 与作答记录无关——重做自 2026-12-14 起也带 `sessionUid` 写单题记录，
+   * 本开关只负责压掉 `error_fix` 订正分。
    */
   suppressErrorFixPoints?: boolean;
   /** 本轮题单的 questionId 顺序快照（答题历史回放用）；重做不带。 */
@@ -1512,7 +1512,7 @@ export function selfAssessTraining(payload: {
   sourceRefId?: number;
   /** 专项练习本轮会话 uid（2026-11-26）：自评后据此把作答历史的 `is_correct` 从 NULL 补成最终结果。 */
   sessionUid?: string;
-  /** 单题重做：不记录、不发错题积分（见 `judgeTraining` 同名参数）。 */
+  /** 单题重做 / 精选题单：不发错题订正积分（与作答记录无关，见 `judgeTraining` 同名参数）。 */
   suppressErrorFixPoints?: boolean;
 }): Promise<{ errorBookId?: number }> {
   return fetchApi<{ errorBookId?: number }>('/training/self-assess', {
@@ -4453,7 +4453,7 @@ export interface PracticeHistoryQuestion {
   sentenceIndex: number | null;
   passageTitle: string | null;
   passageSentence: string | null;
-  /** 题目仍在架且归属本会话 → 可单题重做（不建记录、不发分）。 */
+  /** 题目仍在架且归属本会话 → 可单题重做（不发分；2026-12-14 起会写一条单题记录）。 */
   canRedo: boolean;
   /** canRedo + 可练学科（数学/物理：有知识点；语文：全部知识点在积累与运用/古诗文）+ 不要求原题有答案 → 可同类型练习。 */
   canSimilar: boolean;
@@ -4489,7 +4489,8 @@ export function getPracticeHistoryDetail(
 }
 
 /**
- * 单题重做（2026-11-06）：只回放这一道原题，**不建会话/不写作答/不发分**。
+ * 单题重做（2026-11-06）：只回放这一道原题，**不发分**；答题页自 2026-12-14 起
+ * 照常带 `sessionUid` 判题，因此会生成一条单题记录（可在练习记录回放）。
  * 返回体是答题页题单 + 结果页标题；`sessionId` 由页面固定写 null。
  */
 export function redoPractice(

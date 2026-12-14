@@ -432,11 +432,12 @@ describe('TargetedRunPage 完成发分', () => {
 
   /**
    * 练习记录复用本页（2026-11-06 Task 9）：同一页跑两种模式。
-   * - redo：单题、不计时不发分 → 不带 sessionId/sessionUid/plannedQuestionIds，只带 suppressErrorFixPoints；
+   * - redo：单题、不发分，但**要写练习记录**（2026-12-14）→ 带 sessionUid/title/questionCount，
+   *   不带 sessionId/plannedQuestionIds，并带 suppressErrorFixPoints 压掉订正分；
    * - similar：走原有会话发分链路，额外带 plannedQuestionIds（答题历史的题单快照）。
    * 两种模式都必须送**真实 1-based 题号**（旧实现误把 questionId 当题号）。
    */
-  it('redo 模式：judge 带 suppressErrorFixPoints，不带 sessionUid/sessionId/plannedQuestionIds', async () => {
+  it('redo 模式：judge 带 sessionUid/title/questionCount 写记录，不带 sessionId/plannedQuestionIds', async () => {
     sessionStorage.setItem(KEY, JSON.stringify({
       sessionId: null, questions: [QUESTION], mode: 'redo', title: '重做：卷 · 第 1 题',
     }));
@@ -445,10 +446,12 @@ describe('TargetedRunPage 完成发分', () => {
     expect(judgeMock).toHaveBeenCalledWith(expect.objectContaining({
       suppressErrorFixPoints: true,
       questionOrder: 1,
+      title: '重做：卷 · 第 1 题',
+      questionCount: 1,
     }));
     const arg = judgeMock.mock.calls[0][0];
+    expect(typeof arg.sessionUid).toBe('string');
     expect(arg.sessionId).toBeUndefined();
-    expect(arg.sessionUid).toBeUndefined();
     expect(arg.plannedQuestionIds).toBeUndefined();
   });
 
@@ -578,7 +581,7 @@ describe('TargetedRunPage 完成发分', () => {
 
   /**
    * Task 10（2026-11-26）：专项会话完成端点让「只判了没自评完」的会话也能收尾。
-   * 用与 judge 相同的 sessionUid；redo 不建会话，故不得调用。
+   * 用与 judge 相同的 sessionUid；redo 判题时也建会话（2026-12-14），故同样要收尾。
    */
   it('完成时调 completeSpecialSession，且用的是判题那条会话的 uid', async () => {
     seed(77);
@@ -591,14 +594,17 @@ describe('TargetedRunPage 完成发分', () => {
     expect(completeSpecialMock).toHaveBeenCalledWith(uid);
   });
 
-  it('redo 模式不调 completeSpecialSession（不建专项会话）', async () => {
+  it('redo 模式完成后也调 completeSpecialSession（记录会话要收尾）', async () => {
     sessionStorage.setItem(KEY, JSON.stringify({
       sessionId: null, questions: [QUESTION], mode: 'redo', title: '重做：卷 · 第 1 题',
     }));
 
     await answerOnlyQuestion();
 
-    expect(completeSpecialMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(completeSpecialMock).toHaveBeenCalledTimes(1));
+    const uid = (judgeMock.mock.calls[0][0] as Record<string, unknown>).sessionUid;
+    expect(typeof uid).toBe('string');
+    expect(completeSpecialMock).toHaveBeenCalledWith(uid);
   });
 });
 
@@ -671,6 +677,33 @@ describe('TargetedRunPage 结果页统一自评', () => {
     expect(await screen.findByText(/做对了还是做错了/)).toBeTruthy();
     expect(screen.queryByTestId('remediation-offer-slot')).toBeNull();
     expect(screen.queryByText(/本次错了/)).toBeNull();
+  });
+
+  it('redo 模式自评也带 sessionUid（记录行要能更新结论）', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({
+      sessionId: null,
+      mode: 'redo',
+      title: '重做：卷 · 第 1 题',
+      questions: [{
+        questionId: 11, text: '主观题', type: 'short_answer',
+        options: null, materialText: null, materialUrl: null,
+      }],
+    }));
+
+    renderPage('/student/training/targeted/run');
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: '我的答案' } });
+    fireEvent.click(screen.getByRole('button', { name: /提交/ }));
+
+    expect(await screen.findByText(/做对了还是做错了/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '我做对了' }));
+
+    await waitFor(() => expect(selfAssessMock).toHaveBeenCalledWith(expect.objectContaining({
+      questionId: 11,
+      assessment: 'correct',
+      source: 'targeted',
+      sessionUid: expect.any(String),
+      suppressErrorFixPoints: true,
+    })));
   });
 });
 

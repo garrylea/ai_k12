@@ -2,6 +2,16 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-14 · 练习记录「重做」改为写单题记录
+
+**背景**：学生在练习记录详情点「重做」，做完回列表找不到这次作答，反馈像功能坏了。用户裁决：重做也生成一条新记录（不发分）。
+
+**口径**：重做仍是单题、仍不发分（交接体 `sessionId` 恒 `null`，不调积分完成、不发档位分），但判题改为带 `sessionUid` / `title`（「重做：<原记录标题> · 第 N 题」）/ `questionCount=1`，由后端惰性建 `special_practice_sessions`（`module` 走 `targetedSessionModule`）并写 `special_answer_records`；收尾调 `completeSpecialSession` 置 `completed_at`（否则列表显示进行中）。结果页自评同样带 `sessionUid`，保证记录结论可更新。`suppressErrorFixPoints:true` 继续压制错题订正分。
+
+**行为变化**：重做的主观题从「不带 uid → `isCorrect=null`」进入与专项练习相同的默认错结算（`default_incorrect`）；考试（exam）与不带 uid 的老客户端不变。
+
+**改动**：`apps/web/src/pages/student/training/TargetedRunPage.tsx`（judge / self-assess / complete 三处分流）+ 对应测试；PRD「积分与记录口径」、API §4.29 第 7 条、§5.19、openapi summary、`docs/constraints/ai-core.md` 同步。
+
 ## 2026-12-14 · 云端判题同意改为会话级
 
 **背景**：2026-12-13 的按学生持久化同意（`student_settings.cloud_judge_consent` + `POST /api/training/judge-consent`）被会话级选择取代——同意只对本次训练/考试有效，不落学生设置。**本条覆盖上一条的存储细节**，其余判题模式/降级/自评行为不变。

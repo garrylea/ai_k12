@@ -702,6 +702,16 @@ describe('PracticeHistoryService.redo', () => {
     expect(r?.title).toBe('重做：练习 · 第 1 题');
   });
 
+  it('对重做记录再重做：剥掉旧「重做：」前缀与题号后缀，标题不嵌套', async () => {
+    h.examSessionsRepo.findByIdOwned.mockResolvedValue(mkExamSession({ title: '重做：期中卷 · 第 3 题' }));
+    h.examSessionsRepo.findAnswersBySession.mockResolvedValue([{ question_id: 100, question_order: 3 }]);
+    h.historyPractice.loadRedoQuestion.mockResolvedValue({
+      questionId: 100, text: '题干', type: 'choice', options: null, materialText: null, materialUrl: null,
+    });
+    const r = await h.service.redo({ studentId: 7, source: 'exam', sessionId: 1, questionId: 100 });
+    expect(r?.title).toBe('重做：期中卷 · 第 3 题');
+  });
+
   it('题目不在该会话 -> null（防越权）', async () => {
     h.examSessionsRepo.findByIdOwned.mockResolvedValue(mkExamSession());
     h.examSessionsRepo.findAnswersBySession.mockResolvedValue([{ question_id: 999, question_order: 1 }]);

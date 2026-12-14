@@ -783,7 +783,7 @@ PC App（Electron 壳）的「单次学习锁定」：**一次学生登录 → �
 
 ---
 
-### 4.29 PracticeHistory — `/api/student/practice-history`（学生端练习记录，2026-11-01，一期；2026-11-06 加单题重做/同类型练习）
+### 4.29 PracticeHistory — `/api/student/practice-history`（学生端练习记录，2026-11-01，一期；2026-11-06 加单题重做/同类型练习；2026-12-14 重做落单题记录）
 
 学生端回放「我做过的卷子」（一期只读；2026-11-06 起每题可「重做」「同类型练习」）。把**考试**（`exam_sessions` + `exam_answers`）、**普通专项**（`special_practice_sessions` + `special_answer_records`）与**分段练习批次**（`paper_practice_batch_records`，详情按父会话 + 批次 questionIds 回查作答）合成一个视角返回；**不改动 `exam_answers` 与考试模块**。spec：`docs/superpowers/specs/2026-11-01-special-practice-answer-history-design.md`（一期）、`docs/superpowers/specs/2026-11-06-practice-history-quick-practice-design.md`（重做/同类型）、`docs/superpowers/specs/2026-12-02-paper-segmented-practice-design.md`（分段批次记录）。
 
@@ -793,7 +793,7 @@ PC App（Electron 壳）的「单次学习锁定」：**一次学生登录 → �
 |---|---|---|
 | 1 | `GET /api/student/practice-history?page=&pageSize=&subjectId=` | `{items:[{source, sessionId, subjectId, title, module, startedAt, completedAt, totalCount, correctCount, objectiveCount?, objectiveCorrectCount?, selfAssessCount?, selfAssessedCount?, selfAssessCorrectCount?, unscoredCount, questionIds}], total, page, pageSize}`；`questionIds` 是该记录包含的题目 id（列表行直接点分享图标「推荐这套题」用；无题目 id 的语文专项为空数组）；考试项从最近一次自评拆分客观题得分与主观自评计数，列表不得用笼统的“对 X/Y”把二者混为一谈 |
 | 2 | `GET /api/student/practice-history/:source/:sessionId` | `{session:{同列表项}, questions:[{questionId, questionOrder, answerText, isCorrect, score, method, selfAssessment, analysis, judgedAt, questionContent, materialText, materialUrl, materialPosition, questionAnswer, questionAnalysis, questionApproach, questionSource, questionNo, refType, refId, sentenceIndex, passageTitle, passageSentence, canRedo, canSimilar}]}`；考试主观题按设计保留 `isCorrect=null`，`selfAssessment` 从 `question_self_assessments` 恢复该生最近一次 `correct\|incorrect`，前端据此显示“自评做对了/自评做错了”，未完成自评统一显示“未判定”；`questionApproach` 取 `questions.approach`，练习记录把思路与解析任一存在的内容按“思路 → 解析”展示；两者都为空时不渲染解析区域，也不显示“解析生成中…”或其他占位（2026-12-13）；`questionNo` 是专项题在原试卷中的题号（`paper_questions.question_no`；无卷关联时退回 `questions.group_order`；考试恒 null，`questionOrder` 已是卷内题号）；`materialText` 只放题中素材（文章题为 null）、`materialUrl` 为文章 Markdown 相对地址（无文章为 null） |
-| 3 | `POST /api/student/practice-history/:source/:sessionId/questions/:questionId/redo`（**201**） | `{questions:[{questionId,text,type,options,materialText,materialUrl,source,questionNo}], title}`；不建会话、不发分 |
+| 3 | `POST /api/student/practice-history/:source/:sessionId/questions/:questionId/redo`（**201**） | `{questions:[{questionId,text,type,options,materialText,materialUrl,source,questionNo}], title}`；答题时建单题专项会话并写记录、不发分 |
 | 4 | `POST /api/student/practice-history/:source/:sessionId/questions/:questionId/similar`（**201**） | body `{count:1\|2\|3\|5}`；返回 `{questions:[...], sessionId, title}`（题元素形状同 3，含 `source`/`questionNo`）；0 题时 `questions:[]`、`sessionId:null` |
 
 > 3/4 的返回题都是 `HistoryRunQuestion` 白名单（`questionId, text, type, options, materialText, materialUrl, source, questionNo`），**绝不含 answer / explanation**；`source` 为题目出处（`questions.source`，可为 null）、`questionNo` 为原试卷题号（可为 null）（2026-12-14）；`materialText` 只放题中素材、`materialUrl` 为文章 Markdown 相对地址（无文章为 null）；端点无 `@HttpCode`，故 POST 默认 **201**。
@@ -806,7 +806,7 @@ PC App（Electron 壳）的「单次学习锁定」：**一次学生登录 → �
 4. **`answerText` 结构**：数学/物理/化学/英语为原文；语文默写为 `{author,dynasty,body}` JSON；语文解释/含义为 `{terms,translation}` / `{terms,meaning,emotion}` JSON。
 5. **`isCorrect` 三态**：`true`/`false`/`null`（null = 在途/未判定；undetermined 落 null，不当 false）。
 6. **详情两个动作开关（2026-11-06；2026-11-08 扩语文）**：`canRedo` = 有 `questionId` 且该题在架（语文专项的篇目/句子、英语背单词的词语无题 id → false；英语专项练习走题库，有题 id）；`canSimilar` = `canRedo` 且（学科是数学/物理且该题有知识点，**或**学科是语文且该题**全部**知识点都属于「积累与运用(C01)/古诗文(C02)」——混入现代文阅读(C03)/写作(C04) 或无法归类一律 false）。**不要求原题有标准答案**。前端只按这两个布尔显示按钮，**不自行推断**；「同类型练习」还要求 `[1,2,3,5] ∩ 家长可用档位` 非空。
-7. **单题重做（#3）**：只回放原题给同一学生再练一遍，**不建任何会话、不写作答记录、不发分**。判题仍走 `POST /api/training/judge`（`source='targeted'`）并带 `suppressErrorFixPoints:true`：答对**照常清零错题本**并记清零事件，只是**不发错题订正分**（见 §4.18）。归属不通过 404/1002；题已下架 400。
+7. **单题重做（#3）**：只回放原题给同一学生再练一遍，**不发分**；**2026-12-14 起建一条单题专项会话并写作答记录**（`title` 用响应标题、`questionCount=1`，可在练习记录回放并继续自评），但交接体 `sessionId` 仍为 `null`、不调积分完成、不发档位分。判题走 `POST /api/training/judge`（`source='targeted'`）并带 `suppressErrorFixPoints:true`：答对**照常清零错题本**并记清零事件，只是**不发错题订正分**（见 §4.18）。归属不通过 404/1002；题已下架 400。
 8. **同类型练习（#4）**：先按「同学科 + 同知识点 + 同题型 + 同难度」抽题，不足再用难度阶梯 ±1 补齐；数学/物理仍不足由 AI 补（20s 硬上限、失败即降级只留题库题），**语文不 AI 补、题库有多少出多少**，且候选题必须同样满足「全部知识点在 C01/C02」。`count` 必须同时满足 `∈{1,2,3,5}` **且**在家长给该学生开的档位内（否则 400）；学科开放数学(1)/物理(4)/语文(2)，语文种子题不在 C01/C02 → 400。实际抽到题数 `actual > 0` **且**存在可用档位（`{1,2,3,5} ∩ 家长档位` 中有 ≤ `actual` 的）时建一条 `training_sessions`（`task_code` = `math_targeted`/`physics_targeted`/`cn_targeted`；`tier_key` 取最大可用档、`expected_count=actual`），答题页收尾 `complete` 按**实际题数**发档位分；建会话失败或不存在可用档位时 `sessionId:null`（照常出题）。0 题时 `questions:[]`、同样不建会话。
 9. **`plannedQuestionIds` 与未作答占位**：数理化专项答题页每次判题带本轮整轮题单（有序 id，含已答与未答），后端在惰性建会话后按数组下标 +1 写 `special_answer_records` 占位行（`answer_text/method/score` 均 NULL）；历史详情据此显示「未作答」的题。**前提是同一次请求还带 `sessionUid`**（会话由它定位/惰性创建）——只传 `plannedQuestionIds` 不传 `sessionUid` 时整段逻辑不执行、静默无写入。键为**原始位次**，中间有题失效被跳过时后一题不压缩，故 `questionOrder` **可能不连续**。
 10. **待办（二期）**：家长端逐卷查看 + 薄弱点汇总（数学/语文/物理 KP 维度升级为作答正确率，化学/道法卷子维度，英语除外），**本期不实现**。
@@ -1940,7 +1940,7 @@ ConversationsService.create（scene=aux_training + questionId）
 
 ### 5.19 主观题自评（self_assess 模式，2026-09-09；训练轨默认错 2026-11-26；模式化 2026-12-13）
 
-**2026-12-13 起，训练轨（专项/错题/分段）与考试的非客观题先由 `JudgeModeService` 按会话模式分流**：`local`/`cloud` 由模型判对错（模型结论即最终结论，不进入自评）；只有 `self_assess` 模式（本地不可用、云端未配置或未同意、模型调用失败降级）才进入本节自评时序。`fill_blank`/`calculation` 在自评模式下仍先由 JudgeCore 归一化判等（相等 `exact` 判对，不等才自评）；语文不再按学科静态「一律自评」。`JUDGE_SUBJECTIVE_MODE` 只影响主线 `judgeForPractice`（课堂练习）。**2026-11-26 起训练轨带会话 uid 的主观题在自评模式下改为「提交即默认错」**；考试（exam，自评模式）、单题重做（redo）与不带 uid 的老客户端仍走下方原时序。两套时序并存：
+**2026-12-13 起，训练轨（专项/错题/分段）与考试的非客观题先由 `JudgeModeService` 按会话模式分流**：`local`/`cloud` 由模型判对错（模型结论即最终结论，不进入自评）；只有 `self_assess` 模式（本地不可用、云端未配置或未同意、模型调用失败降级）才进入本节自评时序。`fill_blank`/`calculation` 在自评模式下仍先由 JudgeCore 归一化判等（相等 `exact` 判对，不等才自评）；语文不再按学科静态「一律自评」。`JUDGE_SUBJECTIVE_MODE` 只影响主线 `judgeForPractice`（课堂练习）。**2026-11-26 起训练轨带会话 uid 的主观题在自评模式下改为「提交即默认错」**；考试（exam，自评模式）与不带 uid 的老客户端仍走下方原时序；单题重做自 2026-12-14 起也带会话 uid 写单题记录（仍不发分），因此同样走默认错。两套时序并存：
 
 **A. 训练轨默认错（`source` ∈ `targeted|error_practice|paper_practice` 且带 `sessionUid`）**
 
@@ -2853,6 +2853,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.53 | 2026-12-14 | **练习记录「重做」落单题记录**（端点与响应字段均无变更）。`POST /api/student/practice-history/{source}/{sessionId}/questions/{questionId}/redo` 仍只回放原题、不发分，但答题页判题改为带 `sessionUid`/`title`/`questionCount=1`，由 `POST /api/training/judge` 惰性建单题 `special_practice_sessions` + `special_answer_records`，收尾调 `special-sessions/{sessionUid}/complete`；结果页自评同带 uid。重做记录可在练习记录列表回放并继续自评，交接体 `sessionId` 仍恒 `null`。`suppressErrorFixPoints:true` 保留，仍不发错题订正分。 |
 | v4.52 | 2026-12-13 | **练习记录详情解析展示收敛**：思路/解析任一存在时按“思路 → 解析”展示已有内容；两者都不存在时不渲染解析区域，也不再显示“解析生成中…”或其他占位。历史回放不表达生成状态、不触发生成；考试结果页口径不变。端点与响应字段均无变更，openapi.yaml 同步描述。 |
 | v4.51 | 2026-12-12 | **按题型 / 按板块题单按作答状态分层**：`POST /api/training/paper-types/start` 与 `POST /api/training/paper-sections/start` 的排序最前面加「没做过 → 未清错题 → 做过的」，层内保持原题型/板块与年份排序；做过的题不剔除、只降到队尾，counts 仍为完整池，端点契约不变。openapi.yaml 同步。 |
 | v4.50 | 2026-12-12 | **专项结果页展示口径修订**：① 结果列表恢复题号，编号由各入口按自身口径传入（专项/错题 = 题单位次，考试/分段练习 = 卷内题号），不再把 `questionId` 当题号；② 主观题待自评显示待定图标、自评后按对/错展示，不再统一显示感叹号；③ “解析生成中…”只给客观错题，主观题（手判）一律不显示；④ 组结果页「今天到这里 / 继续下一组」改为 X / 箭头线性图标，主操作改为中性描边圆（去橘红实心）。端点无变更，仅共享结果组件与描述同步。 |

@@ -98,7 +98,7 @@ export default function TargetedRunPage() {
   const [entries, setEntries] = useState<TargetedPracticeQuestion[] | null>(null);
   // 配置页交接来的会话 id：收尾发分的唯一凭据；null = 会话 INSERT 降级（不发分）
   const [sessionId, setSessionId] = useState<number | null>(null);
-  // 三种模式共用一个页面：similar（等同普通专项，带会话发分）/ redo（单题、不记录、不发分）
+  // 三种模式共用一个页面：similar（等同普通专项，带会话发分）/ redo（单题、写记录但不发分）
   // / featured（精选题单：sessionId 恒 null 不发分，sessionUid 用服务端生成的那个）
   const [mode, setMode] = useState<'similar' | 'redo' | 'featured'>('similar');
   // 交接体里的标题（练习记录详情页会写；配置页老入口没有 → 用默认标题）
@@ -247,21 +247,17 @@ export default function TargetedRunPage() {
         judgeConsent: useJudgeConsentStore.getState().consent ?? undefined,
         // 会话留痕（后端累加 judged_count）；sessionId 为 null 时不带这个字段
         ...(sessionId != null ? { sessionId } : {}),
-        // 三种模式分流：redo 只要「不算分不记录」这一个信号；featured 走完整会话链路但
-        // 额外压制错题积分（真正的保证在服务端 session，见 Task 7）；similar 走普通专项
-        ...(mode === 'redo'
-          ? { suppressErrorFixPoints: true }
-          : {
-              // 作答历史（2026-11-01）：本次练习 UUID → 后端写 special_answer_records
-              sessionUid,
-              title: runTitle ?? `${subjectName(subjectId)}专项练习`,
-              questionCount: questions.length,
-              // 题单占位行只在第一次判题时写：长题单（300 题）不能每题都重写 N 行占位
-              ...(plannedSentRef.current
-                ? {}
-                : { plannedQuestionIds: (entries ?? []).map((e) => e.questionId) }),
-              ...(mode === 'featured' ? { suppressErrorFixPoints: true } : {}),
-            }),
+        // 三种模式分流（2026-12-14）：redo 也建专项会话、写作答记录（练习记录可见），
+        // 但不发分（sessionId 恒 null）；featured 走完整会话链路但额外压制错题积分
+        // （真正的保证在服务端 session，见 Task 7）；similar 走普通专项。
+        sessionUid,
+        title: runTitle ?? `${subjectName(subjectId)}专项练习`,
+        questionCount: questions.length,
+        // 重做是单题且判题即写作答行，不需要整轮题单占位
+        ...(mode !== 'redo' && !plannedSentRef.current
+          ? { plannedQuestionIds: (entries ?? []).map((e) => e.questionId) }
+          : {}),
+        ...(mode !== 'similar' ? { suppressErrorFixPoints: true } : {}),
         questionOrder: orderByQuestionId.get(q.n) ?? 1,
       });
       if (mode !== 'redo') plannedSentRef.current = true;
@@ -298,8 +294,8 @@ export default function TargetedRunPage() {
       subjectId,
       assessment,
       source: 'targeted',
-      ...(mode === 'redo' ? {} : { sessionUid }),
-      suppressErrorFixPoints: mode === 'redo' || mode === 'featured',
+      sessionUid,
+      suppressErrorFixPoints: mode !== 'similar',
     });
     const patch = (prev: Record<string, RunnerAnswerRecord>) => {
       const r = prev[n];
@@ -375,12 +371,10 @@ export default function TargetedRunPage() {
     completeSession();
 
     // 专项会话收尾（Task 10）：判题已写 special_answer_records，此处置会话 completed_at。
-    // similar 与 featured 都调（featured 用服务端 uid）；redo 不建会话故不调。
-    // best-effort，不阻断发分与结果页。featured 的 sessionId 恒 null → 上面 completeSession
+    // 三种模式都调（featured 用服务端 uid；redo 自 2026-12-14 也建会话，只是不发分）。
+    // best-effort，不阻断发分与结果页。featured/redo 的 sessionId 恒 null → 上面 completeSession
     // 内部直接跳过，绝不会调 completeTrainingSession / 弹积分反馈。
-    if (mode !== 'redo') {
-      completeSpecialSession(sessionUid).catch(() => {});
-    }
+    completeSpecialSession(sessionUid).catch(() => {});
 
     // 与错题重做的差异点：专项练习答错已由后端 judge 端点自动入错题本，
     // 收尾无需 bump，直接进结果页。
@@ -389,7 +383,7 @@ export default function TargetedRunPage() {
     // 加上后端当时会等在途生成，末题会停在「判题中」满 60 秒（2026-11-28 用户实测）。
     setPhase('result');
     void applyExplanations(questions, results);
-  }, [questions, completeSession, mode, sessionUid, applyExplanations]);
+  }, [questions, completeSession, sessionUid, applyExplanations]);
 
   // 一组题答完：非最后一组进组结果页（不发分），最后一组/未分组走整单收尾。
   const handleGroupFinish = useCallback((results: Record<string, RunnerAnswerRecord>) => {

@@ -8929,7 +8929,7 @@ paths:
   /student/practice-history/{source}/{sessionId}/questions/{questionId}/redo:
     post:
       tags: [PracticeHistory]
-      summary: 单题重做（不落记录、不发分）
+      summary: 单题重做（写单题记录、不发分）
       operationId: redoPractice
       security: [{ bearerAuth: [] }]
       parameters:
