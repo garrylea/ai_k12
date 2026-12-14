@@ -169,6 +169,23 @@ describe('TrainingService.getErrorBookEntries', () => {
     expect(r[0].source).toBe('freeform');
   });
 
+  it('getErrorBookEntries 映射题目出处/题号，渠道 source 不被覆盖', async () => {
+    const deps = mk({
+      mainErrorRepo: {
+        findErrorBookEntries: vi.fn().mockResolvedValue([
+          { id: 1, question_id: 10, questionText: '题面', type: 'choice', level: 2,
+            created_at: new Date('2026-09-01'), kp_id: null, options: null,
+            source: 'freeform', question_source: '2025 海淀期中', question_no: 26 },
+        ]),
+        bumpLevels: vi.fn(),
+      },
+    });
+    const r = await mkSvc(deps).getErrorBookEntries(1, 1, {});
+    expect(r[0]).toMatchObject({
+      source: 'freeform', questionSource: '2025 海淀期中', questionNo: 26,
+    });
+  });
+
   it('映射 fullScore：questions.full_score 原样返回，孤儿/缺省为 null', async () => {
     const deps = mk({ mainErrorRepo: { findErrorBookEntries: vi.fn().mockResolvedValue([
       { id: 1, question_id: 10, questionText: '题', type: 'short_answer', full_score: 10, level: 1, created_at: new Date(), kp_id: null, options: null, source: 'freeform' },

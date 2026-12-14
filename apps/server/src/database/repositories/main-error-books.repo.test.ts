@@ -309,6 +309,22 @@ describe('MainErrorBooksRepository.countUncoveredUncleared', () => {
     const [sql] = pool.execute.mock.calls[0];
     expect(sql).toContain("q.answer <> ''");
   });
+
+  it('findErrorBookEntries 带出题目出处与试卷题号，且不覆盖渠道 source', async () => {
+    const pool = mockPool([
+      { id: 1, question_id: 10, questionText: '题', type: 'choice', full_score: 10, level: 1,
+        created_at: new Date(), kp_id: null, options: null, source: 'freeform',
+        question_source: '2025 海淀期中', question_no: 26, answerable: 1 },
+    ]);
+    const repo = new MainErrorBooksRepository(pool as any);
+    const rows = await repo.findErrorBookEntries(1, 1, {});
+    expect(rows[0]).toMatchObject({
+      source: 'freeform', question_source: '2025 海淀期中', question_no: 26,
+    });
+    const [sql] = pool.execute.mock.calls[0];
+    expect(sql).toContain('q.source AS question_source');
+    expect(sql).toContain('AS question_no');
+  });
 });
 
 describe('MainErrorBooksRepository.findOrCreateUncleared', () => {

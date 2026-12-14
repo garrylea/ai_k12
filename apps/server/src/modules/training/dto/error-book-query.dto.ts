@@ -27,6 +27,10 @@ export interface ErrorBookEntryDto {
   options: unknown[] | null;
   /** 错题来源（main_error_books.source，如 practice/freeform）；前端据此显示「做题」标签。 */
   source: string | null;
+  /** 题目出处（questions.source：卷名或渠道串）；与上面的渠道码 source 不同，2026-12-14 */
+  questionSource: string | null;
+  /** 该题在原试卷中的题号（paper_questions.question_no / 老数据 group_order） */
+  questionNo: number | null;
   /** 是否有标准答案（false = 纯图片题/标注失败）：前端据此禁用勾选。2026-11-14 */
   answerable: boolean;
 }

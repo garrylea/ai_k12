@@ -208,6 +208,8 @@ export class TrainingService {
         kpIds: row.kp_id != null ? [row.kp_id] : [],
         options: parseOptions(row.options),
         source: row.source ?? null,
+        questionSource: row.question_source ?? null,
+        questionNo: row.question_no ?? null,
         answerable: Number(row.answerable) === 1,
       });
     }

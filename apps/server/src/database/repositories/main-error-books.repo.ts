@@ -2,6 +2,7 @@ import { Injectable, Inject } from '@nestjs/common';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { MainErrorBookRow } from './types.js';
 import { UNCOVERED_ERROR_PREDICATE } from '../sql-fragments.js';
+import { PAPER_QUESTION_NO_SQL } from './questions.repo.js';
 
 @Injectable()
 export class MainErrorBooksRepository {
@@ -314,7 +315,7 @@ export class MainErrorBooksRepository {
    */
   async findErrorBookEntries(studentId: number, subjectId: number, filters: {
     from?: string; to?: string; type?: string; kpId?: number;
-  }): Promise<Array<{ id: number; question_id: number | null; questionText: string | null; type: string | null; full_score: number | null; level: number; created_at: Date; kp_id: number | null; options: string | null; source: string | null; answerable: number }>> {
+  }): Promise<Array<{ id: number; question_id: number | null; questionText: string | null; type: string | null; full_score: number | null; level: number; created_at: Date; kp_id: number | null; options: string | null; source: string | null; question_source: string | null; question_no: number | null; answerable: number }>> {
     const conditions = ['meb.student_id = ?', 'meb.subject_id = ?', 'meb.is_cleared = 0'];
     const params: any[] = [studentId, subjectId];
     if (filters.from) { conditions.push('meb.created_at >= ?'); params.push(filters.from); }
@@ -325,6 +326,7 @@ export class MainErrorBooksRepository {
       `SELECT meb.id, meb.question_id, COALESCE(q.content, meb.wrong_answer_text) AS questionText,
               q.type, q.full_score AS full_score, meb.level, meb.created_at,
               q.options AS options, qkp.knowledge_point_id AS kp_id, meb.source,
+              q.source AS question_source, ${PAPER_QUESTION_NO_SQL} AS question_no,
               (q.id IS NOT NULL AND q.answer IS NOT NULL AND q.answer <> '') AS answerable
        FROM main_error_books meb
        LEFT JOIN questions q ON meb.question_id = q.id
