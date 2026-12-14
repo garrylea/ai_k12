@@ -187,6 +187,19 @@ export class ExamSessionsRepository {
     return rows as ExamAnswerRow[];
   }
 
+  /** 练习记录列表行推荐精选题单用：只取该会话的题目 id。 */
+  async findQuestionIdsBySession(sessionId: number): Promise<number[]> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT question_id FROM exam_answers
+        WHERE session_id = ? AND question_id IS NOT NULL
+        ORDER BY question_order, question_id`,
+      [sessionId],
+    );
+    return (rows as Array<{ question_id: number | string }>)
+      .map((r) => Number(r.question_id))
+      .filter((id) => Number.isInteger(id) && id > 0);
+  }
+
   /** 结果页查询：exam_answers JOIN questions 带 explanation（交卷后每题必有 answer 行）。 */
   async findAnswersWithQuestions(sessionId: number): Promise<ExamResultRow[]> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(

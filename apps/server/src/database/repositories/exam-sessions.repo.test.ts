@@ -112,3 +112,16 @@ describe('ExamSessionsRepository.findAnswersWithQuestions', () => {
     expect(params).toEqual([9]);
   });
 });
+
+describe('ExamSessionsRepository.findQuestionIdsBySession', () => {
+  it('只取非空 question_id 并过滤非法值', async () => {
+    const pool = mockPool([{ question_id: 100 }, { question_id: '101' }, { question_id: 0 }]);
+    const repo = new ExamSessionsRepository(pool as any);
+
+    await expect(repo.findQuestionIdsBySession(9)).resolves.toEqual([100, 101]);
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('SELECT question_id FROM exam_answers');
+    expect(sql).toContain('question_id IS NOT NULL');
+    expect(params).toEqual([9]);
+  });
+});

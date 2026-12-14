@@ -4418,6 +4418,8 @@ export interface PracticeHistoryItem {
   selfAssessCorrectCount?: number;
   /** 无参考答案、不判不计的题数（974 卷整卷无答案时 totalCount=0、unscoredCount=32（在架题；另有 3 道 is_active=0））。 */
   unscoredCount: number;
+  /** 该记录包含的题目 id（列表行直接「推荐这套题」用；语文专项可能为空数组）。 */
+  questionIds: number[];
 }
 
 export interface PracticeHistoryQuestion {

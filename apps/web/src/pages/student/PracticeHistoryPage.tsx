@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import { Card, Skeleton } from '@/components/base';
+import RecommendFeaturedSetButton from '@/components/business/RecommendFeaturedSetButton';
 import { getPracticeHistory, type PracticeHistoryItem } from '@/services/api';
 import { TRAINING_SUBJECTS } from '@/subjectConfig';
 
@@ -45,14 +46,15 @@ function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown
     : item.source === 'paper_practice'
       ? '分段'
       : '专项';
+  const questionIds = item.questionIds ?? [];
   return (
-    <li>
+    <li className="relative">
       <Link
         to={`/student/practice-history/${item.source}/${item.sessionId}`}
         // 来源页协议要穿过详情页：详情页「退出本页」仍要回进入浅停留页之前的那一页
         state={state}
         className={clsx(
-          'block rounded-[var(--radius-md)] border border-[var(--bg-subtle)] bg-[var(--bg-card)] p-4 transition-colors hover:border-[var(--brand-300)]',
+          'block rounded-[var(--radius-md)] border border-[var(--bg-subtle)] bg-[var(--bg-card)] p-4 pr-12 transition-colors hover:border-[var(--brand-300)]',
           inProgress && 'opacity-60',
         )}
         data-testid={`history-row-${item.source}-${item.sessionId}`}
@@ -87,6 +89,17 @@ function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown
           </span>
         </div>
       </Link>
+      {/* 按钮与 Link 平级（不嵌套交互元素）；点推荐不进入详情 */}
+      <div
+        className="absolute right-2 top-2 z-10"
+        data-testid={`history-recommend-${item.source}-${item.sessionId}`}
+      >
+        <RecommendFeaturedSetButton
+          questionIds={questionIds}
+          disabledReason={questionIds.length === 0 ? '暂无可推荐的题' : undefined}
+          iconOnly
+        />
+      </div>
     </li>
   );
 }

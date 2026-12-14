@@ -139,3 +139,17 @@ describe('SpecialAnswerRecordsRepository', () => {
     expect(params).toEqual([7]);
   });
 });
+
+describe('SpecialAnswerRecordsRepository.findQuestionIdsBySession', () => {
+  it('只取非空 question_id（语文专项 NULL 跳过）', async () => {
+    const pool = mockPool();
+    pool.execute.mockResolvedValueOnce([[{ question_id: 200 }, { question_id: null }], []]);
+    const repo = new SpecialAnswerRecordsRepository(pool as any);
+
+    await expect(repo.findQuestionIdsBySession(5)).resolves.toEqual([200]);
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('SELECT question_id FROM special_answer_records');
+    expect(sql).toContain('question_id IS NOT NULL');
+    expect(params).toEqual([5]);
+  });
+});

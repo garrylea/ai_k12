@@ -203,6 +203,19 @@ export class SpecialAnswerRecordsRepository {
     return rows as any;
   }
 
+  /** 练习记录列表行推荐精选题单用：只取该会话的题目 id（语文专项 question_id 为 NULL 时跳过）。 */
+  async findQuestionIdsBySession(sessionId: number): Promise<number[]> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT question_id FROM special_answer_records
+        WHERE session_id = ? AND question_id IS NOT NULL
+        ORDER BY question_order, question_id`,
+      [sessionId],
+    );
+    return (rows as Array<{ question_id: number | string }>)
+      .map((r) => Number(r.question_id))
+      .filter((id) => Number.isInteger(id) && id > 0);
+  }
+
   /** 聚合作答数与正确数（列表"对x/y"用）。 */
   async countBySession(sessionId: number): Promise<{ total: number; correct: number }> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(

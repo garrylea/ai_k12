@@ -7,7 +7,7 @@ import {
   useLocation,
 } from 'react-router-dom';
 import PracticeHistoryPage from './PracticeHistoryPage';
-import { getPracticeHistory } from '@/services/api';
+import { getPracticeHistory, recommendFeaturedSet } from '@/services/api';
 import type { StayReturnState } from '@/utils/stayReturn';
 
 /**
@@ -17,10 +17,11 @@ import type { StayReturnState } from '@/utils/stayReturn';
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
-  return { ...actual, getPracticeHistory: vi.fn() };
+  return { ...actual, getPracticeHistory: vi.fn(), recommendFeaturedSet: vi.fn() };
 });
 
 const getPracticeHistoryMock = vi.mocked(getPracticeHistory);
+const recommendFeaturedSetMock = vi.mocked(recommendFeaturedSet);
 
 const EXAM_ITEM = {
   source: 'exam' as const,
@@ -33,6 +34,7 @@ const EXAM_ITEM = {
   totalCount: 10,
   correctCount: 7,
   unscoredCount: 0,
+  questionIds: [10, 11],
 };
 
 afterEach(() => cleanup());
@@ -150,6 +152,33 @@ describe('PracticeHistoryPage', () => {
     await waitFor(() =>
       expect(getPracticeHistoryMock).toHaveBeenCalledWith({ page: 1, pageSize: 20, subjectId: 1 }),
     );
+  });
+
+  it('每行都有分享（推荐这套题）图标，点击直接推荐且不离开列表', async () => {
+    recommendFeaturedSetMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
+    getPracticeHistoryMock.mockResolvedValue({ items: [EXAM_ITEM], total: 1, page: 1, pageSize: 20 });
+    render(<MemoryRouter><PracticeHistoryPage /></MemoryRouter>);
+
+    const btn = await screen.findByRole('button', { name: '推荐这套题' });
+    expect(btn.closest('[data-testid="history-recommend-exam-1"]')).not.toBeNull();
+    // 按钮是 Link 的兄弟节点，不是嵌套在链接内部（交互元素不能嵌套）
+    expect(btn.closest('a')).toBeNull();
+    expect(screen.getByTestId('history-row-exam-1').tagName).toBe('A');
+
+    fireEvent.click(btn);
+    await waitFor(() => expect(recommendFeaturedSetMock).toHaveBeenCalledWith([10, 11]));
+    expect(screen.getByRole('button', { name: '已推荐' })).toBeDisabled();
+  });
+
+  it('无题目 id 的记录（如语文专项）分享按钮禁用并提示暂无可推荐的题', async () => {
+    getPracticeHistoryMock.mockResolvedValue({
+      items: [{ ...EXAM_ITEM, source: 'special', questionIds: [] }],
+      total: 1, page: 1, pageSize: 20,
+    });
+    render(<MemoryRouter><PracticeHistoryPage /></MemoryRouter>);
+
+    const btn = await screen.findByRole('button', { name: '暂无可推荐的题' });
+    expect(btn).toBeDisabled();
   });
 
   it('加载失败显示错误卡片', async () => {

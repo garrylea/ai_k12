@@ -105,7 +105,10 @@ export class PracticeHistoryService {
     ]);
 
     const examItems = await Promise.all(exams.map(async (e): Promise<PracticeHistoryItem> => {
-      const c = await this.examSessionsRepo.countAnswerBreakdownBySession(e.id, e.student_id);
+      const [c, questionIds] = await Promise.all([
+        this.examSessionsRepo.countAnswerBreakdownBySession(e.id, e.student_id),
+        this.examSessionsRepo.findQuestionIdsBySession(e.id),
+      ]);
       return {
         source: 'exam',
         sessionId: e.id,
@@ -122,10 +125,14 @@ export class PracticeHistoryService {
         selfAssessCount: c.selfAssessCount,
         selfAssessedCount: c.selfAssessedCount,
         selfAssessCorrectCount: c.selfAssessCorrectCount,
+        questionIds,
       };
     }));
     const specialItems = await Promise.all(specials.map(async (s): Promise<PracticeHistoryItem> => {
-      const c = await this.specialAnswersRepo.countBySession(s.id);
+      const [c, questionIds] = await Promise.all([
+        this.specialAnswersRepo.countBySession(s.id),
+        this.specialAnswersRepo.findQuestionIdsBySession(s.id),
+      ]);
       return {
         source: 'special',
         sessionId: s.id,
@@ -137,6 +144,7 @@ export class PracticeHistoryService {
         totalCount: c.total,
         correctCount: c.correct,
         unscoredCount: 0,
+        questionIds,
       };
     }));
     const paperItems: PracticeHistoryItem[] = paperBatches.map((record) => ({
@@ -152,6 +160,7 @@ export class PracticeHistoryService {
       totalCount: Number(record.total_count),
       correctCount: Number(record.correct_count),
       unscoredCount: Number(record.unscored_count),
+      questionIds: parseQuestionIds(record.question_ids),
     }));
 
     const items = [...examItems, ...specialItems, ...paperItems]
@@ -212,7 +221,7 @@ export class PracticeHistoryService {
           source: 'exam', sessionId: session.id, subjectId: session.subject_id,
           title: session.title, module: null, startedAt: session.started_at,
           completedAt: session.submitted_at, totalCount: count.total, correctCount: count.correct,
-          unscoredCount: count.unscored,
+          unscoredCount: count.unscored, questionIds,
         },
         questions: answers.map((a): PracticeHistoryQuestion => {
           const qid = a.question_id;
@@ -273,6 +282,7 @@ export class PracticeHistoryService {
       const answers = allAnswers.filter(
         (answer) => answer.question_id != null && batchQuestionIds.has(Number(answer.question_id)),
       );
+      const questions = await this.buildSpecialQuestions(session, answers, input.studentId);
       return {
         session: {
           source: 'paper_practice',
@@ -285,8 +295,11 @@ export class PracticeHistoryService {
           totalCount: Number(record.total_count),
           correctCount: Number(record.correct_count),
           unscoredCount: Number(record.unscored_count),
+          questionIds: questions
+            .map((q) => q.questionId)
+            .filter((id): id is number => id != null),
         },
-        questions: await this.buildSpecialQuestions(session, answers, input.studentId),
+        questions,
       };
     }
 
@@ -296,14 +309,18 @@ export class PracticeHistoryService {
       this.specialAnswersRepo.listBySession(input.sessionId),
       this.specialAnswersRepo.countBySession(input.sessionId),
     ]);
+    const questions = await this.buildSpecialQuestions(session, answers, input.studentId);
     return {
       session: {
         source: 'special', sessionId: session.id, subjectId: session.subject_id,
         title: session.title, module: session.module, startedAt: session.started_at,
         completedAt: session.completed_at, totalCount: count.total, correctCount: count.correct,
         unscoredCount: 0,
+        questionIds: questions
+          .map((q) => q.questionId)
+          .filter((id): id is number => id != null),
       },
-      questions: await this.buildSpecialQuestions(session, answers, input.studentId),
+      questions,
     };
   }
 

@@ -569,9 +569,20 @@ export default function PracticeHistoryDetailPage() {
         </Link>
       </div>
 
-      <Card className="p-5">
+      <Card className="relative p-5">
+        {/* 分享（推荐这套题）贴卡片右上角单独放置，不跟分数块并排挤在一起 */}
+        <div
+          data-testid="practice-history-recommend-slot"
+          className="absolute right-4 top-4"
+        >
+          <RecommendFeaturedSetButton
+            questionIds={recommendQuestionIds}
+            disabledReason={recommendQuestionIds.length === 0 ? '暂无可推荐的题' : undefined}
+            iconOnly
+          />
+        </div>
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
+          <div className="min-w-0 pr-10">
             <div className="flex items-center gap-2">
               <span className="rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-2 py-0.5 text-xs text-[var(--text-secondary)]">
                 {SUBJECT_NAME.get(session.subjectId) ?? '学科'}
@@ -594,41 +605,32 @@ export default function PracticeHistoryDetailPage() {
               {session.completedAt ? ` — ${formatDateTime(session.completedAt)}` : ''}
             </p>
           </div>
-          <div className="flex items-start gap-4">
-            <div data-testid="practice-history-recommend-slot">
-              <RecommendFeaturedSetButton
-                questionIds={recommendQuestionIds}
-                disabledReason={recommendQuestionIds.length === 0 ? '暂无可推荐的题' : undefined}
-                iconOnly
-              />
-            </div>
-            <div className="text-right">
-              <p className="text-2xl font-bold tabular-nums text-[var(--text-primary)]">
-                {objectiveQuestions.length > 0
-                  ? `${objectiveCorrectCount}/${objectiveQuestions.length}`
-                  : selfAssessQuestions.length > 0
-                    ? '0/0'
-                  : `${session.correctCount}/${session.totalCount}`}
+          <div className="pt-8 text-right">
+            <p className="text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+              {objectiveQuestions.length > 0
+                ? `${objectiveCorrectCount}/${objectiveQuestions.length}`
+                : selfAssessQuestions.length > 0
+                  ? '0/0'
+                : `${session.correctCount}/${session.totalCount}`}
+            </p>
+            <p className="text-xs text-[var(--text-tertiary)]">
+              {objectiveQuestions.length > 0 || selfAssessQuestions.length > 0
+                ? '客观题答对'
+                : '答对'}
+            </p>
+            {selfAssessQuestions.length > 0 && (
+              <p
+                className="mt-1 text-xs text-[var(--text-tertiary)]"
+                data-testid="history-self-assess-summary"
+              >
+                {`主观题已自评 ${selfAssessedQuestions.length}/${selfAssessQuestions.length} · 做对 ${selfAssessCorrectCount} 道`}
               </p>
-              <p className="text-xs text-[var(--text-tertiary)]">
-                {objectiveQuestions.length > 0 || selfAssessQuestions.length > 0
-                  ? '客观题答对'
-                  : '答对'}
+            )}
+            {session.unscoredCount > 0 && (
+              <p className="mt-1 text-xs text-[var(--text-tertiary)]">
+                {`无参考答案 ${session.unscoredCount} 题 · 不计分`}
               </p>
-              {selfAssessQuestions.length > 0 && (
-                <p
-                  className="mt-1 text-xs text-[var(--text-tertiary)]"
-                  data-testid="history-self-assess-summary"
-                >
-                  {`主观题已自评 ${selfAssessedQuestions.length}/${selfAssessQuestions.length} · 做对 ${selfAssessCorrectCount} 道`}
-                </p>
-              )}
-              {session.unscoredCount > 0 && (
-                <p className="mt-1 text-xs text-[var(--text-tertiary)]">
-                  {`无参考答案 ${session.unscoredCount} 题 · 不计分`}
-                </p>
-              )}
-            </div>
+            )}
           </div>
         </div>
       </Card>

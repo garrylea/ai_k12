@@ -47,6 +47,7 @@ function make() {
     }),
     findAnswersWithQuestions: vi.fn().mockResolvedValue([]),
     findAnswersBySession: vi.fn().mockResolvedValue([]),
+    findQuestionIdsBySession: vi.fn().mockResolvedValue([]),
     findByIdOwned: vi.fn().mockResolvedValue(null),
   };
   const specialSessionsRepo = {
@@ -57,6 +58,7 @@ function make() {
   const specialAnswersRepo = {
     listBySession: vi.fn().mockResolvedValue([]),
     countBySession: vi.fn().mockResolvedValue({ total: 0, correct: 0 }),
+    findQuestionIdsBySession: vi.fn().mockResolvedValue([]),
   };
   const selfAssessRepo = {
     findLatestByStudentAndQuestionIds: vi.fn().mockResolvedValue(new Map()),
@@ -197,6 +199,26 @@ describe('PracticeHistoryService.list', () => {
       unscoredCount: 0,
     });
     expect(r.total).toBe(1);
+  });
+
+  it('列表项携带 questionIds（考试/专项/分段），列表行可直接推荐精选题单', async () => {
+    h.examSessionsRepo.listSubmittedByStudent.mockResolvedValue([mkExamSession()]);
+    h.examSessionsRepo.findQuestionIdsBySession.mockResolvedValue([100, 101]);
+    h.specialSessionsRepo.listByStudent.mockResolvedValue([mkSpecialSession()]);
+    h.specialAnswersRepo.findQuestionIdsBySession.mockResolvedValue([200]);
+    h.paperBatchRecordsRepo.listByStudent.mockResolvedValue([mkPaperBatchRecord()]);
+    h.examSessionsRepo.countSubmittedByStudent.mockResolvedValue(1);
+    h.specialSessionsRepo.countByStudent.mockResolvedValue(1);
+    h.paperBatchRecordsRepo.countByStudent.mockResolvedValue(1);
+
+    const r = await h.service.list({ studentId: 7 });
+
+    const bySource = new Map(r.items.map((item) => [item.source, item.questionIds]));
+    expect(bySource.get('exam')).toEqual([100, 101]);
+    expect(bySource.get('special')).toEqual([200]);
+    expect(bySource.get('paper_practice')).toEqual([100, 101]);
+    expect(h.examSessionsRepo.findQuestionIdsBySession).toHaveBeenCalledWith(1);
+    expect(h.specialAnswersRepo.findQuestionIdsBySession).toHaveBeenCalledWith(5);
   });
 
   it('pageSize 上限 50、下限 1；page 最小 1', async () => {

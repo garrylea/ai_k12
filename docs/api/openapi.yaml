@@ -9664,7 +9664,11 @@ components:
         unscoredCount:
           type: integer
           description: 无参考答案、不判不计的题数
-      required: [source, sessionId, subjectId, startedAt, totalCount, correctCount, unscoredCount]
+        questionIds:
+          type: array
+          items: { type: integer }
+          description: 该记录包含的题目 id（列表行直接推荐精选题单用；无题目 id 的语文专项为空数组）
+      required: [source, sessionId, subjectId, startedAt, totalCount, correctCount, unscoredCount, questionIds]
 
     PracticeHistoryQuestion:
       type: object

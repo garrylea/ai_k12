@@ -58,6 +58,7 @@ const EXAM_SESSION = {
   totalCount: 2,
   correctCount: 1,
   unscoredCount: 0,
+  questionIds: [100, 101],
 };
 
 const SPECIAL_SESSION = {
@@ -71,6 +72,7 @@ const SPECIAL_SESSION = {
   totalCount: 1,
   correctCount: 0,
   unscoredCount: 0,
+  questionIds: [],
 };
 
 /** 未作答 + 可重做/可同类型（数学卷）。 */

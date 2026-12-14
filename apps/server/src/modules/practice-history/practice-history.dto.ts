@@ -32,6 +32,8 @@ export interface PracticeHistoryItem {
   selfAssessCorrectCount?: number;
   /** 无参考答案、不判不计的题数（974 卷整卷无答案时 totalCount=0、unscoredCount=32（在架题；另有 3 道 is_active=0））。 */
   unscoredCount: number;
+  /** 该记录包含的题目 id（列表行直接推荐精选题单用；语文专项 question_id 为 NULL 时不含）。 */
+  questionIds: number[];
 }
 
 /** 详情里的一题（考试与专项统一为这一形状）。 */
