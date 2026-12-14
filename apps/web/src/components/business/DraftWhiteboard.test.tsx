@@ -380,6 +380,72 @@ describe('草稿白板：scroll-y 陈旧指针清理（手写笔画几笔后画�
   });
 });
 
+describe('草稿白板：scroll-y 画板向下自动加长', () => {
+  const renderScrollBoard = () => {
+    const ro: { cb: (() => void) | null } = { cb: null };
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      constructor(cb: () => void) { ro.cb = cb; }
+      observe() {}
+      disconnect() {}
+    };
+    const { container } = render(<DraftWhiteboard questionId="q1" scrollMode="scroll-y" />);
+    const wrap = container.querySelector('.overflow-y-auto') as HTMLElement;
+    const board = wrap.firstElementChild as HTMLElement;
+    const canvas = wrap.querySelector('canvas')!;
+    Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(wrap, 'clientHeight', { configurable: true, value: 600 });
+    wrap.getBoundingClientRect = () => ({
+      left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600, x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    ro.cb?.();
+    return { wrap, board, canvas, fireResize: () => ro.cb?.() };
+  };
+
+  it('初始画板高 = 容器高 × 1.6；在中间涂鸦不会触发加长', () => {
+    const { board, canvas } = renderScrollBoard();
+    expect(board.style.height).toBe('960px');
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 160, clientY: 320 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 160, clientY: 320 });
+    expect(board.style.height).toBe('960px');
+  });
+
+  it('涂鸦到画板底部感应区时向下加长画板，canvas 像素高度同步增长', () => {
+    const { board, canvas } = renderScrollBoard();
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 900 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 120, clientY: 940 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 120, clientY: 940 });
+
+    const grown = parseInt(board.style.height, 10);
+    expect(grown).toBeGreaterThan(960);
+    expect(canvas.height).toBeGreaterThanOrEqual(grown);
+    expect(getDraft('q1')).toHaveLength(1);
+    expect(getDraft('q1')[0].points.at(-1)?.y).toBe(940);
+  });
+
+  it('已加长的画板不会被容器 resize 缩回去', () => {
+    const { board, canvas, fireResize } = renderScrollBoard();
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 900 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 900 });
+    const grown = parseInt(board.style.height, 10);
+    expect(grown).toBeGreaterThan(960);
+
+    fireResize();
+    expect(parseInt(board.style.height, 10)).toBe(grown);
+  });
+
+  it('涂鸦靠近可视底边时自动向下滚动（悬停不滚）', () => {
+    const { wrap, canvas } = renderScrollBoard();
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 0, clientX: 100, clientY: 590 });
+    expect(wrap.scrollTop).toBe(0);
+
+    fireEvent.pointerDown(canvas, { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 100, clientY: 590 });
+    expect(wrap.scrollTop).toBeGreaterThan(0);
+    fireEvent.pointerUp(canvas, { pointerId: 2, pointerType: 'mouse', clientX: 100, clientY: 590 });
+  });
+});
+
 describe('草稿白板：题干图拖入', () => {
   it('落在松手点、宽 60%、可撤销', async () => {
     class FakeImage {

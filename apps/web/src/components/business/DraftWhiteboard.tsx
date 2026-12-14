@@ -373,6 +373,12 @@ const TEXT_DOUBLE_TAP_MS = 350;
 
 /** scroll-y 模式画板高 = 容器可视高 × 该系数（纵向滚动条由此产生） */
 const SCROLL_Y_FACTOR = 1.6;
+/** scroll-y：落笔点距画板底边小于 max(48px, 可视高 × 该比例) 时向下加长画板 */
+const SCROLL_Y_GROW_MARGIN_RATIO = 0.18;
+/** scroll-y：每次向下加长的步长（至少 240px，否则取可视高 × 该比例） */
+const SCROLL_Y_GROW_STEP_RATIO = 0.6;
+/** scroll-y：涂鸦靠近可视底边时每次 pointermove 自动滚动的最大距离（px） */
+const SCROLL_Y_FOLLOW_MAX_STEP = 20;
 
 /** 选中集初始值（模块级常量，避免每次渲染新 Set 触发贴图层不必要更新） */
 const EMPTY_SET: ReadonlySet<never> = new Set();
@@ -834,6 +840,8 @@ export function DraftWhiteboard({
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  /** scroll-y 当前画板高（CSS px）：初始 容器高 × 1.6，落笔接近底边时只增不减 */
+  const boardHeightRef = useRef(0);
   // 两指平移（仅 scroll-y 模式）：活动指针表（pointerId -> clientY / 类型 / 最后活动时间）+ 平移标志 + 上一帧质心 clientY
   const activePointersRef = useRef<Map<number, { y: number; type: string; at: number }>>(new Map());
   /** 当前落笔的手写笔 pointerId：它抬起前，后续 touch 触点属于手掌/指腹，绝不能拿来起第二笔或触发两指平移 */
@@ -1996,7 +2004,9 @@ export function DraftWhiteboard({
       const w = Math.max(1, Math.round(wrap.clientWidth));
       const h = Math.max(1, Math.round(wrap.clientHeight));
       if (scrollMode === 'scroll-y') {
-        const boardH = Math.round(h * SCROLL_Y_FACTOR);
+        // 已被涂鸦/操作加长过的画板不能被容器 resize 缩回去（否则下方笔迹被裁掉）
+        const boardH = Math.max(Math.round(h * SCROLL_Y_FACTOR), boardHeightRef.current);
+        boardHeightRef.current = boardH;
         if (board) board.style.height = `${boardH}px`;
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(boardH * dpr);
@@ -2124,6 +2134,30 @@ export function DraftWhiteboard({
   useEffect(() => {
     eraserSizeRef.current = eraserSize;
   }, [eraserSize]);
+
+  /** scroll-y：落笔点进入画板底部感应区时向下加长画板（只增不减）。
+   *  改 canvas 高度会清空画布并重置 transform，必须按 DPR 重设后立即重绘已有笔迹。 */
+  const growBoardForY = useCallback((y: number) => {
+    if (scrollMode !== 'scroll-y') return;
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    const board = boardRef.current;
+    if (!wrap || !canvas || !board) return;
+    const viewH = Math.max(1, Math.round(wrap.clientHeight));
+    const boardH = boardHeightRef.current || Math.round(viewH * SCROLL_Y_FACTOR);
+    const margin = Math.max(48, Math.round(viewH * SCROLL_Y_GROW_MARGIN_RATIO));
+    if (y < boardH - margin) return;
+    const step = Math.max(240, Math.round(viewH * SCROLL_Y_GROW_STEP_RATIO));
+    const nextH = Math.max(boardH + step, Math.ceil(y + margin));
+    boardHeightRef.current = nextH;
+    board.style.height = `${nextH}px`;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(wrap.clientWidth));
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(nextH * dpr);
+    canvas.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    redraw();
+  }, [scrollMode, redraw]);
 
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -2261,6 +2295,7 @@ export function DraftWhiteboard({
       }
     }
     const p = pointFromEvent(e);
+    growBoardForY(p.y);
     lastPointerRef.current = { x: p.x, y: p.y };
     if (tool === 'text') {
       openNewText(p.x, p.y);
@@ -2317,7 +2352,17 @@ export function DraftWhiteboard({
       if (wrap) wrap.scrollTop -= delta;
       return;
     }
+    // scroll-y 涂鸦靠近可视底边时自动向下滚动，否则画板加长后新区域在视口外看不到
+    if (scrollMode === 'scroll-y' && e.buttons !== 0) {
+      const wrap = wrapRef.current;
+      if (wrap && wrap.clientHeight > 0) {
+        const margin = Math.max(48, Math.round(wrap.clientHeight * SCROLL_Y_GROW_MARGIN_RATIO));
+        const over = e.clientY - (wrap.getBoundingClientRect().bottom - margin);
+        if (over > 0) wrap.scrollTop += Math.min(SCROLL_Y_FOLLOW_MAX_STEP, Math.max(2, Math.ceil(over / 3)));
+      }
+    }
     const p = pointFromEvent(e);
+    growBoardForY(p.y);
     lastPointerRef.current = { x: p.x, y: p.y };
     if (tool === 'eraser') {
       if (e.buttons === 0) return; // 未按下不擦
