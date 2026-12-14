@@ -4,12 +4,14 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import PracticeHistoryDetailPage from './PracticeHistoryDetailPage';
 import {
+  getJudgeMode,
   getMyPointRules,
   getPracticeHistoryDetail,
   redoPractice,
   startSimilarPractice,
 } from '@/services/api';
 import { toast } from '@/components/base/Toast';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /**
  * 练习记录详情（2026-11-01）。
@@ -27,6 +29,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     getMyPointRules: vi.fn(),
     redoPractice: vi.fn(),
     startSimilarPractice: vi.fn(),
+    getJudgeMode: vi.fn(),
   };
 });
 
@@ -41,6 +44,7 @@ const getDetailMock = vi.mocked(getPracticeHistoryDetail);
 const getPointRulesMock = vi.mocked(getMyPointRules);
 const redoMock = vi.mocked(redoPractice);
 const startSimilarMock = vi.mocked(startSimilarPractice);
+const getJudgeModeMock = vi.mocked(getJudgeMode);
 const toastMock = vi.mocked(toast);
 
 const EXAM_SESSION = {
@@ -137,6 +141,16 @@ function mockMathDetailWithRules() {
 beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
+  // store 是模块级单例：每个用例从空选择开始
+  useJudgeConsentStore.getState().reset();
+  // 重做 / 同类型跳转前会查判题模式；默认无需同意，避免弹窗
+  getJudgeModeMock.mockResolvedValue({
+    localAvailable: true,
+    cloudConfigured: false,
+    cloudModelKey: null,
+    needsConsent: false,
+    mode: 'local',
+  });
   // 默认不变更档位（只影响渲染了 canSimilar 的用例，逐个覆盖）
   getPointRulesMock.mockResolvedValue({ tasks: [] });
 });
@@ -577,6 +591,60 @@ describe('PracticeHistoryDetailPage', () => {
     const stub = await screen.findByTestId('run-stub');
     expect(stub).toHaveTextContent('subjectId=1');
     expect(stub).toHaveTextContent(`returnTo=${RETURN_TO}`);
+  });
+
+  it('重做是新会话：即使 store 里有上次选择，也要先 reset 再重新查询判题模式', async () => {
+    mockMathDetailWithRules();
+    redoMock.mockResolvedValue({ questions: [], title: '重做' });
+    useJudgeConsentStore.setState({ consent: 'allowed', open: false, resolve: null });
+    let stubVisibleAtQuery: boolean | null = null;
+    getJudgeModeMock.mockImplementation(async () => {
+      stubVisibleAtQuery = screen.queryByTestId('run-stub') !== null;
+      return {
+        localAvailable: true,
+        cloudConfigured: false,
+        cloudModelKey: null,
+        needsConsent: false,
+        mode: 'local',
+      };
+    });
+    const user = userEvent.setup();
+    renderAt('exam', '1');
+
+    await user.click(await screen.findByRole('button', { name: '重做' }));
+
+    await screen.findByTestId('run-stub');
+    expect(getJudgeModeMock).toHaveBeenCalledWith(1);
+    expect(stubVisibleAtQuery).toBe(false);
+    expect(useJudgeConsentStore.getState().consent).toBeNull();
+  });
+
+  it('同类型是新会话：即使 store 里有上次选择，也要先 reset 再重新查询判题模式', async () => {
+    mockMathDetailWithRules();
+    const questions = [{ questionId: 200, text: '同类题', type: 'choice', options: ['A', 'B'], materialText: null, materialUrl: null }];
+    startSimilarMock.mockResolvedValue({ questions, sessionId: 77, title: '同类练习' });
+    useJudgeConsentStore.setState({ consent: 'denied', open: false, resolve: null });
+    let stubVisibleAtQuery: boolean | null = null;
+    getJudgeModeMock.mockImplementation(async () => {
+      stubVisibleAtQuery = screen.queryByTestId('run-stub') !== null;
+      return {
+        localAvailable: true,
+        cloudConfigured: false,
+        cloudModelKey: null,
+        needsConsent: false,
+        mode: 'local',
+      };
+    });
+    const user = userEvent.setup();
+    renderAt('exam', '1');
+
+    await user.click(await screen.findByRole('button', { name: '同类型练习' }));
+    await user.click(screen.getByRole('button', { name: '3' }));
+
+    await screen.findByTestId('run-stub');
+    expect(getJudgeModeMock).toHaveBeenCalledWith(1);
+    expect(stubVisibleAtQuery).toBe(false);
+    expect(useJudgeConsentStore.getState().consent).toBeNull();
   });
 
   it('语文详情：显示同类型按钮，面板只有 1/3/5，按 cn_targeted 取档', async () => {

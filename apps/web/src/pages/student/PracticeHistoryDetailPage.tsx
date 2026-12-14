@@ -30,6 +30,7 @@ import {
   SIMILAR_PRACTICE_SUBJECTS,
   TRAINING_SUBJECTS,
 } from '@/subjectConfig';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
 /**
  * 练习记录详情（2026-11-01）——逐题回放：题面 + 我的答案 + 正确答案 + 解析 + 对错。
@@ -389,6 +390,9 @@ export default function PracticeHistoryDetailPage() {
   const { source, sessionId } = useParams<{ source: string; sessionId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  // 重做 / 同类型都是从历史记录发起的新会话：先清空上一轮选择，再由 ensure 重新询问
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
   const [data, setData] = useState<PracticeHistoryDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -519,6 +523,8 @@ export default function PracticeHistoryDetailPage() {
         sessionId: null, questions: res.questions, title: res.title, mode: 'redo',
       }));
       const returnTo = `/student/practice-history/${data.session.source}/${data.session.sessionId}`;
+      resetJudgeConsent();
+      await ensureJudgeConsent(data.session.subjectId);
       navigate(`/student/training/targeted/run?subjectId=${data.session.subjectId}&returnTo=${encodeURIComponent(returnTo)}`);
     } catch {
       toast('error', '重做暂时不可用，请稍后再试');
@@ -539,6 +545,8 @@ export default function PracticeHistoryDetailPage() {
         sessionId: res.sessionId, questions: res.questions, title: res.title, mode: 'similar',
       }));
       const returnTo = `/student/practice-history/${data.session.source}/${data.session.sessionId}`;
+      resetJudgeConsent();
+      await ensureJudgeConsent(data.session.subjectId);
       navigate(`/student/training/targeted/run?subjectId=${data.session.subjectId}&returnTo=${encodeURIComponent(returnTo)}`);
     } catch {
       toast('error', '暂时没有同类题，请稍后再试');

@@ -15,10 +15,10 @@
 **迁移**：`tools/db/migrations/2026-12-14_session_judge_consent.sql`（幂等）——`exam_sessions` 新增 `judge_consent VARCHAR(10) DEFAULT NULL`，`student_settings` 删除 `cloud_judge_consent`；`tools/db/schema.sql` 同步。
 
 **前端**：
-- `judgeConsentStore` 只在内存保存 `consent: allowed|denied|null`，无网络写入、无持久化：开始入口 `reset()` 后 `ensure`，作答页挂载时 `ensure`（不 reset，刷新会重新询问）；判题 / 变式 / 补偿 / 开考请求携带 `judgeConsent`。弹窗选择后前端带 `refresh=1` 再探测一次本地（清缓存），用户趁弹窗启动本地模型时下一次判题立即走本地。
+- `judgeConsentStore` 只在内存保存 `consent: allowed|denied|null`，无网络写入、无持久化：开始入口 `reset()` 后 `ensure`（含变式/补偿的直接入口与练习记录详情的「重做/同类型」），专项/错题/分段作答页挂载时 `ensure`（不 reset，刷新会重新询问）；判题 / 变式 / 补偿 / 开考请求携带 `judgeConsent`。弹窗选择后前端带 `refresh=1` 再探测一次本地（清缓存），用户趁弹窗启动本地模型时下一次判题立即走本地。
 - `JudgeConsentHost` 文案不变（标题「是否允许使用云端大模型？」、灰色提示「开启云端大模型会产生费用」、按钮「不允许 / 允许」）；删除写入失败逃生口（无「本轮先自评」）。
 
-**验证**：server 3242、web 2289 用例通过。设计见 `docs/superpowers/specs/2026-12-13-llm-judging-mode-design.md`（§4.1/§4.4/§8/§9 已按会话级修订）。
+**验证**：server / web 全量测试通过。设计见 `docs/superpowers/specs/2026-12-13-llm-judging-mode-design.md`（§4.1/§4.4/§8/§9 已按会话级修订）。
 
 ## 2026-12-13 · 判题模型路由与结果页统一自评（所有非客观题）
 

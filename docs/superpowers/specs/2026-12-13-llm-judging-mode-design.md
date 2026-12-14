@@ -119,7 +119,7 @@
 - 选择的作用域：
   - **训练 / 变式 / 补偿**：随每次判题请求携带 `judgeConsent`（`POST /training/judge`、`POST /training/variations/answers`、`POST /training/remediation/answers`），服务端只读请求值、不读库。
   - **考试**：`POST /api/exams/sessions` 接受 `judgeConsent` 并存入 `exam_sessions.judge_consent`；本次考试的提交、后台判题、交卷补判都读取该会话值。
-- 前端接线：**开始入口**（专项配置、错题、薄弱点图、考试列表、精选题单、变式/补偿开始）先 `reset()` 再 `ensure(subjectId)`；**作答页**（变式/补偿等可直接进入的 run 页面）挂载时 `ensure(subjectId)` 但**不 reset**——刷新后 store 为空会重新询问（这是预期）。
+- 前端接线：**开始入口**（专项配置、错题、薄弱点图、考试列表、精选题单、练习记录详情的「重做/同类型」，以及没有独立起始页的变式/补偿）先 `reset()` 再 `ensure(subjectId)`；**作答页**（专项/错题/分段的 run 页面）挂载时 `ensure(subjectId)` 但**不 reset**——起始页刚做出的选择沿用，刷新后 store 为空会重新询问（这是预期）。
 - 同意只覆盖「判题」，不改变错题解析生成等其它云端调用。
 
 ### 4.5 会话级降级
@@ -234,8 +234,8 @@
 
 - 前端 `judgeConsentStore` 内存保存 `consent: 'allowed' | 'denied' | null`，配合全局 `JudgeConsentHost` 弹窗；**无网络写入、无持久化**。
 - 统一封装 `ensure(subjectId)` / `reset()`：
-  - **开始入口**先 `reset()` 再 `ensure(subjectId)`：`TargetedConfigPage` 的各 start 分支、`ErrorPracticePage` / `WeakPointGraphPage`、`ExamListPage` 的开始考试 / 分段练习、`TrainingHomePage` 的精选题单 open、`VariationRunPage` / `RemediationRunPage` 的开始动作。
-  - **可直接进入的作答页**挂载时 `ensure(subjectId)`，**不 reset**；刷新后 store 为空会重新询问。
+  - **开始入口**先 `reset()` 再 `ensure(subjectId)`：`TargetedConfigPage` 的各 start 分支、`ErrorPracticePage` / `WeakPointGraphPage`、`ExamListPage` 的开始考试 / 分段练习、`TrainingHomePage` 的精选题单 open、`PracticeHistoryDetailPage` 的「重做 / 同类型练习」。`VariationRunPage` / `RemediationRunPage` 没有独立起始页，挂载即开始动作，同样 `reset()` 再 `ensure(subjectId)`。
+  - **作答页**（`TargetedRunPage` / `ErrorPracticeRunPage` / `PaperPracticeRunPage`）挂载时 `ensure(subjectId)`，**不 reset**：起始页刚做出的选择沿用；刷新后 store 为空会重新询问（这是预期）。
 - `GET judge-mode` 返回 `needsConsent=false` 时直接放行；`true` 时弹窗，选择写入内存 store 后继续，并把 `consent` 作为 `judgeConsent` 随后续判题 / 开考请求携带。
 - 弹窗不可关闭，必须二选一；无「本轮先自评」等写入失败逃生口。
 - 不增加常驻状态条或模式标识（页面只显示对用户有实际作用的内容）。
