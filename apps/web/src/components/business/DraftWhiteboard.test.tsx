@@ -444,6 +444,73 @@ describe('草稿白板：scroll-y 画板向下自动加长', () => {
     expect(wrap.scrollTop).toBeGreaterThan(0);
     fireEvent.pointerUp(canvas, { pointerId: 2, pointerType: 'mouse', clientX: 100, clientY: 590 });
   });
+
+  // 带真实滚动几何：scrollTop 变化会同步改变 canvas 的 rect.top（浏览器里滚动的效果），
+  // 否则测不出「先滚动再取坐标」导致的笔迹跳变。
+  const renderScrolledBoard = () => {
+    const ro: { cb: (() => void) | null } = { cb: null };
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      constructor(cb: () => void) { ro.cb = cb; }
+      observe() {}
+      disconnect() {}
+    };
+    const { container } = render(<DraftWhiteboard questionId="q1" scrollMode="scroll-y" />);
+    const wrap = container.querySelector('.overflow-y-auto') as HTMLElement;
+    const board = wrap.firstElementChild as HTMLElement;
+    const canvas = wrap.querySelector('canvas')!;
+    Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(wrap, 'clientHeight', { configurable: true, value: 600 });
+    wrap.getBoundingClientRect = () => ({
+      left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600, x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    let scrollTop = 0;
+    Object.defineProperty(wrap, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => {
+        const boardH = parseInt(board.style.height, 10) || 960;
+        scrollTop = Math.min(Math.max(0, v), Math.max(0, boardH - 600));
+      },
+    });
+    canvas.getBoundingClientRect = () => {
+      const h = parseInt(board.style.height, 10) || 960;
+      return {
+        left: 0, top: -scrollTop, right: 400, bottom: h - scrollTop, width: 400, height: h, x: 0, y: -scrollTop, toJSON: () => ({}),
+      } as DOMRect;
+    };
+    ro.cb?.();
+    return { container, wrap, board, canvas };
+  };
+
+  it('触底自动滚动时涂鸦笔迹不被拉出向下的假线段', () => {
+    const { wrap, canvas } = renderScrolledBoard();
+    wrap.scrollTop = 9999;
+    expect(wrap.scrollTop).toBe(360); // 960 - 600
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 520 });
+    // 同一高度连续横划：自动跟随滚动会让 scrollTop 增大，但板坐标 y 不应跟着跳
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 120, clientY: 520 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 140, clientY: 520 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 140, clientY: 520 });
+
+    expect(wrap.scrollTop).toBeGreaterThan(360);
+    const pts = getDraft('q1')[0].points;
+    expect(new Set(pts.map((p) => p.y)).size).toBe(1);
+    expect(pts.at(-1)?.x).toBe(140);
+  });
+
+  it('触底自动滚动时直线工具的起止点保持同一水平线', () => {
+    const { container, wrap, canvas } = renderScrolledBoard();
+    pickTool(container, '直线');
+    wrap.scrollTop = 9999;
+    fireEvent.pointerDown(canvas, { pointerId: 3, pointerType: 'mouse', button: 0, clientX: 100, clientY: 520 });
+    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', buttons: 1, clientX: 180, clientY: 520 });
+    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', buttons: 1, clientX: 240, clientY: 520 });
+    fireEvent.pointerUp(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 240, clientY: 520 });
+
+    expect(wrap.scrollTop).toBeGreaterThan(360);
+    const stroke = getDraft('q1')[0];
+    expect(stroke.points[0].y).toBe(stroke.points[stroke.points.length - 1].y);
+  });
 });
 
 describe('草稿白板：题干图拖入', () => {

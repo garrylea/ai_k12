@@ -379,6 +379,8 @@ const SCROLL_Y_GROW_MARGIN_RATIO = 0.18;
 const SCROLL_Y_GROW_STEP_RATIO = 0.6;
 /** scroll-y：涂鸦靠近可视底边时每次 pointermove 自动滚动的最大距离（px） */
 const SCROLL_Y_FOLLOW_MAX_STEP = 20;
+/** scroll-y：按住拖动时需要自动跟随滚动的工具（选中/文本/点不靠拖动持续作画，不触发） */
+const SCROLL_Y_AUTOSCROLL_TOOLS: ReadonlySet<Tool> = new Set(['pen', 'eraser', 'compass', 'line', 'rect', 'ellipse', 'triangle']);
 
 /** 选中集初始值（模块级常量，避免每次渲染新 Set 触发贴图层不必要更新） */
 const EMPTY_SET: ReadonlySet<never> = new Set();
@@ -2159,6 +2161,42 @@ export function DraftWhiteboard({
     redraw();
   }, [scrollMode, redraw]);
 
+  /** scroll-y 自动跟随滚动后，把正在进行的那个手势的板坐标整体下移同样的距离。
+   *  滚动会让画布 rect.top 上移，同一支笔的板坐标 y 会凭空增大「滚动量」；不抵消的话，
+   *  涂鸦/直线/圆/圆规的当前笔迹会被拉出一段竖直向下的假线段。只改未落盘的手势，抬手后自然留在新位置。 */
+  const shiftActiveGestureForScroll = useCallback((delta: number) => {
+    if (delta <= 0) return;
+    const shape = shapeGestureRef.current;
+    if (shape) {
+      shape.y0 += delta;
+      shape.y1 += delta;
+    }
+    const c = compassRef.current;
+    if (c.phase === 'placing' || c.phase === 'resizing' || c.phase === 'drawing') {
+      if (compassDownRef.current) compassDownRef.current.y += delta;
+      updateCompass({ ...c, cy: c.cy + delta });
+    }
+    if (triDragRef.current !== null) {
+      const t = triangleRef.current;
+      const shiftVert = (v: TriVert): TriVert => ({ ...v, y: v.y + delta });
+      if (t.phase === 'placing') {
+        updateTriangle({
+          ...t,
+          verts: t.verts.map(shiftVert),
+          cursor: { ...t.cursor, y: t.cursor.y + delta },
+        });
+      } else if (t.phase === 'adjust') {
+        updateTriangle({ ...t, verts: [shiftVert(t.verts[0]), shiftVert(t.verts[1]), shiftVert(t.verts[2])] });
+      }
+    }
+    if (drawingRef.current) {
+      const stroke = strokesRef.current[strokesRef.current.length - 1];
+      if (stroke) {
+        for (const pt of stroke.points) pt.y += delta;
+      }
+    }
+  }, [updateCompass, updateTriangle]);
+
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
@@ -2352,13 +2390,18 @@ export function DraftWhiteboard({
       if (wrap) wrap.scrollTop -= delta;
       return;
     }
-    // scroll-y 涂鸦靠近可视底边时自动向下滚动，否则画板加长后新区域在视口外看不到
-    if (scrollMode === 'scroll-y' && e.buttons !== 0) {
+    // scroll-y 涂鸦靠近可视底边时自动向下滚动，否则画板加长后新区域在视口外看不到。
+    // 滚动后必须同步平移进行中的手势坐标，否则 scrollTop 的变化会被算成笔的位移，拉出竖直假线段。
+    if (scrollMode === 'scroll-y' && e.buttons !== 0 && SCROLL_Y_AUTOSCROLL_TOOLS.has(toolRef.current)) {
       const wrap = wrapRef.current;
       if (wrap && wrap.clientHeight > 0) {
         const margin = Math.max(48, Math.round(wrap.clientHeight * SCROLL_Y_GROW_MARGIN_RATIO));
         const over = e.clientY - (wrap.getBoundingClientRect().bottom - margin);
-        if (over > 0) wrap.scrollTop += Math.min(SCROLL_Y_FOLLOW_MAX_STEP, Math.max(2, Math.ceil(over / 3)));
+        if (over > 0) {
+          const before = wrap.scrollTop;
+          wrap.scrollTop += Math.min(SCROLL_Y_FOLLOW_MAX_STEP, Math.max(2, Math.ceil(over / 3)));
+          shiftActiveGestureForScroll(wrap.scrollTop - before);
+        }
       }
     }
     const p = pointFromEvent(e);
