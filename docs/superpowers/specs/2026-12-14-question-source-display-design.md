@@ -31,10 +31,10 @@
 | `q.source` 为空但错题本 `source` 有值 | 退回错题本渠道标签（必须走映射表，见下） |
 | 两者都为空 | 不渲染来源行；此为数据缺口，按「测试」第 6 条验收 |
 
-渠道标签沿用 `apps/web/src/utils/questionSource.ts:5-15`，需补齐两套 vocabulary：
+渠道标签沿用 `apps/web/src/utils/questionSource.ts:5-15`，需补齐两套 vocabulary（共 12 个标签）：
 
-- `questions.source` 渠道：`auxiliary→专项补充题`、`freeform→答疑录入`、`practice→练习录入`、`remediation→补偿练习`，新补 `variation→变式练习`（`variation-generator.service.ts:134` 会写入，当前未登记会原样显示英文）。
-- 错题本 `source` 的全部 8 种（`parent-insights.repo.ts:104-113`）：上述 5 种之外还有 `discuss→主线讨论`、`exam→真题考试`、`targeted→专项练习`、`error_practice→错题重练`、`paper_practice→试卷分段练习`。这些是 `q.source` 为空时兜底会用到的，不补就会显示「来源：discuss」这类内部术语（违反 CLAUDE.md UI 规则 9）。
+- `questions.source` 渠道 7 种：`auxiliary→专项补充题`、`freeform→答疑录入`、`freeform_figure→答疑录入`、`practice→练习录入`、`remediation→补偿练习`、`variation→变式练习`（`variation-generator.service.ts:134`）、`history_practice→同类型练习生成`（`history-practice.service.ts:197`）。后两种当前未登记会原样显示英文。
+- 错题本 `source` 8 种（`parent-insights.repo.ts:104-113`）：`practice`、`auxiliary`、`freeform` 与上面重名，另加 `discuss→主线讨论`、`exam→真题考试`、`targeted→专项练习`、`error_practice→错题重练`、`paper_practice→试卷分段练习`。这些是 `q.source` 为空时兜底会用到的，不补就会显示「来源：discuss」这类内部术语（违反 CLAUDE.md UI 规则 9）。
 
 范围：错题重练、补偿练习、变式练习、练习记录「重做/同类型」、试卷分段练习。真题考试、已正常的专项/精选题单均不动。
 
@@ -60,7 +60,7 @@
   - `PaperPracticeQuestion`（`:2671`）由 `= ExamQuestion` 改为 `= ExamQuestion & { source?: string | null }`；**不改 `ExamQuestion`**（真题考试契约保持原样）。
   - `TargetedPracticeQuestion`（`:1697-1714`）已含 `source/questionNo/subNo`，不改。
 - `RunnerQuestion`（`components/business/answer/types.ts:5-25`）已含三字段，不改。
-- `apps/web/src/utils/questionSource.ts`：`SOURCE_LABELS` 补齐上面两套 vocabulary（5 + 3 个新标签），并更新第 3 行注释里枚举的渠道串。
+- `apps/web/src/utils/questionSource.ts`：`SOURCE_LABELS` 补齐上面两套 vocabulary（共 12 个标签），并更新第 3 行注释里枚举的渠道串。
 - 四个页面的 `RunnerQuestion[]` map 补字段：
   - `ErrorPracticeRunPage.tsx:125-134`：`source: e.questionSource || e.source`、`questionNo: e.questionNo ?? undefined`。打印自动跟随。
   - `RemediationRunPage.tsx:112-123`、`VariationRunPage.tsx:111-124`：`source: e.source ?? undefined`、`questionNo: e.questionNo ?? undefined`。
