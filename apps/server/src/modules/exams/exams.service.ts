@@ -14,6 +14,7 @@ import type { AwardResult } from '../points/points.service.js';
 import { toPointsAwardDto } from '../points/dto/points.dto.js';
 import type { EventsService } from '../analytics/events.service.js';
 import { parseOptions } from '../../common/utils/parse-options.util.js';
+import { asJudgeConsent, parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 import { paperTaskCode, materialPositionFor } from '../../common/subject-config.js';
 import type { ExamSessionRow, ExamAnswerRow } from '../../database/repositories/exam-sessions.repo.js';
 import type { ExamPaperDto, PaperDetailDto, PaperQueryDto } from './dto/paper-query.dto.js';
@@ -110,6 +111,8 @@ export class ExamsService {
     if (!Number.isInteger(duration) || duration < MIN_DURATION || duration > MAX_DURATION) {
       throw new BadRequestException(`durationMinutes 仅允许 ${MIN_DURATION}-${MAX_DURATION} 的整数`);
     }
+    // 会话级云端判题同意：非法值 400，缺省 NULL。后续本场考试的判题都读这个值。
+    const judgeConsent = parseJudgeConsent(dto.judgeConsent);
     const paper = await this.examPapersRepo.findById(dto.paperId);
     if (!paper) {
       throw new NotFoundException(`试卷不存在：${dto.paperId}`);
@@ -148,6 +151,7 @@ export class ExamsService {
       subjectId: paper.subject_id!,
       durationMinutes: duration,
       deadlineAt,
+      judgeConsent: judgeConsent ?? null,
     });
     return {
       sessionId,
@@ -312,6 +316,7 @@ export class ExamsService {
     judgeVersion: number;
   }): Promise<void> {
     const { session, questionId, questionOrder, answerText, judgeVersion } = input;
+    const judgeConsent = asJudgeConsent(session.judge_consent);
     try {
       const out = await this.judgeCore.judgeQuestion({
         studentId: session.student_id,
@@ -321,6 +326,8 @@ export class ExamsService {
         source: 'exam',
         sourceRefId: session.id,
         judgeSessionKey: `exam:${session.id}`,
+        // 本次考试的同意存在会话上；后台判题必须带它，否则本地离线会被判成自评。
+        ...(judgeConsent ? { judgeConsent } : {}),
       });
       if (this.judgeVersions.get(session.id)?.get(questionId) !== judgeVersion) return;
       await this.examSessionsRepo.upsertAnswer({
@@ -439,14 +446,14 @@ export class ExamsService {
 
   /** 解析会话判题模式：异常/缺依赖一律按自评兜底，绝不阻断保存/交卷。 */
   private async resolveJudgeMode(
-    session: Pick<ExamSessionRow, 'id' | 'student_id' | 'subject_id'>,
+    session: Pick<ExamSessionRow, 'id' | 'subject_id' | 'judge_consent'>,
   ): Promise<JudgeMode> {
     if (!this.judgeMode) return 'self_assess';
     try {
       return (await this.judgeMode.resolve(
-        session.student_id,
         session.subject_id,
         `exam:${session.id}`,
+        asJudgeConsent(session.judge_consent),
       )).mode;
     } catch (err) {
       this.logger.warn(`judge mode resolve failed (session=${session.id}): ${err}`);
@@ -467,6 +474,7 @@ export class ExamsService {
     const answers = await this.examSessionsRepo.findAnswersBySession(session.id);
     const byQuestion = new Map(answers.map((a) => [a.question_id, a]));
     const mode = await this.resolveJudgeMode(session);
+    const judgeConsent = asJudgeConsent(session.judge_consent);
 
     for (const q of questions) {
       // 1. 无参考答案（hasAnswer=0，如英语 974 卷 35 题全无答案）：优先级最高——
@@ -547,6 +555,7 @@ export class ExamsService {
             source: 'exam',
             sourceRefId: session.id,
             judgeSessionKey: `exam:${session.id}`,
+            ...(judgeConsent ? { judgeConsent } : {}),
           });
           await this.examSessionsRepo.upsertAnswer({
             sessionId: session.id,

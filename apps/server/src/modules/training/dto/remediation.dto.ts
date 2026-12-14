@@ -11,6 +11,8 @@ export interface GenerateRemediationDto {
 export interface SubmitRemediationAnswerDto {
   questionId: number;
   studentAnswer: string;
+  /** 云端判题同意（会话级）：本地离线时只有 allowed 才走云端，缺省/denied 自评。 */
+  judgeConsent?: 'allowed' | 'denied';
 }
 
 export interface RemediationSelfAssessDto {

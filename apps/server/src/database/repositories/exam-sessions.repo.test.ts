@@ -67,6 +67,25 @@ describe('ExamSessionsRepository.countAnswersBySession', () => {
   });
 });
 
+describe('ExamSessionsRepository.create', () => {
+  it('judge_consent 随会话落库；缺省写 NULL', async () => {
+    const pool = mockPool([{ affectedRows: 1, insertId: 9 }]);
+    const repo = new ExamSessionsRepository(pool as any);
+    const deadlineAt = new Date('2026-12-14T10:00:00Z');
+
+    await repo.create({
+      studentId: 7, paperId: 5, subjectId: 1, durationMinutes: 30, deadlineAt, judgeConsent: 'allowed',
+    });
+
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('judge_consent');
+    expect(params).toEqual([7, 5, 1, 'allowed', 30, deadlineAt]);
+
+    await repo.create({ studentId: 7, paperId: 5, subjectId: 1, durationMinutes: 30, deadlineAt });
+    expect(pool.execute.mock.calls[1][1]).toEqual([7, 5, 1, null, 30, deadlineAt]);
+  });
+});
+
 describe('ExamSessionsRepository.findAnswersWithQuestions', () => {
   it('详情查询带出题库解题思路，供练习记录合并展示', async () => {
     const pool = mockPool([]);

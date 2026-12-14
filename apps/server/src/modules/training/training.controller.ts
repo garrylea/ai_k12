@@ -19,6 +19,7 @@ import { findModelSpecial } from './model-specials.js';
 import { PaperPracticeService } from './paper-practice.service.js';
 import { isPaperExamType, PAPER_EXAM_TYPES, type PaperExamType } from './paper-position.js';
 import { JudgeModeService } from '../practice/judge-mode.service.js';
+import { parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 
 @Controller('api/training')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -35,33 +36,16 @@ export class TrainingController {
     @Optional() private readonly events?: EventsService,
     /** 分段练习归属校验。@Optional 保持既有测试构造兼容；真实模块始终提供。 */
     @Optional() private readonly paperPractice?: PaperPracticeService,
-    /** 判题模式（本地/云端/自评）+ 云端一次性同意。@Optional 保持既有测试构造兼容；
+    /** 判题模式（本地/云端/自评）。@Optional 保持既有测试构造兼容；
      *  真实模块经 PracticeModule 导出注入，勿在本模块重复 provide。 */
     @Optional() private readonly judgeModeService?: JudgeModeService,
   ) {}
 
-  /** 判题模式（本地/云端/自评）+ 是否需要一次性同意。 */
+  /** 判题模式（本地/云端/自评）+ 是否需要征求云端判题同意。 */
   @Get('judge-mode')
-  async judgeMode(
-    @Query('subjectId', ParseIntPipe) subjectId: number,
-    @CurrentUser() user: JwtUser,
-  ) {
+  async judgeMode(@Query('subjectId', ParseIntPipe) subjectId: number) {
     if (!isTargetedSubject(subjectId)) throw new BadRequestException('subjectId 非法');
-    return this.judgeModeService!.status(user.sub, subjectId);
-  }
-
-  /** 云端判题一次性同意。状态迁移类 POST -> 显式 200。 */
-  @Post('judge-consent')
-  @HttpCode(200)
-  async setJudgeConsent(
-    @Body() dto: { consent?: string },
-    @CurrentUser() user: JwtUser,
-  ) {
-    if (dto.consent !== 'allowed' && dto.consent !== 'denied') {
-      throw new BadRequestException('consent 仅允许 allowed | denied');
-    }
-    await this.judgeModeService!.setConsent(user.sub, dto.consent);
-    return { consent: dto.consent };
+    return this.judgeModeService!.status(subjectId);
   }
 
   /** 错题练习筛选列表：subjectId 必填；from/to/type 可选 string，kpId 可选 number。 */
@@ -97,6 +81,7 @@ export class TrainingController {
     ) {
       throw new BadRequestException('source 仅允许 targeted | error_practice | paper_practice');
     }
+    const judgeConsent = parseJudgeConsent(dto.judgeConsent);
     const paperContext = dto.source === 'paper_practice'
       ? await this.paperPractice!.resolveJudgeContext(user.sub, {
           sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
@@ -123,6 +108,8 @@ export class TrainingController {
         : undefined,
       // 单题重做（2026-11-06）：只接受真正的 true，其它值一律按不压制处理。
       suppressErrorFixPoints: dto.suppressErrorFixPoints === true,
+      // 云端判题同意随请求携带（会话级）；缺省不带该字段，保持旧调用形状。
+      ...(judgeConsent ? { judgeConsent } : {}),
     });
     // 判题完成后再记审计：放前面一旦抛错就会把判题结果顶掉。
     await this.recordSessionJudged(dto.sessionId, user.sub);

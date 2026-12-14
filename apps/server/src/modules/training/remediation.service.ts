@@ -12,6 +12,7 @@ import { RemediationGeneratorService } from './remediation-generator.service.js'
 import { parseOptions } from '../../common/utils/parse-options.util.js';
 import type { QuestionRow } from '../../database/repositories/types.js';
 import type { RemediationItemRow, RemediationSetRow } from '../../database/repositories/remediation.repo.js';
+import type { JudgeConsent } from '../../common/utils/judge-consent.util.js';
 
 /** 首期恒数学（与生成器、专项抽题同口径）。 */
 const MATH_SUBJECT_ID = 1;
@@ -55,6 +56,8 @@ export interface RemediationQuestionsDto {
 export interface SubmitRemediationAnswerInput {
   questionId: number;
   studentAnswer: string;
+  /** 云端判题同意（会话级）：透传给 JudgeCore，缺省/denied 时自评。 */
+  judgeConsent?: JudgeConsent;
 }
 
 export interface RemediationAnswerResult {
@@ -242,6 +245,7 @@ export class RemediationService {
       studentAnswer: input.studentAnswer,
       source: 'remediation',
       judgeSessionKey: `remediation:${studentId}:${ctx.set.id}`,
+      ...(input.judgeConsent ? { judgeConsent: input.judgeConsent } : {}),
     });
     return this.applyOutcome(ctx, judged.isCorrect, judged);
   }

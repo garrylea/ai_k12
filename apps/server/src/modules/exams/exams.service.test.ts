@@ -69,6 +69,7 @@ const sessionRow = (o: any = {}) => ({
   student_id: 1,
   paper_id: 5,
   subject_id: 1,
+  judge_consent: null,
   status: 'in_progress',
   duration_minutes: 30,
   started_at: new Date(Date.now() - 60000),
@@ -259,7 +260,7 @@ describe('ExamsService.createSession', () => {
     expect(deps.examSessionsRepo.findInProgressByStudentPaper).toHaveBeenCalledWith(1, 5);
     expect(deps.examSessionsRepo.create).toHaveBeenCalledTimes(1);
     const arg = deps.examSessionsRepo.create.mock.calls[0][0];
-    expect(arg).toMatchObject({ studentId: 1, paperId: 5, subjectId: 1, durationMinutes: 30 });
+    expect(arg).toMatchObject({ studentId: 1, paperId: 5, subjectId: 1, durationMinutes: 30, judgeConsent: null });
     expect(arg.deadlineAt.getTime()).toBeGreaterThan(Date.now() + 29 * 60000);
     expect(r.sessionId).toBe(1);
     expect(r.paperTitle).toBe('2025 年期末卷');
@@ -312,6 +313,20 @@ describe('ExamsService.createSession', () => {
   it('试卷不存在 -> 404', async () => {
     const deps = mk();
     await expect(mkSvc(deps).createSession(1, { paperId: 999, durationMinutes: 30 })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('judgeConsent 存到会话：allowed 原样落库，非法值 400', async () => {
+    const deps = mk({ examPapersRepo: papersRepoWithPaper() });
+    await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 30, judgeConsent: 'allowed' });
+    expect(deps.examSessionsRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ judgeConsent: 'allowed' }),
+    );
+
+    const bad = mk({ examPapersRepo: papersRepoWithPaper() });
+    await expect(
+      mkSvc(bad).createSession(1, { paperId: 5, durationMinutes: 30, judgeConsent: 'maybe' as any }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(bad.examSessionsRepo.create).not.toHaveBeenCalled();
   });
 });
 
@@ -401,6 +416,29 @@ describe('ExamsService.submitAnswer', () => {
       sessionId: 77, questionId: 12, isCorrect: 1, method: 'ai',
     }));
     expect(r).toEqual({ saved: true });
+  });
+
+  it('会话级 judgeConsent：resolve 与后台 judgeQuestion 都使用 session.judge_consent', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow({ judge_consent: 'allowed' })),
+      },
+      judgeCore: {
+        judgeQuestion: vi.fn().mockResolvedValue({ questionId: 12, isCorrect: true, method: 'ai', errorType: null }),
+      },
+      judgeMode: {
+        ...mk().judgeMode,
+        resolve: vi.fn().mockResolvedValue({ mode: 'cloud', cloudConfigured: true }),
+      },
+    });
+    await mkSvc(deps).submitAnswer(1, 77, { questionId: 12, answerText: '因为 AB 平行...' });
+
+    expect(deps.judgeMode.resolve).toHaveBeenCalledWith(1, 'exam:77', 'allowed');
+    expect(deps.judgeCore.judgeQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({ judgeConsent: 'allowed' }),
+    );
   });
 
   it('超 deadline -> 409 + 自动收卷（未答题入 exam_answers + 错题本）', async () => {
@@ -960,7 +998,7 @@ describe('ExamsService.finalizeSession 模式降级保护', () => {
     });
     const r = await mkSvc(deps).submit(1, 77);
 
-    expect(deps.judgeMode.resolve).toHaveBeenCalledWith(1, 1, 'exam:77');
+    expect(deps.judgeMode.resolve).toHaveBeenCalledWith(1, 'exam:77', undefined);
     // q12 已判对，不得被降级写成 self_assess
     expect(deps.examSessionsRepo.upsertAnswer).not.toHaveBeenCalledWith(
       expect.objectContaining({ questionId: 12, method: 'self_assess' }),

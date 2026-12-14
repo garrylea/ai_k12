@@ -28,4 +28,7 @@ export interface JudgeTrainingDto {
   /** 单题重做（历史记录重做 / 快速练习，2026-11-06）：答对仍清零错题，但不发错题订正分。
    *  客户端布尔值，**不是安全边界**（只压制调用者自己的分数）；缺省/false 行为不变。 */
   suppressErrorFixPoints?: boolean;
+  /** 云端判题同意（会话级，2026-12-14）：本地离线时只有 allowed 才走云端；
+   *  缺省/denied 一律自评。非法值由 controller 400。 */
+  judgeConsent?: 'allowed' | 'denied';
 }

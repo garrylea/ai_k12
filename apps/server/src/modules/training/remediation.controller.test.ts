@@ -88,6 +88,20 @@ describe('RemediationController.answer', () => {
     await ctrl.answer(dto, user);
     expect(service.submitAnswer).toHaveBeenCalledWith(7, dto);
   });
+
+  it('judgeConsent 非 allowed|denied → 400；合法值透传', async () => {
+    const { ctrl, service } = makeCtrl();
+    await expect(
+      ctrl.answer({ questionId: 5, studentAnswer: '2', judgeConsent: 'maybe' as any }, user),
+    ).rejects.toThrow('judgeConsent');
+    expect(service.submitAnswer).not.toHaveBeenCalled();
+
+    service.submitAnswer.mockResolvedValue({ isCorrect: true });
+    await ctrl.answer({ questionId: 5, studentAnswer: '2', judgeConsent: 'allowed' }, user);
+    expect(service.submitAnswer).toHaveBeenCalledWith(7, {
+      questionId: 5, studentAnswer: '2', judgeConsent: 'allowed',
+    });
+  });
 });
 
 describe('RemediationController.selfAssess', () => {

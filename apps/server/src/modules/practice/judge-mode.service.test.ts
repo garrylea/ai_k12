@@ -11,8 +11,6 @@ function registryWith(routes: any[], models: Record<string, any>, defaultKey = '
 
 function make(opts: {
   localOk?: boolean;
-  consent?: 'unasked' | 'allowed' | 'denied';
-  consentReadFails?: boolean;
   routes?: any[];
   models?: Record<string, any>;
 }) {
@@ -21,77 +19,122 @@ function make(opts: {
     invalidate: vi.fn(),
     markOffline: vi.fn(),
   };
-  const settingsRepo = {
-    getCloudJudgeConsent: vi.fn().mockImplementation(() =>
-      opts.consentReadFails
-        ? Promise.reject(new Error('db down'))
-        : Promise.resolve(opts.consent ?? 'unasked')),
-    setCloudJudgeConsent: vi.fn().mockResolvedValue(undefined),
-  };
   const registry = registryWith(
     opts.routes ?? [{ subject: 'math', primary: 'local', fallback: 'qwen3.8-max' }],
     opts.models ?? { local, 'qwen3.8-max': qwen },
   );
-  const svc = new JudgeModeService(settingsRepo as any, probe as any, registry as any);
-  return { svc, probe, settingsRepo };
+  const svc = new JudgeModeService(probe as any, registry as any);
+  return { svc, probe };
 }
 
-describe('JudgeModeService', () => {
+describe('JudgeModeService.status', () => {
   it('本地在线 -> local，不问云端', async () => {
-    const { svc } = make({ localOk: true, consent: 'unasked' });
-    const r = await svc.status(1, 1);
+    const { svc } = make({ localOk: true });
+    const r = await svc.status(1);
     expect(r.mode).toBe('local');
     expect(r.needsConsent).toBe(false);
+    expect('consent' in r).toBe(false);
   });
 
-  it('本地离线 + 云端已配置 + 未表态 -> 弹窗 + self_assess', async () => {
-    const { svc } = make({ localOk: false, consent: 'unasked' });
-    const r = await svc.status(1, 1);
+  it('本地离线 + 云端已配置 -> self_assess 且每次都需要征求同意', async () => {
+    const { svc } = make({ localOk: false });
+    const r = await svc.status(1);
     expect(r.cloudConfigured).toBe(true);
     expect(r.cloudModelKey).toBe('qwen3.8-max');
     expect(r.needsConsent).toBe(true);
     expect(r.mode).toBe('self_assess');
+    expect('consent' in r).toBe(false);
   });
 
-  it('本地离线 + 同意 -> cloud，但每次仍提醒（提醒与 consent 无关）', async () => {
-    const { svc } = make({ localOk: false, consent: 'allowed' });
-    const r = await svc.status(1, 1);
-    expect(r.mode).toBe('cloud');
-    expect(r.needsConsent).toBe(true);
-  });
-
-  it('本地离线 + 拒绝 -> self_assess，但每次仍提醒', async () => {
-    const { svc } = make({ localOk: false, consent: 'denied' });
-    const r = await svc.status(1, 1);
-    expect(r.mode).toBe('self_assess');
-    expect(r.needsConsent).toBe(true);
-  });
-
-  it('显式 local-only 路由 -> 云端未配置，不回落默认', async () => {
+  it('显式 local-only 路由 -> 云端未配置，不需要同意', async () => {
     const { svc } = make({
       localOk: false,
       routes: [{ subject: 'math', primary: 'local', fallback: null }],
     });
-    const r = await svc.status(1, 1);
+    const r = await svc.status(1);
     expect(r.cloudConfigured).toBe(false);
     expect(r.mode).toBe('self_assess');
     expect(r.needsConsent).toBe(false);
   });
 
-  it('路由缺失 -> 默认路由兜底云端，本地离线仍提醒', async () => {
-    const { svc } = make({ localOk: false, consent: 'denied', routes: [] });
-    const r = await svc.status(1, 2);
+  it('路由缺失 -> 默认路由兜底云端，本地离线仍需要同意', async () => {
+    const { svc } = make({ localOk: false, routes: [] });
+    const r = await svc.status(2);
     expect(r.cloudConfigured).toBe(true);
     expect(r.mode).toBe('self_assess');
     expect(r.needsConsent).toBe(true);
+  });
+});
+
+describe('JudgeModeService.resolve', () => {
+  it('本地在线 -> local（即使本次同意 allowed）', async () => {
+    const { svc } = make({ localOk: true });
+    expect((await svc.resolve(1, null, 'allowed')).mode).toBe('local');
+  });
+
+  it('本地离线 + 云端已配置：allowed -> cloud，缺省/denied -> self_assess', async () => {
+    const { svc } = make({ localOk: false });
+    expect((await svc.resolve(1, null, 'allowed')).mode).toBe('cloud');
+    expect((await svc.resolve(1, null, 'denied')).mode).toBe('self_assess');
+    expect((await svc.resolve(1)).mode).toBe('self_assess');
+  });
+
+  it('本地离线 + 云端未配置：即使 allowed 也自评', async () => {
+    const { svc } = make({
+      localOk: false,
+      routes: [{ subject: 'math', primary: 'local', fallback: null }],
+    });
+    expect((await svc.resolve(1, null, 'allowed')).mode).toBe('self_assess');
   });
 
   it('会话降级 self_assess 优先于本地在线', async () => {
     const { svc } = make({ localOk: true });
     svc.markDegraded('sp:1:u', 'self_assess');
-    expect((await svc.resolve(1, 1, 'sp:1:u')).mode).toBe('self_assess');
+    expect((await svc.resolve(1, 'sp:1:u', 'allowed')).mode).toBe('self_assess');
   });
 
+  it('会话降级 cloud 仍需要本次同意', async () => {
+    const denied = make({ localOk: false }).svc;
+    denied.markDegraded('sp:1:u', 'cloud');
+    expect((await denied.resolve(1, 'sp:1:u', 'denied')).mode).toBe('self_assess');
+    expect((await denied.resolve(1, 'sp:1:u')).mode).toBe('self_assess');
+
+    const allowed = make({ localOk: false }).svc;
+    allowed.markDegraded('sp:1:u', 'cloud');
+    expect((await allowed.resolve(1, 'sp:1:u', 'allowed')).mode).toBe('cloud');
+  });
+
+  it('降级 TTL 6h 后失效', async () => {
+    vi.useFakeTimers();
+    try {
+      const { svc } = make({ localOk: true });
+      svc.markDegraded('sp:1:u', 'self_assess');
+      vi.setSystemTime(Date.now() + 6 * 60 * 60 * 1000 + 1);
+      expect((await svc.resolve(1, 'sp:1:u')).mode).toBe('local');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('JudgeModeService.cloudAllowed', () => {
+  it('云端已配置且本次 allowed 才允许', async () => {
+    const { svc } = make({ localOk: false });
+    expect(await svc.cloudAllowed(1, 'allowed')).toBe(true);
+    expect(await svc.cloudAllowed(1, 'denied')).toBe(false);
+    expect(await svc.cloudAllowed(1)).toBe(false);
+  });
+
+  it('云端未配置时一律不允许', async () => {
+    const { svc } = make({
+      localOk: false,
+      routes: [{ subject: 'math', primary: 'local', fallback: null }],
+    });
+    expect(await svc.cloudAllowed(1, 'allowed')).toBe(false);
+  });
+});
+
+describe('JudgeModeService.invalidateLocal', () => {
   it('invalidateLocal(subjectId) 把该学科的本地地址强制离线 60s，不清缓存', () => {
     const { svc, probe } = make({ localOk: true });
     svc.invalidateLocal(1);
@@ -105,66 +148,25 @@ describe('JudgeModeService', () => {
     expect(probe.invalidate).toHaveBeenCalled();
     expect(probe.markOffline).not.toHaveBeenCalled();
   });
+});
 
-  it('cloudAllowed 只看同意+配置', async () => {
-    const allowed = make({ localOk: false, consent: 'allowed' }).svc;
-    expect(await allowed.cloudAllowed(1, 1)).toBe(true);
-    const denied = make({ localOk: false, consent: 'denied' }).svc;
-    expect(await denied.cloudAllowed(1, 1)).toBe(false);
-  });
-
-  it('同意读取失败 -> 仍提醒（本地离线），模式按自评', async () => {
-    const { svc } = make({ localOk: false, consentReadFails: true });
-    const r = await svc.status(1, 1);
-    expect(r.needsConsent).toBe(true);
-    expect(r.mode).toBe('self_assess');
-  });
-
-  it('setConsent 后清本地探测缓存（用户可能在弹窗后启动本地模型）', async () => {
-    const { svc, probe } = make({ localOk: false });
-    await svc.setConsent(1, 'allowed');
-    expect(probe.invalidate).toHaveBeenCalled();
-  });
-
+describe('JudgeModeService 注册表', () => {
   it('运行时注册表在构造后才设置也生效', async () => {
     const original = getModelConfigRegistry();
     setModelConfigRegistry(undefined as any);
     try {
       const probe = { isAvailable: vi.fn().mockResolvedValue(false), invalidate: vi.fn() };
-      const settingsRepo = { getCloudJudgeConsent: vi.fn().mockResolvedValue('unasked') };
-      const svc = new JudgeModeService(settingsRepo as any, probe as any); // 构造时全局不存在
+      const svc = new JudgeModeService(probe as any); // 构造时全局不存在
       const fakeCloud = { provider: 'qwen', modelId: 'fake-cloud', baseUrl: 'https://x', apiKey: 'k' };
       setModelConfigRegistry(registryWith(
         [{ subject: 'chinese', primary: 'local', fallback: 'fake-cloud' }],
         { local, 'fake-cloud': fakeCloud },
       ));
-      const r = await svc.status(1, 2); // chinese 不在 YAML judgment 里
+      const r = await svc.status(2); // chinese 不在 YAML judgment 里
       expect(r.cloudModelKey).toBe('fake-cloud'); // 旧实现会回落 YAML → qwen3.8-max
       expect(r.cloudConfigured).toBe(true);
     } finally {
       setModelConfigRegistry(original as any);
-    }
-  });
-
-  it('会话降级 cloud 仍需要当前同意', async () => {
-    const denied = make({ localOk: false, consent: 'denied' }).svc;
-    denied.markDegraded('sp:1:u', 'cloud');
-    expect((await denied.resolve(1, 1, 'sp:1:u')).mode).toBe('self_assess');
-
-    const allowed = make({ localOk: false, consent: 'allowed' }).svc;
-    allowed.markDegraded('sp:1:u', 'cloud');
-    expect((await allowed.resolve(1, 1, 'sp:1:u')).mode).toBe('cloud');
-  });
-
-  it('降级 TTL 6h 后失效', async () => {
-    vi.useFakeTimers();
-    try {
-      const { svc } = make({ localOk: true });
-      svc.markDegraded('sp:1:u', 'self_assess');
-      vi.setSystemTime(Date.now() + 6 * 60 * 60 * 1000 + 1);
-      expect((await svc.resolve(1, 1, 'sp:1:u')).mode).toBe('local');
-    } finally {
-      vi.useRealTimers();
     }
   });
 });

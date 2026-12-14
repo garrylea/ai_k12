@@ -5,6 +5,7 @@ import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { Roles } from '../../common/decorators/roles.js';
 import { CurrentUser } from '../../common/decorators/current-user.js';
 import type { GenerateRemediationDto, RemediationSelfAssessDto, SubmitRemediationAnswerDto } from './dto/remediation.dto.js';
+import { parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 
 /** 错题补偿套题（相似题专项练习，2026-09-21）。
  *  设计：docs/superpowers/specs/2026-09-21-remediation-set-design.md */
@@ -51,7 +52,11 @@ export class RemediationController {
       throw new BadRequestException('questionId 非法');
     }
     if (typeof dto.studentAnswer !== 'string') throw new BadRequestException('studentAnswer 非法');
-    return this.remediationService.submitAnswer(user.sub, dto);
+    const judgeConsent = parseJudgeConsent(dto.judgeConsent);
+    return this.remediationService.submitAnswer(user.sub, {
+      ...dto,
+      ...(judgeConsent ? { judgeConsent } : {}),
+    });
   }
 
   @Post('self-assess')

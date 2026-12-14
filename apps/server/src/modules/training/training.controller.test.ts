@@ -227,9 +227,8 @@ describe('TrainingController — 判题模式 / 云端同意', () => {
     const judgeMode = {
       status: vi.fn().mockResolvedValue({
         mode: 'self_assess', localAvailable: false, cloudConfigured: true,
-        cloudModelKey: 'qwen3.8-max', consent: 'unasked', needsConsent: true,
+        cloudModelKey: 'qwen3.8-max', needsConsent: true,
       }),
-      setConsent: vi.fn().mockResolvedValue(undefined),
     };
     const ctrl = new TrainingController(
       {} as any, {} as any, {} as any, {} as any, undefined, undefined, judgeMode as any,
@@ -237,28 +236,43 @@ describe('TrainingController — 判题模式 / 云端同意', () => {
     return { ctrl, judgeMode };
   }
 
-  it('GET /judge-mode 返回模式、参数顺序 (studentId, subjectId)；POST /judge-consent 只回 consent', async () => {
+  it('GET /judge-mode 只按 subjectId 查状态（不再按学生读同意）', async () => {
     const { ctrl, judgeMode } = make();
-    expect(await ctrl.judgeMode(1, USER)).toMatchObject({ needsConsent: true });
-    // 防 status(subjectId, user.sub) 之类的交换（student isolation 边界）
-    expect(judgeMode.status).toHaveBeenCalledWith(7, 1);
-    expect(await ctrl.setJudgeConsent({ consent: 'denied' }, USER)).toEqual({ consent: 'denied' });
-    expect(judgeMode.setConsent).toHaveBeenCalledWith(7, 'denied');
+    expect(await ctrl.judgeMode(1)).toMatchObject({ needsConsent: true });
+    expect(judgeMode.status).toHaveBeenCalledWith(1);
   });
 
   it('judge-mode：subjectId 非专项学科 400，且不查询', async () => {
     const { ctrl, judgeMode } = make();
-    await expect(ctrl.judgeMode(6, USER)).rejects.toThrow('subjectId');
+    await expect(ctrl.judgeMode(6)).rejects.toThrow('subjectId');
     expect(judgeMode.status).not.toHaveBeenCalled();
   });
 
-  it('judge-consent：consent 非 allowed|denied 一律 400，且不写库', async () => {
-    const { ctrl, judgeMode } = make();
-    for (const consent of ['unknown', 'ALLOWED', undefined]) {
-      await expect(ctrl.setJudgeConsent({ consent }, USER)).rejects.toThrow('consent');
+  it('judge：judgeConsent 非 allowed|denied 一律 400，且不判题', async () => {
+    const service = { judgeTraining: vi.fn() };
+    const ctrl = new TrainingController(
+      service as any, {} as any, {} as any, {} as any,
+    );
+    for (const judgeConsent of ['unknown', 'ALLOWED', 1]) {
+      await expect(ctrl.judge({
+        questionId: 1, subjectId: 1, studentAnswer: 'A', source: 'targeted',
+        judgeConsent: judgeConsent as any,
+      }, USER)).rejects.toThrow('judgeConsent');
     }
-    await expect(ctrl.setJudgeConsent({}, USER)).rejects.toThrow('consent');
-    expect(judgeMode.setConsent).not.toHaveBeenCalled();
+    expect(service.judgeTraining).not.toHaveBeenCalled();
+  });
+
+  it('judge：合法 judgeConsent 原样透传给 service；缺省不带该字段', async () => {
+    const service = { judgeTraining: vi.fn().mockResolvedValue({}) };
+    const ctrl = new TrainingController(
+      service as any, {} as any, {} as any, {} as any,
+    );
+    await ctrl.judge({ questionId: 1, subjectId: 1, studentAnswer: 'A', source: 'targeted', judgeConsent: 'allowed' }, USER);
+    expect(service.judgeTraining).toHaveBeenCalledWith(expect.objectContaining({ judgeConsent: 'allowed' }));
+    await ctrl.judge({ questionId: 1, subjectId: 1, studentAnswer: 'A', source: 'targeted' }, USER);
+    expect(service.judgeTraining).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ judgeConsent: expect.anything() }),
+    );
   });
 });
 

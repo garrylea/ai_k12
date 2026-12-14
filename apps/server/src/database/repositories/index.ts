@@ -39,8 +39,6 @@ export { QuestionSelfAssessmentsRepository } from './question-self-assessments.r
 export { LessonsRepository } from './lessons.repo.js';
 export { UploadedFilesRepository } from './uploaded-files.repo.js';
 export { StudentHiddenQuestionsRepository } from './student-hidden-questions.repo.js';
-export { StudentSettingsRepository } from './student-settings.repo.js';
-export type { CloudJudgeConsent } from './student-settings.repo.js';
 export type { AiDialogueRow, AiMessageRow, ErrorRedoLogRow, ExtractTaskRow, MainErrorBookRow, PracticeResultRow, SafetyAlertRow, QuestionRow, UploadedFileRow, StudentHiddenQuestionRow, HiddenQuestionListRow } from './types.js';
 export type { AdminDialogue, AdminMessage } from './admin-chat.repo.js';
 export type { LlmModel } from './llm-models.repo.js';

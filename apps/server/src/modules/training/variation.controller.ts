@@ -5,6 +5,7 @@ import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { Roles } from '../../common/decorators/roles.js';
 import { CurrentUser } from '../../common/decorators/current-user.js';
 import type { SubmitVariationAnswerDto, VariationSelfAssessDto } from './dto/variation.dto.js';
+import { parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 
 /** 错题升级变式（PRD §7.10，2026-10-11）。
  *  生成由 `POST /api/training/bump-error-levels` 内 fire-and-forget 触发，本控制器只管下发与落定。 */
@@ -35,7 +36,11 @@ export class VariationController {
       throw new BadRequestException('questionId 非法');
     }
     if (typeof dto.studentAnswer !== 'string') throw new BadRequestException('studentAnswer 非法');
-    return this.variationService.submitAnswer(user.sub, dto);
+    const judgeConsent = parseJudgeConsent(dto.judgeConsent);
+    return this.variationService.submitAnswer(user.sub, {
+      ...dto,
+      ...(judgeConsent ? { judgeConsent } : {}),
+    });
   }
 
   /** 主观题自评 + 落定（201，镜像 remediation/self-assess）。 */

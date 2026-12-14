@@ -66,6 +66,7 @@ import {
   type PaperExamType,
 } from './paper-position.js';
 import { pickAwardTierKey } from './paper-type-tier.js';
+import type { JudgeConsent } from '../../common/utils/judge-consent.util.js';
 
 /** 试卷题号：一个「年级 + 学期」的卷面统计（题目清单接口与开练校验共用）。 */
 export interface PaperPositionOption {
@@ -228,6 +229,8 @@ export class TrainingService {
     sourceRefId?: number | null;
     /** 单题重做（2026-11-06）：答对仍清零错题，但不发错题订正分（透传给 JudgeCore）。 */
     suppressErrorFixPoints?: boolean;
+    /** 云端判题同意（会话级，2026-12-14）：原样透传给 JudgeCore。 */
+    judgeConsent?: JudgeConsent;
   }) {
     // plannedQuestionIds 只是作答记录的入参，不能顺带喂给 JudgeCore（它不认这个字段）。
     const { plannedQuestionIds, sessionModule, sourceRefId, ...judgeInput } = input;

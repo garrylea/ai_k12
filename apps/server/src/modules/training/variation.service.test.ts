@@ -146,6 +146,14 @@ describe('VariationService.submitAnswer', () => {
     expect('points' in r).toBe(false);
   });
 
+  it('judgeConsent 原样透传给 JudgeCore（会话级同意）', async () => {
+    const h = harness({ pendingList: [] });
+    await h.service.submitAnswer(STUDENT_ID, { questionId: QUESTION_ID, studentAnswer: 'A', judgeConsent: 'allowed' });
+    expect(h.judgeCore.judgeQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({ judgeConsent: 'allowed' }),
+    );
+  });
+
   it('判错同样落定（一次作答即落定，D1）', async () => {
     const h = harness({ judged: { questionId: QUESTION_ID, isCorrect: false, method: 'exact', errorType: 'calc' }, pendingList: [] });
     const r = await h.service.submitAnswer(STUDENT_ID, { questionId: QUESTION_ID, studentAnswer: 'B' });
@@ -256,6 +264,24 @@ describe('VariationController 校验矩阵', () => {
       await expect(c.answer(dto, user)).rejects.toMatchObject({ status: 400 });
     }
     expect(svc.submitAnswer).not.toHaveBeenCalled();
+  });
+
+  it('answers：judgeConsent 非 allowed|denied → 400，不触达 service', async () => {
+    const svc: any = { submitAnswer: vi.fn() };
+    const c = mkController(svc);
+    await expect(
+      c.answer({ questionId: 10, studentAnswer: 'A', judgeConsent: 'maybe' as any }, user),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(svc.submitAnswer).not.toHaveBeenCalled();
+  });
+
+  it('answers：合法 judgeConsent 透传 service', async () => {
+    const svc: any = { submitAnswer: vi.fn().mockResolvedValue({}) };
+    const c = mkController(svc);
+    await c.answer({ questionId: 10, studentAnswer: 'A', judgeConsent: 'allowed' }, user);
+    expect(svc.submitAnswer).toHaveBeenCalledWith(STUDENT_ID, {
+      questionId: 10, studentAnswer: 'A', judgeConsent: 'allowed',
+    });
   });
 
   it('self-assess：assessment 越界 → 400', async () => {

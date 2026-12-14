@@ -3,7 +3,7 @@ import { PracticeController } from './practice.controller.js';
 import { PracticeService } from './practice.service.js';
 import { JudgeCoreService } from './judge-core.service.js';
 import { JudgeModeService } from './judge-mode.service.js';
-import { QuestionsRepository, MainErrorBooksRepository, CardsRepository, PracticeResultsRepository, ProgressRepository, QuestionSelfAssessmentsRepository, StudentKnowledgeMasteryRepository, StudentSettingsRepository } from '../../database/repositories/index.js';
+import { QuestionsRepository, MainErrorBooksRepository, CardsRepository, PracticeResultsRepository, ProgressRepository, QuestionSelfAssessmentsRepository, StudentKnowledgeMasteryRepository } from '../../database/repositories/index.js';
 import { QuestionStructuringCapability } from '../../ai-core/capabilities/question-structuring.capability.js';
 import { JudgmentCapability } from '../../ai-core/capabilities/judgment.capability.js';
 import { HintCapability } from '../../ai-core/capabilities/hint.capability.js';
@@ -37,7 +37,6 @@ import { AnalyticsModule } from '../analytics/analytics.module.js';
     PracticeService,
     JudgeCoreService,
     JudgeModeService,
-    StudentSettingsRepository,
     QuestionsRepository,
     MainErrorBooksRepository,
     CardsRepository,

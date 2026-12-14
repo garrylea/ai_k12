@@ -11,6 +11,9 @@ import type { PointsAwardDto } from '../../points/dto/points.dto.js';
 export interface SessionCreateDto {
   paperId: number;
   durationMinutes: number;
+  /** 本次考试的云端判题同意（会话级，存入 exam_sessions.judge_consent）：
+   *  本地离线时只有 allowed 才走云端；缺省/denied 一律自评。 */
+  judgeConsent?: 'allowed' | 'denied';
 }
 
 /** POST /api/exams/sessions/:id/answers 请求体。 */

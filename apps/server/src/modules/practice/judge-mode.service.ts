@@ -2,10 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { LocalModelProbe } from '../../ai-core/infra/local-model-probe.js';
 import { getModelConfigRegistry, ModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
 import { subjectCodeOf } from '../../common/subject-config.js';
-import {
-  StudentSettingsRepository,
-  type CloudJudgeConsent,
-} from '../../database/repositories/student-settings.repo.js';
+import type { JudgeConsent } from '../../common/utils/judge-consent.util.js';
 
 export type JudgeMode = 'local' | 'cloud' | 'self_assess';
 
@@ -15,7 +12,7 @@ export interface JudgeModeStatus {
   cloudConfigured: boolean;
   /** 模型条目不存在时为 null；是否可用以 `cloudConfigured` 为准。 */
   cloudModelKey: string | null;
-  consent: CloudJudgeConsent;
+  /** 准备阶段只关心「本地是否离线 + 云端是否已配置」，同意随每次请求携带。 */
   needsConsent: boolean;
 }
 
@@ -38,7 +35,6 @@ export class JudgeModeService {
   private readonly degraded = new Map<string, { mode: 'cloud' | 'self_assess'; expiresAt: number }>();
 
   constructor(
-    private readonly settingsRepo: StudentSettingsRepository,
     @Optional() probeIn?: LocalModelProbe,
     @Optional() registryIn?: ModelConfigRegistry,
   ) {
@@ -57,65 +53,43 @@ export class JudgeModeService {
       ?? (this.yamlFallback ??= new ModelConfigRegistry());
   }
 
-  async status(studentId: number, subjectId: number): Promise<JudgeModeStatus> {
+  /**
+   * 准备阶段状态：只探测本地、说明云端是否可用，不读取/决定同意。
+   * `needsConsent` 每次本地离线 + 云端已配置都为 true（提醒用户去开本地）。
+   */
+  async status(subjectId: number): Promise<JudgeModeStatus> {
     const route = this.routeModels(subjectId);
-    const [localAvailable, consentResult] = await Promise.all([
-      this.probeLocal(route.localBaseUrl),
-      this.readConsentSafe(studentId),
-    ]);
-    const { consent, readFailed } = consentResult;
-    // 提醒弹窗的目的：本地模型没开时提醒用户去开、避免误用云端产生费用。
-    // 因此**每次本地离线 + 云端已配置都会提醒**，与上次同意状态无关；
-    // consent 只决定用户在弹窗里选择后走云端还是自评。
-    const needsConsent = !localAvailable && route.cloudConfigured;
-    const mode: JudgeMode = localAvailable
-      ? 'local'
-      : !readFailed && route.cloudConfigured && consent === 'allowed'
-        ? 'cloud'
-        : 'self_assess';
+    const localAvailable = await this.probeLocal(route.localBaseUrl);
     return {
-      mode,
+      mode: localAvailable ? 'local' : 'self_assess',
       localAvailable,
       cloudConfigured: route.cloudConfigured,
       cloudModelKey: route.cloudModelKey,
-      consent,
-      needsConsent,
+      needsConsent: !localAvailable && route.cloudConfigured,
     };
   }
 
-  /** 判题前解析：会话降级优先于实时探测。 */
-  async resolve(studentId: number, subjectId: number, sessionKey?: string | null): Promise<JudgeModeStatus> {
-    const status = await this.status(studentId, subjectId);
+  /** 判题前解析：会话降级优先于实时探测；是否走云端由本次请求携带的 consent 决定。 */
+  async resolve(
+    subjectId: number,
+    sessionKey?: string | null,
+    consent?: JudgeConsent,
+  ): Promise<JudgeModeStatus> {
+    const status = await this.status(subjectId);
     const degraded = sessionKey ? this.getDegraded(sessionKey) : null;
     if (degraded === 'self_assess') return { ...status, mode: 'self_assess' };
     if (degraded === 'cloud') {
-      // 降级到云端仍必须满足当前同意；管理员重置为 denied/unasked 后不得继续用云端。
-      return { ...status, mode: status.cloudConfigured && status.consent === 'allowed' ? 'cloud' : 'self_assess' };
+      // 降级到云端仍必须满足本次请求的同意；未同意一律自评。
+      return { ...status, mode: status.cloudConfigured && consent === 'allowed' ? 'cloud' : 'self_assess' };
     }
-    return status;
+    // 本地优先；本地离线时只有云端已配置且本次同意才走云端。
+    if (status.mode === 'local') return status;
+    return { ...status, mode: status.cloudConfigured && consent === 'allowed' ? 'cloud' : 'self_assess' };
   }
 
-  /** 本地失败后是否允许改用云端：必须已同意且该学科配置了云端模型。读取失败按不允许。 */
-  async cloudAllowed(studentId: number, subjectId: number): Promise<boolean> {
-    const route = this.routeModels(subjectId);
-    if (!route.cloudConfigured) return false;
-    const { consent, readFailed } = await this.readConsentSafe(studentId);
-    return !readFailed && consent === 'allowed';
-  }
-
-  /**
- * 同意读取失败：按 unasked 处理、模式按自评；
- * 但提醒弹窗只看「本地离线 + 云端已配置」，与 consent 读取是否成功无关（用户仍需要被提醒去开本地）。
- */
-  private async readConsentSafe(
-    studentId: number,
-  ): Promise<{ consent: CloudJudgeConsent; readFailed: boolean }> {
-    try {
-      return { consent: await this.settingsRepo.getCloudJudgeConsent(studentId), readFailed: false };
-    } catch (err) {
-      this.logger.warn(`read cloud_judge_consent failed (student=${studentId}): ${err}`);
-      return { consent: 'unasked', readFailed: true };
-    }
+  /** 本地失败后是否允许改用云端：必须本次已同意且该学科配置了云端模型。 */
+  async cloudAllowed(subjectId: number, consent?: JudgeConsent): Promise<boolean> {
+    return this.routeModels(subjectId).cloudConfigured && consent === 'allowed';
   }
 
   /** 探测失败一律按离线，不让注入 probe 的意外异常打断 status。 */
@@ -127,13 +101,6 @@ export class JudgeModeService {
       this.logger.warn(`local probe failed (baseUrl=${baseUrl}): ${err}`);
       return false;
     }
-  }
-
-  async setConsent(studentId: number, consent: 'allowed' | 'denied'): Promise<void> {
-    await this.settingsRepo.setCloudJudgeConsent(studentId, consent);
-    // 用户可能在弹窗出现后才启动本地模型：清掉探测缓存，让下一次判题重新探测本地。
-    // 本地优先的逻辑不变——本地一旦可用，即使 consent=allowed 也走本地。
-    this.probe.invalidate();
   }
 
   markDegraded(sessionKey: string | null | undefined, mode: 'cloud' | 'self_assess'): void {

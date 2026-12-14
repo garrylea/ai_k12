@@ -5,6 +5,7 @@ import { QuestionsRepository } from '../../database/repositories/questions.repo.
 import { VariationQuestionsRepository } from '../../database/repositories/variation-questions.repo.js';
 import type { VariationPendingRow, VariationQuestionRow } from '../../database/repositories/variation-questions.repo.js';
 import { parseOptions } from '../../common/utils/parse-options.util.js';
+import type { JudgeConsent } from '../../common/utils/judge-consent.util.js';
 
 /** 首期恒数学（与生成器、补偿套题同口径）。 */
 const MATH_SUBJECT_ID = 1;
@@ -94,7 +95,10 @@ export class VariationService {
   }
 
   /** 逐题提交：判题走 `JudgeCoreService`（`source='variation'`），一次作答落定。 */
-  async submitAnswer(studentId: number, input: { questionId: number; studentAnswer: string }): Promise<VariationAnswerResult> {
+  async submitAnswer(
+    studentId: number,
+    input: { questionId: number; studentAnswer: string; judgeConsent?: JudgeConsent },
+  ): Promise<VariationAnswerResult> {
     const row = await this.requirePending(studentId, input.questionId);
     const judged = await this.judgeCore.judgeQuestion({
       studentId,
@@ -103,6 +107,7 @@ export class VariationService {
       studentAnswer: input.studentAnswer,
       source: 'variation',
       judgeSessionKey: `variation:${studentId}`,
+      ...(input.judgeConsent ? { judgeConsent: input.judgeConsent } : {}),
     });
     // 主观题路由（judge-core 1c）早退 isCorrect=null：不落定，原样带回等自评端点落定
     if (judged.isCorrect === null) {

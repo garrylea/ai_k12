@@ -7,6 +7,8 @@ export interface ExamSessionRow {
   student_id: number;
   paper_id: number;
   subject_id: number;
+  /** 本次考试云端判题同意：'allowed' | 'denied' | null（未选择）。 */
+  judge_consent: string | null;
   status: string; // 'in_progress' | 'submitted'
   duration_minutes: number;
   started_at: Date;
@@ -102,11 +104,16 @@ export class ExamSessionsRepository {
     subjectId: number;
     durationMinutes: number;
     deadlineAt: Date;
+    /** 会话级云端判题同意；NULL = 未选择（本地离线时按自评）。 */
+    judgeConsent?: 'allowed' | 'denied' | null;
   }): Promise<number> {
     const [result] = await this.pool.execute<ResultSetHeader>(
-      `INSERT INTO exam_sessions (student_id, paper_id, subject_id, duration_minutes, deadline_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [row.studentId, row.paperId, row.subjectId, row.durationMinutes, row.deadlineAt],
+      `INSERT INTO exam_sessions (student_id, paper_id, subject_id, judge_consent, duration_minutes, deadline_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        row.studentId, row.paperId, row.subjectId, row.judgeConsent ?? null,
+        row.durationMinutes, row.deadlineAt,
+      ],
     );
     return result.insertId;
   }

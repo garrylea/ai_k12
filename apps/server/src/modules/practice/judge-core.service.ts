@@ -11,6 +11,7 @@ import { computeContentHash } from '../../common/utils/content-hash.util.js';
 import { evaluateDictation, type DictationDiffOp } from '../../common/utils/normalize-chinese.util.js';
 import { subjectCodeOf } from '../../common/subject-config.js';
 import { JudgeModeService, type JudgeMode } from './judge-mode.service.js';
+import type { JudgeConsent } from '../../common/utils/judge-consent.util.js';
 import type { QuestionRow } from '../../database/repositories/types.js';
 
 /** 仅走 exact 比对的客观题：选项/判断标签形式固定，可靠，不等即判错。
@@ -138,6 +139,9 @@ export interface JudgeCoreQuestionInput {
   sourceRefId?: number | null; // 考试传 session_id；practice 沿用现结构不经过此变体
   /** 会话级降级 key（服务端派生：sp:/exam:/redo:/variation:/remediation:）。 */
   judgeSessionKey?: string;
+  /** 本次请求的云端判题同意（会话级，2026-12-14 起不再按学生存储）。
+   *  本地离线时只有 consent='allowed' 才走云端，否则自评。 */
+  judgeConsent?: JudgeConsent;
   /** 单题重做（历史记录重做 / 快速练习，2026-11-06）：清错误题照做，但不发 `error_fix`。
    *  客户端传入的布尔值，**不是安全边界**——置 true 只会压制调用者自己的订正分，
    *  没有越权面（题/错题归属仍全由 JWT + SQL 谓词守）。缺省/false 保持既有发分行为。 */
@@ -268,7 +272,7 @@ export class JudgeCoreService {
         } catch (localErr) {
           this.logger.warn(`judgment local failed (q=${q.id}): ${localErr}`);
           this.judgeMode.invalidateLocal(Number(q.subject_id));
-          if (await this.judgeMode.cloudAllowed(input.studentId, Number(q.subject_id))) {
+          if (await this.judgeMode.cloudAllowed(Number(q.subject_id), input.judgeConsent)) {
             try {
               const r = await call('cloud');
               this.judgeMode.markDegraded(input.judgeSessionKey, 'cloud');
@@ -423,7 +427,7 @@ export class JudgeCoreService {
       if (this.judgeMode) {
         try {
           mode = (await this.judgeMode.resolve(
-            input.studentId, Number(q.subject_id), input.judgeSessionKey ?? null,
+            Number(q.subject_id), input.judgeSessionKey ?? null, input.judgeConsent,
           )).mode;
         } catch (err) {
           this.logger.warn(`judge mode resolve failed (q=${q.id}): ${err}`);

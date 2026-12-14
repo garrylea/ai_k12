@@ -487,6 +487,20 @@ describe('listQuestions', () => {
 // ---------------------------------------------------------------------------
 
 describe('submitAnswer', () => {
+  it('judgeConsent 原样透传给 JudgeCore（会话级同意）', async () => {
+    const { service, remediationRepo, judgeCore } = harness();
+    remediationRepo.findItemsBySet.mockResolvedValue([makeItem({ id: ITEM_ID, is_correct: 1 })]);
+    judgeCore.judgeQuestion.mockResolvedValue({ isCorrect: true, method: 'exact' });
+
+    await service.submitAnswer(STUDENT_ID, {
+      questionId: QUESTION_ID, studentAnswer: 'B', judgeConsent: 'allowed',
+    });
+
+    expect(judgeCore.judgeQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({ judgeConsent: 'allowed' }),
+    );
+  });
+
   it('答对且全对 → 置 is_correct + 删套题 + setCompleted=true，并按题型档位发分', async () => {
     const { service, remediationRepo, judgeCore, pointsService, mainErrorRepo } = harness();
     remediationRepo.findItemsBySet.mockResolvedValue([makeItem({ id: ITEM_ID, is_correct: 1 })]);
