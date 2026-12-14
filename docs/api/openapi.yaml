@@ -9793,7 +9793,7 @@ components:
           type: integer
           nullable: true
           description: 该题在原试卷中的题号（可为 null）。2026-12-14 新增。
-      required: [questionId, text, type]
+      required: [questionId, text, type, source, questionNo]
 
     StarMapData:
       type: object
