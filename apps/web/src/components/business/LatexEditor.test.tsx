@@ -71,6 +71,16 @@ async function clickSymbol(user: ReturnType<typeof userEvent.setup>, label: stri
 }
 
 describe('LatexEditor 符号面板', () => {
+  it('符号栏固定 11 列等宽网格：21 个符号只占两行且按列对齐', () => {
+    renderEditor();
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(21);
+    const palette = buttons[0].parentElement as HTMLElement;
+    expect(palette.style.gridTemplateColumns).toBe('repeat(11, minmax(0, 1fr))');
+    expect(palette.className).toContain('grid');
+    expect(buttons.every(b => b.className.includes('w-full'))).toBe(true);
+  });
+
   it('插入分类讨论大括号模板：含 cases 环境、无 $0 标记残留', async () => {
     const user = userEvent.setup();
     const ta = renderEditor();

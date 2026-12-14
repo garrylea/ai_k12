@@ -1,5 +1,3 @@
-import { clsx } from 'clsx';
-
 export interface SymbolDef {
   label: string;
   latex: string;
@@ -40,34 +38,33 @@ const SYMBOLS: SymbolDef[] = [
   { group: '分段', label: '{', latex: CASES_TEMPLATE, title: '分类讨论（分段函数）\\begin{cases}…\\end{cases}' },
 ];
 
-const GROUPS = ['运算', '幂根', '几何', '其它', '物理', '分段'];
+/** 21 个符号固定 11 列 → 永远两行；等宽单元格按列对齐，窄容器里也只收缩不换行。 */
+const PALETTE_COLUMNS = 11;
 
 export function SymbolPalette({ onInsert, disabled = false }: {
   onInsert: (latex: string) => void;
   disabled?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 p-2 border-b border-[var(--bg-subtle)]">
-      {GROUPS.map((g, gi) => (
-        <div key={g} className="flex items-center gap-1">
-          {gi > 0 && <div className="w-px h-[22px] bg-[var(--bg-subtle)] mx-0.5" />}
-          {SYMBOLS.filter(s => s.group === g).map(s => (
-            <button
-              key={s.label}
-              type="button"
-              disabled={disabled}
-              onClick={() => onInsert(s.latex)}
-              className={clsx(
-                'min-w-[32px] h-8 px-2 rounded-md text-sm',
-                'bg-[var(--bg-subtle)] hover:bg-[var(--brand-500)] hover:text-white',
-                'border border-[var(--bg-subtle)] transition-colors',
-              )}
-              title={s.title ?? s.latex}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
+    <div
+      className="grid gap-1 px-1.5 py-1.5 border-b border-[var(--bg-subtle)]"
+      style={{ gridTemplateColumns: `repeat(${PALETTE_COLUMNS}, minmax(0, 1fr))` }}
+    >
+      {SYMBOLS.map(s => (
+        <button
+          key={s.label}
+          type="button"
+          disabled={disabled}
+          onClick={() => onInsert(s.latex)}
+          className={[
+            'flex items-center justify-center w-full min-w-0 h-7 px-0 rounded-md text-xs leading-none',
+            'bg-[var(--bg-subtle)] hover:bg-[var(--brand-500)] hover:text-white',
+            'border border-[var(--bg-subtle)] transition-colors',
+          ].join(' ')}
+          title={s.title ?? s.latex}
+        >
+          {s.label}
+        </button>
       ))}
     </div>
   );
