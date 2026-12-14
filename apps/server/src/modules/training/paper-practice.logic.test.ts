@@ -19,6 +19,7 @@ function row(overrides: Partial<PaperPracticeQuestionRow> = {}): PaperPracticeQu
     materialUrl: null,
     subjectId: 1,
     hasAnswer: 1,
+    source: null,
     ...overrides,
   };
 }
