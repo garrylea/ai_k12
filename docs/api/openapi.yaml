@@ -9727,7 +9727,8 @@ components:
           description: >-
             标准答案。考试取自 questions.answer；语文含义专项按句回查题库重建
             （key_terms 该句字词释义 + sentence_meanings 的深层含义/作者情感），
-            不复制进作答记录。其余专项为 null。
+            不复制进作答记录。其余专项为 null。专项未作答行（answerText=null 或
+            method='unanswered'）恒为 null（2026-12-15，防提前泄题）。
         questionAnalysis:
           type: string
           nullable: true
@@ -12783,8 +12784,9 @@ components:
           items:
             type: integer
           description: >-
-            可选（2026-11-06）：本轮整轮题单（有序，含已答与未答）。服务端只保留
-            存在 / 在架 / 与 subjectId 同学的 id，按数组顺序给
+            可选（2026-11-06）：本轮整轮题单（有序，含已答与未答；分组推进的专项在每组
+            首次判题只发截至当前组末尾的前缀，避免后续组提前写成未作答占位，2026-12-15）。
+            服务端只保留存在 / 在架 / 与 subjectId 同学的 id，按数组顺序给
             special_answer_records 写未作答占位行（question_order 取原数组下标 +1，
             跳过失效题时不压缩，故可能不连续）。**仅在同时传 sessionUid 时生效**，
             只传本字段而不传 sessionUid 会被静默忽略（无会话可写，不报错）

@@ -253,9 +253,15 @@ export default function TargetedRunPage() {
         sessionUid,
         title: runTitle ?? `${subjectName(subjectId)}专项练习`,
         questionCount: questions.length,
-        // 重做是单题且判题即写作答行，不需要整轮题单占位
+        // 重做是单题且判题即写作答行，不需要整轮题单占位。
+        // 分组推进时只写「已进入的题单前缀」（截至当前组末尾），不提前把后续组的题写成
+        // 未作答占位，否则中途退出后练习记录会显示整条板块题单及其答案。
         ...(mode !== 'redo' && !plannedSentRef.current
-          ? { plannedQuestionIds: (entries ?? []).map((e) => e.questionId) }
+          ? {
+              plannedQuestionIds: (entries ?? [])
+                .slice(0, groupStart + visibleQuestions.length)
+                .map((e) => e.questionId),
+            }
           : {}),
         ...(mode !== 'similar' ? { suppressErrorFixPoints: true } : {}),
         questionOrder: orderByQuestionId.get(q.n) ?? 1,
@@ -263,7 +269,10 @@ export default function TargetedRunPage() {
       if (mode !== 'redo') plannedSentRef.current = true;
       return res;
     },
-    [entryByN, sessionId, subjectId, sessionUid, mode, runTitle, questions.length, entries, orderByQuestionId],
+    [
+      entryByN, sessionId, subjectId, sessionUid, mode, runTitle, questions.length,
+      entries, orderByQuestionId, groupStart, visibleQuestions.length,
+    ],
   );
 
   const handleRequestHint = useCallback(
@@ -470,6 +479,8 @@ export default function TargetedRunPage() {
               const end = groupResult.end;
               const remaining = questions.length - end;
               if (remaining <= 0) return;
+              // 新的一组：首次判题时重新发送截至本组末尾的 plannedQuestionIds 前缀
+              plannedSentRef.current = false;
               setGroupStart(end);
               setCurrentChunkSize(
                 nextChunkSize === 'all' ? remaining : Math.min(nextChunkSize, remaining),

@@ -406,6 +406,9 @@ export class PracticeHistoryService {
           : (session.subject_id === SUBJECT_MATH || session.subject_id === SUBJECT_PHYSICS)
             && kpMap.has(qid as number)
       );
+      // 未作答占位行（answer_text/method 均 NULL）或 method='unanswered'：只回显题面与「未作答」，
+      // 不回填题库标准答案 / 思路 / 解析，避免整条板块题单未做的题提前泄题。
+      const answered = a.method !== 'unanswered' && a.answer_text != null;
       return {
         questionId: a.question_id,
         questionOrder: a.question_order,
@@ -428,9 +431,9 @@ export class PracticeHistoryService {
         materialText: a.question_material_text ?? null,
         materialPosition: materialPositionFor(a.question_subject_id),
         materialUrl: null,
-        questionAnswer: standardAnswer ?? a.question_answer,
-        questionAnalysis: a.question_analysis,
-        questionApproach: a.question_approach ?? null,
+        questionAnswer: answered ? (standardAnswer ?? a.question_answer) : null,
+        questionAnalysis: answered ? a.question_analysis : null,
+        questionApproach: answered ? (a.question_approach ?? null) : null,
         questionSource: a.question_source ?? null,
         questionNo: a.question_paper_no ?? null,
         refType: a.ref_type,

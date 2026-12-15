@@ -584,6 +584,40 @@ describe('PracticeHistoryService.getDetail', () => {
     expect(h.questionsRepo.findKpRefsByQuestionIds).toHaveBeenLastCalledWith([]);
   });
 
+  it('专项：未作答占位行不回填标准答案/思路/解析（防整条题单提前泄题）', async () => {
+    h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession({ subject_id: 1 }));
+    h.specialAnswersRepo.listBySession.mockResolvedValue([
+      {
+        id: 1, session_id: 5, question_id: 200, ref_type: 'question', ref_id: null,
+        sentence_index: null, question_order: 1, answer_text: null,
+        is_correct: null, score: null, method: null, analysis: null, judged_at: null,
+        question_content: '未做题题干', question_answer: 'A', question_analysis: '未做题解析',
+        question_approach: '未做题思路', question_source: null, question_paper_no: null,
+        question_is_active: 1, question_subject_id: 1, question_material_text: null,
+      },
+      {
+        id: 2, session_id: 5, question_id: 201, ref_type: 'question', ref_id: null,
+        sentence_index: null, question_order: 2, answer_text: 'B',
+        is_correct: 1, score: '1.00', method: 'exact', analysis: null,
+        judged_at: new Date('2026-11-01T06:05:00Z'),
+        question_content: '已做题题干', question_answer: 'B', question_analysis: '已做题解析',
+        question_approach: '已做题思路', question_source: null, question_paper_no: null,
+        question_is_active: 1, question_subject_id: 1, question_material_text: null,
+      },
+    ]);
+
+    const r = await h.service.getDetail({ studentId: 7, source: 'special', sessionId: 5 });
+
+    expect(r!.questions[0]).toMatchObject({
+      answerText: null, method: null,
+      questionContent: '未做题题干',
+      questionAnswer: null, questionAnalysis: null, questionApproach: null,
+    });
+    expect(r!.questions[1]).toMatchObject({
+      questionAnswer: 'B', questionAnalysis: '已做题解析', questionApproach: '已做题思路',
+    });
+  });
+
   it('物理专项：question_id 在架 + 有答案 + 有 KP → canSimilar=true', async () => {
     h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession({ subject_id: 4 }));
     h.specialAnswersRepo.listBySession.mockResolvedValue([{

@@ -901,7 +901,7 @@ describe('按题型分组作答', () => {
     expect(screen.getByTestId('result-qno-5')).toHaveTextContent('5');
   });
 
-  it('长题单 plannedQuestionIds 只在第一次判题发送', async () => {
+  it('分组题单 plannedQuestionIds 按当前组发送前缀，下一组首次判题再发', async () => {
     judgeMock.mockResolvedValue(JUDGED);
     seedGrouped();
     renderPage('/student/training/targeted/run?subjectId=1');
@@ -912,8 +912,18 @@ describe('按题型分组作答', () => {
     await screen.findByText('题目 3');
     await answerCurrentChoice();
 
-    expect(judgeMock.mock.calls[0][0].plannedQuestionIds).toHaveLength(5);
+    // 第一组只发截至本组末尾的前缀（3 题），不提前把后两组写成未作答占位
+    expect(judgeMock.mock.calls[0][0].plannedQuestionIds).toHaveLength(3);
     expect(judgeMock.mock.calls[1][0].plannedQuestionIds).toBeUndefined();
+
+    // 进入第二组：本组首次判题重新发送前缀（5 题），组内第二题不再发
+    fireEvent.click(await screen.findByRole('button', { name: '继续下一组' }));
+    await screen.findByText('题目 4');
+    await answerCurrentChoice();
+    expect(judgeMock.mock.calls[3][0].plannedQuestionIds).toEqual([1, 2, 3, 4, 5]);
+    await screen.findByText('题目 5');
+    await answerCurrentChoice();
+    expect(judgeMock.mock.calls[4][0].plannedQuestionIds).toBeUndefined();
   });
 
   it('组结果页自评后继续：总结果页保留「已自评」且不再提示自评', async () => {
