@@ -48,20 +48,30 @@ export class HintCapability {
       },
     });
 
-    const chatResponse = await this.modelClient.chat({
-      model: routeResult.primary,
-      messages: promptResult.messages,
-      timeout: timeoutConfig.timeout.hint ?? timeoutConfig.timeout.default,
-    });
+    const timeout = timeoutConfig.timeout.hint ?? timeoutConfig.timeout.default;
+    const callOnce = async (model: typeof routeResult.primary): Promise<HintResponse> => {
+      const chatResponse = await this.modelClient.chat({
+        model,
+        messages: promptResult.messages,
+        timeout,
+      });
 
-    const parsed = this.responseParser.parse({
-      rawContent: chatResponse.content,
-      mode: 'text',
-    });
+      const parsed = this.responseParser.parse({
+        rawContent: chatResponse.content,
+        mode: 'text',
+      });
 
-    return {
-      content: parsed.rawText ?? chatResponse.content,
-      reasoning: chatResponse.reasoningContent,
+      return {
+        content: parsed.rawText ?? chatResponse.content,
+        reasoning: chatResponse.reasoningContent,
+      };
     };
+
+    try {
+      return await callOnce(routeResult.primary);
+    } catch (err) {
+      if (!routeResult.fallback) throw err;
+      return await callOnce(routeResult.fallback);
+    }
   }
 }

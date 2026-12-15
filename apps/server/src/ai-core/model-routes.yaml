@@ -163,6 +163,12 @@ routes:
     - subject: politics
       primary: deepseek-flash
       fallback: qwen3.8-max
+    - subject: chinese
+      primary: deepseek-flash
+      fallback: qwen3.8-max
+    - subject: english
+      primary: deepseek-flash
+      fallback: qwen3.8-max
 
   variation:
     - subject: math
