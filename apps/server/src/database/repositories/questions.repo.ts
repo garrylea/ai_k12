@@ -643,8 +643,9 @@ export class QuestionsRepository {
   }
 
   /** 按板块取整条题单（不 LIMIT）；同一规范派生表，已每题一行，无需再去重。
-   *  题单排序先按作答状态分层（2026-12-12 用户要求）：没做过 → 未清错题 → 做过；
-   *  同一层内保持原板块/年份排序。已做过的题不剔除，只降到队尾。
+   *  题单排序：先按试卷（年份从新到旧 → 考试阶段 → paper_id），同一张卷内再按作答状态分层
+   *  （没做过 → 未清错题 → 做过），层内按原卷题号；即先做完一套卷再进入下一套。
+   *  已做过的题不剔除，只降到该卷队尾。
    *  前置条件：paperIds/blocks 非空（空数组生成非法 `IN ()`），由 controller 校验。 */
   async findPaperSectionQuestions(
     studentId: number,
@@ -660,7 +661,9 @@ export class QuestionsRepository {
       FROM canon
       LEFT JOIN (${ANSWERED_TIMES_SQL}) ans ON ans.question_id = canon.qid
       WHERE rn = 1 AND block IN (${bph})
-      ORDER BY
+      ORDER BY year DESC,
+        FIELD(exam_type,'模拟二','模拟一','零模','期末','期中'),
+        paper_id ASC,
         CASE WHEN ans.question_id IS NULL THEN 0
              WHEN EXISTS (
                SELECT 1 FROM main_error_books meb
@@ -668,9 +671,7 @@ export class QuestionsRepository {
                  AND meb.student_id = ? AND meb.subject_id = ? AND meb.is_cleared = 0
              ) THEN 1
              ELSE 2 END,
-        FIELD(block, ${bph}), year DESC,
-        FIELD(exam_type,'模拟二','模拟一','零模','期末','期中'),
-        paper_id ASC, question_no ASC, sub_no ASC, qid ASC`;
+        question_no ASC, sub_no ASC, qid ASC`;
     const [rows] = await this.pool.query<RowDataPacket[]>(
       sql,
       [
@@ -678,7 +679,6 @@ export class QuestionsRepository {
         studentId, studentId, studentId, studentId,
         ...blocks,
         studentId, subjectId,
-        ...blocks,
       ],
     );
     return rows as PaperSectionQuestionRow[];

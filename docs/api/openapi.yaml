@@ -6709,9 +6709,9 @@ paths:
       summary: 语文按板块专项开练
       description: >-
         student JWT。请求 {subjectId,paperIds,blocks}；题池=勾选卷的选中板块全部题
-        （做过的题不剔除，跨卷去重），排序先按作答状态分层：没做过 → 未清错题 →
-        做过的；层内再按板块（选中顺序）→ 年份从新到旧 → 考试阶段 → 原卷题号 →
-        小问 → 题目 id；0 题 / >300 题 / 无可用档位 400。
+        （做过的题不剔除，跨卷去重），排序先按试卷分卷：年份从新到旧 → 考试阶段 →
+        paper_id，一套卷做完再下一套；同一张卷内再按作答状态分层：没做过 → 未清错题
+        → 做过的，层内按原卷题号 → 小问 → 题目 id；0 题 / >300 题 / 无可用档位 400。
         创建 training_sessions（ref_type='paper_section'，task_code='cn_targeted'，
         tier_key 为不超过题数的最大启用档，expected_count=总题数）；
         返回 {questions,sessionId(nullable)}，题单白名单剥离答案/解析。
