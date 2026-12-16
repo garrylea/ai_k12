@@ -124,6 +124,16 @@ export default function ErrorPracticeRunPage() {
     return map;
   }, [entries]);
 
+  // 结果页按需生成解析：q.n（= errorBookId）→ 真实 questionId；孤儿题（questionId null）跳过
+  const explanationQuestionIdByN = useMemo<Record<string, number>>(
+    () => Object.fromEntries(
+      (entries ?? [])
+        .filter((e): e is TrainingErrorBookEntry & { questionId: number } => e.questionId != null)
+        .map((e) => [String(e.errorBookId), e.questionId]),
+    ),
+    [entries],
+  );
+
   const questions: RunnerQuestion[] = useMemo(
     () =>
       (entries ?? []).map((e) => ({
@@ -332,6 +342,7 @@ export default function ErrorPracticeRunPage() {
                 answers={finalResults ?? {}}
                 initialExplanations={explanations}
                 initialApproaches={approaches}
+                explanationQuestionIdByN={explanationQuestionIdByN}
                 onSelfAssess={handleResultSelfAssess}
                 referenceAnswers={referenceAnswers}
                 onClose={() => navigate(`/student/training/errors${subjectQuery}`)}

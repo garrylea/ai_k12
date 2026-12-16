@@ -53,6 +53,21 @@ const getMyPointsMock = vi.mocked(getMyPoints);
 const explanationsMock = vi.mocked(getTrainingExplanations);
 const recordGroupMock = vi.mocked(recordPaperPracticeGroup);
 const recommendMock = vi.mocked(recommendFeaturedSet);
+
+// 捕获 AnswerResultList 收到的 props（仍渲染真实组件，不影响既有用例）
+const resultListProps = vi.hoisted(() => ({
+  latest: null as { explanationQuestionIdByN?: Record<string, number> } | null,
+}));
+vi.mock('@/components/business/AnswerResultList', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/business/AnswerResultList')>();
+  return {
+    ...actual,
+    AnswerResultList: (props: Parameters<typeof actual.AnswerResultList>[0]) => {
+      resultListProps.latest = props;
+      return actual.AnswerResultList(props);
+    },
+  };
+});
 // jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
 vi.mock('@/components/business/DraftWhiteboard', () => ({
   DraftWhiteboard: () => <div data-testid="whiteboard" />,
@@ -252,6 +267,7 @@ describe('PaperPracticeRunPage', () => {
 
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
     expect(screen.queryByText('本组完成')).toBeNull();
+    expect(resultListProps.latest?.explanationQuestionIdByN).toEqual({ '101': 101 });
     await waitFor(() => expect(explanationsMock).toHaveBeenCalledWith([101]));
     fireEvent.click(await screen.findByRole('button', { name: '查看解析' }));
     expect(screen.getByText('设未知数为 x。')).toBeInTheDocument();
@@ -348,6 +364,8 @@ describe('PaperPracticeRunPage', () => {
     expect(recordGroupMock).toHaveBeenCalledTimes(1);
     expect((await screen.findAllByText('整卷完成')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('3/3').length).toBeGreaterThan(0);
+    // 整单结果页同样收到按需解析映射（整卷完成后会话 questions 已清空，仍由本组题单兜底）
+    expect(resultListProps.latest?.explanationQuestionIdByN).toEqual({ '101': 101 });
     expect(screen.getByRole('button', { name: '返回试卷列表' })).toBeInTheDocument();
   });
 

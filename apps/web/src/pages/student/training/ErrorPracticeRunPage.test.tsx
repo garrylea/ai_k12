@@ -62,6 +62,21 @@ vi.mock('@/services/api', async (importOriginal) => {
 });
 
 const judgeMock = vi.mocked(judgeTraining);
+
+// 捕获 AnswerResultList 收到的 props（仍渲染真实组件，不影响既有用例）
+const resultListProps = vi.hoisted(() => ({
+  latest: null as { explanationQuestionIdByN?: Record<string, number> } | null,
+}));
+vi.mock('@/components/business/AnswerResultList', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/business/AnswerResultList')>();
+  return {
+    ...actual,
+    AnswerResultList: (props: Parameters<typeof actual.AnswerResultList>[0]) => {
+      resultListProps.latest = props;
+      return actual.AnswerResultList(props);
+    },
+  };
+});
 const bumpMock = vi.mocked(bumpTrainingErrorLevels);
 const explanationsMock = vi.mocked(getTrainingExplanations);
 const variationsMock = vi.mocked(getTrainingVariations);
@@ -137,6 +152,15 @@ describe('ErrorPracticeRunPage 发分反馈', () => {
     variationsMock.mockResolvedValue({ variations: [] });
     completeSpecialMock.mockResolvedValue({ completed: true });
     sessionStorage.setItem('training:errors', JSON.stringify([ENTRY]));
+  });
+
+  it('结果页按需解析映射：key 为 String(errorBookId)、值为 questionId', async () => {
+    judgeMock.mockResolvedValue(judged({ pointsAwarded: 0 }));
+
+    await answerOnlyQuestion();
+    await screen.findByText('答题结果');
+
+    expect(resultListProps.latest?.explanationQuestionIdByN).toEqual({ '9001': 101 });
   });
 
   it('判题发分（pointsAwarded > 0）→ push 轻反馈，标题是「错题订正」', async () => {

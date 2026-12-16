@@ -59,6 +59,21 @@ vi.mock('@/services/api', async (importOriginal) => {
 });
 
 const judgeMock = vi.mocked(judgeTraining);
+
+// 捕获 AnswerResultList 收到的 props（仍渲染真实组件，不影响既有用例）
+const resultListProps = vi.hoisted(() => ({
+  latest: null as { explanationQuestionIdByN?: Record<string, number> } | null,
+}));
+vi.mock('@/components/business/AnswerResultList', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/business/AnswerResultList')>();
+  return {
+    ...actual,
+    AnswerResultList: (props: Parameters<typeof actual.AnswerResultList>[0]) => {
+      resultListProps.latest = props;
+      return actual.AnswerResultList(props);
+    },
+  };
+});
 // jsdom 无 ResizeObserver / canvas 2d：本文件打开草稿只验证面板显隐，白板本身另有专测
 vi.mock('@/components/business/DraftWhiteboard', () => ({
   DraftWhiteboard: () => <div data-testid="whiteboard" />,
@@ -877,6 +892,10 @@ describe('按题型分组作答', () => {
     const next = await screen.findByRole('button', { name: '继续下一组' });
     expect(completeMock).not.toHaveBeenCalled();
     expect(completeSpecialMock).not.toHaveBeenCalled();
+    // 组结果页也收到按需解析映射（key/value 都是 String(questionId) → questionId）
+    expect(resultListProps.latest?.explanationQuestionIdByN).toEqual({
+      '1': 1, '2': 2, '3': 3, '4': 4, '5': 5,
+    });
     // 底部两个操作都收敛成线性图标：左侧 X（今天到这里）、右侧箭头（继续下一组）。
     const stop = screen.getByRole('button', { name: '今天到这里' });
     expect(stop.querySelector('svg[data-icon="close"]')).not.toBeNull();
@@ -896,6 +915,10 @@ describe('按题型分组作答', () => {
     await screen.findByText('答题结果');
     expect(completeMock).toHaveBeenCalledTimes(1);
     expect(completeSpecialMock).toHaveBeenCalledTimes(1);
+    // 整单结果页同样收到按需解析映射
+    expect(resultListProps.latest?.explanationQuestionIdByN).toEqual({
+      '1': 1, '2': 2, '3': 3, '4': 4, '5': 5,
+    });
     // 整单结果页题号连续 1..5。
     expect(screen.getByTestId('result-qno-1')).toHaveTextContent('1');
     expect(screen.getByTestId('result-qno-5')).toHaveTextContent('5');

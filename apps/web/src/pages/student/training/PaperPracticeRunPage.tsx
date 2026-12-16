@@ -253,6 +253,18 @@ export default function PaperPracticeRunPage() {
     [batchQuestions],
   );
 
+  // 结果页按需生成解析：q.n 就是 String(questionId)。整卷完成后会话 questions 会被清空，
+  // 因此再合入本组题单兜底，保证整卷结果页也能按需生成。
+  const explanationQuestionIdByN = useMemo<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const q of session?.questions ?? []) map[String(q.questionId)] = q.questionId;
+    for (const q of batchQuestions) {
+      const questionId = Number(q.n);
+      if (Number.isInteger(questionId) && questionId > 0) map[String(questionId)] = questionId;
+    }
+    return map;
+  }, [session, batchQuestions]);
+
   const runComplete = useCallback(async () => {
     setCompleting(true);
     setError(null);
@@ -524,6 +536,7 @@ export default function PaperPracticeRunPage() {
             answers={resultAnswers}
             initialExplanations={explanations}
             initialApproaches={approaches}
+            explanationQuestionIdByN={explanationQuestionIdByN}
             onSelfAssess={handleResultSelfAssess}
             referenceAnswers={referenceAnswers}
             headerExtra={(
@@ -642,6 +655,7 @@ export default function PaperPracticeRunPage() {
           answers={resultAnswers}
           initialExplanations={explanations}
           initialApproaches={approaches}
+          explanationQuestionIdByN={explanationQuestionIdByN}
           onSelfAssess={handleResultSelfAssess}
           referenceAnswers={referenceAnswers}
           headerExtra={

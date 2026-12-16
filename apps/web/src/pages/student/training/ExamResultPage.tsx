@@ -193,12 +193,21 @@ export default function ExamResultPage() {
     [items],
   );
 
-  // q.n（= questionNo）-> questionId 映射（单题刷新解析用）
+  // q.n（= questionNo）-> questionId 映射（单题刷新解析/自评用）；旧响应可能缺 questionId
   const questionIdByN = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, number | null>();
     for (const it of items ?? []) map.set(paperQuestionKey(it.questionNo, it.subNo), it.questionId);
     return map;
   }, [items]);
+
+  // 结果页按需生成解析：q.n → questionId，跳过 null（不可生成的题不进入映射）
+  const explanationQuestionIdByN = useMemo<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const [key, questionId] of questionIdByN) {
+      if (typeof questionId === 'number') map[key] = questionId;
+    }
+    return map;
+  }, [questionIdByN]);
 
   // AnswerResultList 的 AnswerRecord 映射：isCorrect 后端为 0|1|null（null = 主观题待自评 或 无参考答案）。
   // method 只透传 `no_standard_answer` —— 它决定「无参考答案 · 不计分」这一新分支；
@@ -316,6 +325,7 @@ export default function ExamResultPage() {
           questions={resultQuestions}
           answers={answers}
           initialExplanations={explanations}
+          explanationQuestionIdByN={explanationQuestionIdByN}
           referenceAnswers={referenceAnswers}
           onSelfAssess={handleSelfAssess}
           headerExtra={

@@ -52,6 +52,21 @@ vi.mock('./answer/QuestionRunner', () => ({
 
 const judgePracticeMock = vi.mocked(judgePractice);
 
+// 捕获 AnswerResultList 收到的 props（仍渲染真实组件，不影响既有用例）
+const resultListProps = vi.hoisted(() => ({
+  latest: null as { explanationQuestionIdByN?: Record<string, number> } | null,
+}));
+vi.mock('./AnswerResultList', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./AnswerResultList')>();
+  return {
+    ...actual,
+    AnswerResultList: (props: Parameters<typeof actual.AnswerResultList>[0]) => {
+      resultListProps.latest = props;
+      return actual.AnswerResultList(props);
+    },
+  };
+});
+
 const ERROR: PreviousErrorDetail = {
   errorBookId: 1,
   cardId: 10,
@@ -124,6 +139,17 @@ describe('CleanupPhase 发分反馈', () => {
 
     await waitFor(() => expect(usePointsStore.getState().queue).toHaveLength(1));
     expect(usePointsStore.getState().queue[0]).toMatchObject({ points: 0, title: '错题订正' });
+  });
+
+  it('结果页不传 explanationQuestionIdByN：无内容题不出现「查看解析」按钮', async () => {
+    vi.mocked(getTrainingExplanations).mockResolvedValue({ explanations: {}, approaches: {} });
+
+    renderPhase();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+    expect(resultListProps.latest?.explanationQuestionIdByN).toBeUndefined();
+    expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
   });
 
   /**

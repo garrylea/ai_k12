@@ -169,6 +169,12 @@ export default function TargetedRunPage() {
     return map;
   }, [entries]);
 
+  // 结果页按需生成解析：q.n → questionId（本页 q.n 就是 String(questionId)）
+  const explanationQuestionIdByN = useMemo<Record<string, number>>(
+    () => Object.fromEntries((entries ?? []).map((e) => [String(e.questionId), e.questionId])),
+    [entries],
+  );
+
   const questions: RunnerQuestion[] = useMemo(
     () =>
       (entries ?? []).map((e) => ({
@@ -437,6 +443,7 @@ export default function TargetedRunPage() {
             answers={groupResult.answers}
             initialExplanations={explanations}
             initialApproaches={approaches}
+            explanationQuestionIdByN={explanationQuestionIdByN}
             onSelfAssess={handleResultSelfAssess}
             referenceAnswers={groupReferenceAnswers}
             headerExtra={(
@@ -498,6 +505,7 @@ export default function TargetedRunPage() {
             answers={finalResults ?? {}}
             initialExplanations={explanations}
             initialApproaches={approaches}
+            explanationQuestionIdByN={explanationQuestionIdByN}
             onSelfAssess={handleResultSelfAssess}
             referenceAnswers={finalReferenceAnswers}
             // 发分失败时挂在结果弹窗顶部：可重试的（网络 / award_failed）给出口；

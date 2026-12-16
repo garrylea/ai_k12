@@ -60,6 +60,21 @@ const explanationsMock = vi.mocked(getTrainingExplanations);
 const selfAssessMock = vi.mocked(selfAssessTraining);
 const getMyPointsMock = vi.mocked(getMyPoints);
 
+// 捕获 AnswerResultList 收到的 props（仍渲染真实组件，不影响既有用例）
+const resultListProps = vi.hoisted(() => ({
+  latest: null as { explanationQuestionIdByN?: Record<string, number> } | null,
+}));
+vi.mock('@/components/business/AnswerResultList', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/business/AnswerResultList')>();
+  return {
+    ...actual,
+    AnswerResultList: (props: Parameters<typeof actual.AnswerResultList>[0]) => {
+      resultListProps.latest = props;
+      return actual.AnswerResultList(props);
+    },
+  };
+});
+
 const ITEM: ExamResultItem = {
   questionId: 101,
   questionNo: 1,
@@ -368,7 +383,9 @@ describe('ExamResultPage 交卷发分庆祝', () => {
     expect(screen.queryByText(/无参考答案/)).toBeNull();
     // 跳题不是主观题：不能进「主观」计数
     expect(screen.queryByText(/主观\s*\d/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    // 接入按需解析后所有可作答/已作答题都有「查看解析」入口（含答对的题）；这里点跳题那一条
+    const explanationButtons = screen.getAllByRole('button', { name: '查看解析' });
+    fireEvent.click(explanationButtons[explanationButtons.length - 1]);
     expect(screen.getByText('这题选 B')).toBeTruthy();
   });
 
@@ -513,6 +530,25 @@ describe('ExamResultPage 同题号小问不串数据', () => {
     fireEvent.click(buttons[1]);
     expect(screen.getByText('解析乙')).toBeTruthy();
     expect(screen.queryByText('解析甲')).toBeNull();
+  });
+
+  it('按需解析映射：key 为 paperQuestionKey(questionNo, subNo)、值为 questionId，null 跳过', async () => {
+    const wrong = (id: number | null, no: number, sub: number): ExamResultItem => ({
+      ...ITEM, questionId: id as number, questionNo: no, subNo: sub,
+      text: `(${no}) 题`, isCorrect: 0, answer: 'B',
+    });
+    resultsMock.mockResolvedValue({
+      ...SUMMARY, correctCount: 0, totalCount: 3, accuracy: 0,
+      items: [wrong(201, 26, 1), wrong(202, 26, 2), wrong(null, 27, 0)],
+    });
+
+    renderResult();
+    await screen.findByText('答题结果');
+
+    expect(resultListProps.latest?.explanationQuestionIdByN).toEqual({
+      '26(1)': 201,
+      '26(2)': 202,
+    });
   });
 
   it('两小问各自显示参考答案，自评只改被点的那一问', async () => {
