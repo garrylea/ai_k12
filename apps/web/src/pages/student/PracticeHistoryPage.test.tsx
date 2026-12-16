@@ -109,6 +109,29 @@ describe('PracticeHistoryPage', () => {
     expect(screen.getByText('共 2 题 · 对 1/2')).toBeInTheDocument();
   });
 
+  it('做题记录（module=freeform）标注「做题」且分享禁用', async () => {
+    getPracticeHistoryMock.mockResolvedValue({
+      items: [{
+        ...EXAM_ITEM,
+        source: 'special',
+        sessionId: 9,
+        subjectId: 1,
+        title: '做题 · 已知 x+1=2',
+        module: 'freeform',
+        totalCount: 1,
+        correctCount: 0,
+        questionIds: [11],
+      }],
+      total: 1, page: 1, pageSize: 20,
+    });
+    render(<MemoryRouter><PracticeHistoryPage /></MemoryRouter>);
+
+    await waitFor(() => expect(screen.getByText('做题 · 已知 x+1=2')).toBeInTheDocument());
+    expect(screen.getByText('做题')).toBeInTheDocument();
+    expect(screen.getByText('共 1 题 · 对 0/1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '暂无可推荐的题' })).toBeDisabled();
+  });
+
   it('整卷无参考答案（974 形状）：显示「对 0/0」+「无参考答案 32 题」，不把无答案题算进分母', async () => {
     getPracticeHistoryMock.mockResolvedValue({
       items: [{

@@ -73,6 +73,11 @@ const mkDeps = (over: any = {}) => ({
     create: vi.fn().mockResolvedValue({ id: 33, scene: 'aux_freeform' }),
   },
   ingest: { tagExistingQuestion: vi.fn().mockResolvedValue(undefined) },
+  specialSessions: {
+    upsertSession: vi.fn().mockResolvedValue(55),
+    markCompleted: vi.fn().mockResolvedValue(undefined),
+  },
+  specialAnswers: { upsertAnswer: vi.fn().mockResolvedValue(undefined) },
   ...over,
 });
 
@@ -86,6 +91,8 @@ const mkService = (deps: ReturnType<typeof mkDeps>) =>
     deps.files as any,
     deps.conversations as any,
     deps.ingest as any,
+    deps.specialSessions as any,
+    deps.specialAnswers as any,
   );
 
 const streamOnce = (report: string) =>
@@ -160,8 +167,42 @@ describe('FreeformJudgeService —— 落库口径', () => {
       errorBookId: 22,
     });
     expect(events.at(-1)).toEqual({ type: 'done' });
-    // 结构性证据：构造参数只有这 8 个，没有 points / mastery / practice。
-    expect(FreeformJudgeService.length).toBe(8);
+    // 结构性证据：构造参数只有这 10 个，没有 points / mastery / practice_results。
+    expect(FreeformJudgeService.length).toBe(10);
+
+    // 练习记录：写入 special_practice_sessions（module=freeform）+ 作答行并标记完成。
+    expect(deps.specialSessions.upsertSession).toHaveBeenCalledWith({
+      sessionUid: 'freeform:33:11',
+      studentId: 9,
+      subjectId: 1,
+      module: 'freeform',
+      title: '做题 · 已知 x+1=2',
+      questionCount: 1,
+    });
+    expect(deps.specialAnswers.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 55,
+      questionId: 11,
+      questionOrder: 1,
+      answerText: 'x=1',
+      isCorrect: false,
+      method: 'ai',
+    }));
+    expect(deps.specialSessions.markCompleted).toHaveBeenCalledWith(55, 9);
+  });
+
+  it('练习记录写入失败只 warn：判题 result 照常发出', async () => {
+    const deps = mkDeps({
+      capability: { stream: streamOnce(REPORT_WITH_JSON(10, 10)), extractStructured: vi.fn() },
+      specialSessions: {
+        upsertSession: vi.fn().mockRejectedValue(new Error('history db down')),
+        markCompleted: vi.fn(),
+      },
+    });
+    const events = await collect(mkService(deps).judgeStream(baseDto(), 9));
+
+    expect(events.find((e) => e.type === 'result')).toMatchObject({ questionId: 11, verdict: 'correct' });
+    expect(events.at(-1)).toEqual({ type: 'done' });
+    expect(deps.specialAnswers.upsertAnswer).not.toHaveBeenCalled();
   });
 
   it('满分：清零未清错题，不建错题行', async () => {
@@ -177,6 +218,10 @@ describe('FreeformJudgeService —— 落库口径', () => {
     const result = events.find((e) => e.type === 'result');
     expect(result).toMatchObject({ questionId: 5, totalScore: 10, verdict: 'correct' });
     expect(result).not.toHaveProperty('errorBookId');
+    // 满分同样进练习记录，isCorrect=true
+    expect(deps.specialAnswers.upsertAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({ questionId: 5, isCorrect: true }),
+    );
   });
 
   it('已有未清零错题行：复用，不重复建行', async () => {

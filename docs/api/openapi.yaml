@@ -8913,7 +8913,7 @@ paths:
       tags: [PracticeHistory]
       summary: 练习记录列表（考试 + 普通专项 + 分段批次）
       description: >-
-        学生端只读回放「我做过的卷子」（2026-11-01 一期）。考试
+        学生端只读回放「我做过的卷子」（2026-11-01 一期；2026-12-16 起做题判题也写入专项会话 module='freeform'）。考试
         考试（exam_sessions.status='submitted'）、普通专项（special_practice_sessions，
         排除分段练习父会话）与分段练习批次（paper_practice_batch_records）合并按
         startedAt 倒序。分段批次每条代表一次完成的下发题组；source=paper_practice 时
@@ -9710,6 +9710,7 @@ components:
         module:
           type: string
           nullable: true
+          description: 专项会话 module；做题判题记录为 freeform
         startedAt:
           type: string
           format: date-time

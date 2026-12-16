@@ -786,7 +786,7 @@ PC App（Electron 壳）的「单次学习锁定」：**一次学生登录 → �
 
 ### 4.29 PracticeHistory — `/api/student/practice-history`（学生端练习记录，2026-11-01，一期；2026-11-06 加单题重做/同类型练习；2026-12-14 重做落单题记录）
 
-学生端回放「我做过的卷子」（一期只读；2026-11-06 起每题可「重做」「同类型练习」）。把**考试**（`exam_sessions` + `exam_answers`）、**普通专项**（`special_practice_sessions` + `special_answer_records`）与**分段练习批次**（`paper_practice_batch_records`，详情按父会话 + 批次 questionIds 回查作答）合成一个视角返回；**不改动 `exam_answers` 与考试模块**。spec：`docs/superpowers/specs/2026-11-01-special-practice-answer-history-design.md`（一期）、`docs/superpowers/specs/2026-11-06-practice-history-quick-practice-design.md`（重做/同类型）、`docs/superpowers/specs/2026-12-02-paper-segmented-practice-design.md`（分段批次记录）。
+学生端回放「我做过的卷子」（一期只读；2026-11-06 起每题可「重做」「同类型练习」；2026-12-16 起做题判题也写入专项会话，`module='freeform'`）。把**考试**（`exam_sessions` + `exam_answers`）、**普通专项**（`special_practice_sessions` + `special_answer_records`，含做题 `module='freeform'`：判题时惰性建会话，`session_uid='freeform:{dialogueId}:{questionId}'`、一题一条、同会话再答 upsert 覆盖、标题 `做题 · 题干前20字`）与**分段练习批次**（`paper_practice_batch_records`，详情按父会话 + 批次 questionIds 回查作答）合成一个视角返回；**不改动 `exam_answers` 与考试模块**。spec：`docs/superpowers/specs/2026-11-01-special-practice-answer-history-design.md`（一期）、`docs/superpowers/specs/2026-11-06-practice-history-quick-practice-design.md`（重做/同类型）、`docs/superpowers/specs/2026-12-02-paper-segmented-practice-design.md`（分段批次记录）。
 
 **四条端点（均 `@Roles('student')`，归属一律取 JWT 的 `studentId`，不接受 body 里的 studentId）**：
 
@@ -2878,6 +2878,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.56 | 2026-12-16 | **做题判题写入练习记录**（端点与响应字段均无变更）。`POST /api/freeform/judge/stream` 判题落库后写入 `special_practice_sessions`（`module='freeform'`，`session_uid='freeform:{dialogueId}:{questionId}'`，标题 `做题 · 题干前20字`，`question_count=1`，立即 completed）+ `special_answer_records`（`method='ai'`，`isCorrect=verdict==='correct'`，`answer_text=学生作答`）；同会话「再答一次」按 `uniq_sar_session_q` upsert 覆盖，不新增记录；写入失败只 warn、不阻断判题。练习记录列表/详情沿用 `source=special`，列表标签按 `module='freeform'` 显示「做题」，详情不显示「来源」行且禁用推荐精选题单。openapi.yaml 同步描述。 |
 | v4.55 | 2026-12-16 | **训练结果页按需流式解析**：新增 `POST /api/training/questions/{questionId}/explanation/stream`（student JWT，显式 200，SSE；`mode=local\|cloud`；事件 meta/reasoning/content/done/error；免费路径——已有解析/长答案 `answer>=100` 短路——优先于 409/429 频控；同题在途 1、每学生在途 1、每学生 10 分钟 10 次；断开/停止不写库）。`GET /api/training/questions/explanations` 保留为只读预取；`GET .../explanation-wait` 改为纯只读废弃（不等待/不触发生成/不写通知）；训练轨判错与自评不再自动生成解析。`ExplanationCacheService` 显式 `modelKey:'local'`，`llm_routes.explanation` 云端按学科配置（数/物/化 `qwen3.8-max→deepseek-flash`，语/英/道 `deepseek-flash` 无 fallback）。结果页四入口（专项/错题/考试/分段）接入按需生成，共享结果组件在无内容时可流式展示思考+解析、支持停止/重试与本地不可用切云端确认；任何页面不显示“解析生成中…”。openapi.yaml 同步。 |
 | v4.54 | 2026-12-16 | **结果页移除“解析生成中…”占位**：共享结果列表（专项/错题/考试/分段练习）在题库既无思路也无解析时不再渲染解析区域或“解析生成中…”提示；有思路/解析任一才显示“查看解析”。结果页只读库、不轮询，异步解析生成可达数分钟，占位会长期停留。端点与响应字段均无变更，openapi.yaml 同步描述。 |
 | v4.53 | 2026-12-14 | **练习记录「重做」落单题记录**（端点与响应字段均无变更）。`POST /api/student/practice-history/{source}/{sessionId}/questions/{questionId}/redo` 仍只回放原题、不发分，但答题页判题改为带 `sessionUid`/`title`/`questionCount=1`，由 `POST /api/training/judge` 惰性建单题 `special_practice_sessions` + `special_answer_records`，收尾调 `special-sessions/{sessionUid}/complete`；结果页自评同带 uid。重做记录可在练习记录列表回放并继续自评，交接体 `sessionId` 仍恒 `null`。`suppressErrorFixPoints:true` 保留，仍不发错题订正分。 |

@@ -39,14 +39,18 @@ function historySummary(item: PracticeHistoryItem): string {
   return parts.join(' · ');
 }
 
+function sourceLabelOf(item: PracticeHistoryItem): string {
+  if (item.source === 'exam') return '考试';
+  if (item.source === 'paper_practice') return '分段';
+  if (item.module === 'freeform') return '做题';
+  return '专项';
+}
+
 function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown }) {
   const inProgress = item.completedAt === null;
-  const sourceLabel = item.source === 'exam'
-    ? '考试'
-    : item.source === 'paper_practice'
-      ? '分段'
-      : '专项';
-  const questionIds = item.questionIds ?? [];
+  const sourceLabel = sourceLabelOf(item);
+  // 做题（freeform）题不可进精选题单，分享按钮保持禁用
+  const questionIds = item.module === 'freeform' ? [] : (item.questionIds ?? []);
   return (
     <li className="relative">
       <Link
@@ -65,7 +69,13 @@ function HistoryRow({ item, state }: { item: PracticeHistoryItem; state: unknown
               {SUBJECT_NAME.get(item.subjectId) ?? '学科'}
             </span>
             <span className="truncate text-base font-semibold text-[var(--text-primary)]">
-              {item.title ?? (item.source === 'exam' ? '考试' : '专项练习')}
+              {item.title ?? (
+                item.source === 'exam'
+                  ? '考试'
+                  : item.module === 'freeform'
+                    ? '做题'
+                    : '专项练习'
+              )}
             </span>
             {inProgress && (
               <span className="shrink-0 text-xs text-[var(--text-tertiary)]">进行中</span>

@@ -8,12 +8,13 @@ function isMissingFeaturedColumnError(err: unknown): boolean {
     && e.message.includes('featured_publication_id');
 }
 
-/** 专项会话 module 值：语文三专项 + 英语背单词 + 各学科 targeted（英语/道法已补齐）。 */
+/** 专项会话 module 值：语文三专项 + 英语背单词 + 各学科 targeted + 做题（freeform）。 */
 export type SpecialSessionModule =
   | 'chinese_dictation' | 'chinese_interpretation' | 'chinese_meaning'
   | 'en_vocabulary' | 'cn_targeted' | 'en_targeted'
   | 'math_targeted' | 'physics_targeted' | 'chemistry_targeted' | 'politics_targeted'
-  | 'math_paper_practice' | 'physics_paper_practice';
+  | 'math_paper_practice' | 'physics_paper_practice'
+  | 'freeform';
 
 export interface CreatePaperPracticeSessionInput {
   sessionUid: string;

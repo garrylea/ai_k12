@@ -17,6 +17,8 @@ import {
 import { KnowledgePointsRepository } from '../../database/repositories/knowledge-points.repo.js';
 import { SubjectsRepository } from '../../database/repositories/subjects.repo.js';
 import { StudentsRepository } from '../../database/repositories/students.repo.js';
+import { SpecialPracticeSessionsRepository } from '../../database/repositories/special-practice-sessions.repo.js';
+import { SpecialAnswerRecordsRepository } from '../../database/repositories/special-answer-records.repo.js';
 import { ConversationsModule } from '../conversations/conversations.module.js';
 
 /**
@@ -46,6 +48,8 @@ import { ConversationsModule } from '../conversations/conversations.module.js';
     KnowledgePointsRepository,
     SubjectsRepository,
     StudentsRepository,
+    SpecialPracticeSessionsRepository,
+    SpecialAnswerRecordsRepository,
   ],
   exports: [FreeformChatIngestService],
 })

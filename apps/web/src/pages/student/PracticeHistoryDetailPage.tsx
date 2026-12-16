@@ -510,9 +510,11 @@ export default function PracticeHistoryDetailPage() {
 
   const { session, questions } = data;
   const inProgress = session.completedAt === null;
-  const recommendQuestionIds = questions
-    .map((question) => question.questionId)
-    .filter((questionId): questionId is number => questionId != null);
+  const recommendQuestionIds = session.module === 'freeform'
+    ? []
+    : questions
+      .map((question) => question.questionId)
+      .filter((questionId): questionId is number => questionId != null);
 
   /** 重做：同一道原题再练一遍——交接体 sessionId 固定 null（不发分；2026-12-14 起答题页仍会写一条单题记录）。 */
   async function handleRedo(q: PracticeHistoryQuestion) {
@@ -646,7 +648,7 @@ export default function PracticeHistoryDetailPage() {
               key={`${q.questionOrder}-${q.refType ?? 'q'}-${q.refId ?? q.questionId}`}
               q={q}
               similarCounts={similarCounts}
-              showSource={session.source === 'special' || session.source === 'paper_practice'}
+              showSource={session.module !== 'freeform' && (session.source === 'special' || session.source === 'paper_practice')}
               onRedo={handleRedo}
               onSimilar={handleSimilar}
             />

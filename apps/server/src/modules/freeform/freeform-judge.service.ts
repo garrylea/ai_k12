@@ -8,6 +8,8 @@ import { MainErrorBooksRepository } from '../../database/repositories/main-error
 import { AiDialoguesRepository } from '../../database/repositories/ai-dialogues.repo.js';
 import { AiMessagesRepository } from '../../database/repositories/ai-messages.repo.js';
 import { UploadedFilesRepository } from '../../database/repositories/uploaded-files.repo.js';
+import { SpecialPracticeSessionsRepository } from '../../database/repositories/special-practice-sessions.repo.js';
+import { SpecialAnswerRecordsRepository } from '../../database/repositories/special-answer-records.repo.js';
 import type { QuestionRow, UploadedFileRow } from '../../database/repositories/types.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { FreeformChatIngestService } from './freeform-chat-ingest.service.js';
@@ -110,6 +112,8 @@ export class FreeformJudgeService {
     private readonly files: UploadedFilesRepository,
     private readonly conversations: ConversationsService,
     private readonly ingest: FreeformChatIngestService,
+    private readonly specialSessions: SpecialPracticeSessionsRepository,
+    private readonly specialAnswers: SpecialAnswerRecordsRepository,
   ) {}
 
   async *judgeStream(dto: FreeformJudgeDto, studentId: number, signal?: AbortSignal): AsyncIterable<FreeformJudgeEvent> {
@@ -195,6 +199,20 @@ export class FreeformJudgeService {
         parsed,
         dialogueId,
       });
+      // 练习记录（2026-12-16）：做题判题也进练习记录；写入失败只 warn，不阻断判题结果
+      try {
+        await this.recordPractice({
+          studentId,
+          subjectId,
+          dialogueId,
+          questionId,
+          questionContent,
+          answerText: answer || (dto.draftFileId ? '（草稿作答）' : ''),
+          verdict: parsed.verdict,
+        });
+      } catch (err) {
+        this.logger.warn(`freeform practice record failed: ${err instanceof Error ? err.message : err}`);
+      }
       await this.persistMessages(dialogueId, questionContent, answer, cleaned, reasoning, images).catch((err) =>
         this.logger.warn(`freeform persistMessages failed: ${err instanceof Error ? err.message : err}`),
       );
@@ -214,6 +232,43 @@ export class FreeformJudgeService {
       this.logger.error(`freeform persist failed: ${err instanceof Error ? err.stack : err}`);
       yield { type: 'error', code: 5000, message: '判题完成但入库失败，请重试', retryable: true };
     }
+  }
+
+  /**
+   * 做题判题写入练习记录（special_practice_sessions + special_answer_records，module='freeform'）。
+   *
+   * 一个「做题会话 + 题」一条记录（`freeform:{dialogueId}:{questionId}`）：同一对话「再答一次」
+   * 走 upsert 覆盖同一条作答，不产生重复记录。判题即完成（completed_at 立即置位）。
+   */
+  private async recordPractice(input: {
+    studentId: number;
+    subjectId: number;
+    dialogueId: string;
+    questionId: number;
+    questionContent: string;
+    answerText: string;
+    verdict: 'correct' | 'partial' | 'incorrect';
+  }): Promise<void> {
+    const text = stripMarkdownImages(input.questionContent).replace(/\s+/g, ' ').trim();
+    const title = text ? `做题 · ${text.slice(0, 20)}` : '做题';
+    const sessionId = await this.specialSessions.upsertSession({
+      sessionUid: `freeform:${input.dialogueId}:${input.questionId}`,
+      studentId: input.studentId,
+      subjectId: input.subjectId,
+      module: 'freeform',
+      title,
+      questionCount: 1,
+    });
+    await this.specialAnswers.upsertAnswer({
+      sessionId,
+      questionId: input.questionId,
+      questionOrder: 1,
+      answerText: input.answerText,
+      isCorrect: input.verdict === 'correct',
+      method: 'ai',
+      judgedAt: new Date(),
+    });
+    await this.specialSessions.markCompleted(sessionId, input.studentId);
   }
 
   private validate(
