@@ -52,7 +52,7 @@ function parseQuery<S extends z.ZodTypeAny>(schema: S, raw: unknown): z.output<S
 export class ResearchPapersController {
   constructor(private readonly service: ResearchPapersService) {}
 
-  /** 试卷列表：全学科分页，keyword 匹配标题。 */
+  /** 试卷列表：全学科分页，keyword 匹配标题或来源 source_key。 */
   @Get()
   list(@Query() query: unknown) {
     return this.service.list(parseQuery(PaperListQuerySchema, query));

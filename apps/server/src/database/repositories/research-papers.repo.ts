@@ -140,8 +140,9 @@ export class ResearchPapersRepository {
       params.push(filters.gradeBand);
     }
     if (filters.keyword !== undefined && filters.keyword !== '') {
-      where.push("p.title LIKE ? ESCAPE '\\\\'");
-      params.push(`%${escapeLike(filters.keyword)}%`);
+      where.push("(p.title LIKE ? ESCAPE '\\\\' OR p.source_key LIKE ? ESCAPE '\\\\')");
+      const like = `%${escapeLike(filters.keyword)}%`;
+      params.push(like, like);
     }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 

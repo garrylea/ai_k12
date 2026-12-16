@@ -9084,7 +9084,7 @@ paths:
         - { name: subjectId, in: query, schema: { type: integer, minimum: 1 } }
         - { name: year, in: query, schema: { type: integer, minimum: 2000, maximum: 2100 } }
         - { name: gradeBand, in: query, schema: { type: string, enum: [primary, junior, senior] } }
-        - { name: keyword, in: query, schema: { type: string, maxLength: 50 } }
+        - { name: keyword, in: query, description: 匹配试卷标题或来源 source_key, schema: { type: string, maxLength: 50 } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
         - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:

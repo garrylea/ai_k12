@@ -164,7 +164,7 @@ export default function ResearchPapersPage() {
         </label>
 
         <label className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-          标题关键词
+          标题/来源关键词
           <input
             data-testid="papers-filter-keyword"
             value={draft.keyword}

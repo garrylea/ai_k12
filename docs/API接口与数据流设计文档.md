@@ -955,7 +955,7 @@ SSE 事件（HTTP 恒为 **200**；`data: {json}\n\n`）：
 
 **1. `GET /api/research/papers`（迁移）**
 
-Query（zod 校验，空串视为未填）：`subjectId?`（正整数）/ `year?` / `gradeBand?`（`primary|junior|senior`）/ `keyword?`（≤50，按标题 LIKE，`%`/`_`/`\` 已转义）/ `page=1` / `pageSize=20`（1–100）。`subjectId` 传了才加 `WHERE p.subject_id = ?`；计数用 `pool.execute`、分页用 `pool.query`（`LIMIT ?` 预编译坑）；按 `p.id DESC` 排序。返回 `{items: [{id,subjectId,subjectName,title,grade,gradeBand,semester,year,district,examType,sourceKey,questionCount,sessionCount,createdAt}], total, page, pageSize}`；`questionCount` 为 `paper_questions` 真实关联数。错误：1001（入参）、1003、1005。
+Query（zod 校验，空串视为未填）：`subjectId?`（正整数）/ `year?` / `gradeBand?`（`primary|junior|senior`）/ `keyword?`（≤50，按标题或来源 `p.source_key` LIKE，`%`/`_`/`\` 已转义）/ `page=1` / `pageSize=20`（1–100）。`subjectId` 传了才加 `WHERE p.subject_id = ?`；计数用 `pool.execute`、分页用 `pool.query`（`LIMIT ?` 预编译坑）；按 `p.id DESC` 排序。返回 `{items: [{id,subjectId,subjectName,title,grade,gradeBand,semester,year,district,examType,sourceKey,questionCount,sessionCount,createdAt}], total, page, pageSize}`；`questionCount` 为 `paper_questions` 真实关联数。错误：1001（入参）、1003、1005。
 
 **2. `GET /api/research/papers/{id}`（新增）**
 

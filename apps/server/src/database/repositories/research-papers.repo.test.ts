@@ -55,8 +55,9 @@ describe('ResearchPapersRepository.findPapers', () => {
     expect(sql).toContain('p.year = ?');
     expect(sql).toContain('p.grade_band = ?');
     expect(sql).toContain('p.title LIKE ?');
-    // 4 个筛选 + LIMIT/OFFSET
-    expect(params).toEqual([9, 2026, 'junior', '%汇文%', 10, 0]);
+    expect(sql).toContain('p.source_key LIKE ?');
+    // 4 个筛选（keyword 命中标题/来源两列）+ LIMIT/OFFSET
+    expect(params).toEqual([9, 2026, 'junior', '%汇文%', '%汇文%', 10, 0]);
   });
 
   it('keyword 里的 % _ \\ 被转义，防通配符注入', async () => {
