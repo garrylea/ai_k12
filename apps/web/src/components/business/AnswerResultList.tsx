@@ -134,6 +134,60 @@ const STATUS_TONE: Record<ResultStatus, string> = {
   wrong: 'bg-[#FCE8E6]',
 };
 
+/**
+ * 流式思考过程：可折叠 + 自动滚到底部（样式与【做题】页思考过程一致）。
+ * 只在 reasoning 非空时由父组件渲染，空思考不出现空白面板。
+ */
+function StreamingReasoningBlock({ reasoning, streaming }: { reasoning: string; streaming: boolean }) {
+  const [open, setOpen] = useState(true);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // 模型可能输出字面 "\n" 两字符而非真换行（同 AuxChatPanel 处理）。
+  const normalized = reasoning.replace(/\\n/g, '\n');
+
+  useEffect(() => {
+    if (open && bodyRef.current) {
+      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    }
+  }, [normalized, open, streaming]);
+
+  return (
+    <div
+      className="mb-2 rounded-lg border border-[var(--bg-subtle)] bg-[var(--bg-card)] overflow-hidden"
+      data-testid="result-gen-reasoning"
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors"
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+        >
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+        <span>思考过程（实时）</span>
+      </button>
+      {open && (
+        <div
+          ref={bodyRef}
+          data-testid="result-gen-reasoning-body"
+          className="max-h-60 overflow-auto px-2.5 pb-2 pt-1 text-xs leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)] border-t border-[var(--bg-subtle)]"
+        >
+          {normalized}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AnswerResultList({
   questions,
   answers,
@@ -505,7 +559,7 @@ export function AnswerResultList({
                       {/* 思路/解析：只展示题库中已有内容；按需生成页对无内容题提供生成入口。 */}
                       {(showGenButton || showReferenceButton) && (
                         <div className="mt-2.5 flex items-center gap-2">
-                          {showGenButton && (
+                          {showGenButton && gen.phase !== 'streaming' && (
                             <button
                               onClick={handleGenButtonClick}
                               className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
@@ -547,10 +601,10 @@ export function AnswerResultList({
                           {(gen.phase === 'streaming' || gen.phase === 'stopped' || gen.phase === 'error') && (
                             <>
                               {gen.reasoning && (
-                                <div className="mb-2">
-                                  <div className="text-xs font-semibold text-[var(--text-tertiary)] mb-1">思考过程（实时）</div>
-                                  <div className="text-[13px] text-[var(--text-secondary)] leading-[1.7] whitespace-pre-wrap">{gen.reasoning}</div>
-                                </div>
+                                <StreamingReasoningBlock
+                                  reasoning={gen.reasoning}
+                                  streaming={gen.phase === 'streaming'}
+                                />
                               )}
                               {gen.content && (
                                 <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]" data-testid={`result-gen-content-${q.n}`}>

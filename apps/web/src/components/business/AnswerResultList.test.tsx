@@ -873,4 +873,94 @@ describe('AnswerResultList 按需生成解析', () => {
       streams[0].end();
     });
   });
+
+  it('思考过程可折叠：流式期间显示正文，点击标题收起/展开', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'reasoning', delta: '第一段思考' },
+      );
+    });
+    expect(await screen.findByTestId('result-gen-reasoning-body')).toHaveTextContent('第一段思考');
+
+    const toggle = screen.getByRole('button', { name: '思考过程（实时）' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('result-gen-reasoning-body')).toBeNull();
+    await userEvent.click(toggle);
+    expect(screen.getByTestId('result-gen-reasoning-body')).toHaveTextContent('第一段思考');
+
+    await act(async () => {
+      streams[0].push({ type: 'done', questionId: 101, explanation: '最终解析', approach: null });
+      streams[0].end();
+    });
+  });
+
+  it('思考过程流式增长时自动滚动到底部', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'reasoning', delta: '第一段' },
+      );
+    });
+    const body = await screen.findByTestId('result-gen-reasoning-body');
+    Object.defineProperty(body, 'scrollHeight', { value: 420, configurable: true });
+    await act(async () => {
+      streams[0].push({ type: 'reasoning', delta: '第二段' });
+    });
+    await waitFor(() => expect(body.scrollTop).toBe(420));
+
+    await act(async () => {
+      streams[0].push({ type: 'done', questionId: 101, explanation: '最终解析', approach: null });
+      streams[0].end();
+    });
+  });
+
+  it('流式生成中隐藏主「查看解析」按钮，避免死点击', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull());
+    expect(screen.queryByRole('button', { name: '收起解析' })).toBeNull();
+    expect(screen.getByRole('button', { name: '停止' })).toBeInTheDocument();
+
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'done', questionId: 101, explanation: '最终解析', approach: null },
+      );
+      streams[0].end();
+    });
+  });
 });
