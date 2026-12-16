@@ -2,6 +2,20 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-16 · 训练结果页按需流式解析（本地/云端 + 停止/错误收敛）
+
+**需求**：结果页不再依赖判错后台异步生成解析；学生在结果页按需选择本地/云端模型流式生成思路与解析，支持停止、重试、错误收敛，任何页面不再出现「解析生成中…」。
+
+**实现**：
+- **路由**：`model-routes.yaml` 的 `routes.explanation` 改为按学科云端配置——数学/物理/化学 `qwen3.8-max → deepseek-flash`，语文/英语/道法 `deepseek-flash` 无 fallback；新增幂等脚本 `apps/server/src/scripts/set-explanation-route.ts` 更新已有 `llm_routes` 行（`seed-llm-config.ts` 只 skip-if-exists），补 `model-routes.explanation.test.ts`。
+- **能力层**：`ExplanationCapability.explain(request, opts?: { modelKey?: string })` 支持显式模型覆盖（覆盖时不做 primary→fallback 回退）；新增 `streamByMode(request, { mode:'local'|'cloud', signal? })` 产出 meta/reasoning/content/finish，失败抛 `ExplanationStreamError`（`local_unavailable` / `cloud_unavailable` / `generation_interrupted`；云端统一文案「目前云端模型不可用，请联系运营人员！」，已输出内容后失败不切模型）。
+- **缓存与判题**：`ExplanationCacheService.generate` 显式传 `{ modelKey: 'local' }` 钉死本地模型，不受云端 `explanation` 路由影响；训练轨移除自动生成（`JudgeCore` 训练/remediation/variation 分支与 `TrainingService.selfAssess` 不再调 `ensureExplanation`）；主线 `judgeForPractice` / `PracticeService.selfAssess` 保留。`TrainingService.waitForExplanation` 改为纯读库；`PracticeModule` 导出 `ExplanationCapability`。
+- **新端点**：`POST /api/training/questions/:questionId/explanation/stream`（`@HttpCode(200)`，student JWT，SSE；`ExplanationStreamService`）。校验与免费路径（已有解析 / `answer>=100` 长短路径直写 done）在写 SSE 头前完成且不占配额；随后检查同题在途（409）、每学生在途 1（409）、每学生 10 分钟 10 次（429）；事件 `{type: meta|reasoning|content|done|error}`；客户端断开 abort 不写库、`finally` 释放名额；思考过程不落库。`explanation-wait` 保留为纯只读废弃。
+- **前端**：`services/api.ts` 新增 `streamTrainingExplanation` 与事件类型、删除 `waitTrainingExplanation`；`AnswerResultList` 新增可选 `explanationQuestionIdByN`，实现选 local/cloud、流式思考+正文、停止（「已停止，未保存」）、local_unavailable 确认切云端、云失败固定文案、只有思路时「生成详解」、无终止事件按中断处理、卸载 abort；不传该 prop 的旧页面保持原只读行为。专项/错题/考试/分段练习四个结果页传入映射（考试键为卷内题号含小问），`CleanupPhase` 不传。
+- **文档**：同步 `docs/UX-UI设计文档.md` §5.14、`docs/API接口与数据流设计文档.md`（§4.18 端点表、§5.35、v4.55）、`docs/api/openapi.yaml`、`docs/constraints/ai-core.md`、`docs/constraints/专项子系统.md`。
+
+**验证**：server `npm test` 242 文件 / 3290 用例通过 + `npm run build` 通过；web `npm test` 214 文件 / 2336 用例通过 + `npm run build` 通过；`openapi.yaml` YAML 解析通过（279 paths）。
+
 ## 2026-12-16 · 解析模型改本地主模型 + ExplanationCapability 补主备回退
 
 **需求（用户）**：解析调用的大模型主模型设为本地模型，备选模型设为 `deepseek-flash`。

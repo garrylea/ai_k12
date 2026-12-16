@@ -6114,13 +6114,15 @@ paths:
   /training/questions/explanations:
     get:
       tags: [Training]
-      summary: 批量拉取题目思路与解析（结果页末题后）
+      summary: 批量拉取题目思路与解析（结果页只读预取）
       description: >-
         按题目 id 批量取 questions.explanation 与 questions.approach（student JWT）。ids 为逗号分隔的
         questionId 列表；**只读库**——DB 有解析就返回，没有就返回 null；
-        既不等待在途生成，也不触发新生成（解析生成由判错时的后台任务负责）。
+        既不等待在途生成，也不触发新生成（训练轨判错/自评 2026-12-16 起不再自动生成解析，
+        需要时由结果页显式调用 POST /training/questions/{questionId}/explanation/stream）。
         思路/解析为题级公开数据（不分学生）；任一存在即可展开，只渲染已有段并按
-        “思路 → 解析”排序；两者都缺时不显示解析入口，也不显示“解析生成中…”或其他占位（2026-12-16）。
+        “思路 → 解析”排序；两者都缺时未接入按需入口的页面不显示解析入口，已接入页面显示按需生成入口；
+        任何页面都不显示“解析生成中…”或其他占位（2026-12-16）。
       operationId: getTrainingExplanations
       security: [{ bearerAuth: [] }]
       parameters:
@@ -6160,13 +6162,12 @@ paths:
   /training/questions/{questionId}/explanation-wait:
     get:
       tags: [Training]
-      summary: 单题等待解析（端点保留；结果页已不提供刷新入口）
+      summary: 单题解析（已废弃、纯只读；端点仅保留）
       description: >-
-        单题等待解析（student JWT；结果页已不展示“解析生成中…”与刷新入口，2026-12-16）。DB 已有直返；在途生成
-        等待；无在途且无解析（曾失败）则重新触发生成再等待，上限 120s。
-        题目不存在/停用返回 null（不触发生成）。超时或失败返回 null 并写
-        admin_notifications（type=explanation_failed，同题未读去重），管理员
-        需人工补题解。
+        已废弃（2026-12-16 改为纯只读；前端已删除调用封装）。单题解析（student JWT）：
+        DB 有 questions.explanation（trim 非空）就返回，否则返回 null。不等待在途生成、
+        不触发新生成、不写 admin_notifications；题目不存在/停用返回 null。
+        结果页改用 POST /training/questions/{questionId}/explanation/stream。
       operationId: waitTrainingExplanation
       security: [{ bearerAuth: [] }]
       parameters:
@@ -6192,6 +6193,73 @@ paths:
                             type: string
                             nullable: true
 
+  /training/questions/{questionId}/explanation/stream:
+    post:
+      tags: [Training]
+      summary: 按需解析流式生成（SSE）
+      description: >-
+        训练结果页按需生成解析（student JWT，显式 @HttpCode(200)）。请求体 {mode}。
+        校验与免费路径在写 SSE 响应头之前完成：题目不存在/停用 404/4004；无参考答案 400/1001；
+        已有解析或 answer>=100 字符（长答案直接当解析写库）直接返回一条 done 事件，不调模型、
+        不占在途、不计频控。真正进入模型调用前依次检查：同题在途 409/1001
+        「该题解析正在生成中，请稍后再试」；每学生同时在途 >=1 409/1001「请先停止当前解析生成」；
+        每学生 10 分钟滑动窗口已发起 >=10 次（local/cloud 都计，停止/重新生成也算）429/1001
+        「生成过于频繁，请稍后再试」。SSE 事件：meta（{type,mode,modelKey}）→
+        reasoning（{type,delta}）/ content（{type,delta}）→ done
+        （{type,questionId,explanation,approach}，先写回 questions.explanation；期间已有解析则返回库里最新值）
+        或 error（{type,code,message}：local_unavailable「本地模型不可用」/
+        cloud_unavailable「目前云端模型不可用，请联系运营人员！」/
+        generation_interrupted「生成中断，请重试」或「生成结果为空，请重试」）。
+        mode=local 固定 modelKey=local；mode=cloud 按 llm_routes.explanation 学科路由
+        （数/物/化 qwen3.8-max→deepseek-flash；语/英/道 deepseek-flash 无 fallback）——
+        主模型未输出任何内容时失败可切 fallback（重发 meta），已输出 reasoning/content 后失败直接
+        generation_interrupted 不切模型。客户端停止/断开（res close）中止上游且不写库，
+        finally 释放并发名额；思考过程不落库。
+      operationId: streamTrainingExplanation
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: questionId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [local, cloud]
+                  description: local=本地模型；cloud=按学科 explanation 路由的云端模型
+      responses:
+        '200':
+          description: SSE 事件流（meta/reasoning/content/done/error；校验失败返回普通 JSON 错误）
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  Events:
+                  - `data: {"type":"meta","mode":"local","modelKey":"local"}`
+                  - `data: {"type":"reasoning","delta":"..."}`
+                  - `data: {"type":"content","delta":"..."}`
+                  - `data: {"type":"done","questionId":1,"explanation":"...","approach":null}`
+                  - `data: {"type":"error","code":"local_unavailable","message":"本地模型不可用"}`
+                  - `data: {"type":"error","code":"cloud_unavailable","message":"目前云端模型不可用，请联系运营人员！"}`
+                  - `data: {"type":"error","code":"generation_interrupted","message":"生成中断，请重试"}`
+        '400':
+          description: mode 非法（400/1001）或无参考答案（400/1001）
+        '404':
+          description: 题目不存在或停用（404/4004）
+        '409':
+          description: 同题解析正在生成中，或该学生已有在途解析生成（409/1001）
+        '429':
+          description: 该学生 10 分钟内发起解析生成次数过多（429/1001）
+
   /training/judge:
     post:
       tags: [Training]
@@ -6206,9 +6274,9 @@ paths:
         local/cloud 调 JudgmentCapability 判对错，self_assess 直接回自评；
         (2) 答错 -> find-or-create 写 main_error_books（source 落库为训练来源）；
         答对 -> 清零该题所有未清记录（不限 source）。本地离线时云端/自评由本次请求的
-        judgeConsent 决定（会话级，allowed 才走云端）；判错同时后台异步生成解析
-        入 questions.explanation（ExplanationCacheService，不阻塞判题响应，详见
-        /training/questions/explanations）。训练题必来自题库（无「未命中
+        judgeConsent 决定（会话级，allowed 才走云端）；训练轨判错不再自动生成解析
+        （2026-12-16；需要时由结果页显式调用
+        /training/questions/{questionId}/explanation/stream 按需流式生成）。训练题必来自题库（无「未命中
         AI + 结构化入库」分支）：题目不存在 400（code=4004）；模型不可用/判定失败
         不再 503：降级 self_assess（method='self_assess'、needsSelfAssessment=true、
         带参考答案，不写错题本，2026-12-13）。
