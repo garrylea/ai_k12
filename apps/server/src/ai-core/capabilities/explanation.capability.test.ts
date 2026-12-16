@@ -227,12 +227,19 @@ const baseReq = {
 
 describe('ExplanationCapability — 流式与模型覆盖', () => {
   it('显式 modelKey=local 时即使 explanation 路由是云端也用 local', async () => {
-    const { client, seenModels } = mockStreamClient([async function* () {
-      yield { content: '题解' };
-    }]);
+    const seenModels: any[] = [];
+    const chat = vi.fn(async (req: any) => {
+      seenModels.push(req.model);
+      return {
+        id: 'r', model: req.model.modelId, content: '题解', finishReason: 'stop',
+        usage: { inputTokens: 1, outputTokens: 1, cost: 0 }, latencyMs: 1,
+      };
+    });
+    const client = { chat, streamChat: vi.fn() } as unknown as ModelClient;
     const cap = new ExplanationCapability({ modelClient: client });
     const res = await cap.explain(baseReq, { modelKey: 'local' });
     expect(res.content).toBe('题解');
+    expect(chat).toHaveBeenCalledTimes(1);
     expect(seenModels[0].modelKey).toBe('local');
     expect(seenModels[0].provider).toBe('local');
   });

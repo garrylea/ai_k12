@@ -108,29 +108,6 @@ export class ExplanationCapability {
 
     const timeout = timeoutConfig.timeout.explanation ?? timeoutConfig.timeout.default;
     const callOnce = async (model: RoutedModel): Promise<ExplanationResponse> => {
-      if (typeof this.modelClient.streamChat === 'function') {
-        let content = '';
-        let reasoning = '';
-        for await (const chunk of this.modelClient.streamChat({
-          model,
-          messages: promptResult.messages,
-          timeout,
-          meta: { studentId: null, capability: 'explanation' },
-        })) {
-          if (chunk.reasoningContent) reasoning += chunk.reasoningContent;
-          if (chunk.content) content += chunk.content;
-        }
-        const parsed = this.responseParser.parse({
-          rawContent: content,
-          mode: 'text',
-        });
-        return {
-          content: parsed.rawText ?? content,
-          reasoning: reasoning || undefined,
-          mode: request.mode,
-        };
-      }
-
       const chatResponse = await this.modelClient.chat({
         model,
         messages: promptResult.messages,
