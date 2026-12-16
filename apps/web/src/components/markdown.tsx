@@ -22,7 +22,7 @@
 // 已是合法节点不会被 raw 重解析，但若反过来 katex 渲染出的 HTML 会被 raw 当
 // 文本再解析一次，破坏 KaTeX 输出）。
 import { Children, isValidElement, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentPropsWithoutRef, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Options } from 'react-markdown';
 import remarkMath from 'remark-math';
@@ -893,13 +893,18 @@ export const markdownComponents = {
   thead: ({ children }: { children?: ReactNode }) => <thead>{children}</thead>,
   tbody: ({ children }: { children?: ReactNode }) => <tbody>{children}</tbody>,
   tr: ({ children }: { children?: ReactNode }) => <tr>{children}</tr>,
-  th: ({ children }: { children?: ReactNode }) => (
-    <th className="border border-[var(--bg-subtle)] px-2.5 py-1 text-left font-semibold bg-[var(--bg-base)] align-middle">
+  // 透传原生 HTML 属性：rowspan/colspan（React 转为 rowSpan/colSpan）、scope、align 等，
+  // 否则表格合并单元格被丢掉（2026-12-16 教研页论文表格跨行/跨列失效）。node 是
+  // react-markdown 注入的 HAST 节点，不能透传到 DOM。
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  th: ({ node: _node, children, ...rest }: ComponentPropsWithoutRef<'th'> & { node?: unknown }) => (
+    <th {...rest} className="border border-[var(--bg-subtle)] px-2.5 py-1 text-left font-semibold bg-[var(--bg-base)] align-middle">
       {children}
     </th>
   ),
-  td: ({ children }: { children?: ReactNode }) => (
-    <td className="border border-[var(--bg-subtle)] px-2.5 py-1 align-middle">
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  td: ({ node: _node, children, ...rest }: ComponentPropsWithoutRef<'td'> & { node?: unknown }) => (
+    <td {...rest} className="border border-[var(--bg-subtle)] px-2.5 py-1 align-middle">
       {children}
     </td>
   ),

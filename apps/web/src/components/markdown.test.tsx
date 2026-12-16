@@ -409,6 +409,24 @@ describe('repairHtml：只修真正缺 > 的标签，不吞不等式链', () => 
  * 根因是 CommonMark 把成对的 ___X___ 解析成粗斜体（emphasis > strong），下划线
  * 被当语法标记消耗。修在统一入口 preprocessMarkdown，一处改全局生效。
  */
+describe('原生 HTML 表格的跨行/跨列属性', () => {
+  it('rowspan / colspan 透传到 td，不丢失合并单元格', () => {
+    const html = render(
+      '<table><tr><td rowspan="2">选手</td><td colspan="5">积分(单位:分)</td></tr><tr><td></td><td>环节1</td><td>环节2</td><td>环节3</td><td>环节4</td><td>环节5</td></tr><tr><td>A</td><td>16</td><td>17</td><td>17</td><td>19</td><td>19</td></tr></table>',
+    );
+    expect(html).toMatch(/rowspan="2"/i);
+    expect(html).toMatch(/colspan="5"/i);
+  });
+
+  it('th 的 rowspan / colspan 也透传', () => {
+    const html = render(
+      '<table><tr><th rowspan="2">选手</th><th colspan="2">积分</th></tr></table>',
+    );
+    expect(html).toMatch(/rowspan="2"/i);
+    expect(html).toMatch(/colspan="2"/i);
+  });
+});
+
 describe('preprocessMarkdown：填空横线（连续下划线）原样显示', () => {
   const REPORTED_Q10 =
     '诗词中的女性形象充满了柔情与坚韧。《诗经》中提到“ ① ”是君子理想的伴侣；' +
