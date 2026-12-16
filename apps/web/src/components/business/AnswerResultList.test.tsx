@@ -2,11 +2,74 @@
 // 注意：本组件还会渲染题面/解析等多处 Markdown —— 用例里只放一张图（在学生答案里），
 // 也不展开「查看解析」，否则 getByRole('img') 会命中多个。
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ExplanationStreamEvent } from '@/services/api';
 import { AnswerResultList } from './AnswerResultList';
 
-afterEach(() => cleanup());
+const { streamMock } = vi.hoisted(() => ({ streamMock: vi.fn() }));
+
+vi.mock('@/services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/api')>();
+  return { ...actual, streamTrainingExplanation: streamMock };
+});
+
+afterEach(() => {
+  cleanup();
+  streamMock.mockReset();
+});
+
+interface ScriptedStream {
+  iterable: AsyncIterable<ExplanationStreamEvent>;
+  push: (...events: ExplanationStreamEvent[]) => void;
+  end: () => void;
+}
+
+function scriptedStream(signal?: AbortSignal): ScriptedStream {
+  const queue: ExplanationStreamEvent[] = [];
+  let ended = false;
+  let wake: (() => void) | null = null;
+  const wakeUp = () => {
+    wake?.();
+    wake = null;
+  };
+  signal?.addEventListener('abort', wakeUp);
+  return {
+    iterable: {
+      async *[Symbol.asyncIterator]() {
+        for (;;) {
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          if (queue.length > 0) {
+            yield queue.shift()!;
+            continue;
+          }
+          if (ended) return;
+          await new Promise<void>((resolve) => { wake = resolve; });
+        }
+      },
+    },
+    push(...events) {
+      queue.push(...events);
+      wakeUp();
+    },
+    end() {
+      ended = true;
+      wakeUp();
+    },
+  };
+}
+
+function captureStreams() {
+  const streams: ScriptedStream[] = [];
+  const signals: AbortSignal[] = [];
+  streamMock.mockImplementation((_qid: number, _mode: string, signal?: AbortSignal) => {
+    const s = scriptedStream(signal);
+    streams.push(s);
+    if (signal) signals.push(signal);
+    return s.iterable;
+  });
+  return { streams, signals };
+}
 
 describe('AnswerResultList 学生答案图片', () => {
   it('学生答案含图片：结果页按作答大图样式渲染', () => {
@@ -455,5 +518,290 @@ describe('AnswerResultList 结果页自评失败反馈', () => {
     await waitFor(() => expect(onSelfAssess).toHaveBeenCalledTimes(2));
     expect(onSelfAssess).toHaveBeenNthCalledWith(1, '1', 'correct');
     await waitFor(() => expect(screen.queryByText('自评提交失败，请重试')).toBeNull());
+  });
+});
+
+describe('AnswerResultList 按需生成解析', () => {
+  const q = [{ n: '1', text: '题面' }];
+  const prop = { explanationQuestionIdByN: { '1': 101 } };
+
+  it('可见性：传 prop 后无内容/失败/主观/答对也显示查看解析，unscored/unanswered 不显示；不传 prop 保持旧口径', () => {
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'ai', studentAnswer: 'x', failed: true } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '查看解析' })).toBeInTheDocument();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'self_assess', studentAnswer: '作答' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '查看解析' })).toBeInTheDocument();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '查看解析' })).toBeInTheDocument();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'no_standard_answer', studentAnswer: 'x', unscored: true } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'unanswered', studentAnswer: '' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'exact', studentAnswer: 'B' } }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
+  });
+
+  it('已有内容展开：不传 prop 与传 prop 都能查看并展开已有解析', async () => {
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'exact', studentAnswer: 'B' } }}
+        initialExplanations={{ '1': '已有' }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    expect(screen.getByText('已有')).toBeInTheDocument();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'exact', studentAnswer: 'B' } }}
+        initialExplanations={{ '1': '已有' }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    expect(screen.getByText('已有')).toBeInTheDocument();
+  });
+
+  it('只有思路：展开后有「生成详解」，点击出现本地/云端模型选项', async () => {
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'exact', studentAnswer: 'B' } }}
+        initialApproaches={{ '1': '思路' }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '生成详解' }));
+    expect(screen.getByRole('button', { name: '本地模型' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '云端模型' })).toBeInTheDocument();
+  });
+
+  it('选模型流式生成：显示思考过程与正文，完成后展开区直接显示解析', async () => {
+    const { streams, signals } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    expect(streamMock).toHaveBeenCalledWith(101, 'local', expect.any(AbortSignal));
+    expect(signals[0].aborted).toBe(false);
+
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'reasoning', delta: '先移项' },
+        { type: 'content', delta: 'x=2' },
+      );
+    });
+    expect(await screen.findByText('思考过程（实时）')).toBeInTheDocument();
+    expect(screen.getByText('先移项')).toBeInTheDocument();
+    expect(screen.getByText('x=2')).toBeInTheDocument();
+
+    await act(async () => {
+      streams[0].push({ type: 'done', questionId: 101, explanation: '最终解析 x=2', approach: null });
+      streams[0].end();
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '停止' })).toBeNull());
+    expect(screen.getByTestId('result-explanation-1')).toHaveTextContent('x=2');
+
+    await userEvent.click(screen.getByRole('button', { name: '收起解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    expect(screen.getByTestId('result-explanation-1')).toHaveTextContent('x=2');
+  });
+
+  it('停止：abort 信号并保留部分内容，显示已停止未保存与重新生成', async () => {
+    const { streams, signals } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'reasoning', delta: '先移项' },
+        { type: 'content', delta: '部分内容' },
+      );
+    });
+    expect(await screen.findByText('部分内容')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: '停止' }));
+    expect(signals[0].aborted).toBe(true);
+    expect(await screen.findByText('已停止，未保存')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新生成' })).toBeInTheDocument();
+    expect(screen.getByText('部分内容')).toBeInTheDocument();
+    expect(screen.queryByText('最终解析')).toBeNull();
+  });
+
+  it('本地不可用：提示改用云端，点击后以 cloud 模式再次请求', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'error', code: 'local_unavailable', message: '本地模型不可用' },
+      );
+    });
+    expect(await screen.findByText('本地模型不可用，是否使用云端模型？')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: '使用云端模型' }));
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    expect(streamMock).toHaveBeenNthCalledWith(2, 101, 'cloud', expect.any(AbortSignal));
+    await act(async () => {
+      streams[1].push({ type: 'done', questionId: 101, explanation: '云端解析', approach: null });
+      streams[1].end();
+    });
+  });
+
+  it('云端不可用：显示服务端文案且不自动重试', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '云端模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'cloud', modelKey: 'cloud' },
+        { type: 'error', code: 'cloud_unavailable', message: '目前云端模型不可用，请联系运营人员！' },
+      );
+    });
+    const msg = await screen.findByText('目前云端模型不可用，请联系运营人员！');
+    expect(msg.className).toContain('text-[var(--text-secondary)]');
+    await act(async () => { await Promise.resolve(); });
+    expect(streamMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('离开页面：卸载时 abort 进行中的流', async () => {
+    const { streams, signals } = captureStreams();
+    const { unmount } = render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'content', delta: '生成中' },
+      );
+    });
+    expect(await screen.findByText('生成中')).toBeInTheDocument();
+    expect(signals[0].aborted).toBe(false);
+
+    unmount();
+    expect(signals[0].aborted).toBe(true);
+    await act(async () => { await Promise.resolve(); });
+  });
+
+  it('空思考容忍：没有 reasoning 时不渲染思考区标题与空白块', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'content', delta: '解答正文' },
+      );
+    });
+    expect(await screen.findByText('解答正文')).toBeInTheDocument();
+    expect(screen.queryByText('思考过程（实时）')).toBeNull();
+    await act(async () => {
+      streams[0].push({ type: 'done', questionId: 101, explanation: '解答正文', approach: null });
+      streams[0].end();
+    });
   });
 });

@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
+import {
+  streamTrainingExplanation,
+  type ExplanationModelMode,
+} from '@/services/api';
 import { autoWrapMath, normalizeAnswerMath } from './LatexPreview';
 import {
   markdownRemarkPlugins,
@@ -56,6 +60,8 @@ interface Props {
   onSelfAssess?: (n: string, assessment: 'correct' | 'incorrect') => Promise<void>;
   /** 结果页导出当前题单为 PDF（专项/错题页传；考试结果页不传） */
   onExport?: () => void;
+  /** 按需生成解析：q.n → questionId；不传时结果页只展示题库已有内容，不发生成请求 */
+  explanationQuestionIdByN?: Record<string, number>;
 }
 
 /**
@@ -71,6 +77,14 @@ const answerComponents = makeAnswerComponents();
  * 自评后后端也不会回填，必须读 `selfAssessment`。
  */
 type ResultStatus = 'failed' | 'unscored' | 'pending' | 'no_answer' | 'correct' | 'wrong';
+
+type ExplanationGenState =
+  | { phase: 'idle' }
+  | { phase: 'choose' }
+  | { phase: 'streaming'; mode: ExplanationModelMode; reasoning: string; content: string }
+  | { phase: 'stopped'; mode: ExplanationModelMode; reasoning: string; content: string }
+  | { phase: 'confirm_cloud'; message: string }
+  | { phase: 'error'; code?: string; message: string; reasoning: string; content: string };
 
 const STATUS_ICON: Record<ResultStatus, ReactNode> = {
   failed: (
@@ -134,8 +148,12 @@ export function AnswerResultList({
   referenceAnswers,
   onSelfAssess,
   onExport,
+  explanationQuestionIdByN,
 }: Props) {
+  const onDemandEnabled = explanationQuestionIdByN != null;
   const [expandedN, setExpandedN] = useState<string | null>(null);
+  const [genByN, setGenByN] = useState<Record<string, ExplanationGenState>>({});
+  const abortByNRef = useRef<Record<string, AbortController>>({});
   // 解析缓存：初值来自父层末题后批量拉取；父层后续补拉时合并。
   const [explanations, setExplanations] = useState<Record<string, string | null>>(initialExplanations);
   const [approaches, setApproaches] = useState<Record<string, string | null>>(initialApproaches);
@@ -184,6 +202,72 @@ export function AnswerResultList({
       setAssessError({ n, message: '自评提交失败，请重试' });
     } finally {
       setAssessingN(null);
+    }
+  };
+
+  useEffect(() => () => {
+    for (const ctrl of Object.values(abortByNRef.current)) ctrl.abort();
+  }, []);
+
+  const setGenState = (qKey: string, state: ExplanationGenState | null) => {
+    setGenByN(prev => {
+      const next = { ...prev };
+      if (state === null) delete next[qKey];
+      else next[qKey] = state;
+      return next;
+    });
+  };
+
+  const startGeneration = async (qKey: string, questionId: number, mode: ExplanationModelMode) => {
+    abortByNRef.current[qKey]?.abort();
+    const ctrl = new AbortController();
+    abortByNRef.current[qKey] = ctrl;
+    let reasoning = '';
+    let content = '';
+    setGenState(qKey, { phase: 'streaming', mode, reasoning, content });
+    try {
+      for await (const ev of streamTrainingExplanation(questionId, mode, ctrl.signal)) {
+        if (ctrl.signal.aborted) break;
+        switch (ev.type) {
+          case 'meta':
+            break;
+          case 'reasoning':
+            reasoning += ev.delta;
+            setGenState(qKey, { phase: 'streaming', mode, reasoning, content });
+            break;
+          case 'content':
+            content += ev.delta;
+            setGenState(qKey, { phase: 'streaming', mode, reasoning, content });
+            break;
+          case 'done':
+            setExplanations(prev => ({ ...prev, [qKey]: ev.explanation }));
+            if (ev.approach) setApproaches(prev => ({ ...prev, [qKey]: ev.approach }));
+            setExpandedN(qKey);
+            setGenState(qKey, null);
+            return;
+          case 'error':
+            if (ev.code === 'local_unavailable' && !reasoning && !content) {
+              setGenState(qKey, { phase: 'confirm_cloud', message: ev.message });
+            } else {
+              setGenState(qKey, { phase: 'error', code: ev.code, message: ev.message, reasoning, content });
+            }
+            return;
+        }
+      }
+      if (ctrl.signal.aborted && abortByNRef.current[qKey] === ctrl) {
+        setGenState(qKey, { phase: 'stopped', mode, reasoning, content });
+      }
+    } catch (err) {
+      if (abortByNRef.current[qKey] === ctrl) {
+        if (ctrl.signal.aborted) {
+          setGenState(qKey, { phase: 'stopped', mode, reasoning, content });
+        } else {
+          const message = err instanceof Error && err.message ? err.message : '解析生成失败，请重试';
+          setGenState(qKey, { phase: 'error', message, reasoning, content });
+        }
+      }
+    } finally {
+      if (abortByNRef.current[qKey] === ctrl) delete abortByNRef.current[qKey];
     }
   };
 
@@ -279,8 +363,28 @@ export function AnswerResultList({
               const correctAnswerText = objectiveWrong && !failed && rec?.method === 'exact'
                 ? (rec?.referenceAnswer ?? referenceAnswers?.[q.n] ?? '').trim()
                 : '';
-              const showExplanationButton = !failed && hasSolutionContent && (subjective || objectiveWrong);
+              const gen = genByN[q.n] ?? { phase: 'idle' };
+              const questionId = explanationQuestionIdByN?.[q.n] ?? null;
+              const canGenerate = onDemandEnabled && questionId != null && !unscored && !noAnswer;
+              // 旧页面（未传 prop）保持原口径；按需生成页面有内容即展示入口。
+              const showExistingButton = onDemandEnabled
+                ? hasSolutionContent
+                : (!failed && hasSolutionContent && (subjective || objectiveWrong));
+              const showGenerateEntry = canGenerate && !hasSolutionContent;
+              const showGenButton = showExistingButton || showGenerateEntry;
               const showReferenceButton = !failed && subjective && !hasSolutionContent && !!referenceAnswers?.[q.n];
+              const explanationExpanded = onDemandEnabled
+                ? expanded && hasSolutionContent
+                : expanded && !failed && hasSolutionContent && (subjective || !correct);
+              const handleGenButtonClick = () => {
+                if (hasSolutionContent) {
+                  setExpandedN(expanded ? null : q.n);
+                  return;
+                }
+                if (gen.phase === 'choose' || gen.phase === 'idle' || gen.phase === 'stopped' || gen.phase === 'error' || gen.phase === 'confirm_cloud') {
+                  setGenState(q.n, gen.phase === 'choose' ? null : { phase: 'choose' });
+                }
+              };
               // 不显示「解析生成中…」：结果页只读库、不轮询，生成走异步强模型（可达数分钟），
               // 展示生成状态只会长期停留在假提示上。有内容就显示入口，没有就不显示。
               const slots = materialSlots(q);
@@ -393,17 +497,118 @@ export function AnswerResultList({
                           <span className="text-xs text-[var(--text-tertiary)]">AI 判定失败，请稍后重试</span>
                         </div>
                       )}
-                      {/* 思路/解析：只展示题库中已有内容；不等待生成，也不提供刷新或占位。 */}
-                      {(showExplanationButton || showReferenceButton) && (
+                      {/* 思路/解析：只展示题库中已有内容；按需生成页对无内容题提供生成入口。 */}
+                      {(showGenButton || showReferenceButton) && (
                         <div className="mt-2.5 flex items-center gap-2">
-                          <button
-                            onClick={() => setExpandedN(expanded ? null : q.n)}
-                            className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
-                          >
-                            {expanded
-                              ? (showExplanationButton ? '收起解析' : '收起参考答案')
-                              : (showExplanationButton ? '查看解析' : '查看参考答案')}
-                          </button>
+                          {showGenButton && (
+                            <button
+                              onClick={handleGenButtonClick}
+                              className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
+                            >
+                              {showExistingButton && expanded ? '收起解析' : '查看解析'}
+                            </button>
+                          )}
+                          {showReferenceButton && (
+                            <button
+                              onClick={() => setExpandedN(expanded ? null : q.n)}
+                              className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
+                            >
+                              {expanded
+                                ? (showExistingButton ? '收起解析' : '收起参考答案')
+                                : (showExistingButton ? '查看解析' : '查看参考答案')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {/* 按需生成解析区：选择模型 / 流式思考与正文 / 停止 / 错误与确认 */}
+                      {gen.phase !== 'idle' && (
+                        <div className="mt-2.5 rounded-lg border border-[var(--bg-subtle)] bg-[var(--bg-base)] p-3" data-testid={`result-gen-${q.n}`}>
+                          {gen.phase === 'choose' && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => questionId != null && void startGeneration(q.n, questionId, 'local')}
+                                className="px-3 py-1.5 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-medium hover:bg-[var(--bg-card)] transition-colors"
+                              >
+                                本地模型
+                              </button>
+                              <button
+                                onClick={() => questionId != null && void startGeneration(q.n, questionId, 'cloud')}
+                                className="px-3 py-1.5 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-medium hover:bg-[var(--bg-card)] transition-colors"
+                              >
+                                云端模型
+                              </button>
+                            </div>
+                          )}
+                          {(gen.phase === 'streaming' || gen.phase === 'stopped' || gen.phase === 'error') && (
+                            <>
+                              {gen.reasoning && (
+                                <div className="mb-2">
+                                  <div className="text-xs font-semibold text-[var(--text-tertiary)] mb-1">思考过程（实时）</div>
+                                  <div className="text-[13px] text-[var(--text-secondary)] leading-[1.7] whitespace-pre-wrap">{gen.reasoning}</div>
+                                </div>
+                              )}
+                              {gen.content && (
+                                <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]" data-testid={`result-gen-content-${q.n}`}>
+                                  <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                                    {preprocessMarkdown(gen.content)}
+                                  </ReactMarkdown>
+                                </div>
+                              )}
+                              {gen.phase === 'streaming' && (
+                                <div className="mt-2 flex items-center gap-2">
+                                  <button
+                                    onClick={() => abortByNRef.current[q.n]?.abort()}
+                                    className="px-3 py-1.5 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-medium hover:bg-[var(--bg-card)] transition-colors"
+                                  >
+                                    停止
+                                  </button>
+                                </div>
+                              )}
+                              {gen.phase === 'stopped' && (
+                                <div className="mt-2 flex items-center gap-2">
+                                  <span className="text-xs text-[var(--text-tertiary)]">已停止，未保存</span>
+                                  <button
+                                    onClick={() => setGenState(q.n, { phase: 'choose' })}
+                                    className="px-3 py-1.5 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-medium hover:bg-[var(--bg-card)] transition-colors"
+                                  >
+                                    重新生成
+                                  </button>
+                                </div>
+                              )}
+                              {gen.phase === 'error' && (
+                                <div className="mt-2 flex flex-col gap-1.5">
+                                  <span className="text-xs text-[var(--text-secondary)]">{gen.message}</span>
+                                  <div>
+                                    <button
+                                      onClick={() => setGenState(q.n, { phase: 'choose' })}
+                                      className="px-3 py-1.5 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-medium hover:bg-[var(--bg-card)] transition-colors"
+                                    >
+                                      重试
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </>
+                          )}
+                          {gen.phase === 'confirm_cloud' && (
+                            <div className="flex flex-col gap-2">
+                              <span className="text-xs text-[var(--text-secondary)]">本地模型不可用，是否使用云端模型？</span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={() => questionId != null && void startGeneration(q.n, questionId, 'cloud')}
+                                  className="px-3 py-1.5 rounded-lg border border-[var(--brand-500)] text-[var(--brand-500)] text-xs font-medium hover:bg-[var(--brand-100)] transition-colors"
+                                >
+                                  使用云端模型
+                                </button>
+                                <button
+                                  onClick={() => setGenState(q.n, { phase: 'choose' })}
+                                  className="px-3 py-1.5 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-medium hover:bg-[var(--bg-card)] transition-colors"
+                                >
+                                  取消
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -423,7 +628,7 @@ export function AnswerResultList({
                     </div>
                   )}
                   {/* Expanded explanation */}
-                  {expanded && !failed && hasSolutionContent && (subjective || !correct) && (
+                  {explanationExpanded && (
                     <div className="px-4 pb-3.5 pl-[50px]">
                       <div className="p-3.5 bg-[var(--brand-100)] rounded-[10px] border-l-[3px] border-[var(--warning)]">
                         {a.errorType && (
@@ -447,6 +652,16 @@ export function AnswerResultList({
                                 {preprocessMarkdown(normalizeAnswerMath(explanation))}
                               </ReactMarkdown>
                             </div>
+                          </div>
+                        )}
+                        {approach && !explanation && onDemandEnabled && canGenerate && (
+                          <div className="mt-2">
+                            <button
+                              onClick={() => setGenState(q.n, { phase: 'choose' })}
+                              className="px-3 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--bg-card)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
+                            >
+                              生成详解
+                            </button>
                           </div>
                         )}
                       </div>
