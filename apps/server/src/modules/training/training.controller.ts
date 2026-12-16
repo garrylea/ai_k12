@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Logger, NotFoundException, Optional, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Logger, NotFoundException, Optional, Param, ParseIntPipe, Post, Query, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { TrainingService } from './training.service.js';
 import { TrainingSessionsRepository } from '../../database/repositories/training-sessions.repo.js';
 import { PointsService } from '../points/points.service.js';
@@ -20,6 +21,7 @@ import { PaperPracticeService } from './paper-practice.service.js';
 import { isPaperExamType, PAPER_EXAM_TYPES, type PaperExamType } from './paper-position.js';
 import { JudgeModeService } from '../practice/judge-mode.service.js';
 import { parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
+import { ExplanationStreamService, ExplanationStreamError, isAbortError } from './explanation-stream.service.js';
 
 @Controller('api/training')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -39,6 +41,8 @@ export class TrainingController {
     /** 判题模式（本地/云端/自评）。@Optional 保持既有测试构造兼容；
      *  真实模块经 PracticeModule 导出注入，勿在本模块重复 provide。 */
     @Optional() private readonly judgeModeService?: JudgeModeService,
+    /** 按需解析流式生成（SSE）。@Optional 保持既有测试构造兼容；真实模块由 TrainingModule 提供。 */
+    @Optional() private readonly explanationStreamService?: ExplanationStreamService,
   ) {}
 
   /** 判题模式（本地/云端/自评）+ 是否需要征求云端判题同意。 */
@@ -212,10 +216,69 @@ export class TrainingController {
     return this.trainingService.getExplanations(ids);
   }
 
-  /** 单题刷新等待（120s 倒计时）：超时返回 null + 写管理员通知。 */
+  /** 单题解析（只读库）：有解析返回、没有返回 null；不等待在途、不触发新生成、不写管理员通知。 */
   @Get('questions/:questionId/explanation-wait')
   async waitForExplanation(@Param('questionId', ParseIntPipe) questionId: number) {
     return this.trainingService.waitForExplanation(questionId);
+  }
+
+  /**
+   * 按需解析流式生成（SSE）。显式 200（POST 默认 201）。
+   * 校验/免费路径（已有解析、长答案短路）在写 SSE 头之前完成：校验失败仍按普通 JSON 错误返回；
+   * done 路径直接写一条 done 事件结束。真正发起模型调用时占同题/每学生并发与频控，
+   * 客户端断开（res close）abort 上游且不写库，finally 一定 release。
+   */
+  @Post('questions/:questionId/explanation/stream')
+  @HttpCode(200)
+  async streamExplanation(
+    @Param('questionId', ParseIntPipe) questionId: number,
+    @Body() dto: { mode?: unknown },
+    @CurrentUser() user: JwtUser,
+    @Res() res: Response,
+  ) {
+    if (dto?.mode !== 'local' && dto?.mode !== 'cloud') {
+      throw new BadRequestException({ code: 1001, message: 'mode 仅允许 local | cloud' });
+    }
+    const service = this.explanationStreamService!;
+    const prepared = await service.prepare({
+      questionId,
+      studentId: user.sub,
+      mode: dto.mode,
+    });
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    if (prepared.kind === 'done') {
+      res.write(`data: ${JSON.stringify({ type: 'done', ...prepared.payload })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const abort = new AbortController();
+    let finished = false;
+    res.on('close', () => {
+      if (!finished) abort.abort();
+    });
+    try {
+      for await (const ev of service.generate(prepared, abort.signal)) {
+        res.write(`data: ${JSON.stringify(ev)}\n\n`);
+      }
+    } catch (err) {
+      if (!abort.signal.aborted && !isAbortError(err)) {
+        const payload = err instanceof ExplanationStreamError
+          ? { type: 'error', code: err.code, message: err.message }
+          : { type: 'error', code: 'generation_interrupted', message: '解析生成失败，请重试' };
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    } finally {
+      finished = true;
+      prepared.release();
+      res.end();
+    }
   }
 
   /** 试卷题号选项 + 题号清单：subjectId 必填；grade/semester 同时给或同时不给。 */

@@ -55,6 +55,6 @@ import { AnalyticsModule } from '../analytics/analytics.module.js';
     StudentKnowledgeMasteryRepository,
     MasteryService,
   ],
-  exports: [PracticeService, JudgeCoreService, JudgeModeService, ExplanationCacheService, MasteryService, MaterialDocService],
+  exports: [PracticeService, JudgeCoreService, JudgeModeService, ExplanationCacheService, ExplanationCapability, MasteryService, MaterialDocService],
 })
 export class PracticeModule {}

@@ -1442,74 +1442,46 @@ describe('TrainingService.getExplanations', () => {
   });
 });
 
-describe('TrainingService.waitForExplanation', () => {
-  const activeQuestion = { id: 10, explanation: '' };
-
-  it('题目不存在/停用 -> 不触发生成不写通知，返回 null', async () => {
-    const deps = mk({ questionsRepo: { findById: vi.fn().mockResolvedValue(null), findRandomByKpAndType: vi.fn() } });
+describe('TrainingService.waitForExplanation（纯只读库）', () => {
+  it('题目不存在/停用 -> 返回 null，不触发生成不写通知', async () => {
+    const deps = mk({
+      questionsRepo: { findById: vi.fn().mockResolvedValue(null), findRandomByKpAndType: vi.fn() },
+      notificationsRepo: { hasUnreadByQuestion: vi.fn(), create: vi.fn() },
+    });
     const r = await mkSvc(deps).waitForExplanation(999);
     expect(r).toEqual({ explanation: null });
     expect(deps.explanationCache.waitExplanation).not.toHaveBeenCalled();
     expect(deps.notificationsRepo.create).not.toHaveBeenCalled();
   });
 
-  it('解析成功 -> 返回 explanation，不写通知', async () => {
+  it('DB 有解析 -> 返回 trim 后的解析，不等待/不触发、不写通知', async () => {
     const deps = mk({
-      questionsRepo: { findById: vi.fn().mockResolvedValue(activeQuestion), findRandomByKpAndType: vi.fn() },
-      explanationCache: { readExplanations: vi.fn(), waitExplanation: vi.fn().mockResolvedValue('题解') },
+      questionsRepo: {
+        findById: vi.fn().mockResolvedValue({ id: 10, explanation: ' 题解 ' }),
+        findRandomByKpAndType: vi.fn(),
+      },
+      notificationsRepo: { hasUnreadByQuestion: vi.fn(), create: vi.fn() },
     });
     const r = await mkSvc(deps).waitForExplanation(10);
     expect(r).toEqual({ explanation: '题解' });
+    expect(deps.explanationCache.waitExplanation).not.toHaveBeenCalled();
     expect(deps.notificationsRepo.create).not.toHaveBeenCalled();
   });
 
-  it('超时 null -> 重读确认无解析后写 explanation_failed 通知（按 question_id+type 去重）', async () => {
-    const deps = mk({
-      questionsRepo: { findById: vi.fn().mockResolvedValue(activeQuestion), findRandomByKpAndType: vi.fn() },
-    });
-    const r = await mkSvc(deps).waitForExplanation(10);
-    expect(r).toEqual({ explanation: null });
-    expect(deps.explanationCache.waitExplanation).toHaveBeenCalledWith(10, 120_000);
-    expect(deps.notificationsRepo.hasUnreadByQuestion).toHaveBeenCalledWith(10, 'explanation_failed');
-    expect(deps.notificationsRepo.create).toHaveBeenCalledWith({
-      type: 'explanation_failed',
-      questionId: 10,
-      title: '题解生成失败',
-      content: expect.stringContaining('#10'),
-    });
-  });
-
-  it('超时后重读发现解析已生成 -> 直接返回该解析，不写通知（防误报）', async () => {
-    const deps = mk({
-      questionsRepo: {
-        findById: vi.fn()
-          .mockResolvedValueOnce(activeQuestion)                              // 存在性检查
-          .mockResolvedValueOnce({ id: 10, explanation: '迟到题解' }),        // 超时后重读
-        findRandomByKpAndType: vi.fn(),
-      },
-    });
-    const r = await mkSvc(deps).waitForExplanation(10);
-    expect(r).toEqual({ explanation: '迟到题解' });
-    expect(deps.notificationsRepo.create).not.toHaveBeenCalled();
-  });
-
-  it('同题已有未读 -> 不再重复写', async () => {
-    const deps = mk({
-      questionsRepo: { findById: vi.fn().mockResolvedValue(activeQuestion), findRandomByKpAndType: vi.fn() },
-      notificationsRepo: { hasUnreadByQuestion: vi.fn().mockResolvedValue(true), create: vi.fn() },
-    });
-    await mkSvc(deps).waitForExplanation(10);
-    expect(deps.notificationsRepo.hasUnreadByQuestion).toHaveBeenCalledWith(10, 'explanation_failed');
-    expect(deps.notificationsRepo.create).not.toHaveBeenCalled();
-  });
-
-  it('通知写入失败不阻断返回（best-effort）', async () => {
-    const deps = mk({
-      questionsRepo: { findById: vi.fn().mockResolvedValue(activeQuestion), findRandomByKpAndType: vi.fn() },
-      notificationsRepo: { hasUnreadByQuestion: vi.fn().mockRejectedValue(new Error('db down')), create: vi.fn() },
-    });
-    const r = await mkSvc(deps).waitForExplanation(10);
-    expect(r).toEqual({ explanation: null });
+  it('DB 无解析（空串/null）-> 返回 null，不调用 waitExplanation 不写通知', async () => {
+    for (const explanation of ['', '   ', null]) {
+      const deps = mk({
+        questionsRepo: {
+          findById: vi.fn().mockResolvedValue({ id: 10, explanation }),
+          findRandomByKpAndType: vi.fn(),
+        },
+        notificationsRepo: { hasUnreadByQuestion: vi.fn(), create: vi.fn() },
+      });
+      const r = await mkSvc(deps).waitForExplanation(10);
+      expect(r).toEqual({ explanation: null });
+      expect(deps.explanationCache.waitExplanation).not.toHaveBeenCalled();
+      expect(deps.notificationsRepo.create).not.toHaveBeenCalled();
+    }
   });
 });
 

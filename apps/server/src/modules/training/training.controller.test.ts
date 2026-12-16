@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
+import { RequestMethod } from '@nestjs/common';
+import { HTTP_CODE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { TrainingController } from './training.controller';
+import { ExplanationStreamError } from './explanation-stream.service';
 
 function makeController() {
   const service = { getHint: vi.fn().mockResolvedValue({ hint: '提示' }) };
@@ -365,5 +368,164 @@ describe('TrainingController 按题型专项', () => {
     expect(service.startTargetedPractice).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'multi_choice' }),
     );
+  });
+});
+
+describe('TrainingController.streamExplanation — 按需解析 SSE', () => {
+  function makeSseRes() {
+    const res: any = {
+      setHeader: vi.fn(),
+      flushHeaders: vi.fn(),
+      write: vi.fn(),
+      end: vi.fn(),
+      on: vi.fn(),
+    };
+    return res;
+  }
+
+  function makeStreamController(streamService: any) {
+    const controller = new TrainingController(
+      {} as never, {} as never, {} as never, {} as never,
+      undefined, undefined, undefined, streamService,
+    );
+    return { controller };
+  }
+
+  it('路由元数据：POST /questions/:questionId/explanation/stream + @HttpCode(200)', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, TrainingController.prototype.streamExplanation))
+      .toBe('questions/:questionId/explanation/stream');
+    expect(Reflect.getMetadata(METHOD_METADATA, TrainingController.prototype.streamExplanation))
+      .toBe(RequestMethod.POST);
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, TrainingController.prototype.streamExplanation))
+      .toBe(200);
+  });
+
+  it('mode 非法（缺失/其它值）-> 400，不调 prepare、不写响应', async () => {
+    const streamService = { prepare: vi.fn(), generate: vi.fn() };
+    const { controller } = makeStreamController(streamService);
+    for (const mode of [undefined, '', 'fast', 1, null]) {
+      const res = makeSseRes();
+      await expect(
+        controller.streamExplanation(99, { mode } as any, USER, res),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(streamService.prepare).not.toHaveBeenCalled();
+      expect(res.write).not.toHaveBeenCalled();
+      expect(res.end).not.toHaveBeenCalled();
+    }
+  });
+
+  it('done 路径：SSE 响应头 + flushHeaders + 写 done 事件后 end，不调用 generate/release', async () => {
+    const release = vi.fn();
+    const streamService = {
+      prepare: vi.fn().mockResolvedValue({
+        kind: 'done',
+        payload: { questionId: 99, explanation: '已有解析', approach: '思路' },
+      }),
+      generate: vi.fn(),
+    };
+    const { controller } = makeStreamController(streamService);
+    const res = makeSseRes();
+    await controller.streamExplanation(99, { mode: 'local' }, USER, res);
+
+    expect(streamService.prepare).toHaveBeenCalledWith({
+      questionId: 99, studentId: 7, mode: 'local',
+    });
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'text/event-stream');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-cache, no-transform');
+    expect(res.setHeader).toHaveBeenCalledWith('Connection', 'keep-alive');
+    expect(res.setHeader).toHaveBeenCalledWith('X-Accel-Buffering', 'no');
+    expect(res.flushHeaders).toHaveBeenCalled();
+    expect(res.write).toHaveBeenCalledWith(
+      `data: ${JSON.stringify({ type: 'done', questionId: 99, explanation: '已有解析', approach: '思路' })}\n\n`,
+    );
+    expect(res.end).toHaveBeenCalled();
+    expect(streamService.generate).not.toHaveBeenCalled();
+  });
+
+  it('stream 路径：逐事件写 SSE、finally release + end，并监听 res close 建 AbortSignal', async () => {
+    const release = vi.fn();
+    const events = [
+      { type: 'meta', mode: 'local', modelKey: 'local' },
+      { type: 'reasoning', delta: '想' },
+      { type: 'content', delta: '解' },
+      { type: 'done', questionId: 99, explanation: '解', approach: null },
+    ];
+    const streamService = {
+      prepare: vi.fn().mockResolvedValue({ kind: 'stream', questionId: 99, release }),
+      generate: vi.fn(() => (async function* () {
+        for (const ev of events) yield ev;
+      })()),
+    };
+    const { controller } = makeStreamController(streamService);
+    const res = makeSseRes();
+    await controller.streamExplanation(99, { mode: 'cloud' }, USER, res);
+
+    expect(res.on).toHaveBeenCalledWith('close', expect.any(Function));
+    const written = res.write.mock.calls.map((c: any[]) => c[0]);
+    expect(written).toEqual(events.map((ev) => `data: ${JSON.stringify(ev)}\n\n`));
+    const signal = (streamService.generate.mock.calls[0] as any[])[1];
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(res.end).toHaveBeenCalled();
+  });
+
+  it('ExplanationStreamError -> 写 error 事件（保留 code/message），finally release', async () => {
+    const release = vi.fn();
+    const streamService = {
+      prepare: vi.fn().mockResolvedValue({ kind: 'stream', questionId: 99, release }),
+      generate: vi.fn(() => (async function* () {
+        yield { type: 'meta', mode: 'cloud', modelKey: 'qwen3.8-max' };
+        throw new ExplanationStreamError('cloud_unavailable', '目前云端模型不可用，请联系运营人员！');
+      })()),
+    };
+    const { controller } = makeStreamController(streamService);
+    const res = makeSseRes();
+    await controller.streamExplanation(99, { mode: 'cloud' }, USER, res);
+
+    expect(res.write).toHaveBeenLastCalledWith(
+      `data: ${JSON.stringify({ type: 'error', code: 'cloud_unavailable', message: '目前云端模型不可用，请联系运营人员！' })}\n\n`,
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(res.end).toHaveBeenCalled();
+  });
+
+  it('其它异常 -> 写 generation_interrupted + 解析生成失败，请重试', async () => {
+    const release = vi.fn();
+    const streamService = {
+      prepare: vi.fn().mockResolvedValue({ kind: 'stream', questionId: 99, release }),
+      generate: vi.fn(() => (async function* () {
+        throw new Error('boom');
+      })()),
+    };
+    const { controller } = makeStreamController(streamService);
+    const res = makeSseRes();
+    await controller.streamExplanation(99, { mode: 'local' }, USER, res);
+
+    expect(res.write).toHaveBeenLastCalledWith(
+      `data: ${JSON.stringify({ type: 'error', code: 'generation_interrupted', message: '解析生成失败，请重试' })}\n\n`,
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(res.end).toHaveBeenCalled();
+  });
+
+  it('abort（AbortError / 客户端断开）-> 不写 error 事件，仍 release + end', async () => {
+    const release = vi.fn();
+    const streamService = {
+      prepare: vi.fn().mockResolvedValue({ kind: 'stream', questionId: 99, release }),
+      generate: vi.fn(() => (async function* () {
+        yield { type: 'content', delta: '半截' };
+        throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      })()),
+    };
+    const { controller } = makeStreamController(streamService);
+    const res = makeSseRes();
+    await controller.streamExplanation(99, { mode: 'local' }, USER, res);
+
+    expect(res.write).toHaveBeenCalledTimes(1);
+    expect(res.write).toHaveBeenCalledWith(
+      `data: ${JSON.stringify({ type: 'content', delta: '半截' })}\n\n`,
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(res.end).toHaveBeenCalled();
   });
 });
