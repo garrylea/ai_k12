@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { ExplanationCapability } from './explanation.capability.js';
+import { describe, it, expect, vi } from 'vitest';
+import { ExplanationCapability, ExplanationStreamError } from './explanation.capability.js';
 import { ModelClient } from '../infra/model-client/index.js';
 import type { ChatResponse } from '../types.js';
 
@@ -171,7 +171,7 @@ describe('ExplanationCapability — 材料随题进 prompt（2026-11-02）', () 
 });
 
 describe('ExplanationCapability — 主备回退（2026-12-16）', () => {
-  it('主模型调用失败时回退到路由 fallback（本地 → deepseek-flash）', async () => {
+  it('主模型调用失败时回退到路由 fallback（qwen3.8-max → deepseek-flash）', async () => {
     const calledModels: Array<{ provider: string; modelKey?: string; modelId: string }> = [];
     const mockModelClient = {
       chat: async (req: { model: { provider: string; modelKey?: string; modelId: string } }): Promise<ChatResponse> => {
@@ -198,8 +198,104 @@ describe('ExplanationCapability — 主备回退（2026-12-16）', () => {
     });
 
     expect(calledModels).toHaveLength(2);
-    expect(calledModels[0].provider).toBe('local');
+    expect(calledModels[0].provider).toBe('qwen');
+    expect(calledModels[0].modelKey).toBe('qwen3.8-max');
     expect(calledModels[1].modelId).toBe('deepseek-flash');
     expect(result.content).toBe('回退模型生成的解析');
+  });
+});
+
+function mockStreamClient(handlers: Array<() => AsyncIterable<any>>) {
+  let i = 0;
+  const seenModels: any[] = [];
+  const client = {
+    streamChat: (req: any) => {
+      seenModels.push(req.model);
+      const handler = handlers[Math.min(i++, handlers.length - 1)];
+      return handler();
+    },
+    chat: vi.fn(),
+  };
+  return { client: client as unknown as ModelClient, seenModels };
+}
+
+const baseReq = {
+  mode: 'solution' as const, studentId: '', subject: 'math' as const,
+  question: { content: '解方程 2x+3=7', answer: 'x=2' },
+  wrongAnswer: '', knowledgePoint: { id: '', name: '' },
+};
+
+describe('ExplanationCapability — 流式与模型覆盖', () => {
+  it('显式 modelKey=local 时即使 explanation 路由是云端也用 local', async () => {
+    const { client, seenModels } = mockStreamClient([async function* () {
+      yield { content: '题解' };
+    }]);
+    const cap = new ExplanationCapability({ modelClient: client });
+    const res = await cap.explain(baseReq, { modelKey: 'local' });
+    expect(res.content).toBe('题解');
+    expect(seenModels[0].modelKey).toBe('local');
+    expect(seenModels[0].provider).toBe('local');
+  });
+
+  it('streamByMode 本地：先发 meta，再 reasoning/content，最后 finish', async () => {
+    const { client, seenModels } = mockStreamClient([async function* () {
+      yield { reasoningContent: '先移项' };
+      yield { content: 'x=2' };
+    }]);
+    const cap = new ExplanationCapability({ modelClient: client });
+    const events = [];
+    for await (const ev of cap.streamByMode(baseReq, { mode: 'local' })) events.push(ev);
+    expect(events[0]).toEqual({ type: 'meta', mode: 'local', modelKey: 'local' });
+    expect(events.some((e) => e.type === 'reasoning' && e.delta === '先移项')).toBe(true);
+    expect(events.some((e) => e.type === 'content' && e.delta === 'x=2')).toBe(true);
+    expect(events.at(-1)).toEqual({ type: 'finish', content: 'x=2', finishReason: undefined });
+    expect(seenModels[0].modelKey).toBe('local');
+  });
+
+  it('streamByMode 云端 math：主失败且未输出时回退 deepseek-flash', async () => {
+    const { client, seenModels } = mockStreamClient([
+      async function* () { throw new Error('qwen down'); },
+      async function* () { yield { content: '备选题解' }; },
+    ]);
+    const cap = new ExplanationCapability({ modelClient: client });
+    const events = [];
+    for await (const ev of cap.streamByMode(baseReq, { mode: 'cloud' })) events.push(ev);
+    expect(seenModels.map((m) => m.modelKey)).toEqual(['qwen3.8-max', 'deepseek-flash']);
+    expect(events.filter((e) => e.type === 'meta').map((e) => e.modelKey)).toEqual(['qwen3.8-max', 'deepseek-flash']);
+    expect(events.at(-1)?.type).toBe('finish');
+  });
+
+  it('streamByMode 云端 chinese：主 deepseek-flash 失败无 fallback -> cloud_unavailable', async () => {
+    const { client, seenModels } = mockStreamClient([
+      async function* () { throw new Error('down'); },
+    ]);
+    const cap = new ExplanationCapability({ modelClient: client });
+    const events = [];
+    await expect((async () => {
+      for await (const ev of cap.streamByMode({ ...baseReq, subject: 'chinese' }, { mode: 'cloud' })) events.push(ev);
+    })()).rejects.toMatchObject({ code: 'cloud_unavailable' });
+    expect(seenModels.map((m) => m.modelKey)).toEqual(['deepseek-flash']);
+  });
+
+  it('已输出 reasoning 后失败 -> generation_interrupted，不切模型', async () => {
+    const { client, seenModels } = mockStreamClient([async function* () {
+      yield { reasoningContent: '想了半步' };
+      throw new Error('boom');
+    }]);
+    const cap = new ExplanationCapability({ modelClient: client });
+    await expect((async () => {
+      for await (const _ev of cap.streamByMode(baseReq, { mode: 'cloud' })) { /* drain */ }
+    })()).rejects.toMatchObject({ code: 'generation_interrupted' });
+    expect(seenModels.map((m) => m.modelKey)).toEqual(['qwen3.8-max']);
+  });
+
+  it('本地失败且未输出 -> local_unavailable，不切云端', async () => {
+    const { client, seenModels } = mockStreamClient([async function* () { throw new Error('local down'); }]);
+    const cap = new ExplanationCapability({ modelClient: client });
+    await expect((async () => {
+      for await (const _ev of cap.streamByMode(baseReq, { mode: 'local' })) { /* drain */ }
+    })()).rejects.toMatchObject({ code: 'local_unavailable' });
+    expect(seenModels).toHaveLength(1);
+    expect(seenModels[0].modelKey).toBe('local');
   });
 });
