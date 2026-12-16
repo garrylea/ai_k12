@@ -1498,9 +1498,50 @@ export function getTrainingExplanations(ids: number[]): Promise<{
   }>(`/training/questions/explanations?${qs.toString()}`);
 }
 
-/** 单题刷新等待（120s 倒计时）：DB 无解析且无在途 -> 重新触发生成；超时返回 null 并写管理员通知。 */
-export function waitTrainingExplanation(questionId: number): Promise<{ explanation: string | null }> {
-  return fetchApi<{ explanation: string | null }>(`/training/questions/${questionId}/explanation-wait`);
+export type ExplanationModelMode = 'local' | 'cloud';
+export type ExplanationStreamEvent =
+  | { type: 'meta'; mode: ExplanationModelMode; modelKey: string }
+  | { type: 'reasoning'; delta: string }
+  | { type: 'content'; delta: string }
+  | { type: 'done'; questionId: number; explanation: string; approach: string | null }
+  | { type: 'error'; code: 'local_unavailable' | 'cloud_unavailable' | 'generation_interrupted'; message: string };
+
+/** 训练题按需流式解析：POST SSE，消费 meta/reasoning/content/done/error 事件。
+ *  SSE 头之前的 JSON 错误（400/404/409/429）带 status 抛出，不吞。 */
+export async function* streamTrainingExplanation(
+  questionId: number, mode: ExplanationModelMode, signal?: AbortSignal,
+): AsyncIterable<ExplanationStreamEvent> {
+  const token = getAuthToken() ?? '';
+  const res = await fetch(`${API_BASE}/training/questions/${questionId}/explanation/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ mode }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => null) as { message?: string } | null;
+    throw Object.assign(new Error(body?.message ?? '解析生成失败，请重试'), { status: res.status });
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() ?? '';
+    for (const part of parts) {
+      const line = part.trim();
+      if (!line.startsWith('data: ')) continue;
+      try { yield JSON.parse(line.slice(6)) as ExplanationStreamEvent; } catch { /* skip malformed */ }
+    }
+  }
+  buffer += decoder.decode();
+  const tail = buffer.trim();
+  if (tail.startsWith('data: ')) {
+    try { yield JSON.parse(tail.slice(6)) as ExplanationStreamEvent; } catch { /* skip */ }
+  }
 }
 
 /** 主观题学生自评（self_assess 模式）：incorrect 入错题本 / correct 清零。 */
