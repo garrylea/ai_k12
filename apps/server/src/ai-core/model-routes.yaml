@@ -128,25 +128,25 @@ routes:
       fallback: kimi
 
   explanation:
+    # 2026-12-16：全学科解析主模型改本地 Qwen（免费、不依赖云端 key），失败兜底 deepseek-flash。
     - subject: math
-      primary: qwen3.8-max
+      primary: local
       fallback: deepseek-flash
     - subject: chinese
-      primary: kimi
-      fallback: qwen3.8-max
+      primary: local
+      fallback: deepseek-flash
     - subject: english
-      primary: kimi
-      fallback: qwen3.8-max
-    # 2026-11-01：物化跟数学（reasoner 写解析）、道法跟语文（kimi）。
+      primary: local
+      fallback: deepseek-flash
     - subject: physics
-      primary: qwen3.8-max
+      primary: local
       fallback: deepseek-flash
     - subject: chemistry
-      primary: qwen3.8-max
+      primary: local
       fallback: deepseek-flash
     - subject: politics
-      primary: kimi
-      fallback: qwen3.8-max
+      primary: local
+      fallback: deepseek-flash
 
   hint:
     # 课堂练习提示：轻量启发任务，用快模型（同 judgment/grading），无需重 reasoner。

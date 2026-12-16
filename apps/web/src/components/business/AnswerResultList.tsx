@@ -281,9 +281,8 @@ export function AnswerResultList({
                 : '';
               const showExplanationButton = !failed && hasSolutionContent && (subjective || objectiveWrong);
               const showReferenceButton = !failed && subjective && !hasSolutionContent && !!referenceAnswers?.[q.n];
-              // 「解析生成中…」只对客观错题展示：主观题由学生手判，做对时后端不会生成解析，
-              // 待自评时也还没开始生成；继续显示只会误导学生一直等。
-              const showGenerating = !failed && !hasSolutionContent && objectiveWrong && !subjective;
+              // 不显示「解析生成中…」：结果页只读库、不轮询，生成走异步强模型（可达数分钟），
+              // 展示生成状态只会长期停留在假提示上。有内容就显示入口，没有就不显示。
               const slots = materialSlots(q);
               return (
                 <div key={q.n} className="bg-[var(--bg-card)] rounded-xl border border-[var(--bg-subtle)] overflow-hidden">
@@ -394,22 +393,17 @@ export function AnswerResultList({
                           <span className="text-xs text-[var(--text-tertiary)]">AI 判定失败，请稍后重试</span>
                         </div>
                       )}
-                      {/* 思路/解析：只展示题库中已有内容；不等待生成，也不提供刷新。 */}
-                      {(showExplanationButton || showReferenceButton || showGenerating) && (
+                      {/* 思路/解析：只展示题库中已有内容；不等待生成，也不提供刷新或占位。 */}
+                      {(showExplanationButton || showReferenceButton) && (
                         <div className="mt-2.5 flex items-center gap-2">
-                          {showGenerating && (
-                            <span className="text-xs text-[var(--text-tertiary)]">解析生成中…</span>
-                          )}
-                          {(showExplanationButton || showReferenceButton) && (
-                            <button
-                              onClick={() => setExpandedN(expanded ? null : q.n)}
-                              className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
-                            >
-                              {expanded
-                                ? (showExplanationButton ? '收起解析' : '收起参考答案')
-                                : (showExplanationButton ? '查看解析' : '查看参考答案')}
-                            </button>
-                          )}
+                          <button
+                            onClick={() => setExpandedN(expanded ? null : q.n)}
+                            className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
+                          >
+                            {expanded
+                              ? (showExplanationButton ? '收起解析' : '收起参考答案')
+                              : (showExplanationButton ? '查看解析' : '查看参考答案')}
+                          </button>
                         </div>
                       )}
                     </div>

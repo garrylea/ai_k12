@@ -131,7 +131,7 @@ export default function ExamResultPage() {
               return next;
             });
           } catch {
-            // 补拉失败：保持「解析生成中…」兜底
+            // 补拉失败：没有就保持无解析入口（结果页不展示“解析生成中…”占位）
           }
         }
       } catch (err) {

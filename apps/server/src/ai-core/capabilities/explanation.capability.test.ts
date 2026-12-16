@@ -131,8 +131,7 @@ describe('ExplanationCapability', () => {
   });
 });
 
-describe('ExplanationCapability — 材料随题进 prompt（2026-11-02）', () => {
-  it('带 material 时题解 prompt 含材料，且位于题目之前', async () => {
+describe('ExplanationCapability — 材料随题进 prompt（2026-11-02）', () => {  it('带 material 时题解 prompt 含材料，且位于题目之前', async () => {
     let user = '';
     const mockModelClient = {
       chat: async (req: { messages: { role: string; content: string }[] }) => {
@@ -168,5 +167,39 @@ describe('ExplanationCapability — 材料随题进 prompt（2026-11-02）', () 
     });
     expect(user).not.toContain('阅读材料');
     expect(user).not.toContain('{{');
+  });
+});
+
+describe('ExplanationCapability — 主备回退（2026-12-16）', () => {
+  it('主模型调用失败时回退到路由 fallback（本地 → deepseek-flash）', async () => {
+    const calledModels: Array<{ provider: string; modelKey?: string; modelId: string }> = [];
+    const mockModelClient = {
+      chat: async (req: { model: { provider: string; modelKey?: string; modelId: string } }): Promise<ChatResponse> => {
+        calledModels.push(req.model);
+        if (calledModels.length === 1) throw new Error('local down');
+        return {
+          id: 'r-fb', model: req.model.modelId,
+          content: '回退模型生成的解析',
+          finishReason: 'stop',
+          usage: { inputTokens: 10, outputTokens: 5, cost: 0 },
+          latencyMs: 5,
+        };
+      },
+    } as unknown as ModelClient;
+
+    const capability = new ExplanationCapability({ modelClient: mockModelClient });
+    const result = await capability.explain({
+      mode: 'solution',
+      studentId: '',
+      subject: 'math',
+      question: { content: '解方程 2x+3=7', answer: 'x=2' },
+      wrongAnswer: '',
+      knowledgePoint: { id: '', name: '' },
+    });
+
+    expect(calledModels).toHaveLength(2);
+    expect(calledModels[0].provider).toBe('local');
+    expect(calledModels[1].modelId).toBe('deepseek-flash');
+    expect(result.content).toBe('回退模型生成的解析');
   });
 });

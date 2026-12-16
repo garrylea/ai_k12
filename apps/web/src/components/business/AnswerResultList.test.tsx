@@ -89,7 +89,7 @@ describe('AnswerResultList 题号', () => {
 });
 
 describe('AnswerResultList 解析入口', () => {
-  it('客观错题无思路且无解析：显示解析生成中，不显示查看解析', () => {
+  it('客观错题无思路且无解析：不显示解析生成中，也不显示查看解析', () => {
     render(
       <AnswerResultList
         questions={[{ n: '1', text: '题面' }]}
@@ -99,7 +99,7 @@ describe('AnswerResultList 解析入口', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
-    expect(screen.getByText('解析生成中…')).toBeInTheDocument();
+    expect(screen.queryByText('解析生成中…')).toBeNull();
     expect(screen.queryByRole('button', { name: '刷新解析' })).toBeNull();
   });
 

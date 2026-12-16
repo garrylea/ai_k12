@@ -6120,8 +6120,7 @@ paths:
         questionId 列表；**只读库**——DB 有解析就返回，没有就返回 null；
         既不等待在途生成，也不触发新生成（解析生成由判错时的后台任务负责）。
         思路/解析为题级公开数据（不分学生）；任一存在即可展开，只渲染已有段并按
-        “思路 → 解析”排序；两者都缺时，仅客观错题显示“解析生成中…”，
-        主观题（学生手判）不显示（2026-12-12）。
+        “思路 → 解析”排序；两者都缺时不显示解析入口，也不显示“解析生成中…”或其他占位（2026-12-16）。
       operationId: getTrainingExplanations
       security: [{ bearerAuth: [] }]
       parameters:
@@ -6161,9 +6160,9 @@ paths:
   /training/questions/{questionId}/explanation-wait:
     get:
       tags: [Training]
-      summary: 单题刷新等待解析（120s 倒计时）
+      summary: 单题等待解析（端点保留；结果页已不提供刷新入口）
       description: >-
-        结果页「解析生成中」的刷新入口（student JWT）。DB 已有直返；在途生成
+        单题等待解析（student JWT；结果页已不展示“解析生成中…”与刷新入口，2026-12-16）。DB 已有直返；在途生成
         等待；无在途且无解析（曾失败）则重新触发生成再等待，上限 120s。
         题目不存在/停用返回 null（不触发生成）。超时或失败返回 null 并写
         admin_notifications（type=explanation_failed，同题未读去重），管理员

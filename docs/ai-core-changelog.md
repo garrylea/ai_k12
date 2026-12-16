@@ -2,6 +2,28 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-16 · 解析模型改本地主模型 + ExplanationCapability 补主备回退
+
+**需求（用户）**：解析调用的大模型主模型设为本地模型，备选模型设为 `deepseek-flash`。
+
+**改法**：`model-routes.yaml` 与 DB `llm_routes` 的 6 条 `explanation` 路由（math/chinese/english/physics/chemistry/politics）统一改为 `primary=local`、`fallback=deepseek-flash`（此前语文/英语/道法主 kimi，其余 qwen3.8-max）。`ExplanationCapability.explain` 原来只调 `routeResult.primary`，路由里的 fallback 从不生效；改为 `callOnce(primary)` 失败后 `callOnce(fallback)`（与 hint/dictation 等能力同款），新增单测。
+
+**说明（用户第二次实测 07:54 本地被调用但结果页仍显示「解析生成中…」）**：那次本地模型调用是 `judgment`（`llm_call_logs#1909`，判对错，成功），解析调用仍是 `explanation → kimi` 且 401（`#1910`，220ms）；且当时浏览器还停留在 07:29 打开的旧前端 bundle（新 bundle 07:44 才构建、已无该占位），需刷新页面才会用新代码。解析异步生成完成后结果页不会自动轮询，重新进入/刷新结果页才可见。
+
+## 2026-12-16 · 语文按板块结果页仍显示「解析生成中…」
+
+**现象（用户实测）**：语文专项 → 按板块 → 基础知识，未开本地模型，做完题后答题结果页的客观错题后仍显示「解析生成中…」，一直不消失。
+
+**证据**：会话 #1869（学生 2，07:29 开练）第 2 题 #12984 为 `choice`、答 D 判错（`method=exact`），判题接口 07:31:19 在 38ms 内返回；判错触发的后台解析确实调用了大模型——`llm_call_logs#1908`：07:31:19.210，`scene=explanation`、`model_key=kimi`，**169ms 即返回 401 AuthenticationError**（`success=0`，未产生 token），`generate` 捕获异常后返回 null，没有写入解析。题库里的 `explanation="别出心裁"` 是 07:41:54 由教研端 `PATCH /api/research/questions/12984` 手工写入（`content_audit_logs#301/#302`，`actor_role=researcher`），并非异步生成。结果页 `handleFinish` 立即渲染，随后只做一次 `getTrainingExplanations` 只读库拉取且不轮询、前端也不知道后台生成失败，所以首屏拿到 `null` 后「解析生成中…」永久停留。该提示与是否开本地模型无关（解析走 `explanation` 云端路由）。
+
+**附带发现（本次未改）**：`ExplanationCapability.explain` 只把 `routeResult.primary` 交给 `ModelClient.chat`，路由里配的 `fallback`（语文 explanation 为 `qwen3.8-max`）不会生效；kimi 自 2026-12-15 20:21 起 `explanation` 调用连续 401（DB 中 kimi 的 key 失配/过期），需另行修模型配置与回退。
+
+**根因**：`AnswerResultList` 的 `showGenerating` 在 2026-12-02 随练习记录合并展示被加入，2026-12-12 仅收敛为「客观错题」；2026-12-13 只移除了练习记录详情页的占位，共享结果页仍保留。结果页不轮询/不刷新，生成状态无法自行更新，与「题解有就给、没有就不给」的产品口径冲突。
+
+**改法**：删除 `AnswerResultList` 的 `showGenerating` 及「解析生成中…」渲染，题库无思路/解析时不显示解析区域；有任一内容仍显示「查看解析」。同步更新 AnswerResultList 测试（TDD 先红后绿）、`docs/constraints/专项子系统.md`、`docs/UX-UI设计文档.md` §5.14、API 文档 v4.54 与 `openapi.yaml`。`explanation-wait` 端点保留不删，仅标注结果页不再提供刷新入口。
+
+**验证**：`AnswerResultList.test.tsx` 27 用例通过；web 全量 213 文件 / 2318 用例通过；`npm run build` 通过（已覆盖 `apps/web/dist`，preview 刷新即可生效）；改动文件 ESLint 无告警。
+
 ## 2026-12-15 · 按板块专项题单改为「分卷优先」：一套卷做完再下一套
 
 **需求（用户）**：语文按板块训练时，应先从一套卷子里出题，这套做完再做下一套；卷内优先级仍为没做过 → 错题 → 做过的。
