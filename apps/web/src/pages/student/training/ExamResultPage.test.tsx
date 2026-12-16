@@ -511,6 +511,18 @@ describe('ExamResultPage 同题号小问不串数据', () => {
     selfAssessMock.mockResolvedValue({ saved: true } as never);
   });
 
+  it('答对题但结果无解析：仍预取全部题，点击查看解析直接展开不出现模型选择', async () => {
+    resultsMock.mockResolvedValue({ ...SUMMARY, items: [ITEM] });
+    explanationsMock.mockResolvedValue({ explanations: { 101: '考试页已有解析' }, approaches: {} });
+
+    renderResult();
+    await screen.findByText('答题结果');
+    await waitFor(() => expect(explanationsMock).toHaveBeenCalledWith([101]));
+    fireEvent.click(await screen.findByRole('button', { name: '查看解析' }));
+    expect(await screen.findByText('考试页已有解析')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '本地模型' })).toBeNull();
+  });
+
   it('两小问各自显示自己的解析', async () => {
     const wrong = (id: number, sub: number, explanation: string): ExamResultItem => ({
       ...ITEM, questionId: id, questionNo: 26, subNo: sub,

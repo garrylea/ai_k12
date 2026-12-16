@@ -343,23 +343,18 @@ export default function TargetedRunPage() {
 
   // 批量拉取解析/思路并合并进结果页缓存（整单收尾与组结果页共用）。
   // 解析只影响结果页展示，失败不阻断；先渲染结果页再后台补拉（见 handleFinish 注释）。
-  const applyExplanations = useCallback(async (
-    list: RunnerQuestion[],
-    results: Record<string, RunnerAnswerRecord>,
-  ) => {
-    const wrongIds: number[] = [];
+  const applyExplanations = useCallback(async (list: RunnerQuestion[]) => {
+    // 结果页所有题都提供「查看解析」：题库已有思路/解析的题必须一并预取，
+    // 不能只看错题——答对的题也可能已有解析，漏拉会让点击时误进模型选择。
+    const ids: number[] = [];
     for (const q of list) {
       const qid = entryByN.get(q.n)?.questionId;
-      const r = results[q.n];
-      if (qid == null || !r || r.failed) continue;
-      // 客观题答错 + 主观题（self_assess）都查一次：主观题做对时后端不生成，
-      // 但题库可能本来就有解析，命中就展示（查不到也不显示「生成中」，见结果页）。
-      if (!r.isCorrect || r.method === 'self_assess') wrongIds.push(qid);
+      if (qid != null) ids.push(qid);
     }
-    if (wrongIds.length === 0) return;
+    if (ids.length === 0) return;
     try {
       const { explanations: expls, approaches: approachMap } =
-        await getTrainingExplanations(wrongIds);
+        await getTrainingExplanations(ids);
       const byN: Record<string, string | null> = {};
       const approachByN: Record<string, string | null> = {};
       for (const q of list) {
@@ -397,7 +392,7 @@ export default function TargetedRunPage() {
     // 拉取结果到了再合并。以前把 `await getTrainingExplanations` 放在 setPhase 之前，
     // 加上后端当时会等在途生成，末题会停在「判题中」满 60 秒（2026-11-28 用户实测）。
     setPhase('result');
-    void applyExplanations(questions, results);
+    void applyExplanations(questions);
   }, [questions, completeSession, sessionUid, applyExplanations]);
 
   // 一组题答完：非最后一组进组结果页（不发分），最后一组/未分组走整单收尾。
@@ -411,7 +406,7 @@ export default function TargetedRunPage() {
     setGroupAccum(merged);
     setGroupResult({ start: groupStart, end, answers: results });
     setPhase('group_result');
-    void applyExplanations(visibleQuestions, results);
+    void applyExplanations(visibleQuestions);
   }, [
     groupAccum, groupStart, visibleQuestions, questions,
     grouped, handleFinish, applyExplanations,

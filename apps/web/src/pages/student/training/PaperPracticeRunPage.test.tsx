@@ -253,6 +253,21 @@ describe('PaperPracticeRunPage', () => {
     await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101, 102]));
   });
 
+  it('答对题题库已有解析：预取包含全部题，点击查看解析直接展开不出现模型选择', async () => {
+    explanationsMock.mockResolvedValue({
+      explanations: { 101: '分段页已有解析' },
+      approaches: {},
+    });
+    renderPage();
+    await screen.findByText('第 1 题');
+    await submitCurrentChoice();
+    await screen.findByText('答题结果');
+    await waitFor(() => expect(explanationsMock).toHaveBeenCalledWith([101]));
+    await userEvent.click(await screen.findByRole('button', { name: '查看解析' }));
+    expect(screen.getByText('分段页已有解析')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '本地模型' })).toBeNull();
+  });
+
   it('shows a batch result list with wrong-answer explanations and recommendations', async () => {
     getSessionMock.mockResolvedValue(session());
     judgeMock.mockResolvedValue(judged({ isCorrect: false }));

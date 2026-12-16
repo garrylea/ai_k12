@@ -260,6 +260,22 @@ describe('TargetedRunPage 完成发分', () => {
     expect(screen.queryByText('判题中，请稍候…')).toBeNull();
   });
 
+  it('答对题题库已有解析：预取包含全部题，点击查看解析直接展开不出现模型选择', async () => {
+    seed(77);
+    completeMock.mockResolvedValue({ pointsAwarded: 0, balance: 600, totalEarned: 600, levelUp: null });
+    judgeMock.mockResolvedValue({ ...JUDGED, isCorrect: true });
+    explanationsMock.mockResolvedValue({
+      explanations: { 101: '答对题也有解析' },
+      approaches: {},
+    });
+
+    await answerOnlyQuestion();
+    await waitFor(() => expect(explanationsMock).toHaveBeenCalledWith([101]));
+    await userEvent.click(await screen.findByRole('button', { name: '查看解析' }));
+    expect(screen.getByText('答对题也有解析')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '本地模型' })).toBeNull();
+  });
+
   it('批量返回思路与解析后，展开解析先显示思路再显示详解', async () => {
     seed(77);
     completeMock.mockResolvedValue({ pointsAwarded: 0, balance: 600, totalEarned: 600, levelUp: null });

@@ -272,6 +272,26 @@ export function AnswerResultList({
     });
   };
 
+  // 用户点「查看解析」时题库预取可能尚未返回而先进入了模型选择；一旦预取/其他来源
+  // 带回已有思路或解析，就收起选择面板并直接展开已有内容，不让用户白白选模型。
+  useEffect(() => {
+    const readyKeys = Object.keys(genByN).filter((k) =>
+      genByN[k].phase === 'choose' && !!explanations[k]?.trim(),
+    );
+    if (readyKeys.length === 0) return;
+    setGenByN(prev => {
+      let next: Record<string, ExplanationGenState> | null = null;
+      for (const k of readyKeys) {
+        if (prev[k]?.phase === 'choose') {
+          if (!next) next = { ...prev };
+          delete next[k];
+        }
+      }
+      return next ?? prev;
+    });
+    setExpandedN(readyKeys[0]);
+  }, [explanations, genByN]);
+
   const startGeneration = async (qKey: string, questionId: number, mode: ExplanationModelMode) => {
     abortByNRef.current[qKey]?.abort();
     const ctrl = new AbortController();
@@ -580,7 +600,7 @@ export function AnswerResultList({
                         </div>
                       )}
                       {/* 按需生成解析区：选择模型 / 流式思考与正文 / 停止 / 错误与确认 */}
-                      {gen.phase !== 'idle' && (
+                      {gen.phase !== 'idle' && !(gen.phase === 'choose' && !!explanation) && (
                         <div className="mt-2.5 rounded-lg border border-[var(--bg-subtle)] bg-[var(--bg-base)] p-3" data-testid={`result-gen-${q.n}`}>
                           {gen.phase === 'choose' && (
                             <div className="flex items-center gap-2">

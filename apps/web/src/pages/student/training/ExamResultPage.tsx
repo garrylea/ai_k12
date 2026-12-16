@@ -106,12 +106,8 @@ export default function ExamResultPage() {
         for (const it of res.items) {
           const text = it.explanation ?? it.analysis;
           base[paperQuestionKey(it.questionNo, it.subNo)] = text;
-          // 客观题答错 + 自评做错的主观题都要补拉解析
-          if (
-            text == null &&
-            it.questionId != null &&
-            (it.isCorrect === 0 || (it.isCorrect === null && it.selfAssessment === 'incorrect'))
-          ) {
+          // 所有题都可能显示「查看解析」：题库有解析就应直接展示，不能只看错题
+          if (text == null && it.questionId != null) {
             missingIds.push(it.questionId);
           }
         }

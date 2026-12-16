@@ -256,16 +256,13 @@ export default function ErrorPracticeRunPage() {
       // （2026-11-28 专项页同款问题，见 TargetedRunPage 注释）。
       setPhase('result');
 
-      // 错题批量拉解析：孤儿题（questionId null）无解析不拉。
-      // 客观题答错 + 主观题（self_assess，无论自评对错）都要解析。
-      const wrongQids: number[] = [];
+      // 结果页所有题都可查看解析：题库已有内容的题全部预取；孤儿题（questionId null）跳过。
+      const qids: number[] = [];
       for (const e of entries ?? []) {
-        const r = results[String(e.errorBookId)];
-        if (e.questionId == null || !r || r.failed) continue;
-        if (!r.isCorrect || r.method === 'self_assess') wrongQids.push(e.questionId);
+        if (e.questionId != null) qids.push(e.questionId);
       }
-      if (wrongQids.length > 0) {
-        void getTrainingExplanations(wrongQids)
+      if (qids.length > 0) {
+        void getTrainingExplanations(qids)
           .then(({ explanations: expls, approaches: approachMap }) => {
             const byN: Record<string, string | null> = {};
             const approachByN: Record<string, string | null> = {};

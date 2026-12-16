@@ -154,6 +154,18 @@ describe('ErrorPracticeRunPage 发分反馈', () => {
     sessionStorage.setItem('training:errors', JSON.stringify([ENTRY]));
   });
 
+  it('答对题题库已有解析：预取包含全部题，点击查看解析直接展开不出现模型选择', async () => {
+    judgeMock.mockResolvedValue(judged({ isCorrect: true }));
+    explanationsMock.mockResolvedValue({ explanations: { 101: '错题页已有解析' }, approaches: {} });
+
+    await answerOnlyQuestion();
+    await screen.findByText('答题结果');
+    await waitFor(() => expect(explanationsMock).toHaveBeenCalledWith([101]));
+    await userEvent.click(await screen.findByRole('button', { name: '查看解析' }));
+    expect(screen.getByText('错题页已有解析')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '本地模型' })).toBeNull();
+  });
+
   it('结果页按需解析映射：key 为 String(errorBookId)、值为 questionId', async () => {
     judgeMock.mockResolvedValue(judged({ pointsAwarded: 0 }));
 

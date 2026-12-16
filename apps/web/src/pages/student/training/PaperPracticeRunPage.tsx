@@ -428,17 +428,12 @@ export default function PaperPracticeRunPage() {
     // 自评模式下未确认的 default_incorrect 仍属未完成，提前记组会 409 并重抽同组。
 
     // 结果页先渲染；解析只读库中已有内容，到达后再合并，不能挡住“继续下一组”。
-    const wrongQuestionIds: number[] = [];
-    for (const q of completedBatch) {
-      const record = results[q.n];
-      if (!record || record.failed || record.method === 'unanswered') continue;
-      // 客观题答错 + 主观题都查一次：主观题做对时后端不生成，但题库可能有已有解析。
-      if (!record.isCorrect || record.method === 'self_assess') {
-        wrongQuestionIds.push(Number(q.n));
-      }
-    }
-    if (wrongQuestionIds.length > 0) {
-      void getTrainingExplanations(wrongQuestionIds)
+    // 所有题都显示查看解析：题库已有思路/解析的题全部预取，否则答对题会被误判成无解析。
+    const questionIds = completedBatch
+      .map((q) => Number(q.n))
+      .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
+    if (questionIds.length > 0) {
+      void getTrainingExplanations(questionIds)
         .then(({ explanations: fetchedExplanations, approaches: fetchedApproaches }) => {
           const explanationByN: Record<string, string | null> = {};
           const approachByN: Record<string, string | null> = {};

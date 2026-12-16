@@ -604,6 +604,32 @@ describe('AnswerResultList 按需生成解析', () => {
     expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
   });
 
+  it('题库解析晚到：先点「查看解析」进入模型选择，解析到达后自动展开已有内容并收起选择', async () => {
+    const { rerender } = render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    expect(screen.getByRole('button', { name: '本地模型' })).toBeInTheDocument();
+
+    rerender(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        initialExplanations={{ '1': '题库已有解析' }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByRole('button', { name: '本地模型' })).toBeNull());
+    expect(screen.getByText('题库已有解析')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收起解析' })).toBeInTheDocument();
+  });
+
   it('已有内容展开：不传 prop 与传 prop 都能查看并展开已有解析', async () => {
     render(
       <AnswerResultList
