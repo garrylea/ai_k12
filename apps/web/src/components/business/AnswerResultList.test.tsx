@@ -472,6 +472,30 @@ describe('AnswerResultList 客观题正确答案', () => {
     expect(box.textContent).toContain('①文化术语 ②数字赋能');
   });
 
+  it('正确答案按 Markdown + LaTeX + HTML + SVG 渲染', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '阅读填空' }]}
+        answers={{
+          '1': {
+            isCorrect: false,
+            method: 'ai',
+            studentAnswer: 'x',
+            referenceAnswer:
+              '**结论** $x=1$\n\n<table><tbody><tr><td>甲</td></tr></tbody></table>\n\n<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg>',
+          },
+        }}
+        onClose={() => {}}
+      />,
+    );
+    const box = screen.getByTestId('result-correct-answer-1');
+    expect(box.textContent).toContain('正确答案：');
+    expect(box.querySelector('strong')?.textContent).toBe('结论');
+    expect(box.querySelector('.katex')).toBeTruthy();
+    expect(box.querySelector('table td')?.textContent).toBe('甲');
+    expect(box.querySelector('svg circle')).toBeTruthy();
+  });
+
   it('客观题答对：不重复显示正确答案', () => {
     render(
       <AnswerResultList

@@ -527,7 +527,11 @@ export function AnswerResultList({
                       {correctAnswerText && (
                         <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg" data-testid={`result-correct-answer-${q.n}`}>
                           <span className="text-xs text-[var(--text-tertiary)]">正确答案：</span>
-                          <span className="text-[13px] font-semibold text-[var(--success)]">{correctAnswerText}</span>
+                          <div className="text-[13px] font-semibold text-[var(--success)] leading-[1.6]">
+                            <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                              {preprocessMarkdown(normalizeAnswerMath(correctAnswerText))}
+                            </ReactMarkdown>
+                          </div>
                         </div>
                       )}
                       {/* 主观题：无对错状态；自评按钮独立于解析是否存在 */}
