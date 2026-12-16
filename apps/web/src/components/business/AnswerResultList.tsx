@@ -254,8 +254,13 @@ export function AnswerResultList({
             return;
         }
       }
-      if (ctrl.signal.aborted && abortByNRef.current[qKey] === ctrl) {
-        setGenState(qKey, { phase: 'stopped', mode, reasoning, content });
+      if (abortByNRef.current[qKey] === ctrl) {
+        if (ctrl.signal.aborted) {
+          setGenState(qKey, { phase: 'stopped', mode, reasoning, content });
+        } else {
+          // 流正常结束却没有 done/error（例如帧全被跳过）：不能停在 streaming 死等
+          setGenState(qKey, { phase: 'error', message: '生成中断，请重试', reasoning, content });
+        }
       }
     } catch (err) {
       if (abortByNRef.current[qKey] === ctrl) {
@@ -366,15 +371,15 @@ export function AnswerResultList({
               const gen = genByN[q.n] ?? { phase: 'idle' };
               const questionId = explanationQuestionIdByN?.[q.n] ?? null;
               const canGenerate = onDemandEnabled && questionId != null && !unscored && !noAnswer;
-              // 旧页面（未传 prop）保持原口径；按需生成页面有内容即展示入口。
+              // 旧页面（未传 prop）保持原口径；按需生成页面有内容即展示入口，无参考答案/未作答题除外。
               const showExistingButton = onDemandEnabled
-                ? hasSolutionContent
+                ? hasSolutionContent && !unscored && !noAnswer
                 : (!failed && hasSolutionContent && (subjective || objectiveWrong));
               const showGenerateEntry = canGenerate && !hasSolutionContent;
               const showGenButton = showExistingButton || showGenerateEntry;
               const showReferenceButton = !failed && subjective && !hasSolutionContent && !!referenceAnswers?.[q.n];
               const explanationExpanded = onDemandEnabled
-                ? expanded && hasSolutionContent
+                ? expanded && hasSolutionContent && !unscored && !noAnswer
                 : expanded && !failed && hasSolutionContent && (subjective || !correct);
               const handleGenButtonClick = () => {
                 if (hasSolutionContent) {
@@ -654,7 +659,7 @@ export function AnswerResultList({
                             </div>
                           </div>
                         )}
-                        {approach && !explanation && onDemandEnabled && canGenerate && (
+                        {approach && !explanation && onDemandEnabled && canGenerate && gen.phase !== 'streaming' && (
                           <div className="mt-2">
                             <button
                               onClick={() => setGenState(q.n, { phase: 'choose' })}

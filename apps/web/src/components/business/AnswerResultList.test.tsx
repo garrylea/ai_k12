@@ -573,6 +573,19 @@ describe('AnswerResultList 按需生成解析', () => {
     render(
       <AnswerResultList
         questions={q}
+        answers={{ '1': { isCorrect: false, method: 'no_standard_answer', studentAnswer: 'x', unscored: true } }}
+        initialExplanations={{ '1': '已有解析' }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
+    expect(screen.queryByText('已有解析')).toBeNull();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
         answers={{ '1': { isCorrect: false, method: 'unanswered', studentAnswer: '' } }}
         onClose={() => {}}
         {...prop}
@@ -698,6 +711,62 @@ describe('AnswerResultList 按需生成解析', () => {
     expect(screen.getByRole('button', { name: '重新生成' })).toBeInTheDocument();
     expect(screen.getByText('部分内容')).toBeInTheDocument();
     expect(screen.queryByText('最终解析')).toBeNull();
+  });
+
+  it('流正常结束但无终止事件：进入错误态并保留部分内容，可重试', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'content', delta: '半截内容' },
+      );
+      streams[0].end();
+    });
+    expect(await screen.findByText('生成中断，请重试')).toBeInTheDocument();
+    expect(screen.getByText('半截内容')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '停止' })).toBeNull();
+    expect(streamMock).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(screen.getByRole('button', { name: '本地模型' })).toBeInTheDocument();
+  });
+
+  it('流式生成中隐藏「生成详解」，避免重入串流', async () => {
+    const { streams } = captureStreams();
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        initialApproaches={{ '1': '思路' }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    await userEvent.click(screen.getByRole('button', { name: '生成详解' }));
+    await userEvent.click(screen.getByRole('button', { name: '本地模型' }));
+    await act(async () => {
+      streams[0].push(
+        { type: 'meta', mode: 'local', modelKey: 'qwen' },
+        { type: 'content', delta: '生成中' },
+      );
+    });
+    expect(await screen.findByText('生成中')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '生成详解' })).toBeNull();
+    await act(async () => {
+      streams[0].push({ type: 'done', questionId: 101, explanation: '详解', approach: '思路' });
+      streams[0].end();
+    });
   });
 
   it('本地不可用：提示改用云端，点击后以 cloud 模式再次请求', async () => {
