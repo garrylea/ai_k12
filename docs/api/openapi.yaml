@@ -6202,6 +6202,11 @@ paths:
         校验顺序（均在写 SSE 响应头之前完成）：mode 非法 400/1001（最先，先于题目查询与免费路径）→
         题目不存在/停用 404/4004 → 无参考答案 400/1001（优先于免费路径）→ 免费路径：已有解析或 answer>=100 字符（长答案直接当解析写库）
         直接返回一条 done 事件，不调模型、不占在途、不计频控 → 才进入并发/频控检查。
+        语文阅读理解（passage_genre.genre=narrative|non_continuous|argumentative，即记叙文/非连续性文本/议论文）例外：
+        不适用长答案短路（已有解析仍直接 done），必须走大模型与对应专属解析提示词
+        （explanation/chinese-narrative.md / chinese-non-continuous.md / chinese-argumentative.md；
+        输入题目、分值、阅读材料、参考答案，按题型公式输出通用解析 Markdown，不含评分或任何用户相关信息），
+        输出照常写回 questions.explanation。其余题目口径不变。
         真正进入模型调用前依次检查：同题在途 409/1001
         「该题解析正在生成中，请稍后再试」；每学生同时在途 >=1 409/1001「请先停止当前解析生成」；
         每学生 10 分钟滑动窗口已发起 >=10 次（local/cloud 都计，停止/重新生成也算）429/1001

@@ -75,6 +75,7 @@ export class ExplanationCapability {
     const customVariables: Record<string, unknown> = {
       wrongAnswer: request.wrongAnswer,
       subjectLabel: request.subjectLabel ?? SUBJECT_LABELS[request.subject] ?? '',
+      score: request.question.fullScore != null ? `${request.question.fullScore} 分` : '未提供',
     };
     if (request.errorHistory) {
       customVariables.errorHistory = request.errorHistory;
@@ -84,6 +85,7 @@ export class ExplanationCapability {
       capability: 'explanation',
       subject: request.subject,
       mode: request.mode,
+      explanationTemplate: request.explanationTemplate,
       context: {
         student: { grade: '', gradeLevel: '' },
         question: request.question,

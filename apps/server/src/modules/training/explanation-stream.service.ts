@@ -30,7 +30,17 @@ export type ExplanationStreamSseEvent =
 
 export type PreparedExplanationStream =
   | { kind: 'done'; payload: { questionId: number; explanation: string; approach: string | null } }
-  | { kind: 'stream'; questionId: number; studentId: number; mode: ExplanationModelMode; question: QuestionRow; derivedSubject: string; release: () => void };
+  | {
+      kind: 'stream';
+      questionId: number;
+      studentId: number;
+      mode: ExplanationModelMode;
+      question: QuestionRow;
+      derivedSubject: string;
+      /** 语文专属解析模板（记叙文 / 非连续性文本）；通用题级解析，可写回共享缓存。 */
+      explanationTemplate?: 'chinese_narrative' | 'chinese_non_continuous' | 'chinese_argumentative';
+      release: () => void;
+    };
 
 type StreamPrepared = Extract<PreparedExplanationStream, { kind: 'stream' }>;
 
@@ -108,7 +118,20 @@ export class ExplanationStreamService {
         },
       };
     }
-    if (q.answer.length >= LONG_ANSWER_MIN_LEN) {
+    // 语文阅读（记叙文 / 非连续性文本 / 议论文）：需要按题型公式生成专属解析，不能用长答案短路把参考答案直接当解析返回。
+    const derivedSubject = subjectCodeOf(q.subject_id);
+    let explanationTemplate: 'chinese_narrative' | 'chinese_non_continuous' | 'chinese_argumentative' | undefined;
+    if (derivedSubject === 'chinese') {
+      try {
+        const genre = await this.questionsRepo.findPassageGenre(q.material_url);
+        if (genre === 'narrative') explanationTemplate = 'chinese_narrative';
+        else if (genre === 'non_continuous') explanationTemplate = 'chinese_non_continuous';
+        else if (genre === 'argumentative') explanationTemplate = 'chinese_argumentative';
+      } catch {
+        explanationTemplate = undefined;
+      }
+    }
+    if (!explanationTemplate && q.answer.length >= LONG_ANSWER_MIN_LEN) {
       await this.questionsRepo.updateExplanation(q.id, q.answer);
       return {
         kind: 'done',
@@ -161,7 +184,8 @@ export class ExplanationStreamService {
       studentId,
       mode,
       question: q,
-      derivedSubject: subjectCodeOf(q.subject_id),
+      derivedSubject,
+      ...(explanationTemplate ? { explanationTemplate } : {}),
       release,
     };
   }
@@ -197,8 +221,10 @@ export class ExplanationStreamService {
           answer: q.answer ?? undefined,
           options: parseQuestionOptions(q.options),
           material,
+          fullScore: q.full_score ?? null,
         },
         wrongAnswer: '',
+        ...(prepared.explanationTemplate ? { explanationTemplate: prepared.explanationTemplate } : {}),
         knowledgePoint: { id: '', name: '' },
       };
 

@@ -245,6 +245,16 @@ export class QuestionsRepository {
     return (rows[0]?.code as string) ?? null;
   }
 
+  /** 阅读材料的体裁（passage_genre.genre：narrative/argumentative/non_continuous）；无材料或未标定返回 null。 */
+  async findPassageGenre(materialUrl: string | null): Promise<string | null> {
+    if (!materialUrl) return null;
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT genre FROM passage_genre WHERE material_url = ?',
+      [materialUrl],
+    );
+    return (rows[0]?.genre as string) ?? null;
+  }
+
   async create(row: Omit<QuestionRow, 'id' | 'created_at' | 'is_active'>): Promise<number> {
     const [result] = await this.pool.execute<ResultSetHeader>(
       `INSERT INTO questions

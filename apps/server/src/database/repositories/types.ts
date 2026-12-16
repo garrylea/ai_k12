@@ -93,6 +93,7 @@ export interface QuestionRow extends RowDataPacket {
   subject_id: number;
   type: string;
   difficulty: number;
+  full_score?: number | null;
   content: string;
   options: string | null;
   answer: string;

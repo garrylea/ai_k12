@@ -24,6 +24,7 @@ function makeDeps(overrides: { repo?: any; capability?: any; materialDoc?: any }
   const repo = {
     findById: vi.fn().mockResolvedValue(baseQ),
     findSubjectCode: vi.fn().mockResolvedValue('chinese'),
+    findPassageGenre: vi.fn().mockResolvedValue(null),
     updateExplanation: vi.fn().mockResolvedValue(undefined),
     ...overrides.repo,
   };
@@ -354,6 +355,166 @@ describe('ExplanationStreamService.generate', () => {
     });
     expect(capability.streamByMode).not.toHaveBeenCalled();
     expect(repo.updateExplanation).not.toHaveBeenCalled();
+    prepared.release();
+  });
+});
+
+describe('ExplanationStreamService 语文记叙文专属解析', () => {
+  it('长答案不短路；走 chinese_narrative 模板；输出为通用解析写回题级缓存', async () => {
+    const longAnswer = '参考答案'.repeat(30);
+    const narrativeQ = {
+      ...baseQ,
+      subject_id: 2,
+      answer: longAnswer,
+      material_url: 'materials/narrative.md',
+      material_text: '题内材料',
+      full_score: 4,
+    };
+    const d = makeDeps({
+      repo: {
+        findById: vi.fn().mockResolvedValue(narrativeQ),
+        findPassageGenre: vi.fn().mockResolvedValue('narrative'),
+        updateExplanation: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    const prepared = await d.service.prepare({ questionId: 99, studentId: 7, mode: 'cloud' });
+    expect(prepared.kind).toBe('stream');
+    if (prepared.kind !== 'stream') throw new Error('unexpected');
+    expect(prepared.explanationTemplate).toBe('chinese_narrative');
+    expect(d.repo.updateExplanation).not.toHaveBeenCalled();
+
+    // 通用题级解析：同题并发仍按题目防并发
+    await expect(
+      d.service.prepare({ questionId: 99, studentId: 8, mode: 'local' }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    d.capability.streamByMode.mockImplementation(() => streamOf([
+      { type: 'meta', mode: 'cloud', modelKey: 'deepseek-flash' },
+      { type: 'content', delta: '**题型**：人物形象' },
+      { type: 'finish', content: '**题型**：人物形象\n① 关键词 + 原文分析' },
+    ])());
+    const events = await collect(d.service.generate(prepared));
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      questionId: 99,
+      explanation: '**题型**：人物形象\n① 关键词 + 原文分析',
+      approach: null,
+    });
+    expect(d.capability.streamByMode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'solution',
+        subject: 'chinese',
+        wrongAnswer: '',
+        explanationTemplate: 'chinese_narrative',
+        question: expect.objectContaining({
+          content: '题',
+          answer: longAnswer,
+          material: '题内材料',
+          fullScore: 4,
+        }),
+      }),
+      { mode: 'cloud', signal: undefined },
+    );
+    expect(d.repo.updateExplanation).toHaveBeenCalledWith(99, `**题型**：人物形象\n① 关键词 + 原文分析`);
+    prepared.release();
+  });
+
+  it('非连续性文本：走 chinese_non_continuous 模板，长答案不短路，写回题级缓存', async () => {
+    const longAnswer = '参考答案'.repeat(30);
+    const nonContinuousQ = {
+      ...baseQ,
+      subject_id: 2,
+      answer: longAnswer,
+      material_url: 'materials/non-continuous.md',
+      material_text: '材料一……材料二……',
+      full_score: 6,
+    };
+    const d = makeDeps({
+      repo: {
+        findById: vi.fn().mockResolvedValue(nonContinuousQ),
+        findPassageGenre: vi.fn().mockResolvedValue('non_continuous'),
+        updateExplanation: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    const prepared = await d.service.prepare({ questionId: 99, studentId: 7, mode: 'local' });
+    expect(prepared.kind).toBe('stream');
+    if (prepared.kind !== 'stream') throw new Error('unexpected');
+    expect(prepared.explanationTemplate).toBe('chinese_non_continuous');
+    expect(d.repo.updateExplanation).not.toHaveBeenCalled();
+
+    d.capability.streamByMode.mockImplementation(() => streamOf([
+      { type: 'meta', mode: 'local', modelKey: 'local' },
+      { type: 'content', delta: '【题型判断】' },
+      { type: 'finish', content: '【题型判断】跨材料信息筛选与概括\n① 材料一……' },
+    ])());
+    const events = await collect(d.service.generate(prepared));
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      questionId: 99,
+      explanation: '【题型判断】跨材料信息筛选与概括\n① 材料一……',
+      approach: null,
+    });
+    expect(d.capability.streamByMode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'solution',
+        subject: 'chinese',
+        wrongAnswer: '',
+        explanationTemplate: 'chinese_non_continuous',
+        question: expect.objectContaining({
+          content: '题',
+          answer: longAnswer,
+          material: '材料一……材料二……',
+          fullScore: 6,
+        }),
+      }),
+      { mode: 'local', signal: undefined },
+    );
+    expect(d.repo.updateExplanation).toHaveBeenCalledWith(99, '【题型判断】跨材料信息筛选与概括\n① 材料一……');
+    prepared.release();
+  });
+
+  it('议论文：走 chinese_argumentative 模板，长答案不短路，写回题级缓存', async () => {
+    const longAnswer = '参考答案'.repeat(30);
+    const argumentativeQ = {
+      ...baseQ,
+      subject_id: 2,
+      answer: longAnswer,
+      material_url: 'materials/argumentative.md',
+      material_text: '中心论点……',
+    };
+    const d = makeDeps({
+      repo: {
+        findById: vi.fn().mockResolvedValue(argumentativeQ),
+        findPassageGenre: vi.fn().mockResolvedValue('argumentative'),
+        updateExplanation: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    const prepared = await d.service.prepare({ questionId: 99, studentId: 7, mode: 'cloud' });
+    expect(prepared.kind).toBe('stream');
+    if (prepared.kind !== 'stream') throw new Error('unexpected');
+    expect(prepared.explanationTemplate).toBe('chinese_argumentative');
+    expect(d.repo.updateExplanation).not.toHaveBeenCalled();
+
+    d.capability.streamByMode.mockImplementation(() => streamOf([
+      { type: 'meta', mode: 'cloud', modelKey: 'deepseek-flash' },
+      { type: 'finish', content: '【题型判断】论证方法及其作用\n① 举例论证……' },
+    ])());
+    const events = await collect(d.service.generate(prepared));
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      questionId: 99,
+      explanation: '【题型判断】论证方法及其作用\n① 举例论证……',
+      approach: null,
+    });
+    expect(d.capability.streamByMode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: 'chinese',
+        explanationTemplate: 'chinese_argumentative',
+        question: expect.objectContaining({ answer: longAnswer, material: '中心论点……' }),
+      }),
+      { mode: 'cloud', signal: undefined },
+    );
+    expect(d.repo.updateExplanation).toHaveBeenCalledWith(99, '【题型判断】论证方法及其作用\n① 举例论证……');
     prepared.release();
   });
 });

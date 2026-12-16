@@ -13,7 +13,7 @@ export class PromptBuilder {
   }
 
   async build(request: PromptBuildRequest): Promise<PromptBuildResult> {
-    const templatePath = this.resolveTemplatePath(request.capability, request.subject, request.track, request.questionType, request.mode);
+    const templatePath = this.resolveTemplatePath(request.capability, request.subject, request.track, request.questionType, request.mode, request.explanationTemplate);
     const template = await this.loadTemplate(templatePath);
 
     // Extract frontmatter version
@@ -59,7 +59,7 @@ export class PromptBuilder {
     return { messages, estimatedTokens, templateVersion };
   }
 
-  private resolveTemplatePath(capability: CapabilityType, subject: string, track?: Track, questionType?: string, mode?: ExplanationMode): string {
+  private resolveTemplatePath(capability: CapabilityType, subject: string, track?: Track, questionType?: string, mode?: ExplanationMode, explanationTemplate?: 'chinese_narrative' | 'chinese_non_continuous' | 'chinese_argumentative'): string {
     if (capability === 'tutoring') {
       return `tutoring/${subject}/${track ?? 'auxiliary'}.md`;
     }
@@ -79,6 +79,9 @@ export class PromptBuilder {
       return `judgment/math-calculation.md`;
     }
     if (capability === 'explanation') {
+      if (explanationTemplate === 'chinese_narrative') return `explanation/chinese-narrative.md`;
+      if (explanationTemplate === 'chinese_non_continuous') return `explanation/chinese-non-continuous.md`;
+      if (explanationTemplate === 'chinese_argumentative') return `explanation/chinese-argumentative.md`;
       if (mode === 'knowledge_retry') return `explanation/knowledge-retry.md`;
       if (mode === 'solution') return `explanation/solution.md`;
       return `explanation/error-analysis.md`;

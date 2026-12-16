@@ -106,6 +106,8 @@ export interface PromptBuildRequest {
   track?: Track;
   questionType?: QuestionType;
   mode?: ExplanationMode;
+  /** 解析模板覆盖（语文记叙文 chinese_narrative / 非连续性文本 chinese_non_continuous / 议论文 chinese_argumentative）。 */
+  explanationTemplate?: 'chinese_narrative' | 'chinese_non_continuous' | 'chinese_argumentative';
   context: PromptContext;
 }
 
@@ -561,12 +563,21 @@ export interface ExplanationRequest {
    * 只会顺着答案编理由（2026-11-01 北师大实验物理卷第 1 题事故）。
    * material：阅读理解材料（语文/英语）或物化题内材料；有值时在题目前渲染。
    */
-  question: { content: string; answer?: string; options?: QuestionOption[]; material?: string | null };
+  question: {
+    content: string;
+    answer?: string;
+    options?: QuestionOption[];
+    material?: string | null;
+    /** 题目满分（questions.full_score）；无分值传 null/缺省，用于确定解析要点数量。 */
+    fullScore?: number | null;
+  };
   /** 提示词里的学科角色名（「数学/物理/道德与法治」）。subject 是路由键，2026-11-01 起物化道各自成档。 */
   subjectLabel?: string;
   wrongAnswer: string;
   errorHistory?: { question: string; wrongAnswer: string; attempts: number }[];
   knowledgePoint: { id: string; name: string };
+  /** 解析模板覆盖（语文记叙文 chinese_narrative / 非连续性文本 chinese_non_continuous / 议论文 chinese_argumentative）。 */
+  explanationTemplate?: 'chinese_narrative' | 'chinese_non_continuous' | 'chinese_argumentative';
 }
 
 // ========== Hint Types (课堂练习提示 - 苏格拉底式启发，不给答案) ==========

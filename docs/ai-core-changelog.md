@@ -2,6 +2,16 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-16 · 语文阅读结果页解析走专属提示词（记叙文/非连续性文本/议论文）
+
+**需求**：语文结果页点击记叙文、非连续性文本或议论文题目解析、需要大模型生成时，调用对应的专属解析提示词。
+
+**实现**：
+- 新增模板 `apps/server/src/ai-core/prompts/explanation/chinese-narrative.md`、`explanation/chinese-non-continuous.md` 与 `explanation/chinese-argumentative.md`（通用题级解析：题型公式库、防坑规范、只输出解析正文，不含评分/学生作答等任何用户相关信息）。
+- `PromptBuilder` 支持 `explanationTemplate='chinese_narrative' | 'chinese_non_continuous' | 'chinese_argumentative'` 覆盖解析模板；`ExplanationCapability` 透传。
+- `ExplanationStreamService`：学科 `chinese` 且 `passage_genre.genre` 为 `narrative` / `non_continuous` / `argumentative` 时跳过长答案短路（已有解析仍直接 done），走对应专属模板；输出为通用题级解析，照常写回 `questions.explanation` 共享缓存。其余题目不变。
+- 同步 `docs/API接口与数据流设计文档.md` / `docs/api/openapi.yaml`。
+
 ## 2026-12-16 · 训练结果页按需流式解析（本地/云端 + 停止/错误收敛）
 
 **需求**：结果页不再依赖判错后台异步生成解析；学生在结果页按需选择本地/云端模型流式生成思路与解析，支持停止、重试、错误收敛，任何页面不再出现「解析生成中…」。

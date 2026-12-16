@@ -80,6 +80,135 @@ describe('ExplanationCapability', () => {
     expect(capturedMessages[1].content).not.toContain('[object Object]');
   });
 
+  it('chinese_narrative 模板：只用题目/材料/参考答案生成记叙文解析，不含学生作答与评分', async () => {
+    let capturedMessages: { role: string; content: string }[] = [];
+    const mockModelClient = {
+      chat: async (req: { messages: { role: string; content: string }[] }): Promise<ChatResponse> => {
+        capturedMessages = req.messages;
+        return {
+          id: 'r4', model: 'deepseek-flash',
+          content: '**题型**：人物形象\n① 关键词 + 文本依据',
+          finishReason: 'stop',
+          usage: { inputTokens: 10, outputTokens: 5, cost: 0 },
+          latencyMs: 5,
+        };
+      },
+    } as unknown as ModelClient;
+    const capability = new ExplanationCapability({ modelClient: mockModelClient });
+    await capability.explain({
+      mode: 'solution',
+      studentId: '',
+      subject: 'chinese',
+      explanationTemplate: 'chinese_narrative',
+      question: {
+        content: '分析文中父亲的人物形象。',
+        answer: '父亲是一个严厉而又慈爱的人。',
+        material: '那天下着大雨，父亲背着我走了十里路……',
+        fullScore: 4,
+      },
+      wrongAnswer: '',
+      knowledgePoint: { id: '', name: '' },
+    });
+
+    const system = capturedMessages[0].content;
+    const user = capturedMessages[1].content;
+    expect(system).toContain('标准解析');
+    expect(system).toContain('题型公式库');
+    expect(system).toContain('不得出现任何与学生个人有关的信息');
+    expect(system).toContain('使用 Markdown');
+    expect(user).toContain('【题目】');
+    expect(user).toContain('分析文中父亲的人物形象。');
+    expect(user).toContain('那天下着大雨');
+    expect(user).toContain('父亲是一个严厉而又慈爱的人。');
+    expect(user).toContain('4 分');
+    expect(user).not.toContain('学生作答');
+    expect(user).not.toContain('{{');
+  });
+
+  it('chinese_non_continuous 模板：渲染题目/分值/材料/参考答案，采用非连续性文本解析提示词', async () => {
+    let capturedMessages: { role: string; content: string }[] = [];
+    const mockModelClient = {
+      chat: async (req: { messages: { role: string; content: string }[] }): Promise<ChatResponse> => {
+        capturedMessages = req.messages;
+        return {
+          id: 'r5', model: 'deepseek-flash',
+          content: '【题型判断】跨材料信息筛选与概括',
+          finishReason: 'stop',
+          usage: { inputTokens: 10, outputTokens: 5, cost: 0 },
+          latencyMs: 5,
+        };
+      },
+    } as unknown as ModelClient;
+    const capability = new ExplanationCapability({ modelClient: mockModelClient });
+    await capability.explain({
+      mode: 'solution',
+      studentId: '',
+      subject: 'chinese',
+      explanationTemplate: 'chinese_non_continuous',
+      question: {
+        content: '根据材料一和材料二，概括低碳生活的现状。',
+        answer: '① 政策推动；② 公众意识提升。',
+        material: '材料一……材料二……',
+        fullScore: 4,
+      },
+      wrongAnswer: '',
+      knowledgePoint: { id: '', name: '' },
+    });
+    const system = capturedMessages[0].content;
+    const user = capturedMessages[1].content;
+    expect(system).toContain('非连续性文本');
+    expect(system).toContain('严禁假设或提及任何特定学生的作答情况');
+    expect(system).toContain('题型公式库');
+    expect(user).toContain('根据材料一和材料二，概括低碳生活的现状。');
+    expect(user).toContain('4 分');
+    expect(user).toContain('材料一……材料二……');
+    expect(user).toContain('① 政策推动；② 公众意识提升。');
+    expect(user).not.toContain('学生作答');
+    expect(user).not.toContain('{{');
+  });
+
+  it('chinese_argumentative 模板：渲染题目/分值/材料/参考答案，采用议论文解析提示词', async () => {
+    let capturedMessages: { role: string; content: string }[] = [];
+    const mockModelClient = {
+      chat: async (req: { messages: { role: string; content: string }[] }): Promise<ChatResponse> => {
+        capturedMessages = req.messages;
+        return {
+          id: 'r6', model: 'deepseek-flash',
+          content: '【题型判断】论证方法及其作用',
+          finishReason: 'stop',
+          usage: { inputTokens: 10, outputTokens: 5, cost: 0 },
+          latencyMs: 5,
+        };
+      },
+    } as unknown as ModelClient;
+    const capability = new ExplanationCapability({ modelClient: mockModelClient });
+    await capability.explain({
+      mode: 'solution',
+      studentId: '',
+      subject: 'chinese',
+      explanationTemplate: 'chinese_argumentative',
+      question: {
+        content: '第②段运用了哪种论证方法？有什么作用？',
+        answer: '运用举例论证，具体有力地论证了……',
+        material: '中心论点是……',
+        fullScore: 3,
+      },
+      wrongAnswer: '',
+      knowledgePoint: { id: '', name: '' },
+    });
+    const system = capturedMessages[0].content;
+    const user = capturedMessages[1].content;
+    expect(system).toContain('议论文');
+    expect(system).toContain('严禁假设或提及任何特定学生的作答情况');
+    expect(system).toContain('题型公式库');
+    expect(user).toContain('第②段运用了哪种论证方法？有什么作用？');
+    expect(user).toContain('3 分');
+    expect(user).toContain('中心论点是……');
+    expect(user).toContain('运用举例论证，具体有力地论证了……');
+    expect(user).not.toContain('学生作答');
+    expect(user).not.toContain('{{');
+  });
+
   it('solution 模式：把选项和学科角色交给模型，并禁止顺着参考答案编理由', async () => {
     let capturedMessages: { role: string; content: string }[] = [];
     const mockModelClient = {
