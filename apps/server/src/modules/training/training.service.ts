@@ -782,7 +782,6 @@ export class TrainingService {
   }
 
   /** 主观题自评：校验题目存在后委托 JudgeCore.recordSelfAssessment（留痕 + 错题本写入/清零）。
-   *  自评 incorrect 与其他判错路径对齐：触发解析缓存兜底生成（题缺解析时）。
    *  带 sessionUid 的结算已改由 SelfAssessmentSettlementService 在事务内完成（Task 8 接入）。 */
   async selfAssess(input: {
     studentId: number; questionId: number; subjectId: number;
@@ -811,9 +810,6 @@ export class TrainingService {
     } else {
       // 无 uid（旧客户端）/ exam：保持 recordSelfAssessment 旧语义。
       result = await this.judgeCore.recordSelfAssessment({ ...input, sourceRefId: input.sourceRefId ?? null });
-    }
-    if (input.assessment === 'incorrect') {
-      this.explanationCache.ensureExplanation(q);
     }
     return result;
   }

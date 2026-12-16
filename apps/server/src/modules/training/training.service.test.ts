@@ -302,14 +302,14 @@ describe('TrainingService.selfAssess', () => {
     expect(deps.judgeCore.recordSelfAssessment).not.toHaveBeenCalled();
   });
 
-  it('incorrect -> 调 recordSelfAssessment 并 fire-and-forget 触发 ensureExplanation', async () => {
+  it('incorrect -> 调 recordSelfAssessment 但不触发 ensureExplanation', async () => {
     const deps = mk({
       questionsRepo: { findById: vi.fn().mockResolvedValue(userQ) },
       judgeCore: { recordSelfAssessment: vi.fn().mockResolvedValue({ errorBookId: 42 }) },
     });
     const r = await mkSvc(deps).selfAssess({ studentId: 1, questionId: 10, subjectId: 1, assessment: 'incorrect', source: 'targeted' });
     expect(deps.judgeCore.recordSelfAssessment).toHaveBeenCalledWith({ studentId: 1, questionId: 10, subjectId: 1, assessment: 'incorrect', source: 'targeted', sourceRefId: null });
-    expect(deps.explanationCache.ensureExplanation).toHaveBeenCalledWith(userQ);
+    expect(deps.explanationCache.ensureExplanation).not.toHaveBeenCalled();
     expect(r.errorBookId).toBe(42);
   });
 

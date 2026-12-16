@@ -167,7 +167,7 @@ export class ExplanationCacheService {
         },
         wrongAnswer: '',
         knowledgePoint: { id: '', name: '' },
-      });
+      }, { modelKey: 'local' });
       const text = result.content?.trim();
       if (!text) return null;
       await this.questionsRepo.updateExplanation(id, text);

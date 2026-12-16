@@ -449,32 +449,22 @@ export class JudgeCoreService {
     let errorBookId: number | undefined;
 
     // 补偿套题（2026-09-21，spec §6/§8）：套题自清零——不入错题本、不清零原错题、不发 error_fix
-    //（原错题已按 §7.4 入本，套题内做错不重复记账）。答错仍触发解析缓存（fire-and-forget，
-    // 无害）供套题作答反馈复用；掌握度回写保留（finishJudge，派生数据与判题来源无关）。
+    //（原错题已按 §7.4 入本，套题内做错不重复记账）。掌握度回写保留（finishJudge，派生数据与判题来源无关）。
     if (input.source === 'remediation') {
-      if (!isCorrect) {
-        this.explanationCache.ensureExplanation(q);
-      }
       const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
 
     // 错题升级变式（PRD §7.10，2026-10-11）：纯加练完全隔离——不入错题本、不清零原错题、
-    // 不发 error_fix（用户裁决，与补偿套题同口径）。答错仍触发解析缓存（无害，作答反馈复用）；
-    // 掌握度回写保留（finishJudge）。
+    // 不发 error_fix（用户裁决，与补偿套题同口径）。掌握度回写保留（finishJudge）。
     if (input.source === 'variation') {
-      if (!isCorrect) {
-        this.explanationCache.ensureExplanation(q);
-      }
       const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
 
     if (!isCorrect) {
-      // 答错 -> 触发解析缓存生成（fire-and-forget；q 必非空，explanation 已有/长答案直写，见 ExplanationCacheService）
-      this.explanationCache.ensureExplanation(q);
       // 答错 -> 入主线错题本（find-or-create，避免重复答错堆积）
       errorBookId = await this.writeErrorBookOrReuse({
         studentId: input.studentId,

@@ -172,4 +172,13 @@ describe('ExplanationCacheService', () => {
     expect(result).toBe('补的题解');
     expect(deps.explanation.explain).toHaveBeenCalledTimes(1);
   });
+
+  it('缓存生成显式传 modelKey=local（不受 explanation 云端路由影响）', async () => {
+    deps.explanation.explain.mockResolvedValue({ content: '题解', mode: 'solution' });
+    deps.questionsRepo.findById.mockResolvedValue(makeQuestion());
+    const svc = new ExplanationCacheService(deps.questionsRepo as any, deps.explanation as any);
+    svc.ensureExplanation(makeQuestion({ answer: 'B' }));
+    await svc.waitExplanation(1, 5000);
+    expect(deps.explanation.explain).toHaveBeenCalledWith(expect.anything(), { modelKey: 'local' });
+  });
 });

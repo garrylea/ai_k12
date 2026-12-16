@@ -75,7 +75,7 @@ describe('JudgeCoreService.judgeQuestion', () => {
     expect(deps.pointsService.award).not.toHaveBeenCalled();
     expect(deps.mainErrorRepo.create).toHaveBeenCalledWith(expect.objectContaining({ source: 'targeted', question_id: 10, source_ref_id: null }));
     expect(deps.judgment.judge).not.toHaveBeenCalled();
-    expect(deps.explanationCache.ensureExplanation).toHaveBeenCalledWith({ id: 10, type: 'choice', answer: 'A', options: '[{"label":"A","isCorrect":true}]' });
+    expect(deps.explanationCache.ensureExplanation).not.toHaveBeenCalled();
   });
 
   it('答对 -> clearUnclearedByStudentQuestionId（不限 source 清零）', async () => {
@@ -952,7 +952,7 @@ describe('JudgeCoreService.judgeQuestion — remediation 来源（补偿套题�
   const judge = (svc: JudgeCoreService, studentAnswer: string) =>
     svc.judgeQuestion({ studentId: 1, subjectId: 1, questionId: 11, studentAnswer, source: 'remediation' });
 
-  it('判错：不入错题本（create/findUncleared 都不调），仍触发解析缓存', async () => {
+  it('判错：不入错题本（create/findUncleared 都不调），也不自动生成解析', async () => {
     const deps = mkRemediationDeps();
     const svc = mkSvc(deps);
     const r = await judge(svc, 'A');
@@ -961,8 +961,7 @@ describe('JudgeCoreService.judgeQuestion — remediation 来源（补偿套题�
     expect(r.pointsAwarded).toBe(0);
     expect(deps.mainErrorRepo.create).not.toHaveBeenCalled();
     expect(deps.mainErrorRepo.findUnclearedByStudentQuestionId).not.toHaveBeenCalled();
-    // 解析缓存保留（fire-and-forget，供套题作答反馈复用；无害）
-    expect(deps.explanationCache.ensureExplanation).toHaveBeenCalledWith(remediationQ);
+    expect(deps.explanationCache.ensureExplanation).not.toHaveBeenCalled();
   });
 
   it('判对：不清零原错题、不发 error_fix 分', async () => {
@@ -1020,7 +1019,7 @@ describe('JudgeCoreService.judgeQuestion — variation 来源（错题升级变�
   const judge = (svc: JudgeCoreService, studentAnswer: string) =>
     svc.judgeQuestion({ studentId: 1, subjectId: 1, questionId: 12, studentAnswer, source: 'variation' });
 
-  it('判错：不入错题本（create/findUncleared 都不调），仍触发解析缓存', async () => {
+  it('判错：不入错题本（create/findUncleared 都不调），也不自动生成解析', async () => {
     const deps = mkVariationDeps();
     const svc = mkSvc(deps);
     const r = await judge(svc, 'A');
@@ -1029,8 +1028,7 @@ describe('JudgeCoreService.judgeQuestion — variation 来源（错题升级变�
     expect(r.pointsAwarded).toBe(0);
     expect(deps.mainErrorRepo.create).not.toHaveBeenCalled();
     expect(deps.mainErrorRepo.findUnclearedByStudentQuestionId).not.toHaveBeenCalled();
-    // 解析缓存保留（fire-and-forget，供变式作答反馈复用；无害）
-    expect(deps.explanationCache.ensureExplanation).toHaveBeenCalledWith(variationQ);
+    expect(deps.explanationCache.ensureExplanation).not.toHaveBeenCalled();
   });
 
   it('判对：不清零原错题、不发 error_fix 分（纯加练，清零只看原题重做）', async () => {
