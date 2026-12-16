@@ -99,7 +99,10 @@ export class ExplanationCacheService {
     return { explanations, approaches };
   }
 
-  /** 单题刷新等待（explanation-wait）：DB 有直返；in-flight 等；无在途且无解析 -> 重新触发生成再等（120s）。 */
+  /**
+   * @deprecated 仅保留给内部/既有单测使用，**已无 HTTP 入口**（`explanation-wait` 已降级为纯只读，
+   * 不再调用本方法）。旧行为：单题刷新等待——DB 有直返；in-flight 等；无在途且无解析 -> 重新触发生成再等（120s）。
+   */
   async waitExplanation(id: number, timeoutMs = 120_000): Promise<string | null> {
     const q = await this.questionsRepo.findById(id);
     if (q?.explanation?.trim()) return q.explanation;

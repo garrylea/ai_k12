@@ -373,12 +373,23 @@ describe('TrainingController 按题型专项', () => {
 
 describe('TrainingController.streamExplanation — 按需解析 SSE', () => {
   function makeSseRes() {
+    const listeners: Record<string, Array<() => void>> = {};
     const res: any = {
+      destroyed: false,
+      writableEnded: false,
       setHeader: vi.fn(),
       flushHeaders: vi.fn(),
       write: vi.fn(),
       end: vi.fn(),
-      on: vi.fn(),
+      on: vi.fn((ev: string, fn: () => void) => {
+        (listeners[ev] ??= []).push(fn);
+      }),
+      off: vi.fn((ev: string, fn: () => void) => {
+        listeners[ev] = (listeners[ev] ?? []).filter((f) => f !== fn);
+      }),
+      emitClose: () => {
+        for (const fn of [...(listeners.close ?? [])]) fn();
+      },
     };
     return res;
   }
@@ -527,5 +538,57 @@ describe('TrainingController.streamExplanation — 按需解析 SSE', () => {
     );
     expect(release).toHaveBeenCalledTimes(1);
     expect(res.end).toHaveBeenCalled();
+  });
+
+  it('prepare 期间客户端断开：close 监听先于 prepare 注册，收尾不写头/不生成/释放名额', async () => {
+    const release = vi.fn();
+    let resolvePrepare!: (v: any) => void;
+    const streamService = {
+      prepare: vi.fn(() => new Promise((r) => { resolvePrepare = r; })),
+      generate: vi.fn(),
+    };
+    const { controller } = makeStreamController(streamService);
+    const res = makeSseRes();
+    const pending = controller.streamExplanation(99, { mode: 'local' }, USER, res);
+
+    // prepare 尚未返回时 close 已触发
+    expect(res.on).toHaveBeenCalledWith('close', expect.any(Function));
+    res.emitClose();
+    resolvePrepare({ kind: 'stream', questionId: 99, release });
+    await pending;
+
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(streamService.generate).not.toHaveBeenCalled();
+    expect(res.setHeader).not.toHaveBeenCalled();
+    expect(res.write).not.toHaveBeenCalled();
+    expect(res.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('流式生成期间 close：abort 信号、停止写后续事件，仍 release + end', async () => {
+    const release = vi.fn();
+    let res!: ReturnType<typeof makeSseRes>;
+    let signalSeen: AbortSignal | undefined;
+    const streamService = {
+      prepare: vi.fn().mockResolvedValue({ kind: 'stream', questionId: 99, release }),
+      generate: vi.fn((_p: any, signal: AbortSignal) => {
+        signalSeen = signal;
+        return (async function* () {
+          yield { type: 'meta', mode: 'local', modelKey: 'local' };
+          res.emitClose();
+          yield { type: 'content', delta: '不应写出' };
+        })();
+      }),
+    };
+    const { controller } = makeStreamController(streamService);
+    res = makeSseRes();
+    await controller.streamExplanation(99, { mode: 'local' }, USER, res);
+
+    expect(signalSeen?.aborted).toBe(true);
+    expect(res.write).toHaveBeenCalledTimes(1);
+    expect(res.write).toHaveBeenCalledWith(
+      `data: ${JSON.stringify({ type: 'meta', mode: 'local', modelKey: 'local' })}\n\n`,
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(res.end).toHaveBeenCalledTimes(1);
   });
 });

@@ -314,4 +314,46 @@ describe('ExplanationStreamService.generate', () => {
     });
     prepared.release();
   });
+
+  it('写前重读 findById 期间 abort -> 不写库', async () => {
+    const { service, capability, repo } = makeDeps();
+    const ac = new AbortController();
+    repo.findById = vi.fn()
+      .mockResolvedValueOnce(baseQ) // prepare
+      .mockImplementationOnce(async () => {
+        ac.abort(); // 重读期间客户端停止
+        return baseQ;
+      });
+    capability.streamByMode.mockImplementation(() => streamOf([
+      { type: 'meta', mode: 'local', modelKey: 'local' },
+      { type: 'content', delta: '新解析' },
+      { type: 'finish', content: '新解析' },
+    ])());
+
+    const prepared = await service.prepare({ questionId: 99, studentId: 7, mode: 'local' });
+    if (prepared.kind !== 'stream') throw new Error('unexpected');
+    await expect(collect(service.generate(prepared, ac.signal))).rejects.toMatchObject({ name: 'AbortError' });
+    expect(repo.updateExplanation).not.toHaveBeenCalled();
+    prepared.release();
+  });
+
+  it('材料读取失败 -> 包装为 generation_interrupted，不裸抛、不写库', async () => {
+    const { service, capability, repo } = makeDeps({
+      repo: { findById: vi.fn().mockResolvedValue({ ...baseQ, material_url: 'materials/x.md' }) },
+      materialDoc: { getText: vi.fn().mockRejectedValue(new Error('disk gone')) },
+    });
+    capability.streamByMode.mockImplementation(() => streamOf([
+      { type: 'meta', mode: 'local', modelKey: 'local' },
+      { type: 'finish', content: '不该走到这里' },
+    ])());
+    const prepared = await service.prepare({ questionId: 99, studentId: 7, mode: 'local' });
+    if (prepared.kind !== 'stream') throw new Error('unexpected');
+    await expect(collect(service.generate(prepared))).rejects.toMatchObject({
+      code: 'generation_interrupted',
+      message: '生成中断，请重试',
+    });
+    expect(capability.streamByMode).not.toHaveBeenCalled();
+    expect(repo.updateExplanation).not.toHaveBeenCalled();
+    prepared.release();
+  });
 });

@@ -22,6 +22,7 @@ import { isPaperExamType, PAPER_EXAM_TYPES, type PaperExamType } from './paper-p
 import { JudgeModeService } from '../practice/judge-mode.service.js';
 import { parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 import { ExplanationStreamService, ExplanationStreamError, isAbortError } from './explanation-stream.service.js';
+import type { PreparedExplanationStream } from './explanation-stream.service.js';
 
 @Controller('api/training')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -208,7 +209,8 @@ export class TrainingController {
   // ==================== 解析拉取（2026-09-08，判题解析缓存化） ====================
 
   /** 批量拉解析（末题后结果页）：ids 逗号分隔；**只读库**——有就给、没有给 null，
-   *  不等待在途生成、不触发新生成（2026-11-28 用户口径；解析生成由判错时的后台任务负责）。
+   *  不等待在途生成、不触发新生成（2026-11-28 用户口径）。仅主线课堂练习（card 中心）仍保留
+   *  判错时的后台自动生成；训练/考试轨解析改为结果页按需流式生成（`explanation/stream`）。
    *  注意：须声明在 questions/:questionId/explanation-wait 之前（Nest 按声明顺序匹配，防 'explanations' 被 ':questionId' 吞掉）。 */
   @Get('questions/explanations')
   async getExplanations(@Query('ids') idsStr: string) {
@@ -224,9 +226,10 @@ export class TrainingController {
 
   /**
    * 按需解析流式生成（SSE）。显式 200（POST 默认 201）。
-   * 校验/免费路径（已有解析、长答案短路）在写 SSE 头之前完成：校验失败仍按普通 JSON 错误返回；
-   * done 路径直接写一条 done 事件结束。真正发起模型调用时占同题/每学生并发与频控，
-   * 客户端断开（res close）abort 上游且不写库，finally 一定 release。
+   * mode 校验（400/1001）最先完成；校验/免费路径（已有解析、长答案短路）在写 SSE 头之前完成：
+   * 校验失败仍按普通 JSON 错误返回；done 路径直接写一条 done 事件结束。真正发起模型调用时
+   * 占同题/每学生并发与频控。客户端断开（res close）abort 上游且不写库，finally 一定 release。
+   * close 监听须在 await prepare 之前注册，prepare 期间断开也能立即收尾、不启动生成。
    */
   @Post('questions/:questionId/explanation/stream')
   @HttpCode(200)
@@ -240,35 +243,60 @@ export class TrainingController {
       throw new BadRequestException({ code: 1001, message: 'mode 仅允许 local | cloud' });
     }
     const service = this.explanationStreamService!;
-    const prepared = await service.prepare({
-      questionId,
-      studentId: user.sub,
-      mode: dto.mode,
-    });
 
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders?.();
+    // 先注册 close 监听再 await prepare：prepare 期间客户端断开也要能感知。
+    const abort = new AbortController();
+    let finished = false;
+    const onClose = () => {
+      if (!finished) abort.abort();
+    };
+    res.on('close', onClose);
 
-    if (prepared.kind === 'done') {
-      res.write(`data: ${JSON.stringify({ type: 'done', ...prepared.payload })}\n\n`);
-      res.end();
+    let prepared: PreparedExplanationStream;
+    try {
+      prepared = await service.prepare({
+        questionId,
+        studentId: user.sub,
+        mode: dto.mode,
+      });
+    } catch (err) {
+      finished = true;
+      res.off?.('close', onClose);
+      throw err;
+    }
+
+    // prepare 期间客户端已断开/响应已结束：不写头、不启动生成；若 prepare 已登记 in-flight 则释放。
+    if (abort.signal.aborted || res.destroyed || res.writableEnded) {
+      finished = true;
+      res.off?.('close', onClose);
+      if (prepared.kind === 'stream') prepared.release();
+      if (!res.writableEnded && !res.destroyed) res.end();
       return;
     }
 
-    const abort = new AbortController();
-    let finished = false;
-    res.on('close', () => {
-      if (!finished) abort.abort();
-    });
     try {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      if (prepared.kind === 'done') {
+        if (!res.destroyed && !res.writableEnded) {
+          res.write(`data: ${JSON.stringify({ type: 'done', ...prepared.payload })}\n\n`);
+        }
+        return;
+      }
+
       for await (const ev of service.generate(prepared, abort.signal)) {
+        if (abort.signal.aborted || res.destroyed || res.writableEnded) {
+          abort.abort();
+          break;
+        }
         res.write(`data: ${JSON.stringify(ev)}\n\n`);
       }
     } catch (err) {
-      if (!abort.signal.aborted && !isAbortError(err)) {
+      if (!abort.signal.aborted && !isAbortError(err) && !res.destroyed && !res.writableEnded) {
         const payload = err instanceof ExplanationStreamError
           ? { type: 'error', code: err.code, message: err.message }
           : { type: 'error', code: 'generation_interrupted', message: '解析生成失败，请重试' };
@@ -276,8 +304,9 @@ export class TrainingController {
       }
     } finally {
       finished = true;
-      prepared.release();
-      res.end();
+      res.off?.('close', onClose);
+      if (prepared.kind === 'stream') prepared.release();
+      if (!res.writableEnded && !res.destroyed) res.end();
     }
   }
 

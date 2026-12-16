@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ExplanationCapability, ExplanationStreamError } from './explanation.capability.js';
 import { ModelClient } from '../infra/model-client/index.js';
+import { getModelConfigRegistry, setModelConfigRegistry } from '../infra/model-config-registry.js';
 import type { ChatResponse } from '../types.js';
 
 describe('ExplanationCapability', () => {
@@ -304,5 +305,57 @@ describe('ExplanationCapability — 流式与模型覆盖', () => {
     })()).rejects.toMatchObject({ code: 'local_unavailable' });
     expect(seenModels).toHaveLength(1);
     expect(seenModels[0].modelKey).toBe('local');
+  });
+
+  it('本地模型缺失/停用（registry 无 local）-> local_unavailable，不是 generation_interrupted', async () => {
+    const original = getModelConfigRegistry();
+    try {
+      setModelConfigRegistry({
+        getSnapshot: () => ({
+          models: {},
+          routes: { explanation: [{ subject: 'math', primary: 'qwen3.8-max', fallback: 'deepseek-flash' }] },
+          default: { primary: 'qwen3.8-max', fallback: 'deepseek-flash' },
+        }),
+      } as any);
+      const { client } = mockStreamClient([async function* () { yield { content: '不应被调用' }; }]);
+      const cap = new ExplanationCapability({ modelClient: client });
+      await expect((async () => {
+        for await (const _ev of cap.streamByMode(baseReq, { mode: 'local' })) { /* drain */ }
+      })()).rejects.toMatchObject({ code: 'local_unavailable', message: '本地模型不可用' });
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
+  });
+
+  it('云端模型缺失/停用（registry 无主备模型）-> cloud_unavailable + 指定文案', async () => {
+    const original = getModelConfigRegistry();
+    try {
+      setModelConfigRegistry({
+        getSnapshot: () => ({
+          models: {},
+          routes: { explanation: [{ subject: 'math', primary: 'qwen3.8-max', fallback: 'deepseek-flash' }] },
+          default: { primary: 'qwen3.8-max', fallback: 'deepseek-flash' },
+        }),
+      } as any);
+      const { client } = mockStreamClient([async function* () { yield { content: '不应被调用' }; }]);
+      const cap = new ExplanationCapability({ modelClient: client });
+      await expect((async () => {
+        for await (const _ev of cap.streamByMode(baseReq, { mode: 'cloud' })) { /* drain */ }
+      })()).rejects.toMatchObject({
+        code: 'cloud_unavailable',
+        message: '目前云端模型不可用，请联系运营人员！',
+      });
+    } finally {
+      setModelConfigRegistry(original as any);
+    }
+  });
+
+  it('显式 explain(..., { modelKey }) 失败不回退路由 fallback（只尝试一次）', async () => {
+    const chat = vi.fn(async () => { throw new Error('local down'); });
+    const client = { chat, streamChat: vi.fn() } as unknown as ModelClient;
+    const cap = new ExplanationCapability({ modelClient: client });
+    await expect(cap.explain(baseReq, { modelKey: 'local' })).rejects.toThrow('local down');
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect((chat.mock.calls[0] as any)[0].model.modelKey).toBe('local');
   });
 });

@@ -97,14 +97,20 @@ export class ExplanationCapability {
 
   async explain(request: ExplanationRequest, opts?: { modelKey?: string }): Promise<ExplanationResponse> {
     const promptResult = await this.buildPrompt(request);
-    const routeResult = this.getRouter().route({
-      scene: 'explanation',
-      subject: request.subject,
-    });
-    const primary = opts?.modelKey
-      ? this.resolveModelByKey(opts.modelKey, request)
-      : routeResult.primary;
-    const fallback = opts?.modelKey ? undefined : routeResult.fallback;
+    let primary: RoutedModel;
+    let fallback: RoutedModel | undefined;
+    if (opts?.modelKey) {
+      // 显式指定模型（如缓存路径钉死 local）不经过云端路由，也不做路由 fallback。
+      primary = this.resolveModelByKey(opts.modelKey, request);
+      fallback = undefined;
+    } else {
+      const routeResult = this.getRouter().route({
+        scene: 'explanation',
+        subject: request.subject,
+      });
+      primary = routeResult.primary;
+      fallback = routeResult.fallback;
+    }
 
     const timeout = timeoutConfig.timeout.explanation ?? timeoutConfig.timeout.default;
     const callOnce = async (model: RoutedModel): Promise<ExplanationResponse> => {
@@ -145,20 +151,36 @@ export class ExplanationCapability {
   ): AsyncGenerator<ExplanationStreamDelta> {
     const promptResult = await this.buildPrompt(request);
     const router = this.getRouter();
-    let candidates: Array<{ model: RoutedModel; mode: 'local' | 'cloud' }>;
+    // 候选模型解析延迟到每个候选的 try 内：模型缺失/停用时按模式映射为
+    // local_unavailable / cloud_unavailable，而不是冒出裸 Error 被上层当成中断。
+    const candidates: Array<{ mode: 'local' | 'cloud'; resolve: () => RoutedModel }> = [];
     if (opts.mode === 'local') {
-      candidates = [{ model: this.resolveModelByKey('local', request), mode: 'local' }];
+      candidates.push({ mode: 'local', resolve: () => this.resolveModelByKey('local', request) });
     } else {
-      const route = router.route({ scene: 'explanation', subject: request.subject });
-      const list = [route.primary];
-      if (route.fallback && route.fallback.modelKey !== route.primary.modelKey) list.push(route.fallback);
-      candidates = list.map((m) => ({ model: m, mode: 'cloud' as const }));
+      let route: ReturnType<ModelRouter['route']>;
+      try {
+        route = router.route({ scene: 'explanation', subject: request.subject });
+      } catch {
+        throw new ExplanationStreamError('cloud_unavailable', '目前云端模型不可用，请联系运营人员！');
+      }
+      const keys: string[] = [];
+      const primaryKey = route.primary?.modelKey;
+      if (primaryKey) keys.push(primaryKey);
+      const fallbackKey = route.fallback?.modelKey;
+      if (fallbackKey && fallbackKey !== primaryKey) keys.push(fallbackKey);
+      if (keys.length === 0) {
+        throw new ExplanationStreamError('cloud_unavailable', '目前云端模型不可用，请联系运营人员！');
+      }
+      for (const key of keys) {
+        candidates.push({ mode: 'cloud', resolve: () => this.resolveModelByKey(key, request) });
+      }
     }
     const timeout = timeoutConfig.timeout.explanation ?? timeoutConfig.timeout.default;
     for (let i = 0; i < candidates.length; i++) {
-      const { model, mode } = candidates[i];
+      const { mode, resolve } = candidates[i];
       let emitted = false;
       try {
+        const model = resolve();
         yield { type: 'meta', mode, modelKey: model.modelKey ?? '' };
         const chunks = this.modelClient.streamChat({
           model,

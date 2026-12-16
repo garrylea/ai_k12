@@ -74,7 +74,7 @@ function makeAbortError(): Error {
  */
 @Injectable()
 export class ExplanationStreamService {
-  private readonly inFlight = new Map<number, { mode: ExplanationModelMode; startedAt: number }>();
+  private readonly inFlight = new Map<number, { mode: ExplanationModelMode; startedAt: number; token: symbol }>();
   private readonly activeByStudent = new Map<number, number>();
   private readonly startsByStudent = new Map<number, number[]>();
 
@@ -129,12 +129,14 @@ export class ExplanationStreamService {
     const now = Date.now();
     const starts = (this.startsByStudent.get(studentId) ?? [])
       .filter((t) => t > now - RATE_WINDOW_MS);
-    this.startsByStudent.set(studentId, starts);
+    if (starts.length === 0) this.startsByStudent.delete(studentId);
+    else this.startsByStudent.set(studentId, starts);
     if (starts.length >= MAX_STARTS_PER_WINDOW) {
       throw new HttpException({ code: 1001, message: '生成过于频繁，请稍后再试' }, 429);
     }
 
-    this.inFlight.set(questionId, { mode, startedAt: now });
+    const inFlightToken = Symbol(`explanation-stream:${questionId}:${studentId}`);
+    this.inFlight.set(questionId, { mode, startedAt: now, token: inFlightToken });
     this.activeByStudent.set(studentId, active + 1);
     starts.push(now);
     this.startsByStudent.set(studentId, starts);
@@ -143,8 +145,10 @@ export class ExplanationStreamService {
     const release = () => {
       if (released) return;
       released = true;
-      // 只清本次登记的项（防止极端情况下误删后来者）；仍按题维度兜底清理。
-      this.inFlight.delete(questionId);
+      // 只清本次登记的项（防止极端情况下误删后来者）。
+      if (this.inFlight.get(questionId)?.token === inFlightToken) {
+        this.inFlight.delete(questionId);
+      }
       const cur = this.activeByStudent.get(studentId) ?? 0;
       if (cur <= 1) this.activeByStudent.delete(studentId);
       else this.activeByStudent.set(studentId, cur - 1);
@@ -177,25 +181,27 @@ export class ExplanationStreamService {
     const code = subjectCode?.trim() || prepared.derivedSubject || 'math';
     const subject = ROUTE_SUBJECTS[code] ?? 'math';
 
-    const docText = await this.materialDoc?.getText(q.material_url ?? null);
-    const material = [docText, q.material_text].filter(Boolean).join('\n\n') || null;
-
-    const request = {
-      mode: 'solution' as const,
-      studentId: '',
-      subject,
-      subjectLabel: SUBJECT_LABELS[code],
-      question: {
-        content: q.content,
-        answer: q.answer ?? undefined,
-        options: parseQuestionOptions(q.options),
-        material,
-      },
-      wrongAnswer: '',
-      knowledgePoint: { id: '', name: '' },
-    };
-
     try {
+      // 材料读取失败也走统一的 generation_interrupted 包装（不裸抛）。
+      const docText = await this.materialDoc?.getText(q.material_url ?? null);
+      if (signal?.aborted) throw makeAbortError();
+      const material = [docText, q.material_text].filter(Boolean).join('\n\n') || null;
+
+      const request = {
+        mode: 'solution' as const,
+        studentId: '',
+        subject,
+        subjectLabel: SUBJECT_LABELS[code],
+        question: {
+          content: q.content,
+          answer: q.answer ?? undefined,
+          options: parseQuestionOptions(q.options),
+          material,
+        },
+        wrongAnswer: '',
+        knowledgePoint: { id: '', name: '' },
+      };
+
       for await (const d of this.capability.streamByMode(request, { mode: prepared.mode, signal })) {
         if (d.type === 'meta') {
           yield { type: 'meta', mode: d.mode, modelKey: d.modelKey };
@@ -210,6 +216,8 @@ export class ExplanationStreamService {
           }
           if (signal?.aborted) throw makeAbortError();
           const fresh = await this.questionsRepo.findById(prepared.questionId);
+          // 重读期间客户端可能已断开/停止：abort 必须不写库。
+          if (signal?.aborted) throw makeAbortError();
           if (fresh?.explanation?.trim()) {
             yield {
               type: 'done',
