@@ -99,6 +99,7 @@ export default function SolvePage() {
   const [editAfterJudge, setEditAfterJudge] = useState(false);
   const [submittedAnswer, setSubmittedAnswer] = useState('');
   const [judgeReport, setJudgeReport] = useState('');
+  const [judgeReasoning, setJudgeReasoning] = useState('');
   // 首次提交后锁定学科/满分（重判必须与已入库的题一致）
   const [paramsLocked, setParamsLocked] = useState(!!bootRedo);
 
@@ -150,6 +151,7 @@ export default function SolvePage() {
     const messages = useChatStore.getState().messages;
     const last = messages[messages.length - 1];
     setJudgeReport(last?.role === 'assistant' ? last.content : '');
+    setJudgeReasoning(last?.role === 'assistant' ? (last.reasoning ?? '') : '');
   }, [judge.lastResult]);
 
   // 识别成功 → 自动进选题。0 道题不进（否则是一个空列表 + 返回按钮也救不回来）
@@ -259,6 +261,7 @@ export default function SolvePage() {
       // 判题不跳聊天：结果卡就在作答 tab 里展示，聊天只留给【答疑】。
       setSubmittedAnswer(answer);
       setJudgeReport('');
+      setJudgeReasoning('');
       setEditAfterJudge(false);
       setParamsLocked(true);
       await judge.submit(
@@ -313,6 +316,7 @@ export default function SolvePage() {
     setAnswer('');
     setSubmittedAnswer('');
     setJudgeReport('');
+    setJudgeReasoning('');
     setEditAfterJudge(false);
     setIncludeDraft(false);
     setDraftOpen(false);
@@ -550,6 +554,7 @@ export default function SolvePage() {
                       onStop={judge.stop}
                       myAnswer={submittedAnswer}
                       report={judgeReport}
+                      reasoning={judgeReasoning}
                       error={judgeError}
                       onRetry={() => void judge.retry()}
                       onAskHelp={() => void askHelp()}

@@ -2,6 +2,24 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-16 · 结果页模型判题（method='ai'）答错不显示正确答案
+
+**现象（用户反馈）**：语文专项结果页有「你的答案」，但没有「参考答案/正确答案」。
+
+**根因**：`AnswerResultList` 的正确答案行只对 `method='exact'` 渲染（2026-12-01 加），参考答案展开块只对 `subjective`（自评）渲染；2026-12-13 接入模型判题后，非自评题落 `method='ai'`，既不满足 `exact` 也不满足 `subjective`，判题返回的 `referenceAnswer` 被丢弃（实测语文填空 #12997 判错无答案显示）。
+
+**改法**：正确答案行条件改为「非自评题答错即显示」（`objectiveWrong && !failed && !subjective`），覆盖 `exact` 与 `ai`；failed / 无参考答案 / 未作答仍不显示。同步 UX 文档。
+
+## 2026-12-16 · 结果页解析生成完成后思考链被最终结果替换
+
+**现象（用户反馈）**：生成/判题完成后，思考过程被最终结果替换、无法再回看。涉及两处：结果页按需生成解析、做题页判题结果卡。
+
+**根因**：`AnswerResultList.startGeneration` 收到 `done` 时把 `genByN[qKey]` 置空，思考链只存在于 `streaming/stopped/error` 状态里；`SolveJudgeResult` 只在判题等待态 `JudgeLivePanel` 读 `messages[last].reasoning`，出结果切到结果卡后不再展示。
+
+**改法**：`AnswerResultList` 新增 `reasoningByN` 状态，`done` 时把本轮 reasoning 留在本页（不写库）；解析展开区上方渲染 `StreamingReasoningBlock`，完成后标题改「思考过程」并默认折叠、点击可展开回看；流式期间仍默认展开并自动滚动。`SolvePage` 出结果时与报告一并快照 `judgeReasoning`，`SolveJudgeResult` 新增可选 `reasoning` prop 并在完整判题报告上方渲染默认折叠的 `JudgeReasoningBlock`（无 reasoning 不渲染）。同步 `docs/UX-UI设计文档.md` §5.14、`docs/constraints/专项子系统.md`、`docs/constraints/做题入口.md`、spec。
+
+**验证**：`AnswerResultList.test.tsx` 43 用例、`SolveJudgeResult.test.tsx` 10 用例、`freeform-hooks.test.ts` 25 用例通过，改动文件 ESLint 通过。
+
 ## 2026-12-16 · 语文阅读结果页解析走专属提示词（记叙文/非连续性文本/议论文）
 
 **需求**：语文结果页点击记叙文、非连续性文本或议论文题目解析、需要大模型生成时，调用对应的专属解析提示词。

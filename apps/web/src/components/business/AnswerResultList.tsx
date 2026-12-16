@@ -139,13 +139,14 @@ const STATUS_TONE: Record<ResultStatus, string> = {
  * 只在 reasoning 非空时由父组件渲染，空思考不出现空白面板。
  */
 function StreamingReasoningBlock({ reasoning, streaming }: { reasoning: string; streaming: boolean }) {
-  const [open, setOpen] = useState(true);
+  // 流式期间默认展开实时滚动；完成后默认收起，点标题展开回看。
+  const [open, setOpen] = useState(streaming);
   const bodyRef = useRef<HTMLDivElement>(null);
   // 模型可能输出字面 "\n" 两字符而非真换行（同 AuxChatPanel 处理）。
   const normalized = reasoning.replace(/\\n/g, '\n');
 
   useEffect(() => {
-    if (open && bodyRef.current) {
+    if (open && streaming && bodyRef.current) {
       bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
     }
   }, [normalized, open, streaming]);
@@ -173,7 +174,7 @@ function StreamingReasoningBlock({ reasoning, streaming }: { reasoning: string; 
         >
           <polyline points="9 18 15 12 9 6" />
         </svg>
-        <span>思考过程（实时）</span>
+        <span>{streaming ? '思考过程（实时）' : '思考过程'}</span>
       </button>
       {open && (
         <div
@@ -207,6 +208,8 @@ export function AnswerResultList({
   const onDemandEnabled = explanationQuestionIdByN != null;
   const [expandedN, setExpandedN] = useState<string | null>(null);
   const [genByN, setGenByN] = useState<Record<string, ExplanationGenState>>({});
+  // 生成完成后保留本轮思考链（不入库，仅本页展示用；刷新/重开结果页后不保留）。
+  const [reasoningByN, setReasoningByN] = useState<Record<string, string>>({});
   const abortByNRef = useRef<Record<string, AbortController>>({});
   // 解析缓存：初值来自父层末题后批量拉取；父层后续补拉时合并。
   const [explanations, setExplanations] = useState<Record<string, string | null>>(initialExplanations);
@@ -316,6 +319,7 @@ export function AnswerResultList({
           case 'done':
             setExplanations(prev => ({ ...prev, [qKey]: ev.explanation }));
             if (ev.approach) setApproaches(prev => ({ ...prev, [qKey]: ev.approach }));
+            if (reasoning) setReasoningByN(prev => ({ ...prev, [qKey]: reasoning }));
             setExpandedN(qKey);
             setGenState(qKey, null);
             return;
@@ -437,9 +441,9 @@ export function AnswerResultList({
                     : noAnswer
                       ? 'no_answer'
                       : correct ? 'correct' : 'wrong';
-              // 客观题（method='exact'）答错时直接给正确答案：结果页是唯一反馈点
-              // （作答时 fire-and-forget 直接切下一题，且 88% 的客观题没有解析可展开）。
-              const correctAnswerText = objectiveWrong && !failed && rec?.method === 'exact'
+              // 非自评题（method='exact' 客观题 / method='ai' 模型判题）答错时直接给正确答案：
+              // 结果页是唯一反馈点（作答时 fire-and-forget 直接切下一题，且多数题没有解析可展开）。
+              const correctAnswerText = objectiveWrong && !failed && !subjective
                 ? (rec?.referenceAnswer ?? referenceAnswers?.[q.n] ?? '').trim()
                 : '';
               const gen = genByN[q.n] ?? { phase: 'idle' };
@@ -709,6 +713,9 @@ export function AnswerResultList({
                   {/* Expanded explanation */}
                   {explanationExpanded && (
                     <div className="px-4 pb-3.5 pl-[50px]">
+                      {reasoningByN[q.n] && (
+                        <StreamingReasoningBlock reasoning={reasoningByN[q.n]} streaming={false} />
+                      )}
                       <div className="p-3.5 bg-[var(--brand-100)] rounded-[10px] border-l-[3px] border-[var(--warning)]">
                         {a.errorType && (
                           <div className="text-xs font-semibold text-[var(--warning)] mb-1.5">错因：{a.errorType}</div>

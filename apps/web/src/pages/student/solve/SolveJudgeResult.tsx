@@ -78,6 +78,47 @@ function MarkdownBlock({ content, emptyText }: { content: string; emptyText?: st
   );
 }
 
+/** 判题完成后的思考过程：默认折叠，点标题展开回看。 */
+function JudgeReasoningBlock({ reasoning }: { reasoning: string }) {
+  const [open, setOpen] = useState(false);
+  const normalized = reasoning.replace(/\\n/g, '\n');
+  return (
+    <div
+      className="rounded-lg border border-[var(--bg-subtle)] bg-[var(--bg-card)] overflow-hidden"
+      data-testid="judge-reasoning"
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="w-full flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] transition-colors"
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+        >
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+        <span>思考过程</span>
+      </button>
+      {open && (
+        <div
+          data-testid="judge-reasoning-body"
+          className="max-h-60 overflow-auto px-3 pb-2 pt-1 text-xs leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)] border-t border-[var(--bg-subtle)]"
+        >
+          {normalized}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 判题进行中：把模型的思考过程与报告增量实时摊开，并显示已等待秒数。
  *
@@ -186,6 +227,8 @@ export interface SolveJudgeResultProps {
   myAnswer: string;
   /** 完整判题报告（流结束后从消息里取一次） */
   report: string;
+  /** 本轮判题的思考过程（流结束后从消息里取一次，不入库；有值时结果卡折叠展示） */
+  reasoning?: string;
   /** 判题失败信息（有值时显示重试） */
   error?: string | null;
   onRetry?: () => void;
@@ -300,6 +343,8 @@ export function SolveJudgeResult(props: SolveJudgeResultProps) {
             <MarkdownBlock content={result.correctAnswer} emptyText="（模型未给出标准答案）" />
           </div>
         </section>
+
+        {props.reasoning?.trim() && <JudgeReasoningBlock reasoning={props.reasoning} />}
 
         {props.report.trim() && (
           <section>

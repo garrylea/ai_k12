@@ -115,6 +115,24 @@ describe('SolveJudgeResult', () => {
     expect(screen.getByText(/已等待 \d+ 秒/)).toBeInTheDocument();
   });
 
+  it('出结果后保留思考过程：默认折叠，点标题展开回看', () => {
+    renderCard({ reasoning: '先独立解一遍\\n再对步骤' });
+
+    const toggle = screen.getByRole('button', { name: '思考过程' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('judge-reasoning-body')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('judge-reasoning-body')).toHaveTextContent('先独立解一遍');
+    expect(screen.getByTestId('judge-reasoning-body')).toHaveTextContent('再对步骤');
+  });
+
+  it('没有思考过程时不渲染空折叠块', () => {
+    renderCard({ reasoning: '' });
+    expect(screen.queryByTestId('judge-reasoning')).toBeNull();
+  });
+
   it('学生停止后：显示已停止，可继续判题 / 返回作答', () => {
     const onRetry = vi.fn();
     const onEditAgain = vi.fn();
