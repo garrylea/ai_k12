@@ -10,13 +10,15 @@
 // - 整页复用 `AuxiliaryLayout`（不传 sidebar）：与答疑页同一张 max-w-6xl / 80vh 的卡，
 //   尺寸只有那一处真源，别再在本页另写全屏布局。
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTutorModelAvailability } from '@/hooks/useTutorModelAvailability';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/base';
 import { StudentAccountActions } from '@/components/business';
 import { toast } from '@/components/base/Toast';
-import { uploadFile, type AttachmentRequest } from '@/services/api';
+import { uploadFile, type AttachmentRequest, type TutorModelMode } from '@/services/api';
 import { useChatStore } from '@/store/chatStore';
 import AuxChatPanel from '@/components/business/AuxChatPanel';
+import { CloudSwitchConfirmModal, TutorModelButtons } from '@/components/business/TutorModelChooser';
 import AuxInputBar from '@/components/business/AuxInputBar';
 import AuxiliaryLayout from '@/components/business/AuxiliaryLayout';
 import { DraftPanel, DraftIconButton } from '@/components/business/DraftPanel';
@@ -87,6 +89,9 @@ export default function SolvePage() {
   const [picked, setPicked] = useState<PickedQuestion | null>(() =>
     bootRedo ? redoPicked(bootRedo.items[bootRedo.index], bootRedo.subjectId) : null,
   );
+  const [modelChoice, setModelChoice] = useState<TutorModelMode | null>(null);
+  const modelOptions = useTutorModelAvailability();
+  const pendingAskHelpRef = useRef(false);
   const [answer, setAnswer] = useState('');
   // 草稿默认收起：多数题用文字/公式就能答完，白板是「需要时再开」的辅助；
   // 打开后才默认附上草稿（与 closeDraft 的取消勾选互为镜像，避免开了却没送判题）。
@@ -194,13 +199,21 @@ export default function SolvePage() {
     return pending;
   };
 
-  const askHelp = async () => {
+  const askHelp = async (explicitMode?: TutorModelMode) => {
     if (isStreaming || judge.submitting) return;
     // 答疑要占满整屏看对话：草稿直接收起（笔迹保留，回来点图标就在），
     // 否则 AI tab 被草稿栏挤掉一大块宽度。
     closeDraft();
     setAiOpen(true);
     setTab('ai');
+
+    const mode = explicitMode ?? modelChoice;
+    if (!mode) {
+      // 还没选模型：先展示模型选择，选择后再发首问（与 AI 讲一讲同一套逻辑）。
+      pendingAskHelpRef.current = true;
+      return;
+    }
+    pendingAskHelpRef.current = false;
 
     const id = await ensureDialogue();
     if (!id) return;
@@ -213,7 +226,16 @@ export default function SolvePage() {
       : answer.trim() || '这题怎么做？';
     await tutor.send(id, message, undefined, undefined, {
       subjectId: picked?.subjectId ?? 1,
+      modelMode: mode,
     });
+  };
+
+  const chooseModel = (mode: TutorModelMode) => {
+    setModelChoice(mode);
+    if (pendingAskHelpRef.current) {
+      pendingAskHelpRef.current = false;
+      void askHelp(mode);
+    }
   };
 
   const submit = async () => {
@@ -584,31 +606,49 @@ export default function SolvePage() {
             </div>
 
             <div className={tab === 'ai' ? 'flex-1 min-h-0 overflow-hidden flex flex-col' : 'hidden'}>
-              <AuxChatPanel
-                onRetry={
-                  errorStage === 'judge'
-                    ? () => void judge.retry()
-                    : errorStage === 'tutor'
-                      ? () => void tutor.retry()
-                      : undefined
-                }
-              />
-              <div className="shrink-0 p-3 bg-white border-t border-[#E5E5E5]">
-                <AuxInputBar
-                  isStreaming={isStreaming}
-                  onSend={(text, atts, imgs) => {
-                    if (!dialogueId) return;
-                    void tutor.send(dialogueId, text, atts, imgs, {
-                      subjectId: picked.subjectId,
-                    });
-                  }}
-                  onStop={tutor.stop}
-                />
-              </div>
+              {modelChoice === null ? (
+                <div className="flex-1 flex items-center justify-center px-6">
+                  {modelOptions.loading ? (
+                    <span className="text-sm text-[var(--text-tertiary)]">加载中…</span>
+                  ) : (
+                    <TutorModelButtons localAvailable={modelOptions.localAvailable} onSelect={chooseModel} />
+                  )}
+                </div>
+              ) : (
+                <>
+                  <AuxChatPanel
+                    onRetry={
+                      errorStage === 'judge'
+                        ? () => void judge.retry()
+                        : errorStage === 'tutor'
+                          ? () => void tutor.retry()
+                          : undefined
+                    }
+                  />
+                  <div className="shrink-0 p-3 bg-white border-t border-[#E5E5E5]">
+                    <AuxInputBar
+                      isStreaming={isStreaming}
+                      onSend={(text, atts, imgs) => {
+                        if (!dialogueId) return;
+                        void tutor.send(dialogueId, text, atts, imgs, {
+                          subjectId: picked.subjectId,
+                          modelMode: modelChoice,
+                        });
+                      }}
+                      onStop={tutor.stop}
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </main>
         )}
       </div>
+      <CloudSwitchConfirmModal
+        open={tutor.confirmCloud}
+        onConfirm={tutor.confirmUseCloud}
+        onCancel={tutor.cancelCloudConfirm}
+      />
     </AuxiliaryLayout>
   );
 }

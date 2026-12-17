@@ -461,6 +461,8 @@ export interface TutoringRequest {
                            // （完整解析），不再苏格拉底式追问。
   /** 路由场景覆盖：做题入口的答疑固定走 `freeform_tutor`（千问），其余走 `tutoring`。 */
   routeScene?: 'tutoring' | 'freeform_tutor';
+  /** 模型模式：local 只调本地模型；cloud 走路由主模型→备选模型。不传=旧行为（主模型单次）。 */
+  modelMode?: 'local' | 'cloud';
   /** 做题页学科（1=数学 4=物理 5=化学）：只用于选学科模块模板，不参与路由。 */
   subjectId?: number;
   /** 做题页学习档案：填进答疑提示词的年级/教材/已学内容/卡点。 */

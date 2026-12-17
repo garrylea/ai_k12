@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import AuxiliaryHomePage from './AuxiliaryHomePage';
-import { getMyPoints, listAllConversations, type MyPoints } from '@/services/api';
+import { getMyPoints, getTutorModelOptions, listAllConversations, type MyPoints } from '@/services/api';
 
 /**
  * 辅学首页侧栏底部回归：用户信息入口换成 `UserBadge`（段位入口），
@@ -14,12 +14,14 @@ vi.mock('@/services/api', async (importOriginal) => {
   return {
     ...actual,
     getMyPoints: vi.fn(),
+    getTutorModelOptions: vi.fn(),
     listAllConversations: vi.fn().mockResolvedValue([]),
   };
 });
 
 const getMyPointsMock = vi.mocked(getMyPoints);
 const listAllConversationsMock = vi.mocked(listAllConversations);
+const getTutorModelOptionsMock = vi.mocked(getTutorModelOptions);
 
 const POINTS: MyPoints = {
   balance: 120,
@@ -55,6 +57,8 @@ beforeEach(() => {
   getMyPointsMock.mockReset();
   getMyPointsMock.mockResolvedValue(POINTS);
   listAllConversationsMock.mockResolvedValue([]);
+  getTutorModelOptionsMock.mockReset();
+  getTutorModelOptionsMock.mockResolvedValue({ localAvailable: false });
   localStorage.setItem('username', '小明');
 });
 
@@ -72,5 +76,32 @@ describe('AuxiliaryHomePage 用户信息入口', () => {
     expect(screen.getByText('小明')).toBeInTheDocument();
     expect(await screen.findByTestId('user-badge-level-icon')).toBeInTheDocument();
     expect(screen.getByLabelText('退出登录')).toBeInTheDocument();
+  });
+});
+
+describe('AuxiliaryHomePage 模型选择', () => {
+  it('打开答疑先选模型；本地不可用时不显示本地按钮', async () => {
+    render(
+      <MemoryRouter initialEntries={['/student/auxiliary']}>
+        <Routes>
+          <Route path="/student/auxiliary" element={<AuxiliaryHomePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('button', { name: '云端模型' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '本地模型' })).toBeNull();
+  });
+
+  it('本地可用时显示本地模型 + 云端模型', async () => {
+    getTutorModelOptionsMock.mockResolvedValue({ localAvailable: true });
+    render(
+      <MemoryRouter initialEntries={['/student/auxiliary']}>
+        <Routes>
+          <Route path="/student/auxiliary" element={<AuxiliaryHomePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('button', { name: '本地模型' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '云端模型' })).toBeInTheDocument();
   });
 });

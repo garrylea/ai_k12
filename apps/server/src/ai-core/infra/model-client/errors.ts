@@ -162,7 +162,7 @@ export interface ClientErrorInfo {
   retryable: boolean;
 }
 
-export function mapLLMErrorToClient(err: unknown): ClientErrorInfo {
+function baseLLMErrorToClient(err: unknown): ClientErrorInfo {
   if (err instanceof InsufficientQuotaError) {
     return { code: 1005, message: 'AI 服务额度已用完，请联系老师充值', retryable: false };
   }
@@ -204,6 +204,33 @@ export function mapLLMErrorToClient(err: unknown): ClientErrorInfo {
   }
   // Non-LLM error (raw network/programming) - surface as generic retryable.
   return { code: 5000, message: 'AI 服务异常，请稍后重试', retryable: true };
+}
+
+/**
+ * 面向学生的模型标识：modelKey 与 modelId 不同时都带上（如 local（Qwen3.8-27B）），
+ * 运营按任一名都能在后台模型配置里定位到具体模型。
+ */
+export function formatModelLabel(model: { modelKey?: string | null; modelId?: string | null }): string | null {
+  const key = model.modelKey?.trim();
+  const id = model.modelId?.trim();
+  if (key && id && key !== id) return `${key}（${id}）`;
+  return key || id || null;
+}
+
+/**
+ * 多模型系统里错误文案必须带具体模型名：学生才能把「哪个模型不可用」准确反馈给运营。
+ * 调用方可显式传 modelLabel（如 tutoring 传入路由 primary）；否则从 LLMClientError.modelId 取。
+ */
+export function mapLLMErrorToClient(err: unknown, modelLabel?: string | null): ClientErrorInfo {
+  const info = baseLLMErrorToClient(err);
+  const label =
+    modelLabel?.trim() ||
+    (err instanceof LLMClientError ? formatModelLabel({ modelId: err.modelId }) : null);
+  if (!label) return info;
+  return {
+    ...info,
+    message: `目前模型 ${label} 不可用，请联系运营人员处理（${info.message}）`,
+  };
 }
 
 /**

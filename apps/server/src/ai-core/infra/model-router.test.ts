@@ -68,16 +68,16 @@ describe('ModelRouter', () => {
     expect(r.fallback?.modelId).toBe('qwen3.8-max');
   });
 
-  it('freeform_judge 固定千问、无 fallback', () => {
+  it('freeform_judge 千问主、deepseek-flash 备选（2026-12-17 起）', () => {
     const r = new ModelRouter().route({ scene: 'freeform_judge', subject: 'physics' });
     expect(r.primary.modelId).toBe('qwen3.8-max');
-    expect(r.fallback).toBeUndefined();
+    expect(r.fallback?.modelId).toBe('deepseek-flash');
   });
 
-  it('freeform_tutor 与判题同模型（千问）、无 fallback', () => {
+  it('freeform_tutor 千问主、deepseek-flash 备选（2026-12-17 起）', () => {
     const r = new ModelRouter().route({ scene: 'freeform_tutor', subject: 'math' });
     expect(r.primary.modelId).toBe('qwen3.8-max');
-    expect(r.fallback).toBeUndefined();
+    expect(r.fallback?.modelId).toBe('deepseek-flash');
   });
 
   it('route() 给 primary/fallback 打 scene/subject/modelKey；fallback 额外带 isFallbackEntry', () => {

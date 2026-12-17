@@ -499,6 +499,7 @@ describe('useFreeformTutor', () => {
         dialogueId: '42',
         message: '这题怎么做',
         attachments: [{ type: 'image', fileId: 'f1' }],
+        modelMode: 'cloud',
       },
       expect.any(AbortSignal),
     );
@@ -526,7 +527,7 @@ describe('useFreeformTutor', () => {
     await act(() => result.current.send('42', '这题怎么做', undefined, undefined, { subjectId: 4 }));
 
     expect(tutorStreamMock).toHaveBeenCalledWith(
-      { mode: 'auxiliary', dialogueId: '42', message: '这题怎么做', subjectId: 4 },
+      { mode: 'auxiliary', dialogueId: '42', message: '这题怎么做', subjectId: 4, modelMode: 'cloud' },
       expect.any(AbortSignal),
     );
   });
@@ -545,6 +546,7 @@ describe('useFreeformTutor', () => {
         dialogueId: '42',
         message: '帮我看一下这道题',
         attachments: [{ type: 'image', fileId: 'f1' }],
+        modelMode: 'cloud',
       },
       expect.any(AbortSignal),
     );

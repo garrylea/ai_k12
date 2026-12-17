@@ -2,6 +2,47 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-17 · 草稿白板橡皮擦除未入历史（撤销复活已擦内容）
+
+**问题（用户反馈）**：草稿里用橡皮擦掉一些内容、又写了新内容，按 Ctrl/Cmd+Z 撤销时直接恢复到擦除前（已擦内容复活），而不是回到「擦除后、新写前」的状态。
+
+**根因**：橡皮只在 `handlePointerUp` 且 `eraserActiveRef.current` 为真时才 `flushEraserHistory()`；两条腿会让擦除状态留在内存没入栈：
+- `scroll-y` 下第二指/手掌落下进入两指平移时，`eraserActiveRef` 被清 `false`（注释写「脏标记留给抬手冲」），抬手时却因 active=false 不冲 → 擦除永不入栈；
+- 橡皮手势 `pointerup` 丢失（手写笔离开感应区/系统吞事件）时同理，且下一笔落笔只 `settleInterruptedStroke()`（只管笔迹）、不冲脏橡皮，下一笔 `pushHistory` 把擦除前后合成同一快照。
+
+**修复**：
+- `handlePointerUp` 改为无条件 `flushEraserHistory()`（按脏标记幂等）；
+- `handlePointerDown` 开头在收尾笔迹/启动新手势前先 `flushEraserHistory()` 并清 `eraserActiveRef`（覆盖抬手丢失；两指平移分支由这里或抬手统一入栈）；
+- `handleClear` 同步清 `eraserDirtyRef`。
+
+**测试**：`DraftWhiteboard.test.tsx` 新增 2 条回归（两指平移打断橡皮后再写、橡皮抬手丢失后再写，撤销均回到擦除后的 1 条）。
+
+## 2026-12-17 · AI 讲一讲 / 辅线答疑 / 做题答疑 / 做题判题统一云端主备逻辑
+
+**需求（用户确认）**：做题与答疑与 AI 讲一讲复用同一套模型选择与云端主备回退逻辑；前面入口/提示词不同，后面对话/流式/错误处理一致；自由做题的 `freeform_tutor` / `freeform_judge` 也补 `deepseek-flash` 备选。
+
+**改法**：
+- 前端抽出 `components/business/TutorModelChooser.tsx`（共享 `useTutorModelAvailability` / `TutorModelButtons` / `CloudSwitchConfirmModal`）。`DiscussDrawer` 改用共享组件；`AuxiliaryHomePage`（辅线答疑）与 `SolvePage` AI tab（做题答疑）打开先选模型（本地不可用不显示本地按钮），选后消息携带 `modelMode`。`useAuxChat`、`useFreeformTutor` 均支持 `modelMode`、本地无输出失败弹窗确认切云端（`retry:true` 重试同一轮，不重复写用户消息）。
+- 路由：`model-routes.yaml` + DB `llm_routes` 给 `freeform_tutor`、`freeform_judge` 补 `fallback=deepseek-flash`（新增 `tools/db/migrations/2026-12-17_freeform_tutor_judge_fallback.sql`，本地库已 apply）。
+- `FreeformJudgeCapability.stream` 改为云端主→备（仅主模型尚未输出 reasoning/content 时切备选），都失败抛出带具体模型名错误；`FreeformJudgeService` 在错误 `message` 含「不可用」时透传（仍 code 5502 / retryable）。
+- 同步 API 文档 §4.7/§5.33、`docs/constraints/ai-core.md`、`docs/constraints/做题入口.md`。
+
+## 2026-12-17 · AI 讲一讲模型选择（本地/云端 + 云端主备回退）
+
+**需求（用户）**：AI 讲一讲与结果页解析对齐——打开先选模型；本地不可用不显示本地按钮（或置灰）；本地不可用弹窗确认后尝试云端；云端按主→备回退，都失败提示具体模型名。
+
+**实现**：
+- 后端新增 `GET /api/ai/tutor/model-options`（复用 `LocalModelProbe` 请求本地模型 `GET /v1/models`，在线 30s/离线 60s 缓存，不调推理）返回 `{localAvailable, localModelLabel}`；`AIService.tutorModelOptions()` 取 DB registry 优先、YAML 回落。
+- `TutorDto` / `TutoringRequest` 新增可选 `modelMode: 'local'|'cloud'`（非法值 400/1001；不传保持旧行为）。`TutoringCapability.prepare`：local 固定走 `local`；cloud 取 `tutoring` 路由主/备并过滤 `provider=local`；`tutorStream`/`tutor` 仅在尚未输出任何 reasoning/content 时从主模型切备选，最终落库 modelId 为实际使用的模型；都失败时 `error.message` 列出已尝试模型（如 `qwen3.8-max、deepseek-flash`）。
+- 前端 `DiscussDrawer`：打开即探测本地可用性，本地可用显示「本地模型」「云端模型」两个按钮，否则只显示「云端模型」；选定后进入聊天。`useDiscussChat` 支持 `modelMode`；本地模型中途失败且无输出时展示具体模型不可用文案并弹出「本地模型不可用，是否使用云端模型？」，确认后以 `retry:true` 切云端重试（不重复写用户消息），本会话后续继续走云端。
+- 同步 API 文档 §4.7/§5.18、`openapi.yaml`（`/ai/tutor/model-options` + `TutorRequest.modelMode/retry`）、`docs/constraints/ai-core.md`；补 server（tutoring/ai.service）与 web（DiscussDrawer/useDiscussChat）回归测试。
+
+## 2026-12-17 · AI 讲一讲模型失败文案带具体模型名
+
+**需求（用户）**：系统会配多种模型，只提示「生成中断」无法帮助学生/运营定位问题；必须告诉用户具体哪个模型不可用，才能联系运营人员处理。
+
+**改法**：`mapLLMErrorToClient(err, modelLabel?)` 统一在文案前拼「目前模型 <label> 不可用，请联系运营人员处理（<原错误文案>）」；label 由 `formatModelLabel` 生成（modelKey 与 modelId 不同时输出 `key（modelId）`，如 `local（Qwen3.8-27B）`），tutoring 流式传路由 primary，REST 路径从 `LLMClientError.modelId` 取。`TutoringCapability.tutorStream` 的 `error` 事件带该文案；前端 `useDiscussChat` 收到 `error` 事件直接展示 `event.message`（不再拼 `[生成中断]` 前缀）。补 server/web 回归测试。
+
 ## 2026-12-17 · 教研试卷关键词只搜标题漏掉另一套 35 中数学卷
 
 **现象（用户反馈）**：库里有 id 420「2026 西城·35中 初三 期中」与 id 617「2026 北京市第三十五中学 初三 期中」两套数学卷，教研试卷管理搜「35中」只看到 420。

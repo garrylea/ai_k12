@@ -1,11 +1,11 @@
-import type { TutoringRequest, TutoringResponse, StructuredQuestionOutput, ContentPart, ChatMessage, RouteResult, StreamEvent, TextPart, Attachment } from '../types.js';
+import type { TutoringRequest, TutoringResponse, StructuredQuestionOutput, ContentPart, ChatMessage, RouteResult, RoutedModel, StreamEvent, ChatResponse, TextPart, Attachment, Subject } from '../types.js';
 import { timeoutConfig, fallbackConfig } from '../config.js';
 import { ModelRouter } from '../infra/model-router.js';
 import { getModelConfigRegistry } from '../infra/model-config-registry.js';
 import { PromptBuilder } from '../infra/prompt-builder.js';
 import { buildFreeformPromptVars, resolveFreeFormSubject } from '../freeform.js';
 import { ModelClient } from '../infra/model-client/index.js';
-import { mapLLMErrorToClient } from '../infra/model-client/errors.js';
+import { formatModelLabel, mapLLMErrorToClient } from '../infra/model-client/errors.js';
 import { SafetyGuard } from '../infra/safety-guard.js';
 import { ResponseParser } from '../infra/response-parser.js';
 import { FallbackHandler } from '../infra/fallback-handler.js';
@@ -148,12 +148,27 @@ export class TutoringCapability {
     const dialogueId = request.dialogueId!;  // prepare() threw if missing
 
     // Step 6: Call model (non-streaming; ModelClient.chat aggregates internally).
-    const chatResponse = await this.modelClient.chat({
-      model: prepared.routeResult.primary,
-      messages: prepared.promptResult.messages,
-      temperature: 0.7,
-      timeout: timeoutConfig.timeout.tutoring ?? timeoutConfig.timeout.default,
-    });
+    // 云端模式按主→备依次尝试；旧调用（未传 modelMode）只有 primary。
+    const candidates = this.modelCandidates(prepared.routeResult);
+    let usedModel = candidates[0];
+    let chatResponse: ChatResponse | null = null;
+    let lastErr: unknown = null;
+    for (const model of candidates) {
+      usedModel = model;
+      try {
+        chatResponse = await this.modelClient.chat({
+          model,
+          messages: prepared.promptResult.messages,
+          temperature: 0.7,
+          timeout: timeoutConfig.timeout.tutoring ?? timeoutConfig.timeout.default,
+        });
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!chatResponse) throw lastErr;
 
     // Step 7: Parse + strip structured-question JSON block + 闲聊标记。
     const { content, structuredQuestion, offTopic } = this.parseContent(chatResponse.content);
@@ -163,7 +178,7 @@ export class TutoringCapability {
       dialogueId,
       messages: [
         { role: 'user', content: request.message, attachments: prepared.userAttachments },
-        { role: 'assistant', content, reasoning: chatResponse.reasoningContent, type: 'socratic', model: prepared.routeResult.primary.modelId, safetyFlag: offTopic },
+        { role: 'assistant', content, reasoning: chatResponse.reasoningContent, type: 'socratic', model: usedModel.modelId, safetyFlag: offTopic },
       ],
     });
     // 模型自报闲聊 → 写预警（不阻断）。与 `tutorStream` 共用同一入口。
@@ -214,32 +229,50 @@ export class TutoringCapability {
     // streamChat is NOT wrapped in callWithRetry (mid-stream retry would
     // duplicate tokens) - errors are handled here. `signal` lets the HTTP layer
     // abort the upstream LLM fetch when the client disconnects (stop button).
+    // 云端模式依次尝试路由主模型→备选模型；仅在尚未输出任何思考/正文时才切换。
+    const candidates = this.modelCandidates(prepared.routeResult);
+    let usedModel = candidates[0];
     let content = '';
     let reasoning = '';
-    try {
-      for await (const chunk of this.modelClient.streamChat({
-        model: prepared.routeResult.primary,
-        messages: prepared.promptResult.messages,
-        temperature: 0.7,
-        timeout: timeoutConfig.timeout.tutoring ?? timeoutConfig.timeout.default,
-        signal,
-      })) {
-        if (chunk.reasoningContent) {
-          reasoning += chunk.reasoningContent;
-          yield { type: 'reasoning', delta: chunk.reasoningContent };
+    let failure: unknown = null;
+    let succeeded = false;
+    const attempted: RoutedModel[] = [];
+    for (const model of candidates) {
+      usedModel = model;
+      attempted.push(model);
+      try {
+        for await (const chunk of this.modelClient.streamChat({
+          model,
+          messages: prepared.promptResult.messages,
+          temperature: 0.7,
+          timeout: timeoutConfig.timeout.tutoring ?? timeoutConfig.timeout.default,
+          signal,
+        })) {
+          if (chunk.reasoningContent) {
+            reasoning += chunk.reasoningContent;
+            yield { type: 'reasoning', delta: chunk.reasoningContent };
+          }
+          if (chunk.content) {
+            content += chunk.content;
+            yield { type: 'content', delta: chunk.content };
+          }
         }
-        if (chunk.content) {
-          content += chunk.content;
-          yield { type: 'content', delta: chunk.content };
-        }
+        failure = null;
+        succeeded = true;
+        break;
+      } catch (err) {
+        failure = err;
+        if (err instanceof Error && err.name === 'AbortError') break;
+        if (reasoning || content) break;
       }
-    } catch (err) {
-      const isAbort = err instanceof Error && err.name === 'AbortError';
+    }
+    if (!succeeded) {
+      const isAbort = failure instanceof Error && failure.name === 'AbortError';
       if (isAbort) {
         // User clicked stop - persist partial content for context continuity,
         // but do NOT surface an error (the user initiated the stop). On retry,
         // the user message is already stored, so persist the assistant partial only.
-        const abortAssistant = { role: 'assistant' as const, content: content || '[生成中断]', reasoning, type: 'socratic' as const, model: prepared.routeResult.primary.modelId };
+        const abortAssistant = { role: 'assistant' as const, content: content || '[生成中断]', reasoning, type: 'socratic' as const, model: usedModel.modelId };
         await this.conversationService.saveMessages({
           dialogueId,
           messages: userMessage ? [userMessage, abortAssistant] : [abortAssistant],
@@ -253,7 +286,7 @@ export class TutoringCapability {
       // the student can still read it and the next question retains context.
       // On retry the user message is already stored, so persist nothing extra.
       const partialAssistant = reasoning || content
-        ? { role: 'assistant' as const, content: content || '[生成中断]', reasoning, type: 'socratic' as const, model: prepared.routeResult.primary.modelId }
+        ? { role: 'assistant' as const, content: content || '[生成中断]', reasoning, type: 'socratic' as const, model: usedModel.modelId }
         : null;
       if (partialAssistant) {
         await this.conversationService.saveMessages({
@@ -266,7 +299,8 @@ export class TutoringCapability {
           messages: [userMessage],
         }).catch(() => {});
       }
-      const info = mapLLMErrorToClient(err);
+      const labels = attempted.map((m) => formatModelLabel(m)).filter(Boolean).join('、');
+      const info = mapLLMErrorToClient(failure, labels || formatModelLabel(usedModel));
       yield { type: 'error', code: info.code, message: info.message, retryable: info.retryable };
       return;
     }
@@ -280,7 +314,7 @@ export class TutoringCapability {
 
     // Step 8-9: persist + fail count. On retry, the user message is already
     // stored, so persist the assistant reply only.
-    const finalAssistant = { role: 'assistant' as const, content: finalContent, reasoning, type: 'socratic' as const, model: prepared.routeResult.primary.modelId, safetyFlag: offTopic };
+    const finalAssistant = { role: 'assistant' as const, content: finalContent, reasoning, type: 'socratic' as const, model: usedModel.modelId, safetyFlag: offTopic };
     await this.conversationService.saveMessages({
       dialogueId,
       messages: userMessage ? [userMessage, finalAssistant] : [finalAssistant],
@@ -322,6 +356,26 @@ export class TutoringCapability {
       }
     }
     lastUserMsg.content = parts;
+  }
+
+  /** 首次调用用 primary；云端模式（modelMode='cloud'）带 fallback 时依次尝试。 */
+  private modelCandidates(routeResult: RouteResult): RoutedModel[] {
+    return [routeResult.primary, ...(routeResult.fallback ? [routeResult.fallback] : [])];
+  }
+
+  /** 解析本地模型配置（DB registry 优先、YAML 回落）；未配置返回 null。 */
+  private resolveLocalModel(subject: Subject, scene: 'tutoring' | 'freeform_tutor'): RoutedModel | null {
+    const snap = getModelConfigRegistry()?.getSnapshot();
+    const cfg = (snap?.models['local'] ?? this.modelRouter.getModel('local')) as (Record<string, any> | undefined);
+    if (!cfg) return null;
+    const { apiKey, scene: _s, subject: _sub, modelKey: _mk, isFallbackEntry: _fb, ...rest } = cfg;
+    return {
+      ...(rest as any),
+      ...(apiKey ? { apiKey } : {}),
+      scene,
+      subject,
+      modelKey: 'local',
+    };
   }
 
   // Shared pre-model steps (loadContext / fallback / safety / route / build
@@ -455,13 +509,36 @@ export class TutoringCapability {
 
     // Step 4: Route model. The tutoring route is multimodal (qwen3.8-max), so
     // hasImage no longer switches models; it is only forwarded for uniformity.
-    const routeResult = await this.modelRouter.route({
-      // 做题入口的答疑固定走 freeform_tutor（千问，带思考）；其余仍走 tutoring。
-      scene: request.routeScene ?? 'tutoring',
-      subject: promptSubject,
-      difficulty: context.currentDifficulty,
-      hasImage,
-    });
+    // modelMode（AI 讲一讲显式选择）：local 只走本地模型；cloud 走 tutoring 路由
+    // 主→备（过滤掉 local，避免误把本地当云端备选）；不传保持旧行为（仅主模型）。
+    const routeScene = request.routeScene ?? 'tutoring';
+    let routeResult: RouteResult;
+    if (request.modelMode === 'local') {
+      const local = this.resolveLocalModel(promptSubject, routeScene);
+      if (!local) throw new Error('Model local not configured');
+      routeResult = { primary: local, reason: `scene=${routeScene} modelMode=local` };
+    } else {
+      const routed = await this.modelRouter.route({
+        // 做题入口的答疑固定走 freeform_tutor（千问，带思考）；其余仍走 tutoring。
+        scene: routeScene,
+        subject: promptSubject,
+        difficulty: context.currentDifficulty,
+        hasImage,
+      });
+      if (request.modelMode === 'cloud') {
+        const candidates = [routed.primary, routed.fallback].filter(
+          (m): m is RoutedModel => !!m && m.provider !== 'local',
+        );
+        if (candidates.length === 0) throw new Error('Model cloud not configured');
+        routeResult = {
+          ...routed,
+          primary: { ...candidates[0], isFallbackEntry: false },
+          fallback: candidates[1] ? { ...candidates[1], isFallbackEntry: true } : undefined,
+        };
+      } else {
+        routeResult = { ...routed, fallback: undefined };
+      }
+    }
 
     // Step 5: Build prompt. Augment user message with extracted text from
     // file attachments so the LLM sees the attachment content inline.

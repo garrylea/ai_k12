@@ -201,6 +201,53 @@ describe('草稿白板：撤销 / 重做', () => {
     expect(getDraft('q1')).toHaveLength(1); // 抬手记了一步，撤销回到擦除前
   });
 
+  it('橡皮擦除被第二指触发的两指平移打断：擦除仍记一步，再写一笔后撤销回到擦除后态', () => {
+    // 回归：scroll-y 下第二指（手掌误触）进入平移会清掉 eraserActiveRef，
+    // 旧 pointerup 只在 active 为真时才冲历史，这次擦除永远不入栈；下一笔的 pushHistory 把擦除前后合成一个快照，
+    // 撤销一次会直接复活已擦掉的内容。
+    const { container } = render(<DraftWhiteboard questionId="q1" scrollMode="scroll-y" />);
+    const canvas = container.querySelector('canvas')!;
+    penLine(canvas, 100);
+    penLine(canvas, 160);
+    pickTool(container, '橡皮');
+
+    fireEvent.pointerDown(canvas, { pointerId: 11, pointerType: 'touch', button: 0, clientX: 150, clientY: 100 });
+    expect(getDraft('q1')).toHaveLength(1);
+    // 手掌落下：两指齐下进入平移，打断橡皮
+    fireEvent.pointerDown(canvas, { pointerId: 12, pointerType: 'touch', button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerMove(canvas, { pointerId: 11, pointerType: 'touch', buttons: 1, clientX: 150, clientY: 120 });
+    fireEvent.pointerUp(canvas, { pointerId: 11, pointerType: 'touch', clientX: 150, clientY: 120 });
+    fireEvent.pointerUp(canvas, { pointerId: 12, pointerType: 'touch', clientX: 300, clientY: 300 });
+    expect(getDraft('q1')).toHaveLength(1);
+
+    pickTool(container, '手写笔');
+    penLine(canvas, 200);
+    expect(getDraft('q1')).toHaveLength(2);
+
+    undoKey();
+    expect(getDraft('q1')).toHaveLength(1); // 回到擦除后的 1 条，不是擦除前的 2 条
+  });
+
+  it('橡皮抬手事件丢失后写下一笔：擦除单独记一步，撤销不会复活已擦内容', () => {
+    // 与「手写笔抬手丢失」同源：橡皮 pointerup 没到，擦除状态只在内存未入栈；
+    // 下一次落笔必须先把脏橡皮手势冲成一步，否则和下一笔合成同一快照，撤销越级回到擦除前。
+    const { container, canvas } = setup();
+    penLine(canvas, 100);
+    penLine(canvas, 160);
+    pickTool(container, '橡皮');
+
+    fireEvent.pointerDown(canvas, { pointerId: 4, pointerType: 'pen', button: 0, clientX: 150, clientY: 100 });
+    expect(getDraft('q1')).toHaveLength(1);
+    // 抬手事件丢失，不派发 pointerUp
+
+    pickTool(container, '手写笔');
+    penLine(canvas, 200);
+    expect(getDraft('q1')).toHaveLength(2);
+
+    undoKey();
+    expect(getDraft('q1')).toHaveLength(1); // 回到擦除后的 1 条
+  });
+
   it('贴图缩放手势进行中不响应撤销，手势结束才生效', () => {
     setDraftImages('q1', [{ id: 'i1', src: '/assets/x.png', x: 10, y: 20, w: 100, h: 60 }]);
     const { container, canvas } = setup();

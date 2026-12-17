@@ -592,6 +592,13 @@ export interface TutorResponse {
   consecutiveFailCount: number;
 }
 
+export type TutorModelMode = 'local' | 'cloud';
+
+/** AI 讲一讲打开时探测本地模型是否可用（GET /v1/models，不打模型推理）。 */
+export function getTutorModelOptions(): Promise<{ localAvailable: boolean; localModelLabel?: string | null }> {
+  return fetchApi<{ localAvailable: boolean; localModelLabel?: string | null }>('/ai/tutor/model-options');
+}
+
 export function tutor(req: {
   mode: 'mainline' | 'auxiliary';
   message: string;
@@ -599,6 +606,7 @@ export function tutor(req: {
   knowledgeId?: string;
   cardId?: string;
   attachments?: AttachmentRequest[];
+  modelMode?: TutorModelMode;
   retry?: boolean;  // P2: regenerate after error - skip re-persisting the user message
 }): Promise<TutorResponse> {
   return fetchApi<TutorResponse>('/ai/tutor', {
@@ -619,6 +627,10 @@ export interface TutorStreamRequest {
   /** 做题页：1=数学 4=物理 5=化学，决定答疑用哪个学科模块模板 */
   subjectId?: number;
   /** 做题页学习档案（年级/教材/已学内容/卡点），填进答疑提示词变量；只在该入口生效 */
+  /** AI 讲一讲模型选择：local=仅本地；cloud=云端主模型失败自动走备选 */
+  modelMode?: TutorModelMode;
+  /** 重试上一轮（用户消息已落库，不再重复写） */
+  retry?: boolean;
 }
 
 export interface TutorStreamEvent {

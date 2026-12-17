@@ -45,6 +45,42 @@ describe('FreeformJudgeCapability', () => {
     expect(user).toContain('x=1');
   });
 
+  it('freeform_judge 主模型失败且无输出时切备选 deepseek-flash', async () => {
+    const client = {
+      streamChat: vi.fn().mockImplementation(async function* (req: any) {
+        if (req.model.modelId === 'qwen3.8-max') throw new Error('primary down');
+        yield { content: '备选判题报告' };
+      }),
+    } as any;
+    const qwen = { provider: 'qwen', modelId: 'qwen3.8-max', modelKey: 'qwen3.8-max' };
+    const deepseek = { provider: 'deepseek', modelId: 'deepseek-flash', modelKey: 'deepseek-flash' };
+    const router = { route: vi.fn().mockReturnValue({ primary: qwen, fallback: deepseek }) } as any;
+    const cap = new FreeformJudgeCapability({ modelClient: client, modelRouter: router });
+    const events: any[] = [];
+    for await (const e of cap.stream({
+      subject: 'math', maxScore: 10, questionContent: '题', studentAnswer: '答', images: [],
+    })) events.push(e);
+    expect(client.streamChat.mock.calls.map((c: any[]) => c[0].model.modelId)).toEqual(['qwen3.8-max', 'deepseek-flash']);
+    expect(events.some((e) => e.type === 'content' && e.delta === '备选判题报告')).toBe(true);
+  });
+
+  it('freeform_judge 主备都失败：错误文案列出两个具体模型', async () => {
+    const client = {
+      streamChat: vi.fn().mockImplementation(async function* () {
+        throw new Error('down');
+      }),
+    } as any;
+    const qwen = { provider: 'qwen', modelId: 'qwen3.8-max', modelKey: 'qwen3.8-max' };
+    const deepseek = { provider: 'deepseek', modelId: 'deepseek-flash', modelKey: 'deepseek-flash' };
+    const router = { route: vi.fn().mockReturnValue({ primary: qwen, fallback: deepseek }) } as any;
+    const cap = new FreeformJudgeCapability({ modelClient: client, modelRouter: router });
+    await expect((async () => {
+      for await (const _ of cap.stream({
+        subject: 'math', maxScore: 10, questionContent: '题', studentAnswer: '答', images: [],
+      })) { /* drain */ }
+    })()).rejects.toThrow(/qwen3\.8-max、deepseek-flash.*不可用/);
+  });
+
   it('extractStructured 只返回 JSON 对象', async () => {
     const client = {
       chat: vi.fn().mockResolvedValue({

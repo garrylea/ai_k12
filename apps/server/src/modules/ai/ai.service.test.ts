@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { AIService } from './ai.service.js';
+import { setModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
 
 const DIALOGUE_ID = '7';
 const HISTORY_2_TURNS = [
@@ -430,5 +431,48 @@ describe('AIService freeform 学习档案与学科（全部从 DB 推导）', ()
     expect(d.questionsRepo.findById).not.toHaveBeenCalled();
     expect(d.conversationService.saveMessages).not.toHaveBeenCalled();
     expect(d.tutoring.tutorStream).toHaveBeenCalled();
+  });
+});
+
+describe('AIService modelMode 与本地模型探测', () => {
+  it('modelMode 透传给 TutoringCapability；非法值 400/1001', async () => {
+    const d = mkDeps();
+    d.tutoring.tutor.mockResolvedValue({
+      message: { content: '引导' }, reasoning: undefined,
+      safety: { isLearningRelated: true, alertLevel: 'none' }, isFallback: false, consecutiveFailCount: 0,
+    });
+    const ok = mkService(d);
+    await ok.tutor({ mode: 'auxiliary', message: '这题怎么做', dialogueId: DIALOGUE_ID, modelMode: 'local' } as any, 7);
+    expect(d.tutoring.tutor).toHaveBeenCalledWith(expect.objectContaining({ modelMode: 'local' }));
+
+    const bad = mkService(mkDeps());
+    await expect(collect(bad.tutorStream({
+      mode: 'auxiliary', message: '这题怎么做', dialogueId: DIALOGUE_ID, modelMode: 'auto',
+    } as any, 7))).rejects.toThrow(/modelMode/);
+  });
+
+  it('tutorModelOptions 复用 LocalModelProbe（GET /v1/models）返回 localAvailable', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    setModelConfigRegistry({
+      getSnapshot: () => ({
+        models: {
+          local: {
+            provider: 'local', modelId: 'Qwen3.8-27B', baseUrl: 'http://192.168.1.20:12345',
+            apiKey: 'k', contextWindow: 1, maxOutputTokens: 1,
+            costPer1K: { input: 0, output: 0 }, supportsStreaming: true,
+          },
+        },
+        routes: {},
+        default: { primary: 'qwen3.8-max', fallback: 'deepseek-flash' },
+      }),
+    } as any);
+    try {
+      const res = await mkService(mkDeps()).tutorModelOptions();
+      expect(res).toEqual({ localAvailable: true, localModelLabel: 'local（Qwen3.8-27B）' });
+      expect(fetchMock).toHaveBeenCalledWith('http://192.168.1.20:12345/v1/models', expect.any(Object));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

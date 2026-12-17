@@ -3,8 +3,9 @@ import { TutoringCapability } from './tutoring.capability.js';
 import { ConversationService } from '../../services/conversation/index.js';
 import { SafetyAlertsService } from '../../modules/safety/safety-alerts.service.js';
 import { ModelClient } from '../infra/model-client/index.js';
-import { contentToText } from '../types.js';
+import { contentToText, TimeoutError } from '../types.js';
 import type { ChatResponse, StreamEvent } from '../types.js';
+import { mapLLMErrorToClient } from '../infra/model-client/errors.js';
 
 class FakeDialoguesRepo {
   rows: any[] = [];
@@ -174,6 +175,141 @@ describe('TutoringCapability', () => {
     expect(assistantRow.safety_flag).toBe(1);
     expect(sink.record).toHaveBeenCalledTimes(1);
     expect(sink.record.mock.calls[0][0].type).toBe('off_topic');
+  });
+
+  it('模型调用失败：error 事件文案带具体模型名与联系运营人员提示', async () => {
+    const modelClient = {
+      streamChat: async function* () {
+        throw new Error('connect refused');
+      },
+    } as unknown as ModelClient;
+    const capability = new TutoringCapability(convService, { modelClient });
+    const primary = {
+      provider: 'local', modelId: 'Qwen3.8-27B', modelKey: 'local',
+      baseUrl: 'http://x', contextWindow: 1, maxOutputTokens: 1,
+      costPer1K: { input: 0, output: 0 }, supportsStreaming: true,
+    };
+    (capability as any).modelRouter = {
+      route: () => ({ primary, fallback: undefined, reason: 'test' }),
+    };
+
+    const events: StreamEvent[] = [];
+    for await (const ev of capability.tutorStream(req('这题怎么做', 'auxiliary'))) {
+      events.push(ev);
+    }
+
+    const errorEvent = events.find((e) => e.type === 'error');
+    expect(errorEvent).toBeDefined();
+    expect(errorEvent!.message).toContain('目前模型 local（Qwen3.8-27B） 不可用');
+    expect(errorEvent!.message).toContain('请联系运营人员处理');
+    expect(errorEvent!.message).toContain('AI 服务异常，请稍后重试');
+  });
+
+  it('REST 错误映射：LLMClientError 无显式 label 时也从 modelId 带出模型名', () => {
+    const err = new TimeoutError({
+      provider: 'qwen', statusCode: 0, providerCode: null, retryable: true,
+      retryAfterMs: null, hint: '', modelId: 'qwen3.8-max',
+    });
+    const info = mapLLMErrorToClient(err);
+    expect(info).toEqual({
+      code: 1012,
+      message: '目前模型 qwen3.8-max 不可用，请联系运营人员处理（网络连接失败，请检查网络后重试）',
+      retryable: true,
+    });
+  });
+
+  it('modelMode=local：只调本地模型（不走路由）', async () => {
+    const captured: any[] = [];
+    const modelClient = {
+      streamChat: async function* (req: any) {
+        captured.push(req.model);
+        yield { content: '本地回答' };
+      },
+    } as unknown as ModelClient;
+    const capability = new TutoringCapability(convService, { modelClient });
+    const localCfg = {
+      provider: 'local', modelId: 'Qwen3.8-27B', baseUrl: 'http://x',
+      contextWindow: 1, maxOutputTokens: 1, costPer1K: { input: 0, output: 0 }, supportsStreaming: true,
+    };
+    (capability as any).modelRouter = {
+      route: () => { throw new Error('should not route for local mode'); },
+      getModel: (id: string) => (id === 'local' ? localCfg : undefined),
+    };
+
+    const events: StreamEvent[] = [];
+    for await (const ev of capability.tutorStream({ ...req('这题怎么做', 'auxiliary'), modelMode: 'local' })) {
+      events.push(ev);
+    }
+    expect(captured).toHaveLength(1);
+    expect(captured[0].modelId).toBe('Qwen3.8-27B');
+    expect(events.some((e) => e.type === 'content' && e.delta === '本地回答')).toBe(true);
+  });
+
+  it('modelMode=cloud：主模型失败且无输出时自动切备选模型，并记录备选 modelId', async () => {
+    const seen: string[] = [];
+    const modelClient = {
+      streamChat: async function* (req: any) {
+        seen.push(req.model.modelId);
+        if (req.model.modelId === 'qwen3.8-max') throw new Error('primary down');
+        yield { content: '备选回答' };
+      },
+    } as unknown as ModelClient;
+    const capability = new TutoringCapability(convService, { modelClient });
+    const primary = {
+      provider: 'qwen', modelId: 'qwen3.8-max', modelKey: 'qwen3.8-max',
+      baseUrl: 'http://x', contextWindow: 1, maxOutputTokens: 1,
+      costPer1K: { input: 0, output: 0 }, supportsStreaming: true,
+    };
+    const fallback = {
+      provider: 'deepseek', modelId: 'deepseek-flash', modelKey: 'deepseek-flash', isFallbackEntry: true,
+      baseUrl: 'http://y', contextWindow: 1, maxOutputTokens: 1,
+      costPer1K: { input: 0, output: 0 }, supportsStreaming: true,
+    };
+    (capability as any).modelRouter = {
+      route: () => ({ primary, fallback, reason: 'test' }),
+      getModel: () => undefined,
+    };
+
+    const events: StreamEvent[] = [];
+    for await (const ev of capability.tutorStream({ ...req('这题怎么做', 'auxiliary'), modelMode: 'cloud' })) {
+      events.push(ev);
+    }
+    expect(seen).toEqual(['qwen3.8-max', 'deepseek-flash']);
+    expect(events.some((e) => e.type === 'content' && e.delta === '备选回答')).toBe(true);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    const assistantRow = messages.rows.find((r) => r.role === 'assistant');
+    expect(assistantRow.model).toBe('deepseek-flash');
+  });
+
+  it('modelMode=cloud：主备都失败时错误文案同时点名两个模型', async () => {
+    const modelClient = {
+      streamChat: async function* () {
+        throw new Error('down');
+      },
+    } as unknown as ModelClient;
+    const capability = new TutoringCapability(convService, { modelClient });
+    const primary = {
+      provider: 'qwen', modelId: 'qwen3.8-max', modelKey: 'qwen3.8-max',
+      baseUrl: 'http://x', contextWindow: 1, maxOutputTokens: 1,
+      costPer1K: { input: 0, output: 0 }, supportsStreaming: true,
+    };
+    const fallback = {
+      provider: 'deepseek', modelId: 'deepseek-flash', modelKey: 'deepseek-flash', isFallbackEntry: true,
+      baseUrl: 'http://y', contextWindow: 1, maxOutputTokens: 1,
+      costPer1K: { input: 0, output: 0 }, supportsStreaming: true,
+    };
+    (capability as any).modelRouter = {
+      route: () => ({ primary, fallback, reason: 'test' }),
+      getModel: () => undefined,
+    };
+
+    const events: StreamEvent[] = [];
+    for await (const ev of capability.tutorStream({ ...req('这题怎么做', 'auxiliary'), modelMode: 'cloud' })) {
+      events.push(ev);
+    }
+    const errorEvent = events.find((e) => e.type === 'error');
+    expect(errorEvent?.message).toContain('qwen3.8-max、deepseek-flash');
+    expect(errorEvent?.message).toContain('请联系运营人员处理');
   });
 
   // --- F4：标记**位置**的钉子（spec §3.2 要求「最后一个非空行、独占一行」）-------------

@@ -1410,6 +1410,32 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/TutorResponse'
+  /ai/tutor/model-options:
+    get:
+      tags: [AI]
+      summary: AI 讲一讲本地模型可用性探测
+      operationId: aiTutorModelOptions
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: >-
+            复用 LocalModelProbe 请求本地模型 GET /v1/models（1.5s 超时；在线 30s / 离线 60s 缓存；
+            不触发模型推理）。localAvailable=false 时 DiscussDrawer 不显示「本地模型」按钮。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          localAvailable:
+                            type: boolean
+                          localModelLabel:
+                            type: string
+                            nullable: true
   /ai/hint:
     post:
       tags: [AI]
@@ -11098,6 +11124,15 @@ components:
           description: >-
             仅做题页（scene=aux_freeform）使用：1=数学 4=物理 5=化学，决定答疑用哪个
             学科模块模板；缺省时取会话 ai_dialogues.subject_id，再缺省按数学。
+        modelMode:
+          type: string
+          enum: [local, cloud]
+          description: >-
+            AI 讲一讲模型选择（2026-12-17）：local 只调本地模型；cloud 走 tutoring 路由主模型→备选模型
+            （无输出时切备选；都失败时错误文案带具体模型名）；缺省保持旧行为（仅主模型）。
+        retry:
+          type: boolean
+          description: 重试上一轮（用户消息已持久化，跳过重复写入）
       required: [studentId, mode, message]
 
     TutorResponse:

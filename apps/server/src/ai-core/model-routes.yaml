@@ -245,15 +245,19 @@ routes:
       primary: local
       fallback: qwen3.8-max
 
-  # 做题入口判题：固定千问、**无 fallback**（用户 2026-11-08 明确指定只用 qwen）。
+  # 做题入口判题：千问主、deepseek-flash 兜底（2026-12-17 起与云端主备逻辑统一；
+  # 仅当主模型尚未输出任何 reasoning/content 时切备选）。
   freeform_judge:
     - subject: "*"
       primary: qwen3.8-max
+      fallback: deepseek-flash
 
-  # 做题入口答疑：与判题同一模型（千问，带思考），但提示词仍是苏格拉底式；无 fallback。
+  # 做题入口答疑：与判题同一模型（千问，带思考），提示词仍是苏格拉底式；
+  # 2026-12-17 起配置 deepseek-flash 备选，与 AI 讲一讲/辅线答疑共用主备回退逻辑。
   freeform_tutor:
     - subject: "*"
       primary: qwen3.8-max
+      fallback: deepseek-flash
 
 default:
   primary: qwen3.8-max

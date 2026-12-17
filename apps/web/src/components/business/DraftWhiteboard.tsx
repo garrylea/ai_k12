@@ -2288,6 +2288,10 @@ export function DraftWhiteboard({
     } catch {
       // 指针已失效时捕获会抛（NotFoundError）；不能让它中断落笔
     }
+    // 上一次橡皮手势若丢了 pointerup（手写笔离开感应区/系统吞事件），擦除状态还只在内存里没进历史：
+    // 必须先冲成一步，否则会和接下来这笔合成同一个快照，撤销一次连擦除前的旧内容一起复活。
+    eraserActiveRef.current = false;
+    flushEraserHistory();
     // 落笔前必须先收尾上一笔：手写笔离开感应区/系统吞掉 pointerup 时，上一笔已经画在画板上却没进历史，
     // 会和这一笔合成同一个快照 —— 撤销一次退掉两笔（两笔还可能在画板两端），看着像"撤销不按时间顺序"。
     // 这条不能只放在 scroll-y 分支里：fit 模式（答题弹窗/主线内嵌草稿）同样会丢 pointerup。
@@ -2322,7 +2326,7 @@ export function DraftWhiteboard({
         if (triDragRef.current !== null) {
           triangleUp(); // 平移打断顶点拖拽：固定当前位置，状态保留
         }
-        eraserActiveRef.current = false; // 平移接管橡皮拖拽：撤销不再被这个手势挡住（脏标记留给抬手冲）
+        eraserActiveRef.current = false; // 平移接管橡皮拖拽：撤销不再被这个手势挡住（脏标记已在 pointerdown 开头冲成一步）
         return;
       }
       if (panRef.current) {
@@ -2452,10 +2456,10 @@ export function DraftWhiteboard({
     // 旧写法只跑当前工具的分支，起手那个手势的 ref 永远留着 —— gestureBusy() 恒为 true，
     // 撤销/重做从此静默失效，移动过的坐标也只改了内存没落盘。各收尾函数对「无该手势」都是幂等的。
     finishPenStroke();
-    if (eraserActiveRef.current) {
-      eraserActiveRef.current = false;
-      flushEraserHistory();
-    }
+    // 不能只在 eraserActiveRef 为真时才冲：两指平移等路径会提前清掉 active，但本次擦除还没进历史，
+    // 必须按脏标记收尾（对无橡皮手势幂等）。
+    eraserActiveRef.current = false;
+    flushEraserHistory();
     const c = compassRef.current;
     if (c.phase === 'placing' || c.phase === 'resizing' || c.phase === 'drawing') compassUp(p.x, p.y);
     if (selectGestureRef.current) selectUp(p.x, p.y);
@@ -2513,6 +2517,7 @@ export function DraftWhiteboard({
     // 清空可能发生在另一个输入源还按着画布时（触屏第二指）：顺手结束进行中的笔/橡皮手势
     drawingRef.current = false;
     eraserActiveRef.current = false;
+    eraserDirtyRef.current = false;
     updateCompass({ phase: 'idle' }); // 圆规一并重置（含重绘）
     shapeGestureRef.current = null;
     resetTriangle();

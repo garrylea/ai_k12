@@ -6,8 +6,10 @@ import {
   Logger,
 } from '@nestjs/common';
 import { TutoringCapability } from '../../ai-core/capabilities/tutoring.capability.js';
-import { mapLLMErrorToClient } from '../../ai-core/infra/model-client/errors.js';
-import { fallbackConfig } from '../../ai-core/config.js';
+import { formatModelLabel, mapLLMErrorToClient } from '../../ai-core/infra/model-client/errors.js';
+import { fallbackConfig, routeConfig } from '../../ai-core/config.js';
+import { getModelConfigRegistry } from '../../ai-core/infra/model-config-registry.js';
+import { LocalModelProbe } from '../../ai-core/infra/local-model-probe.js';
 import { normalizeFreeFormSubjectId } from '../../ai-core/freeform.js';
 import { StudentScopeService, type StudentLearningScope } from './student-scope.service.js';
 import { FreeformChatIngestService } from '../freeform/freeform-chat-ingest.service.js';
@@ -27,6 +29,7 @@ import type { TutorDto } from './dto/tutor.dto.js';
 export class AIService {
   private readonly logger = new Logger(AIService.name);
   private readonly MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
+  private readonly localModelProbe = new LocalModelProbe();
 
   constructor(
     private readonly tutoring: TutoringCapability,
@@ -41,6 +44,26 @@ export class AIService {
     private readonly studentScope: StudentScopeService,
     private readonly freeformChatIngest: FreeformChatIngestService,
   ) {}
+
+  /**
+   * AI 讲一讲打开时探测本地模型是否可用（GET /v1/models，不调模型）。
+   * 模型来源与运行时一致：DB registry 优先，YAML 回落。
+   */
+  async tutorModelOptions(): Promise<{ localAvailable: boolean; localModelLabel: string | null }> {
+    const snap = getModelConfigRegistry()?.getSnapshot();
+    const local = snap?.models['local'] ?? (routeConfig.models as Record<string, any>)['local'];
+    const baseUrl: string | null = local?.baseUrl ? String(local.baseUrl).replace(/\/+$/, '').replace(/\/v1$/, '') : null;
+    let localAvailable = false;
+    try {
+      localAvailable = baseUrl ? await this.localModelProbe.isAvailable(baseUrl) : false;
+    } catch {
+      localAvailable = false;
+    }
+    return {
+      localAvailable,
+      localModelLabel: local ? formatModelLabel({ modelKey: 'local', modelId: local.modelId }) : null,
+    };
+  }
 
   async tutor(dto: TutorDto, userId: number) {
     this.validateDto(dto);
@@ -206,6 +229,9 @@ export class AIService {
     }
     if (dto.mode !== 'mainline' && dto.mode !== 'auxiliary') {
       throw new BadRequestException({ code: 1001, message: 'mode 必须为 mainline 或 auxiliary' });
+    }
+    if (dto.modelMode !== undefined && dto.modelMode !== 'local' && dto.modelMode !== 'cloud') {
+      throw new BadRequestException({ code: 1001, message: 'modelMode 必须为 local 或 cloud' });
     }
     // TODO: check controls.auxiliary_enabled via ControlsRepository (not yet created in Task 1).
     // For now, auxiliary access is not gated at the service layer.
@@ -381,6 +407,7 @@ export class AIService {
       dialogueId,
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(dto.retry ? { retry: true } : {}),
+      ...(dto.modelMode ? { modelMode: dto.modelMode } : {}),
       ...(forceFallback ? { forceFallback: true } : {}),
       ...(freeform && subjectId ? { subjectId } : {}),
       ...(learningProfile ? { learningProfile } : {}),

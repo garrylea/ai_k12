@@ -173,7 +173,10 @@ export class FreeformJudgeService {
     } catch (err) {
       if (signal?.aborted) return;
       this.logger.warn(`freeform judge stream failed: ${err instanceof Error ? err.message : err}`);
-      yield { type: 'error', code: 5502, message: '判题失败，请重试', retryable: true };
+      const message = err instanceof Error && err.message.includes('不可用')
+        ? err.message
+        : '判题失败，请重试';
+      yield { type: 'error', code: 5502, message, retryable: true };
       return;
     }
 

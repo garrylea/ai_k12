@@ -42,6 +42,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     createConversation: vi.fn(),
     getMyPoints: vi.fn(),
     uploadFile: vi.fn(),
+    getTutorModelOptions: vi.fn().mockResolvedValue({ localAvailable: false }),
   };
 });
 
@@ -197,6 +198,12 @@ function renderPageAt(path: string) {
       <SolvePage />
     </MemoryRouter>,
   );
+}
+
+
+/** 点「答疑」后在 AI tab 选择云端模型（本地不可用场景，模型选择门禁）。 */
+async function chooseCloud() {
+  fireEvent.click(await screen.findByRole('button', { name: '云端模型' }));
 }
 
 const REDO_QUEUE = {
@@ -417,6 +424,7 @@ describe('SolvePage 状态机', () => {
     await goToAnswerStageViaImage();
 
     fireEvent.click(screen.getByRole('button', { name: '答疑' }));
+    await chooseCloud();
 
     await waitFor(() => expect(tutorStreamMock).toHaveBeenCalledTimes(1));
     expect(createConversationMock).toHaveBeenCalledWith({
@@ -430,6 +438,7 @@ describe('SolvePage 状态机', () => {
     expect(body.message).toContain('这题怎么做');
     // 学科随请求下发（决定用哪个学科模块模板）；学习档案由服务端从 DB 取
     expect(body.subjectId).toBe(1);
+    expect(body.modelMode).toBe('cloud');
     expect(body).not.toHaveProperty('learningProfile');
 
     // tab 条出现且默认落在 AI 态
@@ -443,12 +452,14 @@ describe('SolvePage 状态机', () => {
 
     fireEvent.change(screen.getByLabelText('作答输入'), { target: { value: '我不会' } });
     fireEvent.click(screen.getByRole('button', { name: '答疑' }));
+    await chooseCloud();
 
     await waitFor(() => expect(tutorStreamMock).toHaveBeenCalledTimes(1));
     const [body] = tutorStreamMock.mock.calls[0];
     expect(body.message).toBe('我不会');
     expect(body.attachments).toBeUndefined();
     expect(body.subjectId).toBe(1);
+    expect(body.modelMode).toBe('cloud');
     expect(body).not.toHaveProperty('learningProfile');
 
     const userMsg = useChatStore.getState().messages.find((m) => m.role === 'user');
@@ -461,6 +472,7 @@ describe('SolvePage 状态机', () => {
     await goToAnswerStage();
 
     fireEvent.click(screen.getByRole('button', { name: '答疑' }));
+    await chooseCloud();
 
     await waitFor(() => expect(tutorStreamMock).toHaveBeenCalledTimes(1));
     expect(tutorStreamMock.mock.calls[0][0].message).toBe('这题怎么做？');
@@ -539,6 +551,7 @@ describe('SolvePage 状态机', () => {
     expect(await screen.findByText('部分正确')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '答疑' }));
+    await chooseCloud();
 
     await waitFor(() => expect(tutorStreamMock).toHaveBeenCalledTimes(1));
     expect(tutorStreamMock.mock.calls[0][0].message).not.toBe('我的答案是 2');
@@ -677,6 +690,7 @@ describe('SolvePage 状态机', () => {
     renderPage();
     await goToAnswerStage();
     fireEvent.click(screen.getByRole('button', { name: '答疑' }));
+    await chooseCloud();
 
     // 失败阶段是 tutor：气泡里必须有可点的「重试」（此前只有判题失败才有）
     fireEvent.click(await screen.findByRole('button', { name: '重试' }));
@@ -715,6 +729,7 @@ describe('SolvePage 状态机', () => {
     const help = screen.getByRole('button', { name: '答疑' });
     fireEvent.click(help);
     fireEvent.click(help);
+    await chooseCloud();
 
     await act(async () => {
       releaseConversation();

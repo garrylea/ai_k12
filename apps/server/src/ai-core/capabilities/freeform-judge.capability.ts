@@ -1,9 +1,10 @@
-import type { ChatMessage, ContentPart, Subject } from '../types.js';
+import type { ChatMessage, ContentPart, RoutedModel, Subject } from '../types.js';
 import { timeoutConfig } from '../config.js';
 import { ModelRouter } from '../infra/model-router.js';
 import { getModelConfigRegistry } from '../infra/model-config-registry.js';
 import { PromptBuilder } from '../infra/prompt-builder.js';
 import { ModelClient } from '../infra/model-client/index.js';
+import { formatModelLabel, mapLLMErrorToClient } from '../infra/model-client/errors.js';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -24,8 +25,8 @@ export type FreeformJudgeStreamEvent =
 /**
  * 做题入口的判题能力：千问流式输出「Markdown 报告 + 尾部一个 JSON 块」。
  *
- * 场景 `freeform_judge`：primary=qwen3.8-max，**无 fallback**（见 model-routes.yaml）——
- * 流式输出没法在两路模型之间拼接，失败就由上层（Task 9/10）报错重试。
+ * 场景 `freeform_judge`：primary=qwen3.8-max、fallback=deepseek-flash（2026-12-17 起）。
+ * 仅在尚未输出任何 reasoning/content 时从主模型切备选；都失败时抛出带具体模型名的错误。
  *
  * 图片（题目配图 / 草稿图 / 粘贴图）由调用方转成 dataUrl 传入，这里按 label
  * 逐个拼成 text + image_url 部件追加到最后一条 user 消息；**不改模板**，
@@ -69,15 +70,41 @@ export class FreeformJudgeCapability {
       last.content = parts;
     }
 
-    for await (const chunk of this.client.streamChat({
-      model: route.primary,
-      messages,
-      timeout: timeoutConfig.timeout.judgment ?? 90000,
-      signal,
-    })) {
-      if (chunk.reasoningContent) yield { type: 'reasoning', delta: chunk.reasoningContent };
-      if (chunk.content) yield { type: 'content', delta: chunk.content };
+    // 云端主→备：仅在尚未输出任何 reasoning/content 时切换；都失败时文案带具体模型名。
+    const candidates = [route.primary, route.fallback].filter(
+      (m): m is RoutedModel => !!m && m.provider !== 'local',
+    );
+    const attempted: RoutedModel[] = [];
+    let lastErr: unknown = null;
+    for (const model of candidates.length > 0 ? candidates : [route.primary]) {
+      attempted.push(model);
+      let emitted = false;
+      try {
+        for await (const chunk of this.client.streamChat({
+          model,
+          messages,
+          timeout: timeoutConfig.timeout.judgment ?? 90000,
+          signal,
+        })) {
+          if (chunk.reasoningContent) {
+            emitted = true;
+            yield { type: 'reasoning', delta: chunk.reasoningContent };
+          }
+          if (chunk.content) {
+            emitted = true;
+            yield { type: 'content', delta: chunk.content };
+          }
+        }
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (emitted) break;
+        if (err instanceof Error && err.name === 'AbortError') break;
+      }
     }
+    const labels = attempted.map((m) => formatModelLabel(m)).filter(Boolean).join('、');
+    const info = mapLLMErrorToClient(lastErr, labels || null);
+    throw new Error(info.message);
   }
 
   /** 流式报告里的 JSON 块坏了时，二次非流式提取（只返回 JSON 对象或 null）。 */

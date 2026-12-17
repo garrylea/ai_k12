@@ -11,6 +11,7 @@ import {
   ApiError,
   type AttachmentRequest,
   type MessageItem,
+  type TutorModelMode,
 } from '@/services/api';
 import { toast } from '@/components/base/Toast';
 import { trackEvent } from '@/analytics/tracker';
@@ -70,7 +71,11 @@ export function mapHistoryMessage(m: MessageItem): ChatMessage {
   };
 }
 
-export function useAuxChat(dialogueId: number) {
+export function useAuxChat(dialogueId: number, opts?: { modelMode?: TutorModelMode }) {
+  const preferredMode: TutorModelMode = opts?.modelMode ?? 'cloud';
+  const [forceCloud, setForceCloud] = useState(false);
+  const [confirmCloud, setConfirmCloud] = useState(false);
+  const effectiveMode: TutorModelMode = forceCloud ? 'cloud' : preferredMode;
   // Tracks a dialogue created mid-session so the history-load effect can
   // skip fetching (no messages exist yet) and preserve messages appended
   // by send().
@@ -94,7 +99,7 @@ export function useAuxChat(dialogueId: number) {
 
   // Non-streaming fallback (used only if the SSE stream fails to start).
   const fallbackToRest = useCallback(
-    async (dlgId: number, message: string, attachments?: AttachmentRequest[], retry = false) => {
+    async (dlgId: number, message: string, attachments?: AttachmentRequest[], retry = false, modelMode: TutorModelMode = 'cloud') => {
       setIsStreaming(true);
       try {
         const res = await tutor({
@@ -102,6 +107,7 @@ export function useAuxChat(dialogueId: number) {
           message,
           dialogueId: dlgId.toString(),
           attachments,
+          modelMode,
           ...(retry ? { retry: true } : {}),
         });
         updateLastAssistant(res.message.content, res.reasoning);
@@ -126,7 +132,7 @@ export function useAuxChat(dialogueId: number) {
         setIsStreaming(false);
       }
     },
-    [setLastAssistantError, setIsStreaming],
+    [setLastAssistantError, setIsStreaming, updateLastAssistant],
   );
 
   // Streaming tutor over SSE. Consumes reasoning + content deltas, then done.
@@ -134,10 +140,11 @@ export function useAuxChat(dialogueId: number) {
   // errors arrive as `{type:'error'}` events and are handled inline. A user
   // stop (AbortError) keeps the partial content and does NOT fall back to REST.
   const streamTutor = useCallback(
-    async (dlgId: number, message: string, attachments?: AttachmentRequest[], retry = false) => {
+    async (dlgId: number, message: string, attachments?: AttachmentRequest[], retry = false, modelMode: TutorModelMode = 'cloud') => {
       const token = getAuthToken() ?? '';
       const controller = new AbortController();
       abortRef.current = controller;
+      let emitted = false;
       try {
         const res = await fetch('/api/ai/tutor/stream', {
           method: 'POST',
@@ -150,6 +157,7 @@ export function useAuxChat(dialogueId: number) {
             message,
             dialogueId: dlgId.toString(),
             attachments,
+            modelMode,
             ...(retry ? { retry: true } : {}),
           }),
           signal: controller.signal,
@@ -175,8 +183,10 @@ export function useAuxChat(dialogueId: number) {
               continue;
             }
             if (event.type === 'reasoning' && event.delta) {
+              emitted = true;
               appendLastAssistant({ reasoning: event.delta });
             } else if (event.type === 'content' && event.delta !== undefined) {
+              emitted = true;
               if (event.replace) updateLastAssistant(event.delta);
               else appendLastAssistant({ content: event.delta });
             } else if (event.type === 'error') {
@@ -189,6 +199,7 @@ export function useAuxChat(dialogueId: number) {
                 stage: 'tutor',
               });
               if (SEVERE_ERROR_CODES.includes(code)) toast('error', message);
+              if (modelMode === 'local' && !emitted) setConfirmCloud(true);
             }
             // done: isStreaming reset in finally
           }
@@ -279,11 +290,12 @@ export function useAuxChat(dialogueId: number) {
       // 埋点：消息发起即记（只记「发过」，内容不入任何字段）。新对话此刻已拿到真实 id。
       trackEvent('ai_message_sent', { refType: 'dialogue', refId: dlgId, props: { scene: 'aux_chat' } });
 
+      setConfirmCloud(false);
       try {
-        await streamTutor(dlgId, apiMessage, attachments, false);
+        await streamTutor(dlgId, apiMessage, attachments, false, effectiveMode);
       } catch {
         // Stream failed to start (network / no body) - fall back to non-stream REST.
-        await fallbackToRest(dlgId, apiMessage || '帮我看一下这道题', attachments);
+        await fallbackToRest(dlgId, apiMessage || '帮我看一下这道题', attachments, false, effectiveMode);
       }
 
       // Refresh the conversation list: the backend names the conversation from
@@ -292,7 +304,7 @@ export function useAuxChat(dialogueId: number) {
       useAuxiliaryStore.getState().fetchConversations();
       setTimeout(() => useAuxiliaryStore.getState().fetchConversations(), 2000);
     },
-    [dialogueId, appendMessage, setIsStreaming, streamTutor, fallbackToRest],
+    [dialogueId, appendMessage, setIsStreaming, streamTutor, fallbackToRest, effectiveMode],
   );
 
   // Re-generate the last turn after an error (P2). Reuses the cached send
@@ -312,14 +324,36 @@ export function useAuxChat(dialogueId: number) {
     const apiMessage = ctx.message.trim() || '帮我看一下这道题';
     // Replace the error bubble (or append a placeholder) with a fresh streaming
     // placeholder, then re-call the model.
+    setConfirmCloud(false);
     resetLastAssistantToStreaming();
     try {
-      await streamTutor(ctx.dlgId, apiMessage, ctx.attachments, true);
+      await streamTutor(ctx.dlgId, apiMessage, ctx.attachments, true, effectiveMode);
     } catch {
-      await fallbackToRest(ctx.dlgId, apiMessage, ctx.attachments, true);
+      await fallbackToRest(ctx.dlgId, apiMessage, ctx.attachments, true, effectiveMode);
     }
     useAuxiliaryStore.getState().fetchConversations();
-  }, [dialogueId, resetLastAssistantToStreaming, streamTutor, fallbackToRest]);
+  }, [dialogueId, resetLastAssistantToStreaming, streamTutor, fallbackToRest, effectiveMode]);
+
+  /** 本地模型不可用后确认切云端：带 retry:true 重试同一轮（不重复写用户消息），本会话后续也走云端。 */
+  const confirmUseCloud = useCallback(() => {
+    const ctx = lastSendRef.current;
+    setConfirmCloud(false);
+    if (!ctx) return;
+    if (useChatStore.getState().isStreaming) return;
+    setForceCloud(true);
+    const apiMessage = ctx.message.trim() || '帮我看一下这道题';
+    resetLastAssistantToStreaming();
+    void (async () => {
+      try {
+        await streamTutor(ctx.dlgId, apiMessage, ctx.attachments, true, 'cloud');
+      } catch {
+        await fallbackToRest(ctx.dlgId, apiMessage, ctx.attachments, true, 'cloud');
+      }
+      useAuxiliaryStore.getState().fetchConversations();
+    })();
+  }, [resetLastAssistantToStreaming, streamTutor, fallbackToRest]);
+
+  const cancelCloudConfirm = useCallback(() => setConfirmCloud(false), []);
 
   /** 删除单条消息：前端立即移除 + 后台软删除 */
   const deleteMsg = useCallback(async (messageId: number) => {
@@ -332,5 +366,5 @@ export function useAuxChat(dialogueId: number) {
     }
   }, [dialogueId, removeMessage]);
 
-  return { send, stop, retry, isLoadingHistory, deleteMsg };
+  return { send, stop, retry, isLoadingHistory, deleteMsg, confirmCloud, confirmUseCloud, cancelCloudConfirm };
 }

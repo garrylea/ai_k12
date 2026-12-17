@@ -8,6 +8,7 @@ import {
   createConversation,
   tutor,
   type MessageItem,
+  type TutorModelMode,
 } from '@/services/api';
 import { usePracticeStore } from '@/store/practiceStore';
 import { trackEvent } from '@/analytics/tracker';
@@ -49,7 +50,8 @@ type TrainingOpts = {
   questionId?: number;
 };
 
-export type UseDiscussChatOpts = QuestionOpts | CardOpts | TrainingOpts;
+export type UseDiscussChatModelMode = TutorModelMode;
+export type UseDiscussChatOpts = (QuestionOpts | CardOpts | TrainingOpts) & { modelMode?: UseDiscussChatModelMode };
 
 // session 缓存键：题目级按题目文本，卡片级按 cardId 命名空间（避免与题目键冲突）。
 function cacheKey(opts: UseDiscussChatOpts): string {
@@ -76,6 +78,10 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
   const dialogueIdRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const seededRef = useRef(false);
+  const lastSendRef = useRef<{ dialogueId: string; message: string } | null>(null);
+  const [confirmCloud, setConfirmCloud] = useState(false);
+  const [forceCloud, setForceCloud] = useState(false);
+  const effectiveMode: UseDiscussChatModelMode = forceCloud ? 'cloud' : (opts.modelMode ?? 'cloud');
   const setDiscussDialogue = usePracticeStore((s) => s.setDiscussDialogue);
   const cachedDialogueId = usePracticeStore((s) => s.discussDialogues[key]);
 
@@ -138,21 +144,54 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
   // training 模式挂的是 auxiliary 对话，流式请求的 mode 必须与其 track 一致
   const tutorMode = opts.mode === 'training' ? 'auxiliary' : 'mainline';
 
-  const streamMessage = useCallback(async (dialogueId: string, message: string) => {
+  const resetLastAssistantStreaming = useCallback(() => {
+    setMessages((prev) => {
+      const copy = [...prev];
+      const last = copy[copy.length - 1];
+      if (last && last.role === 'assistant') {
+        copy[copy.length - 1] = { ...last, content: '', reasoning: undefined, streaming: true };
+      } else {
+        copy.push({ role: 'assistant', content: '', streaming: true });
+      }
+      return copy;
+    });
+  }, []);
+
+  const streamMessage = useCallback(async (
+    dialogueId: string,
+    message: string,
+    modelMode: UseDiscussChatModelMode,
+    retry = false,
+  ) => {
     const controller = new AbortController();
     abortRef.current = controller;
     setIsStreaming(true);
-    appendMessage({ role: 'user', content: message });
-    appendMessage({ role: 'assistant', content: '', streaming: true });
+    if (retry) {
+      resetLastAssistantStreaming();
+    } else {
+      appendMessage({ role: 'user', content: message });
+      appendMessage({ role: 'assistant', content: '', streaming: true });
+    }
+    lastSendRef.current = { dialogueId, message };
+    let emitted = false;
     try {
-      for await (const event of streamTutorEvents({ mode: tutorMode, dialogueId, message }, controller.signal)) {
+      for await (const event of streamTutorEvents({
+        mode: tutorMode, dialogueId, message, modelMode,
+        ...(retry ? { retry: true } : {}),
+      }, controller.signal)) {
         if (event.type === 'reasoning' && event.delta) {
+          emitted = true;
           appendLastAssistant({ reasoning: event.delta });
         } else if (event.type === 'content' && event.delta !== undefined) {
+          emitted = true;
           if (event.replace) updateLastAssistant(event.delta);
           else appendLastAssistant({ content: event.delta });
         } else if (event.type === 'error') {
-          updateLastAssistant(`[生成中断] ${event.message ?? '请重试'}`);
+          // 后端 message 已带具体模型名与联系运营提示，直接作为气泡正文展示；
+          // 去掉「[生成中断]」前缀，避免盖过可行动的失败原因。
+          updateLastAssistant(event.message || '[生成中断] 请重试');
+          // 选了本地模型且尚未输出任何内容就失败：弹窗询问是否切云端（与结果页解析一致）。
+          if (modelMode === 'local' && !emitted) setConfirmCloud(true);
         }
         // done: isStreaming 在 finally 复位
       }
@@ -161,16 +200,20 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
       if (err instanceof Error && err.name === 'AbortError') return;
       // 流启动失败 -> 降级非流式 REST
       try {
-        const res = await tutor({ mode: tutorMode, dialogueId, message });
+        const res = await tutor({
+          mode: tutorMode, dialogueId, message, modelMode,
+          ...(retry ? { retry: true } : {}),
+        });
         updateLastAssistant(res.message.content, res.reasoning);
-      } catch {
-        updateLastAssistant('[网络异常] 请稍后重试');
+      } catch (restErr) {
+        const msg = restErr instanceof Error ? restErr.message : '';
+        updateLastAssistant(msg && /[\u4e00-\u9fa5]/.test(msg) ? msg : '[网络异常] 请稍后重试');
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setIsStreaming(false);
     }
-  }, [appendMessage, appendLastAssistant, updateLastAssistant, tutorMode]);
+  }, [appendMessage, appendLastAssistant, updateLastAssistant, resetLastAssistantStreaming, tutorMode]);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -194,8 +237,20 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
       refId: Number(dlgId) || undefined,
       props: { scene: 'course_detail', channel: 'discuss' },
     });
-    await streamMessage(dlgId, message);
-  }, [isStreaming, streamMessage, opts]);
+    setConfirmCloud(false);
+    await streamMessage(dlgId, message, effectiveMode);
+  }, [isStreaming, streamMessage, opts, effectiveMode]);
+
+  /** 本地模型不可用后确认切云端：不重复写用户消息（retry:true），本会话后续也走云端。 */
+  const confirmUseCloud = useCallback(() => {
+    const last = lastSendRef.current;
+    setConfirmCloud(false);
+    if (!last || isStreaming) return;
+    setForceCloud(true);
+    void streamMessage(last.dialogueId, last.message, 'cloud', true);
+  }, [isStreaming, streamMessage]);
+
+  const cancelCloudConfirm = useCallback(() => setConfirmCloud(false), []);
 
   /** 删除单条消息：前端立即移除 + 后台软删除 */
   const deleteMsg = useCallback(async (messageId: number) => {
@@ -302,5 +357,8 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { messages, isStreaming, isLoadingHistory, isStarting, error, send, stop, deleteMsg };
+  return {
+    messages, isStreaming, isLoadingHistory, isStarting, error, send, stop, deleteMsg,
+    confirmCloud, confirmUseCloud, cancelCloudConfirm,
+  };
 }

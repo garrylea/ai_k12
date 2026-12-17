@@ -1,11 +1,14 @@
 import { useState } from 'react';
+import { useTutorModelAvailability } from '@/hooks/useTutorModelAvailability';
 import ReactMarkdown from 'react-markdown';
 import {
   markdownRemarkPlugins,
   markdownRehypePlugins,
   markdownComponents,
 } from '@/components/markdown';
+import type { TutorModelMode } from '@/services/api';
 import { useDiscussChat } from '@/hooks/useDiscussChat';
+import { CloudSwitchConfirmModal, TutorModelButtons } from './TutorModelChooser';
 import { DiscussChat } from './DiscussChat';
 
 // 题目级（AnswerModal 内抽屉）：放大铺满整个弹窗 w-full。
@@ -41,14 +44,19 @@ type TrainingProps = {
 type Props = QuestionProps | CardProps | TrainingProps;
 
 export function DiscussDrawer(props: Props) {
+  // 打开时探测本地模型可用性：不可用则不显示「本地模型」按钮（只留云端）。
+  const modelOptions = useTutorModelAvailability();
+  const [modelChoice, setModelChoice] = useState<TutorModelMode | null>(null);
+
   // useDiscussChat 按模式取不同入参（题目级/训练轨需 questionText，卡片级不需）。
-  const chat = useDiscussChat(
-    props.mode === 'question'
-      ? { mode: 'question', cardId: props.cardId, questionText: props.questionText, subjectId: props.subjectId, lessonId: props.lessonId }
+  const chat = useDiscussChat({
+    ...(props.mode === 'question'
+      ? { mode: 'question' as const, cardId: props.cardId, questionText: props.questionText, subjectId: props.subjectId, lessonId: props.lessonId }
       : props.mode === 'training'
-        ? { mode: 'training', questionText: props.questionText, questionId: props.questionId }
-        : { mode: 'card', cardId: props.cardId, subjectId: props.subjectId, lessonId: props.lessonId },
-  );
+        ? { mode: 'training' as const, questionText: props.questionText, questionId: props.questionId }
+        : { mode: 'card' as const, cardId: props.cardId, subjectId: props.subjectId, lessonId: props.lessonId }),
+    modelMode: modelChoice ?? 'cloud',
+  });
   const [expanded, setExpanded] = useState(false);
 
   // 宽度：题目级/训练轨 w-[55%]/w-full（放大铺满答题区）；卡片级 w-[45%]/w-[70%]（封顶，不盖左侧栏）。
@@ -122,18 +130,39 @@ export function DiscussDrawer(props: Props) {
         </div>
       </div>
 
-      {/* 消息区 + 输入区（共享组件） */}
-      <DiscussChat
-        messages={chat.messages}
-        isStreaming={chat.isStreaming}
-        isLoadingHistory={chat.isLoadingHistory}
-        isStarting={chat.isStarting}
-        error={chat.error}
-        onSend={chat.send}
-        onStop={chat.stop}
-        onDelete={chat.deleteMsg}
-        placeholder={placeholder}
-      />
+      {/* 模型选择（打开即选）：本地可用才显示「本地模型」；选完进入对话 */}
+      {modelChoice === null ? (
+        chat.error ? (
+          <div className="flex flex-1 items-center justify-center text-sm text-[var(--text-tertiary)]">{chat.error}</div>
+        ) : modelOptions.loading ? (
+          <div className="flex flex-1 items-center justify-center text-sm text-[var(--text-tertiary)]">加载中…</div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center px-4">
+            <TutorModelButtons localAvailable={modelOptions.localAvailable} onSelect={setModelChoice} />
+          </div>
+        )
+      ) : (
+        <>
+          {/* 消息区 + 输入区（共享组件） */}
+          <DiscussChat
+            messages={chat.messages}
+            isStreaming={chat.isStreaming}
+            isLoadingHistory={chat.isLoadingHistory}
+            isStarting={chat.isStarting}
+            error={chat.error}
+            onSend={chat.send}
+            onStop={chat.stop}
+            onDelete={chat.deleteMsg}
+            placeholder={placeholder}
+          />
+          {/* 本地模型中途不可用：与结果页解析一致，确认后切云端重试（不重复写用户消息） */}
+          <CloudSwitchConfirmModal
+            open={chat.confirmCloud}
+            onConfirm={chat.confirmUseCloud}
+            onCancel={chat.cancelCloudConfirm}
+          />
+        </>
+      )}
     </div>
   );
 }

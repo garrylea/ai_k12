@@ -1,10 +1,12 @@
-import { useCallback, useRef } from 'react';
-import { createConversation, streamTutorEvents, type AttachmentRequest } from '@/services/api';
+import { useCallback, useRef, useState } from 'react';
+import { createConversation, streamTutorEvents, type AttachmentRequest, type TutorModelMode } from '@/services/api';
 import { useChatStore } from '@/store/chatStore';
 
 /** 做题页专有：学科（决定用哪个学科模块模板）。空值不写键。 */
 export interface FreeformTutorOptions {
   subjectId?: number;
+  /** 本会话模型选择（默认 cloud）：local=只走本地；cloud=云端主备回退 */
+  modelMode?: TutorModelMode;
 }
 
 /** 本页专有的发送上下文：`retry()` 靠它原样重发上一问，不再追加用户气泡。 */
@@ -31,6 +33,7 @@ export function useFreeformTutor() {
   const abortRef = useRef<AbortController | null>(null);
   // 上一次发送的原始参数（会话 / 提问 / 附件 / 学科），失败后「重试」直接用
   const lastSendRef = useRef<SendContext | null>(null);
+  const [confirmCloud, setConfirmCloud] = useState(false);
 
   const ensureDialogue = useCallback(async (questionText: string, subjectId: number) => {
     const conv = await createConversation({
@@ -46,6 +49,8 @@ export function useFreeformTutor() {
   const runStream = useCallback(async (ctx: SendContext) => {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    const modelMode: TutorModelMode = ctx.opts?.modelMode ?? 'cloud';
+    let emitted = false;
     useChatStore.getState().setIsStreaming(true);
     try {
       for await (const event of streamTutorEvents(
@@ -55,6 +60,7 @@ export function useFreeformTutor() {
           // 纯图片提问也要给后端一句非空 message（AIService 拒空）
           message: ctx.text || '帮我看一下这道题',
           attachments: ctx.attachments,
+          modelMode,
           // 学习档案由服务端从 DB 取；前端只报学科。
           // 只在有值时才写键：其它入口（辅线答疑）的请求体保持原样
           ...(ctx.opts?.subjectId ? { subjectId: ctx.opts.subjectId } : {}),
@@ -63,8 +69,10 @@ export function useFreeformTutor() {
       )) {
         const s = useChatStore.getState();
         if (event.type === 'reasoning' && event.delta) {
+          emitted = true;
           s.appendLastAssistant({ reasoning: event.delta });
         } else if (event.type === 'content' && event.delta !== undefined) {
+          emitted = true;
           if (event.replace) s.updateLastAssistant(event.delta);
           else s.appendLastAssistant({ content: event.delta });
         } else if (event.type === 'error') {
@@ -74,6 +82,7 @@ export function useFreeformTutor() {
             retryable: event.retryable ?? true,
             stage: 'tutor',
           });
+          if (modelMode === 'local' && !emitted) setConfirmCloud(true);
         }
       }
     } catch (err) {
@@ -131,9 +140,23 @@ export function useFreeformTutor() {
     await runStream(ctx);
   }, [runStream]);
 
+  /** 本地模型失败后确认切云端：复用上一次发送参数，只重发流并标 cloud；本会话后续也走云端。 */
+  const confirmUseCloud = useCallback(() => {
+    const ctx = lastSendRef.current;
+    setConfirmCloud(false);
+    if (!ctx) return;
+    if (useChatStore.getState().isStreaming) return;
+    const next: SendContext = { ...ctx, opts: { ...ctx.opts, modelMode: 'cloud' } };
+    lastSendRef.current = next;
+    useChatStore.getState().resetLastAssistantToStreaming();
+    void runStream(next);
+  }, [runStream]);
+
+  const cancelCloudConfirm = useCallback(() => setConfirmCloud(false), []);
+
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
 
-  return { ensureDialogue, send, retry, stop };
+  return { ensureDialogue, send, retry, stop, confirmCloud, confirmUseCloud, cancelCloudConfirm };
 }

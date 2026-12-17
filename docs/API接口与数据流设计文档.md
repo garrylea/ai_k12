@@ -278,7 +278,8 @@
 
 | 方法 | 路径 | 说明 | 阶段 |
 |---|---|---|---|
-| POST | `/api/ai/tutor` | 苏格拉底辅导（主线/辅线） | MVP |
+| POST | `/api/ai/tutor` | 苏格拉底辅导（主线/辅线）；支持可选 `modelMode: 'local'\|'cloud'`（见下方「AI 讲一讲模型选择」注） | MVP |
+| GET | `/api/ai/tutor/model-options` | AI 讲一讲打开时探测本地模型可用性（复用 `LocalModelProbe`：GET 本地模型 `/v1/models`，1.5s 超时，在线 30s/离线 60s 缓存，不调模型推理；DB registry 优先/YAML 回落）。返回 `{localAvailable, localModelLabel}`；`localAvailable=false` 时 DiscussDrawer 不显示「本地模型」按钮（仅显示「云端模型」） | MVP |
 | POST | `/api/ai/hint` | 生成下一步提示 | MVP |
 | POST | `/api/ai/explain` | 生成讲解/重讲 | MVP |
 | POST | `/api/ai/grade` | 主观题按步骤给分 | MVP |
@@ -287,6 +288,10 @@
 | POST | `/api/ai/report` | 生成学情报告内容 | MVP（本期未实现） |
 | POST | `/api/ai/anomaly/detect` | 内部：输入分类（学习/闲聊/异常） | P1 |
 | GET | `/api/ai/quota` | 当前家庭账号 AI 额度 | MVP |
+
+> **AI 对话模型选择（2026-12-17，AI 讲一讲 / 辅线答疑 / 做题答疑共用）**：三个入口（`DiscussDrawer` / `AuxiliaryHomePage` / `SolvePage` AI tab）都用共享 `TutorModelChooser` 打开先调 `GET /api/ai/tutor/model-options`，本地可用才显示「本地模型」按钮（否则只显示「云端模型」）；用户选择后每条消息在 `POST /api/ai/tutor/stream`（及 REST `/api/ai/tutor`）携带 `modelMode: 'local'|'cloud'`（与 `mode` 轨道字段不同，勿混）。
+> `modelMode=local` 只调本地模型 `local`；`modelMode=cloud` 按 `tutoring` / `freeform_tutor` 路由主→备依次尝试（数学/辅线 `qwen3.8-max→deepseek-flash`，做题入口 `freeform_tutor` 2026-12-17 起也配 `qwen3.8-max→deepseek-flash`，过滤 `provider=local` 条目），仅当主模型尚未输出任何 reasoning/content 才切备选；都失败时 SSE `error.message` 带具体模型名（如「目前模型 qwen3.8-max、deepseek-flash 不可用，请联系运营人员处理（原错误文案）」）。
+> 不传 `modelMode` 保持旧行为（只调路由主模型）。本地模型不可用且尚未输出时前端弹窗「本地模型不可用，是否使用云端模型？」，确认后以 `modelMode=cloud` + `retry:true` 重试同一轮（不重复写用户消息）；非法 `modelMode` 返回 400/1001。
 
 ### 4.8 Refinery — `/api/refinery`
 
@@ -1933,6 +1938,7 @@ ConversationsService.create（scene=aux_training + questionId）
   └─ 学生消息/气泡/持久化都只存原话，不再前缀「这道题目是：…」
 ```
 
+- **模型选择（2026-12-17）**：抽屉打开先探测本地模型（`GET /api/ai/tutor/model-options`，复用 `LocalModelProbe` 的 `/v1/models`）；本地可用展示「本地模型」「云端模型」两个按钮，不可用只展示「云端模型」。选定后消息请求带 `modelMode` 到 `POST /api/ai/tutor/stream`；本地模型中途失败且尚未输出时，聊天区展示具体模型不可用文案并弹窗确认「本地模型不可用，是否使用云端模型？」，确认后带 `retry:true`、`modelMode:'cloud'` 重试同一轮；`cloud` 模式主模型失败且无输出时自动切 `tutoring` 路由备选，主备都失败时错误文案列出具体模型名。
 - 展示归一：抽屉顶部「当前题目」栏展示题面；历史加载时隐藏题面锚 assistant 消息，并对修复前旧会话
   里 `role=user` 带「`这道题目是：…我的问题：`」前缀的消息做剥离显示。
 - 存量迁移：旧 auxiliary 会话中带该前缀的归 `aux_training`；mainline 中能被 `main_error_books.dialogue_id`
@@ -2554,8 +2560,10 @@ POST /api/freeform/recognize {text?, fileIds[]}
   ▼
 作答页：题干 Markdown + 左编辑右预览 + 草稿白板（题干配图可拖入）
   ├─【答疑】→ 无会话先 POST /api/conversations（track=auxiliary, scene=aux_freeform, questionText 锚, title）
-  │           → POST /api/ai/tutor/stream（mode=auxiliary，message + subjectId）
+  │           → POST /api/ai/tutor/stream（mode=auxiliary，message + subjectId + modelMode）
+  │             · 打开先 GET /api/ai/tutor/model-options 选本地/云端（本地不可用不显示本地按钮）；确认后带 modelMode
   │             · 服务端按 scene=aux_freeform → routeScene=freeform_tutor
+  │             · 云端主备 qwen3.8-max→deepseek-flash（仅无输出时切备选）；都失败提示具体模型名
   │             · 学科：dto.subjectId → 会话 subject_id → math；模板 freeform/tutor/<科>.md
   │             · 学习信息由服务端从 DB 取（students.grade / progress → 教材 / units → 已学内容），只进 system prompt
   │             · user message 仍只有学生原话
@@ -2567,7 +2575,8 @@ POST /api/freeform/recognize {text?, fileIds[]}
   ▼
 judge/stream（HTTP 200，text/event-stream）
   · 图片全部转 data URL 并按「原题图 / 配图 / 草稿 / 作答图」编号
-  · FreeformJudgeCapability.stream（scene=freeform_judge，qwen3.8-max，thinking=true）
+  · FreeformJudgeCapability.stream（scene=freeform_judge，qwen3.8-max→deepseek-flash，thinking=true；
+      仅主模型尚未输出任何 reasoning/content 时切备选；都失败 error 5502 文案带具体模型名）
       → reasoning / content 增量原样转发
   · 结束后取最后一个 ```json 块 → zod 校验；失败再走一次非流式结构化提取（仍失败 error 5502）
       → 清洗正文 content(replace:true)

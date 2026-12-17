@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards, HttpException, Res } from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards, HttpException, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { AIService } from './ai.service.js';
 import { HandwritingService } from './handwriting.service.js';
@@ -13,6 +13,11 @@ import type { TutorDto } from './dto/tutor.dto.js';
 @Roles('student')
 export class AIController {
   constructor(private readonly aiService: AIService, private readonly handwritingService: HandwritingService) {}
+
+  @Get('tutor/model-options')
+  async tutorModelOptions() {
+    return this.aiService.tutorModelOptions();
+  }
 
   @Post('tutor')
   async tutor(@Body() dto: TutorDto, @CurrentUser() user: JwtUser) {

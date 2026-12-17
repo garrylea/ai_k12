@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useTutorModelAvailability } from '@/hooks/useTutorModelAvailability';
 import AuxiliaryLayout from '@/components/business/AuxiliaryLayout';
 import ConversationList from '@/components/business/ConversationList';
 import AuxChatPanel from '@/components/business/AuxChatPanel';
@@ -7,6 +9,8 @@ import { UserBadge } from '@/components/business';
 import { useAuxiliaryStore } from '@/store/auxiliaryStore';
 import { useChatStore } from '@/store/chatStore';
 import { useAuxChat } from '@/hooks/useAuxChat';
+import { CloudSwitchConfirmModal, TutorModelButtons } from '@/components/business/TutorModelChooser';
+import type { TutorModelMode } from '@/services/api';
 import { getAuthItem } from '@/services/authStorage';
 
 const PlusIcon = () => (
@@ -26,7 +30,10 @@ const PlusIcon = () => (
 export default function AuxiliaryHomePage() {
   const { currentDialogueId, setCurrentDialogueId } = useAuxiliaryStore();
   const { messages, reset, isStreaming } = useChatStore();
-  const { send, stop, retry, isLoadingHistory, deleteMsg } = useAuxChat(currentDialogueId ?? 0);
+  const [modelChoice, setModelChoice] = useState<TutorModelMode | null>(null);
+  const modelOptions = useTutorModelAvailability();
+  const { send, stop, retry, isLoadingHistory, deleteMsg, confirmCloud, confirmUseCloud, cancelCloudConfirm } =
+    useAuxChat(currentDialogueId ?? 0, { modelMode: modelChoice ?? 'cloud' });
 
   // 已够轮次（≥2 条 assistant 回复）时，输入框提示可用关键词直接要「答案+思路+解析」。
   // 阈值与后端 fallback.yaml.fallback.detailedExplanationAfterRounds（默认 2）对齐。
@@ -67,7 +74,15 @@ export default function AuxiliaryHomePage() {
 
   return (
     <AuxiliaryLayout sidebar={sidebar}>
-      {messages.length === 0 && !currentDialogueId ? (
+      {modelChoice === null ? (
+        <div className="flex-1 flex items-center justify-center px-6">
+          {modelOptions.loading ? (
+            <span className="text-sm text-[var(--text-tertiary)]">加载中…</span>
+          ) : (
+            <TutorModelButtons localAvailable={modelOptions.localAvailable} onSelect={setModelChoice} />
+          )}
+        </div>
+      ) : messages.length === 0 && !currentDialogueId ? (
         // 初始态：输入框居中
         <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10">
           <h2 className="text-2xl sm:text-3xl font-bold text-[#1D1D1F] mb-2">
@@ -89,6 +104,11 @@ export default function AuxiliaryHomePage() {
           </div>
         </>
       )}
+      <CloudSwitchConfirmModal
+        open={confirmCloud}
+        onConfirm={confirmUseCloud}
+        onCancel={cancelCloudConfirm}
+      />
     </AuxiliaryLayout>
   );
 }
