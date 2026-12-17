@@ -1,7 +1,12 @@
 """数学题中考模型标签：一条命令完成读库 → LLM 打标 → 写库 → 抽检 CSV。
 
 用法：
-    cd tools/data-refinery && python3 src/label_model_tags.py
+    cd tools/data-refinery && python3 src/label_model_tags.py            # 增量：只补未处理/上次失败的题
+    cd tools/data-refinery && python3 src/label_model_tags.py --all      # 全量重标（忽略已处理标记）
+    python3 src/label_model_tags.py --question-id 123 --question-id 456  # 指定题（仍默认增量，配 --all 强制重标）
+
+增量依据 `questions.model_tagged_at`：成功写库（含判定「无标签」的空结果）后置时间戳；
+LLM/写库失败保持 NULL，下次运行自动重试。新导入/重灌删题重建后时间戳为 NULL，会被自动捡起。
 
 设计：docs/superpowers/specs/2026-11-14-math-model-tags-design.md
 """
@@ -104,16 +109,30 @@ def load_model_config(conn, model_key: str) -> ModelConfig:
     return ModelConfig(provider, model, normalize_base_url(base_url), api_key)
 
 
-def load_questions(conn, limit: int | None, question_ids: list[int] | None) -> list[dict]:
+def build_question_where(question_ids: list[int] | None,
+                         only_untagged: bool) -> tuple[list[str], list[Any]]:
+    """load_questions 的 WHERE 片段与参数（纯函数，便于测增量口径）。"""
     where = [
         "q.subject_id=%s",
         "q.is_active=1",
         "(q.grade_band='junior' OR q.grade_band IS NULL)",
+        # 教研人工改过模型标签（含人工清空）的题不碰：增量与 --all 都不得覆盖
+        "COALESCE(q.model_tag_source, '') <> 'manual'",
+        "NOT EXISTS (SELECT 1 FROM question_model_tags qmt_manual "
+        "            WHERE qmt_manual.question_id = q.id AND qmt_manual.source = 'manual')",
     ]
     params: list[Any] = [SUBJECT_ID]
+    if only_untagged:
+        where.append("q.model_tagged_at IS NULL")
     if question_ids:
         where.append(f"q.id IN ({','.join(['%s'] * len(question_ids))})")
         params.extend(question_ids)
+    return where, params
+
+
+def load_questions(conn, limit: int | None, question_ids: list[int] | None,
+                   only_untagged: bool = True) -> list[dict]:
+    where, params = build_question_where(question_ids, only_untagged)
     sql = f"""
         SELECT q.id, q.type, q.difficulty, q.grade_band,
                q.content, q.options, q.material_text, q.explanation, q.approach,
@@ -243,6 +262,13 @@ def write_tags(conn, question_id: int, tags: list) -> None:
                         for t in tags
                     ],
                 )
+            # 已处理标记（空结果同样算处理完成）；显式 updated_at=updated_at
+            # 避免仅因打标刷新题目的 updated_at。
+            cur.execute(
+                "UPDATE questions SET model_tagged_at=CURRENT_TIMESTAMP(3), "
+                "model_tag_source='llm', updated_at=updated_at WHERE id=%s",
+                (question_id,),
+            )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -257,14 +283,17 @@ def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
         writer.writerows(rows)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="数学题中考模型标签")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--question-id", type=int, action="append", default=None)
+    parser.add_argument("--all", action="store_true",
+                        help="全量重标：忽略 model_tagged_at，覆盖已有 llm 标签"
+                             "（默认只补未处理/上次失败的题）")
     parser.add_argument("--model-key", default="qwen3.8-max")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--no-images", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.limit is not None and args.limit < 1:
         parser.error("--limit 必须 >= 1")
     if args.concurrency < 1:
@@ -278,13 +307,16 @@ def main() -> int:
     try:
         model_cfg = load_model_config(conn, args.model_key)
         # 先查题再预检：空集合直接返回，不建客户端、不发任何网络请求。
-        questions = load_questions(conn, args.limit, args.question_id)
+        questions = load_questions(conn, args.limit, args.question_id,
+                                   only_untagged=not args.all)
         if not questions:
-            print("[done] 没有需要标注的题", flush=True)
+            print("[done] 没有需要标注的题（已全部处理过；全量重标加 --all）",
+                  flush=True)
             if args.question_id:
                 requested = ",".join(str(qid) for qid in args.question_id)
                 print(f"[warn] --question-id {requested} 没有匹配到可标注的题"
-                      f"（不存在 / 非数学 / 已停用 / 非初中），请核对题号", flush=True)
+                      f"（不存在 / 非数学 / 已停用 / 非初中 / 已处理过且未加 --all），"
+                      f"请核对题号", flush=True)
             return 0
 
         llm_kwargs: dict[str, Any] = {

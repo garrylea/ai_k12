@@ -17,10 +17,12 @@ import { ensureJpeg } from '@/utils/image-convert';
 import { compressImageFile, MAX_IMAGE_BYTES } from '@/utils/image-compress';
 import {
   deleteResearchImages,
+  getResearchTagOptions,
   updateResearchMaterial,
   updateResearchQuestion,
   uploadResearchImage,
   type ResearchQuestionDetail,
+  type ResearchTagOptions,
 } from '@/services/api';
 
 /** 抽屉宽度会话记忆：模块级，本会话内跨开关 / 跨试卷保持，刷新归 null。 */
@@ -40,6 +42,8 @@ export interface ResearchQuestionEditDrawerProps {
   onSaved: () => void;
   /** 所属试卷 id：共享材料保存时随请求下发（管线按卷同步兄弟题、审计锚到卷） */
   paperId: number;
+  /** 学科 id：拉取知识点 / 中考模型可选项 */
+  subjectId: number;
   /** 学科名（`subjects.name`，如 数学/语文）：非理科不默认展开草稿 */
   subjectName: string;
   /** 与本题共享同一 materialUrl 的其它题号（详情页算好传入），用于共享材料的影响面提示 */
@@ -138,6 +142,11 @@ function initialDrafts(q: ResearchQuestionDetail): Drafts {
     explanation: q.explanation ?? '',
     approach: q.approach ?? '',
   };
+}
+
+/** 模型标签的稳定签名（用于判断是否改动）。 */
+function modelTagSignature(tags: Array<{ category: string; model: string }>): string {
+  return tags.map((t) => `${t.category}|${t.model}`).sort().join(',');
 }
 
 /** 选项卡片仅在这三种题型 + 合法非空 options 时渲染；与判题侧选择题类型一致。 */
@@ -389,6 +398,7 @@ export default function ResearchQuestionEditDrawer({
   onClose,
   onSaved,
   paperId,
+  subjectId,
   subjectName,
   sharedWith,
   onMaterialSaved,
@@ -396,6 +406,21 @@ export default function ResearchQuestionEditDrawer({
   const [drafts, setDrafts] = useState<Drafts>(() => initialDrafts(question));
   // 题型单独成 state：可纠正管线误判（如 short_answer 被识别成 true_false）。
   const [typeDraft, setTypeDraft] = useState(question.type);
+  // 知识点 / 中考模型：标签与选项，人工改后随保存一起提交。
+  const [tagOptions, setTagOptions] = useState<ResearchTagOptions | null>(null);
+  const [tagOptionsError, setTagOptionsError] = useState('');
+  const [kpDraft, setKpDraft] = useState<number[]>(
+    () => question.knowledgePoints.map((p) => p.id).sort((a, b) => a - b),
+  );
+  const [modelDraft, setModelDraft] = useState<Array<{ category: string; model: string }>>(
+    () => question.modelTags.map((t) => ({ category: t.category, model: t.model })),
+  );
+  const initialKpRef = useRef<number[]>(
+    question.knowledgePoints.map((p) => p.id).sort((a, b) => a - b),
+  );
+  const initialModelRef = useRef(modelTagSignature(
+    question.modelTags.map((t) => ({ category: t.category, model: t.model })),
+  ));
   // 共享材料：双击预览进编辑；点区块外触发「确认修改」；保存走管线 CLI 真实落盘。
   const materialDoc = useMaterialDoc(question.materialUrl);
   const [materialEditing, setMaterialEditing] = useState(false);
@@ -582,6 +607,12 @@ export default function ResearchQuestionEditDrawer({
     setUploadCount(0);
     setStatus('editing');
     setTypeDraft(question.type);
+    const freshKps = question.knowledgePoints.map((p) => p.id).sort((a, b) => a - b);
+    initialKpRef.current = freshKps;
+    setKpDraft(freshKps);
+    const freshTags = question.modelTags.map((t) => ({ category: t.category, model: t.model }));
+    initialModelRef.current = modelTagSignature(freshTags);
+    setModelDraft(freshTags);
     setMaterialEditing(false);
     setMaterialDraft(null);
     setMaterialConfirm(false);
@@ -592,6 +623,20 @@ export default function ResearchQuestionEditDrawer({
     pendingCaretsRef.current.clear();
     sessionUrlsRef.current.clear();
   }, [question, abortAllUploads]);
+
+  const loadTagOptions = useCallback(() => {
+    if (!subjectId) return;
+    setTagOptionsError('');
+    getResearchTagOptions(subjectId)
+      .then((res) => setTagOptions(res))
+      .catch((err: unknown) => {
+        setTagOptionsError(err instanceof Error ? err.message : '选项加载失败');
+      });
+  }, [subjectId]);
+
+  useEffect(() => {
+    loadTagOptions();
+  }, [loadTagOptions]);
 
   /** 双击预览进入编辑：草稿与「进入编辑时的原文」都记下来，退出时比对是否脏。 */
   const enterMaterialEdit = useCallback(() => {
@@ -747,8 +792,32 @@ export default function ResearchQuestionEditDrawer({
     })();
   }, [replaceToken, setField]);
 
+  const kpSignature = (ids: number[]) => ids.slice().sort((a, b) => a - b).join(',');
+  const kpChanged = kpSignature(kpDraft) !== kpSignature(initialKpRef.current);
+  const modelChanged = modelTagSignature(modelDraft) !== initialModelRef.current;
+
+  const toggleKp = (id: number) => {
+    setKpDraft((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      return prev.length >= 3 ? prev : [...prev, id];
+    });
+  };
+  const toggleModel = (category: string, model: string) => {
+    setModelDraft((prev) => {
+      const exists = prev.some((t) => t.category === category && t.model === model);
+      if (exists) return prev.filter((t) => !(t.category === category && t.model === model));
+      const base = model === ''
+        ? prev.filter((t) => t.category !== category)
+        : prev.filter((t) => !(t.category === category && t.model === ''));
+      if (base.length >= 3) return prev;
+      if (!base.some((t) => t.category === category)
+          && new Set(base.map((t) => t.category)).size >= 2) return prev;
+      return [...base, { category, model }];
+    });
+  };
   const dirty =
     typeDraft !== initialTypeRef.current ||
+    kpChanged || modelChanged ||
     FIELD_KEYS.some((key) => drafts[key] !== initialRef.current[key]);
   const busy = status === 'validating' || status === 'saving' || status === 'saved';
   // 四个禁用条件（任一即禁）：无字段变更 / 未对照原卷 / 上传在 flight / saving 中。
@@ -803,10 +872,19 @@ export default function ResearchQuestionEditDrawer({
       setStatus('editing');
       return;
     }
+    if (kpChanged && kpDraft.length === 0) {
+      toast('error', '知识点至少保留 1 个');
+      setStatus('editing');
+      return;
+    }
 
     const initial = initialRef.current;
     const body: Parameters<typeof updateResearchQuestion>[1] = { confirmedSource: true };
     if (typeDraft !== initialTypeRef.current) body.type = typeDraft;
+    if (kpChanged) body.knowledgePointIds = kpDraft.slice().sort((a, b) => a - b);
+    if (modelChanged) {
+      body.modelTags = modelDraft.map((t) => ({ category: t.category, model: t.model }));
+    }
     if (drafts.content !== initial.content) body.content = drafts.content;
     // 选项未改就完全不带该 key：null 选项永不被后端重写成 "null" 或假数组。
     if (drafts.options !== initial.options) body.options = options;
@@ -971,6 +1049,142 @@ export default function ResearchQuestionEditDrawer({
               {!TYPE_VALUES.has(typeDraft) && <option value={typeDraft}>{typeDraft}</option>}
             </select>
           </div>
+
+          {/* 知识点 / 中考模型：人工修正后随保存一起提交；人工改过的题后续自动打标不再覆盖。 */}
+          <div data-field="knowledgePoints" className="mt-4">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                知识点
+              </label>
+              {tagOptions && (
+                <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                  {`已选 ${kpDraft.length}/3`}
+                </span>
+              )}
+            </div>
+            {tagOptionsError ? (
+              <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                <span>选项加载失败</span>
+                <button
+                  type="button"
+                  onClick={loadTagOptions}
+                  className="text-[var(--brand-500)] underline"
+                >
+                  重试
+                </button>
+              </div>
+            ) : !tagOptions ? (
+              <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>选项加载中…</p>
+            ) : tagOptions.knowledgePoints.length === 0 ? (
+              <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>本学科暂无知识点</p>
+            ) : (
+              <div
+                role="group"
+                aria-label="知识点"
+                className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2"
+              >
+                {tagOptions.knowledgePoints.map((kp) => {
+                  const checked = kpDraft.includes(kp.id);
+                  const disabled = busy || (!checked && kpDraft.length >= 3);
+                  return (
+                    <label
+                      key={kp.id}
+                      className={`inline-flex items-center gap-1 rounded-full border border-gray-200 px-2 py-0.5 text-xs ${
+                        disabled ? 'opacity-40' : 'cursor-pointer'
+                      }`}
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`知识点 ${kp.name}`}
+                        checked={checked}
+                        disabled={disabled}
+                        onChange={() => toggleKp(kp.id)}
+                      />
+                      <span>{kp.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {tagOptions && tagOptions.modelTagCategories.length > 0 && (
+            <div data-field="modelTags" className="mt-4">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  中考模型
+                </label>
+                <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                  {`已选 ${modelDraft.length}/3 · 大类 ${new Set(modelDraft.map((t) => t.category)).size}/2`}
+                </span>
+              </div>
+              <p className="mb-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                保存后此题的模型标签不再被自动打标覆盖
+              </p>
+              <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2">
+                {tagOptions.modelTagCategories.map((cat) => {
+                  const selected = modelDraft.filter((t) => t.category === cat.category);
+                  const categorySelected = selected.length > 0;
+                  const atTagLimit = modelDraft.length >= 3;
+                  const categoryLimitReached =
+                    !categorySelected && new Set(modelDraft.map((t) => t.category)).size >= 2;
+                  return (
+                    <fieldset key={cat.category} className="border-0 p-0">
+                      <legend className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                        {cat.categoryName}
+                      </legend>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {!cat.modelDriven && (
+                          <label
+                            className={`inline-flex items-center gap-1 rounded-full border border-gray-200 px-2 py-0.5 text-xs ${
+                              busy || (!selected.some((t) => t.model === '')
+                                && (atTagLimit || categoryLimitReached))
+                                ? 'opacity-40'
+                                : 'cursor-pointer'
+                            }`}
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`${cat.categoryName} 仅标大类`}
+                              checked={selected.some((t) => t.model === '')}
+                              disabled={busy || (!selected.some((t) => t.model === '')
+                                && (atTagLimit || categoryLimitReached))}
+                              onChange={() => toggleModel(cat.category, '')}
+                            />
+                            <span>仅标大类</span>
+                          </label>
+                        )}
+                        {cat.models.map((m) => {
+                          const checked = selected.some((t) => t.model === m.model);
+                          const disabled = busy || (!checked && (atTagLimit || categoryLimitReached));
+                          return (
+                            <label
+                              key={m.model}
+                              className={`inline-flex items-center gap-1 rounded-full border border-gray-200 px-2 py-0.5 text-xs ${
+                                disabled ? 'opacity-40' : 'cursor-pointer'
+                              }`}
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <input
+                                type="checkbox"
+                                aria-label={`${cat.categoryName} ${m.modelName}`}
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() => toggleModel(cat.category, m.model)}
+                              />
+                              <span>{m.modelName}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 材料位置固定在题干/选项之后、答案之前（用户 2026-12-10 要求） */}
           {fieldNode('content')}

@@ -2,6 +2,31 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-17 · 教研端手动修正题目的知识点与中考模型
+
+**背景**：`research` 题目编辑抽屉此前只能改题型 + 五字段 + 私有资料；反馈/人工纠正模型标签只能直接改库，没有校验、没有审计，还会被自动打标覆盖。
+
+**改动**：
+- 新增 `GET /api/research/questions/tag-options?subjectId=`：本学科知识点 + 数学模型大类/模型（8 大类/38 模型，`common/model-tags.ts` 与 Python `model_tags.py` 同步；非数学返回空模型数组）。
+- `GET /api/research/papers/{id}` 题目附带 `knowledgePoints` / `modelTags`（按题批量查询，避免 N+1）。
+- `PATCH /api/research/questions/{id}` 新增可选 `knowledgePointIds`（1–3 个本学科知识点，整体替换 primary）与 `modelTags`（仅数学，枚举/模型驱动类/2 大类 3 标签校验，整体写 `source='manual'`、`confidence=1.00`；`[]`=清空并锁定）；同一事务写库 + `question.update` 审计前后快照；不回改历史掌握度/作答。
+- 自动打标保护：`questions` 新增 `model_tag_source`（迁移 `2026-12-17_question_model_tag_source.sql`）；人工改过（含清空）置 `manual`，`label_model_tags.py` 增量与 `--all` 均跳过 `manual` 题；`import_cli` 自动打标只捡 `NULL` 标记的题。
+- 前端 `ResearchQuestionEditDrawer` 新增知识点（≤3）与中考模型（≤2 大类/3 标签，模型驱动类必须选具体模型）勾选区，随同一「保存」提交；改动即 dirty，并提示保存后不再被自动打标覆盖。
+- 文档同步：API 设计文档、`openapi.yaml`、数据库设计文档、`docs/constraints/数据管线.md`。
+
+**验证**：server 全量 243 文件 / 3332 用例通过 + `tsc --noEmit`；web 全量 2369 passed（`ParentSubscriptionPage.test.tsx` 并行跑全量时 1 例超时，单文件复跑 21 条通过）+ `tsc -b`；data-refinery 125 用例通过；`schema_reconcile.py` 90 表 0 差异；迁移 `2026-12-17_question_model_tag_source.sql` 已 apply。
+
+## 2026-12-17 · 数学中考模型标签改为增量补齐 + 导入自动打标
+
+**问题**：`label_model_tags.py` 每次扫全部在架初中数学题重标，新题不会自动有标签；重灌卷子还要人工全量重跑，数据逐日积累时不合理。
+
+**改法**：
+- `questions` 新增 `model_tagged_at`（迁移 `2026-12-17_question_model_tagged_at.sql` 幂等，存量已有标签的题回填标记）；`label_model_tags.py` 默认只选 `model_tagged_at IS NULL`，成功写库（含空结果）后置时间戳，失败保持 NULL 待重试；`--all` 才全量重标。
+- `import_cli` 新增 5.5 步：数学卷 db_loader 后自动对本卷未打标题调同一脚本（本卷按 paper_id 收窄；失败只告警不阻断导入；`--skip-model-tags` / `--model-tag-key` 可调）。重灌删题重建后 `model_tagged_at` 回到 NULL，下次导入自动补打。
+- 文档同步：`docs/constraints/数据管线.md`、数据库设计文档 `questions` 表。
+
+**测试**：`test_label_model_tags.py` / `test_import_cli.py` 补增量口径、`write_tags` 写标记与导入钩子用例；`pytest tools/data-refinery/tests` 通过；`schema_reconcile.py` 通过。
+
 ## 2026-12-17 · 草稿白板 scroll-y 改固定视口 + 虚拟纸面（修底部书写被加长/滚动干扰）
 
 **问题（用户反馈）**：草稿白板画到页面底部会自动加长画板，学生继续在底部书写/作图时被长度变化和跟随滚动干扰。

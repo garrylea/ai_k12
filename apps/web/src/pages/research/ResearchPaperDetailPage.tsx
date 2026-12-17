@@ -459,6 +459,7 @@ export default function ResearchPaperDetailPage() {
         <ResearchQuestionEditDrawer
           question={editingQuestion}
           paperId={paperId}
+          subjectId={data?.paper.subjectId ?? 0}
           subjectName={data?.paper.subjectName ?? ''}
           sharedWith={[...new Set(
             (data?.questions ?? [])

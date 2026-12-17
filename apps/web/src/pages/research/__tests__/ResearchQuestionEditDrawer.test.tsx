@@ -9,6 +9,7 @@ import ResearchQuestionEditDrawer from '../ResearchQuestionEditDrawer';
 import { beginImageDrag } from '@/components/business/draft-image-drag';
 import {
   deleteResearchImages,
+  getResearchTagOptions,
   updateResearchMaterial,
   updateResearchQuestion,
   uploadResearchImage,
@@ -25,6 +26,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     updateResearchMaterial: vi.fn(),
     uploadResearchImage: vi.fn(),
     deleteResearchImages: vi.fn(),
+    getResearchTagOptions: vi.fn(),
   };
 });
 vi.mock('@/utils/image-compress', async (importOriginal) => {
@@ -48,6 +50,7 @@ const updateMock = vi.mocked(updateResearchQuestion);
 const materialMock = vi.mocked(updateResearchMaterial);
 const uploadMock = vi.mocked(uploadResearchImage);
 const deleteMock = vi.mocked(deleteResearchImages);
+const tagOptionsMock = vi.mocked(getResearchTagOptions);
 const toastMock = vi.mocked(toast);
 
 const NEW_MATERIAL_URL = 'materials/chinese/newkey123456/content.md';
@@ -70,6 +73,8 @@ function q(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionDetail {
     materialText: null,
     answerVerified: true,
     isActive: true,
+    knowledgePoints: [],
+    modelTags: [],
     ...over,
   };
 }
@@ -86,6 +91,7 @@ function renderDrawer(
         onClose={onClose}
         onSaved={onSaved}
         paperId={7}
+        subjectId={1}
         subjectName="数学"
         sharedWith={sharedWith}
         onMaterialSaved={onMaterialSaved}
@@ -126,6 +132,26 @@ function confirmDialog() {
 
 beforeEach(() => {
   uploadMock.mockReset().mockResolvedValue({ fileId: 1, url: FIXED_URL });
+  tagOptionsMock.mockReset().mockResolvedValue({
+    knowledgePoints: [
+      { id: 1, name: '一次函数', parentKpId: null },
+      { id: 2, name: '二次函数', parentKpId: null },
+    ],
+    modelTagCategories: [
+      {
+        category: 'geometry_synthesis',
+        categoryName: '几何综合',
+        modelDriven: true,
+        models: [{ model: 'median_doubling', modelName: '倍长中线' }],
+      },
+      {
+        category: 'application',
+        categoryName: '实际应用',
+        modelDriven: false,
+        models: [{ model: 'function_modeling', modelName: '函数建模' }],
+      },
+    ],
+  });
   materialMock.mockReset().mockResolvedValue({
     oldUrl: 'materials/chinese/oldkey123456/content.md',
     newUrl: NEW_MATERIAL_URL,
@@ -330,12 +356,12 @@ describe('ResearchQuestionEditDrawer 五字段 token 隔离', () => {
       signals.push(signal as AbortSignal);
       (signal as AbortSignal).addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
     }));
-    const { rerender } = render(<ResearchQuestionEditDrawer question={q()} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />);
+    const { rerender } = render(<ResearchQuestionEditDrawer question={q()} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectId={1} subjectName="数学" />);
 
     uploadInto('解析', [imageFile()]);
     await waitFor(() => expect(signals).toHaveLength(1));
 
-    rerender(<ResearchQuestionEditDrawer question={q({ id: 43, explanation: '新题解析' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />);
+    rerender(<ResearchQuestionEditDrawer question={q({ id: 43, explanation: '新题解析' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectId={1} subjectName="数学" />);
     await waitFor(() => expect(signals[0].aborted).toBe(true));
     expect(field('解析').value).toBe('新题解析');
     expect(field('解析').value).not.toContain('__UPLOAD_');
@@ -468,6 +494,7 @@ describe('ResearchQuestionEditDrawer review 回归', () => {
         onClose={vi.fn()}
         onSaved={vi.fn()}
         paperId={7}
+        subjectId={1}
         subjectName="数学"
       />,
     );
@@ -481,6 +508,7 @@ describe('ResearchQuestionEditDrawer review 回归', () => {
         onClose={vi.fn()}
         onSaved={vi.fn()}
         paperId={7}
+        subjectId={1}
         subjectName="数学"
       />,
     );
@@ -716,6 +744,7 @@ describe('ResearchQuestionEditDrawer 草稿白板', () => {
         onClose={vi.fn()}
         onSaved={vi.fn()}
         paperId={7}
+        subjectId={1}
         subjectName="语文"
       />,
     );
@@ -813,12 +842,12 @@ describe('ResearchQuestionEditDrawer 题型可改', () => {
 
   it('切题时题型草稿重置为新题题型', () => {
     const { rerender } = render(
-      <ResearchQuestionEditDrawer question={q({ id: 1, type: 'true_false' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />,
+      <ResearchQuestionEditDrawer question={q({ id: 1, type: 'true_false' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectId={1} subjectName="数学" />,
     );
     fireEvent.change(screen.getByLabelText('题型'), { target: { value: 'short_answer' } });
 
     rerender(
-      <ResearchQuestionEditDrawer question={q({ id: 2, type: 'fill_blank' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectName="数学" />,
+      <ResearchQuestionEditDrawer question={q({ id: 2, type: 'fill_blank' })} onClose={vi.fn()} onSaved={vi.fn()} paperId={7} subjectId={1} subjectName="数学" />,
     );
     expect((screen.getByLabelText('题型') as HTMLSelectElement).value).toBe('fill_blank');
   });
@@ -1071,5 +1100,67 @@ describe('私有资料编辑', () => {
     renderDrawer(q());
     expect(field('私有资料').value).toBe('');
     expect(saveButton()).toBeDisabled();
+  });
+});
+
+describe('ResearchQuestionEditDrawer 知识点与中考模型', () => {
+  it('回显当前知识点与模型标签，未改动时保存禁用', async () => {
+    renderDrawer(q({
+      knowledgePoints: [{ id: 1, name: '一次函数' }],
+      modelTags: [{
+        category: 'geometry_synthesis', categoryName: '几何综合',
+        model: 'median_doubling', modelName: '倍长中线', source: 'llm', confidence: 0.95,
+      }],
+    }));
+
+    const kp = await screen.findByLabelText('知识点 一次函数') as HTMLInputElement;
+    expect(kp.checked).toBe(true);
+    expect((screen.getByLabelText('知识点 二次函数') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText('几何综合 倍长中线') as HTMLInputElement).checked).toBe(true);
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it('勾选知识点 + 模型后保存：body 带 knowledgePointIds 与 modelTags', async () => {
+    renderDrawer(q({ knowledgePoints: [{ id: 1, name: '一次函数' }] }));
+    const second = await screen.findByLabelText('知识点 二次函数') as HTMLInputElement;
+    fireEvent.click(second);
+    const model = screen.getByLabelText('几何综合 倍长中线') as HTMLInputElement;
+    fireEvent.click(model);
+    expect(saveButton()).toBeEnabled();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+      knowledgePointIds: [1, 2],
+      modelTags: [{ category: 'geometry_synthesis', model: 'median_doubling' }],
+      confirmedSource: true,
+    }));
+  });
+
+  it('取消全部模型标签后保存：传 modelTags: []（人工清空并锁定）', async () => {
+    renderDrawer(q({
+      knowledgePoints: [{ id: 1, name: '一次函数' }],
+      modelTags: [{
+        category: 'geometry_synthesis', categoryName: '几何综合',
+        model: 'median_doubling', modelName: '倍长中线', source: 'llm', confidence: 0.95,
+      }],
+    }));
+    const model = await screen.findByLabelText('几何综合 倍长中线') as HTMLInputElement;
+    fireEvent.click(model);
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+      modelTags: [],
+      confirmedSource: true,
+    }));
+  });
+
+  it('非数学不渲染中考模型区（后端返回空模型大类）', async () => {
+    tagOptionsMock.mockResolvedValueOnce({
+      knowledgePoints: [{ id: 1, name: '一次函数', parentKpId: null }],
+      modelTagCategories: [],
+    });
+    renderDrawer(q());
+    await screen.findByLabelText('知识点 一次函数');
+    expect(screen.queryByText('中考模型')).toBeNull();
   });
 });

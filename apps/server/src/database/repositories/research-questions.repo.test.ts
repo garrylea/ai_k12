@@ -121,6 +121,40 @@ describe('ResearchQuestionsRepository.updateWithAudit', () => {
     expect(conn.release).toHaveBeenCalledTimes(1);
   });
 
+  it('标签整体替换：删旧知识点/模型、插 manual 标签（confidence=1.00）并锁 model_tag_source=manual', async () => {
+    const conn = mkConn();
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+
+    await repo.updateWithAudit(9, {}, false, AUDIT, {
+      knowledgePointIds: [3, 5],
+      modelTags: [{
+        category: 'geometry_synthesis', categoryName: '几何综合',
+        model: 'median_doubling', modelName: '倍长中线',
+      }],
+    });
+
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.startsWith('DELETE FROM question_knowledge_points'))).toBe(true);
+    expect(sqls.some((s) => s.startsWith('INSERT INTO question_knowledge_points'))).toBe(true);
+    expect(sqls.some((s) => s.startsWith('DELETE FROM question_model_tags'))).toBe(true);
+    const insertTag = conn.execute.mock.calls.find((c) => String(c[0]).includes('INSERT INTO question_model_tags'));
+    expect(insertTag?.[1]).toEqual([
+      9, 'geometry_synthesis', '几何综合', 'median_doubling', '倍长中线',
+    ]);
+    expect(String(insertTag?.[0])).toContain("'manual'");
+    const lock = conn.execute.mock.calls.find((c) => String(c[0]).includes("model_tag_source = 'manual'"));
+    expect(lock).toBeTruthy();
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('只改标签时 fields 为空也允许写库（不再报无变更字段）', async () => {
+    const conn = mkConn();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    await repo.updateWithAudit(9, {}, false, AUDIT, { knowledgePointIds: [3] });
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
   it('UPDATE 本身失败 → 回滚、不写审计、不 commit', async () => {
     const conn = mkConn({
       execute: vi.fn().mockRejectedValue(new Error('db down')),

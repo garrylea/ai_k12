@@ -239,6 +239,8 @@ CREATE TABLE IF NOT EXISTS questions (
   content_hash CHAR(64) DEFAULT NULL,
   answer_verified TINYINT(1) NOT NULL DEFAULT 0,    -- 人工/AI 核验导入标记（answer_importer 置 1）
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  model_tagged_at DATETIME(3) DEFAULT NULL,         -- 数学中考模型标签已处理时间（含无标签结果）；NULL=未处理，增量筛选/重跑补齐用（2026-12-17）
+  model_tag_source VARCHAR(10) DEFAULT NULL,        -- llm|manual：model_tagged_at 来源；manual=人工改过，自动打标不得覆盖（2026-12-17）
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY idx_q_subject_type_diff (subject_id, type, difficulty),

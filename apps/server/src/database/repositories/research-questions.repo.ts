@@ -5,6 +5,7 @@ import { ContentAuditRepository, type AuditEntry } from './content-audit.repo.js
 /** 题目更正所需的最小行：题型 + 五字段 + 私有资料 + 核验标记 + 去重哈希（只比对，不更新）。 */
 export interface QuestionRow extends RowDataPacket {
   id: number;
+  subject_id: number;
   type: string;
   answer: string;
   answer_verified: number;
@@ -15,6 +16,18 @@ export interface QuestionRow extends RowDataPacket {
   approach: string | null;
   /** 私有资料（只属本题的补充语段）；共享资料在 material_url 指向的外置文档里 */
   material_text: string | null;
+}
+
+export interface QuestionTagChanges {
+  /** 传了就整体替换该题全部知识点关联（role='primary'）。 */
+  knowledgePointIds?: number[];
+  /** 传了就整体替换该题全部模型标签（写 source='manual'、confidence=1.00）。 */
+  modelTags?: Array<{
+    category: string;
+    categoryName: string;
+    model: string;
+    modelName: string;
+  }>;
 }
 
 /** 只用到 execute 的最小执行器接口（Pool 与 PoolConnection 都满足）。 */
@@ -38,12 +51,57 @@ export class ResearchQuestionsRepository {
 
   async findById(id: number): Promise<QuestionRow | null> {
     const [rows] = await this.pool.execute<QuestionRow[]>(
-      `SELECT id, type, answer, answer_verified, content_hash, content, options, explanation, approach,
+      `SELECT id, subject_id, type, answer, answer_verified, content_hash, content, options, explanation, approach,
               material_text
          FROM questions WHERE id = ?`,
       [id],
     );
     return rows[0] ?? null;
+  }
+
+  async findKnowledgePointIds(questionId: number): Promise<number[]> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT knowledge_point_id FROM question_knowledge_points
+        WHERE question_id = ? ORDER BY knowledge_point_id`,
+      [questionId],
+    );
+    return rows.map((r) => Number(r.knowledge_point_id));
+  }
+
+  async findModelTags(questionId: number): Promise<Array<{ category: string; model: string }>> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT category, model FROM question_model_tags
+        WHERE question_id = ? ORDER BY category, model`,
+      [questionId],
+    );
+    return rows.map((r) => ({ category: String(r.category), model: String(r.model ?? '') }));
+  }
+
+  /** 校验知识点 id 归属本题学科；返回其中合法命中的 id。 */
+  async findValidKnowledgePointIds(subjectId: number, ids: number[]): Promise<number[]> {
+    if (ids.length === 0) return [];
+    const ph = ids.map(() => '?').join(',');
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id FROM knowledge_points WHERE subject_id = ? AND id IN (${ph})`,
+      [subjectId, ...ids],
+    );
+    return rows.map((r) => Number(r.id));
+  }
+
+  /** 教研端知识点选项：该学科全部知识点（平铺返回，前端按 parentKpId 分层展示）。 */
+  async findKnowledgePointOptions(subjectId: number): Promise<
+    Array<{ id: number; name: string; parentKpId: number | null }>
+  > {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id, name, parent_kp_id FROM knowledge_points
+        WHERE subject_id = ? ORDER BY id`,
+      [subjectId],
+    );
+    return rows.map((r) => ({
+      id: Number(r.id),
+      name: String(r.name),
+      parentKpId: r.parent_kp_id == null ? null : Number(r.parent_kp_id),
+    }));
   }
 
   /** 反查该题所属任一试卷（审计 paper_id），无关联返回 null。 */
@@ -56,17 +114,20 @@ export class ResearchQuestionsRepository {
   }
 
   /**
-   * 单事务：UPDATE questions（按需置 answer_verified=1）→ 同 conn 写审计 → commit。
-   * 任一环节失败都 rollback 并原样抛出；conn 总是 release。
+   * 单事务：UPDATE questions（按需置 answer_verified=1）→ 知识点/模型标签整体替换 →
+   * 同 conn 写审计 → commit。任一环节失败都 rollback 并原样抛出；conn 总是 release。
    */
   async updateWithAudit(
     id: number,
     fields: Record<string, unknown>,
     markVerified: boolean,
     audit: AuditEntry,
+    tagChanges?: QuestionTagChanges,
   ): Promise<void> {
     const keys = Object.keys(fields);
-    if (keys.length === 0) {
+    const hasKp = tagChanges?.knowledgePointIds !== undefined;
+    const hasTags = tagChanges?.modelTags !== undefined;
+    if (keys.length === 0 && !hasKp && !hasTags) {
       throw new BadRequestException({ code: 1001, message: '无变更字段' });
     }
     const sets = keys.map((k) => `${k} = ?`).join(', ');
@@ -77,10 +138,41 @@ export class ResearchQuestionsRepository {
     const conn = await this.pool.getConnection();
     try {
       await conn.beginTransaction();
-      await conn.execute(
-        `UPDATE questions SET ${sets}${markVerified ? ', answer_verified = 1' : ''} WHERE id = ?`,
-        [...params, id],
-      );
+      if (keys.length > 0) {
+        await conn.execute(
+          `UPDATE questions SET ${sets}${markVerified ? ', answer_verified = 1' : ''} WHERE id = ?`,
+          [...params, id],
+        );
+      }
+      if (hasKp) {
+        const ids = [...new Set(tagChanges!.knowledgePointIds!)];
+        await conn.execute('DELETE FROM question_knowledge_points WHERE question_id = ?', [id]);
+        for (const kpId of ids) {
+          await conn.execute(
+            "INSERT INTO question_knowledge_points (question_id, knowledge_point_id, role) VALUES (?, ?, 'primary')",
+            [id, kpId],
+          );
+        }
+      }
+      if (hasTags) {
+        const tags = tagChanges!.modelTags!;
+        await conn.execute('DELETE FROM question_model_tags WHERE question_id = ?', [id]);
+        for (const t of tags) {
+          await conn.execute(
+            `INSERT INTO question_model_tags
+               (question_id, category, category_name, model, model_name, confidence, reason, source)
+             VALUES (?, ?, ?, ?, ?, 1.00, '人工标注', 'manual')`,
+            [id, t.category, t.categoryName, t.model, t.modelName],
+          );
+        }
+        // 人工改过（含清空全部标签）= 人工决定，置标记并锁住来源，自动打标不得覆盖。
+        await conn.execute(
+          `UPDATE questions SET model_tagged_at = CURRENT_TIMESTAMP(3),
+                  model_tag_source = 'manual', updated_at = updated_at
+            WHERE id = ?`,
+          [id],
+        );
+      }
       await this.audit.appendOnConnection(conn as Queryable, audit);
       await conn.commit();
     } catch (err) {

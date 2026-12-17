@@ -100,6 +100,9 @@ def _stub_stages(monkeypatch):
     # 板块映射要连库；编排单测只验证阶段顺序，不碰真实 DB
     monkeypatch.setattr(import_cli, "_paper_id_by_source", lambda cfg, rel: None)
     monkeypatch.setattr(import_cli, "_run_section_map", lambda argv: 0)
+    # 数学模型打标会连库/调 LLM；编排单测不触发
+    monkeypatch.setattr(import_cli, "_model_tags_entry",
+                        lambda args: (lambda argv=None: 0))
     return calls
 
 
@@ -145,6 +148,100 @@ def test_file_with_subject_narrows_candidates(monkeypatch):
     rc = import_cli.main(["--file", "202507 海淀", "--subject", "语文"])
     assert rc == 0
     assert len(calls) == 4
+
+
+def test_resolved_subject_is_math():
+    a = parse_args(["--subject", "数学"])
+    assert import_cli._resolved_subject_is_math(a) is True
+    a = parse_args(["--subject", "math"])
+    assert import_cli._resolved_subject_is_math(a) is True
+    a = parse_args(["--subject", "语文,数学"])
+    assert import_cli._resolved_subject_is_math(a) is True
+    a = parse_args(["--subject", "语文"])
+    assert import_cli._resolved_subject_is_math(a) is False
+    a = parse_args(["--subject", "物理"])
+    a._resolved_rel = "数学/初中/second/2026/X-试卷"
+    assert import_cli._resolved_subject_is_math(a) is True
+    a._resolved_rel = "语文/初中/second/2026/X-试卷"
+    assert import_cli._resolved_subject_is_math(a) is False
+    assert import_cli._resolved_subject_is_math(parse_args([])) is False
+
+
+def test_model_tags_entry_passes_paper_question_ids(monkeypatch):
+    seen = []
+    monkeypatch.setattr(import_cli.RefineryConfig, "from_env",
+                        classmethod(lambda cls: object()))
+    monkeypatch.setattr(import_cli, "_paper_question_ids_for_model_tags",
+                        lambda cfg, a: [11, 12])
+    monkeypatch.setattr(import_cli, "_run_model_tags",
+                        lambda argv: seen.append(argv) or 0)
+    a = parse_args(["--subject", "数学", "--model-tag-key", "local"])
+    assert import_cli._model_tags_entry(a)() == 0
+    assert seen == [[
+        "--question-id", "11", "--question-id", "12", "--model-key", "local",
+    ]]
+
+
+def test_model_tags_entry_skips_when_no_untagged_questions(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(import_cli.RefineryConfig, "from_env",
+                        classmethod(lambda cls: object()))
+    monkeypatch.setattr(import_cli, "_paper_question_ids_for_model_tags",
+                        lambda cfg, a: [])
+    monkeypatch.setattr(import_cli, "_run_model_tags",
+                        lambda argv: seen.append(argv) or 0)
+    a = parse_args(["--subject", "数学"])
+    assert import_cli._model_tags_entry(a)() == 0
+    assert seen == []
+    assert "没有待打标的初中数学题" in capsys.readouterr().out
+
+
+def test_model_tags_entry_failure_does_not_block_import(monkeypatch, capsys):
+    monkeypatch.setattr(import_cli.RefineryConfig, "from_env",
+                        classmethod(lambda cls: object()))
+    monkeypatch.setattr(import_cli, "_paper_question_ids_for_model_tags",
+                        lambda cfg, a: [11])
+
+    def boom(argv):
+        raise RuntimeError("qwen 401")
+
+    monkeypatch.setattr(import_cli, "_run_model_tags", boom)
+    a = parse_args(["--subject", "数学"])
+    assert import_cli._model_tags_entry(a)() == 0
+    out = capsys.readouterr().out
+    assert "[WARN]" in out and "label_model_tags.py" in out
+
+
+def test_math_import_runs_model_tags_after_db_loader(monkeypatch):
+    calls = []
+    for name in ("convert_main", "extract_main", "publish_main", "db_loader_main"):
+        monkeypatch.setattr(import_cli, name, lambda argv, n=name: calls.append(n))
+    monkeypatch.setattr(import_cli, "paper_meta_main", lambda argv: 0)
+    monkeypatch.setattr(import_cli, "answers_backfill", lambda *a, **k: None)
+    monkeypatch.setattr(
+        import_cli, "_model_tags_entry",
+        lambda args: (lambda argv=None: calls.append("model_tags") or 0),
+    )
+    assert import_cli.main(["--subject", "数学", "--skip-review"]) == 0
+    assert calls == [
+        "convert_main", "extract_main", "publish_main", "db_loader_main",
+        "model_tags",
+    ]
+
+
+def test_math_import_model_tags_can_be_skipped(monkeypatch):
+    calls = []
+    for name in ("convert_main", "extract_main", "publish_main", "db_loader_main"):
+        monkeypatch.setattr(import_cli, name, lambda argv, n=name: calls.append(n))
+    monkeypatch.setattr(import_cli, "paper_meta_main", lambda argv: 0)
+    monkeypatch.setattr(import_cli, "answers_backfill", lambda *a, **k: None)
+    monkeypatch.setattr(
+        import_cli, "_model_tags_entry",
+        lambda args: (lambda argv=None: calls.append("model_tags") or 0),
+    )
+    assert import_cli.main(
+        ["--subject", "数学", "--skip-review", "--skip-model-tags"]) == 0
+    assert "model_tags" not in calls
 
 
 def test_resolved_subject_is_chinese():
@@ -462,6 +559,9 @@ def _stub_all(monkeypatch):
         import_cli, "answers_backfill",
         lambda cfg, scope, **kw: calls.append(("answers", kw)),
     )
+    # 数学模型打标会连库/调 LLM；非专门测它的用例不触发
+    monkeypatch.setattr(import_cli, "_model_tags_entry",
+                        lambda args: (lambda argv=None: 0))
     return calls
 
 

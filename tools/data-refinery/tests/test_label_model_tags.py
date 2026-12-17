@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from label_model_tags import (
-    ModelConfig, label_one, parse_tags_response, write_tags,
+    ModelConfig, build_question_where, label_one, parse_tags_response,
+    write_tags,
 )
 from model_tags import Tag, normalize_base_url
 
@@ -124,7 +125,7 @@ def test_write_tags_deletes_llm_rows_then_inserts_and_commits():
     write_tags(conn, 42, [Tag("geometry_synthesis", "median_doubling", 0.9, "倍长构造")])
 
     assert [entry[0] for entry in conn.log] == [
-        "begin", "execute", "executemany", "commit"]
+        "begin", "execute", "executemany", "execute", "commit"]
 
     _, delete_sql, delete_params = conn.log[1]
     assert "DELETE FROM question_model_tags" in delete_sql
@@ -138,13 +139,36 @@ def test_write_tags_deletes_llm_rows_then_inserts_and_commits():
          "median_doubling", "倍长中线", 0.9, "倍长构造"),
     ]
 
+    _, mark_sql, mark_params = conn.log[3]
+    assert "UPDATE questions SET model_tagged_at" in mark_sql
+    assert "model_tag_source='llm'" in mark_sql
+    assert mark_params == (42,)
+
 
 def test_write_tags_skips_insert_for_empty_tags():
     conn = _FakeConn()
     write_tags(conn, 43, [])
 
-    assert [entry[0] for entry in conn.log] == ["begin", "execute", "commit"]
-    assert conn.log[2] == ("commit",)
+    assert [entry[0] for entry in conn.log] == [
+        "begin", "execute", "execute", "commit"]
+    # 空结果也必须置已处理标记，否则每次增量都会重调 LLM
+    assert "UPDATE questions SET model_tagged_at" in conn.log[2][1]
+    assert conn.log[3] == ("commit",)
+
+
+def test_build_question_where_default_only_untagged():
+    where, params = build_question_where(None, only_untagged=True)
+    assert "q.model_tagged_at IS NULL" in where
+    assert params == [1]
+
+    where_all, _ = build_question_where(None, only_untagged=False)
+    assert "q.model_tagged_at IS NULL" not in where_all
+
+
+def test_build_question_where_restricts_question_ids():
+    where, params = build_question_where([7, 8], only_untagged=True)
+    assert "q.id IN (%s,%s)" in where
+    assert params == [1, 7, 8]
 
 
 def test_write_tags_rolls_back_when_insert_fails():
@@ -160,3 +184,10 @@ def test_write_tags_rolls_back_when_insert_fails():
 def test_model_config_repr_hides_api_key():
     cfg = ModelConfig("qwen", "qwen-max", "https://x/v1", "sk-secret")
     assert "sk-secret" not in repr(cfg)
+
+
+def test_build_question_where_never_touches_manual_edited():
+    # 人工改过（含人工清空）的题：增量与 --all 都必须排除
+    where, _ = build_question_where(None, only_untagged=False)
+    assert "COALESCE(q.model_tag_source, '') <> 'manual'" in where
+    assert any("qmt_manual.source = 'manual'" in w for w in where)

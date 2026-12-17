@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
-import { ResearchQuestionsService, UpdateQuestionSchema, parseBody } from './research-questions.service.js';
+import {
+  ResearchQuestionsService, UpdateQuestionSchema, normalizeManualModelTags, parseBody,
+} from './research-questions.service.js';
 
 const USER = { sub: 7, role: 'researcher', name: '教研员' } as any;
 
 function fullRow(over: Record<string, unknown> = {}) {
   return {
     id: 9,
+    subject_id: 1,
     type: 'choice',
     answer: 'D',
     answer_verified: 0,
@@ -336,6 +339,154 @@ describe('ResearchQuestionsService.update', () => {
   });
 });
 
+describe('ResearchQuestionsService.update 标签编辑', () => {
+  function tagRepo(over: Record<string, any> = {}) {
+    return mkRepo({
+      findValidKnowledgePointIds: vi.fn().mockResolvedValue([3, 5]),
+      findKnowledgePointIds: vi.fn().mockResolvedValue([3]),
+      findModelTags: vi.fn().mockResolvedValue([]),
+      ...over,
+    });
+  }
+
+  it('只改知识点：整体替换并记审计前后值，不置 answer_verified', async () => {
+    const repo = tagRepo();
+    const { svc } = mkSvc(repo);
+    const res = await svc.update(9, { knowledgePointIds: [5, 3], confirmedSource: true }, USER);
+
+    const [id, fields, markVerified, audit, tagChanges] =
+      repo.updateWithAudit.mock.calls[0] as any[];
+    expect(id).toBe(9);
+    expect(fields).toEqual({});
+    expect(markVerified).toBe(false);
+    expect(tagChanges).toEqual({ knowledgePointIds: [3, 5] });
+    expect(audit.beforeJson).toEqual({ knowledgePointIds: [3] });
+    expect(audit.afterJson).toEqual({ knowledgePointIds: [3, 5] });
+    expect(res.changedFields).toEqual(['knowledgePointIds']);
+    expect(res.question.answerVerified).toBe(false);
+  });
+
+  it('知识点不属于本学科 → 400/1001', async () => {
+    const repo = tagRepo({ findValidKnowledgePointIds: vi.fn().mockResolvedValue([3]) });
+    const { svc } = mkSvc(repo);
+    await expect(svc.update(9, { knowledgePointIds: [3, 5], confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 400, response: { code: 1001 } });
+  });
+
+  it('知识点重复 → 400/1001', async () => {
+    const { svc } = mkSvc(tagRepo());
+    await expect(svc.update(9, { knowledgePointIds: [3, 3], confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('只改模型标签：写 tagChanges.modelTags，confidence/名称由 service 归一', async () => {
+    const repo = tagRepo({ findModelTags: vi.fn().mockResolvedValue([]) });
+    const { svc } = mkSvc(repo);
+    const res = await svc.update(9, {
+      modelTags: [{ category: 'geometry_synthesis', model: 'median_doubling' }],
+      confirmedSource: true,
+    }, USER);
+
+    expect(repo.updateWithAudit).toHaveBeenCalledWith(9, {}, false, expect.anything(), {
+      modelTags: [{
+        category: 'geometry_synthesis',
+        categoryName: '几何综合',
+        model: 'median_doubling',
+        modelName: '倍长中线',
+      }],
+    });
+    expect(res.changedFields).toEqual(['modelTags']);
+    expect(res.question.modelTags).toEqual([
+      { category: 'geometry_synthesis', model: 'median_doubling' },
+    ]);
+  });
+
+  it('人工清空模型标签（[]）也走整体替换并进入审计', async () => {
+    const repo = tagRepo({
+      findModelTags: vi.fn().mockResolvedValue([{ category: 'extremum', model: 'hu_bu_gui' }]),
+    });
+    const { svc } = mkSvc(repo);
+    await svc.update(9, { modelTags: [], confirmedSource: true }, USER);
+
+    const tagChanges = repo.updateWithAudit.mock.calls[0][4];
+    expect(tagChanges).toEqual({ modelTags: [] });
+    const audit = repo.updateWithAudit.mock.calls[0][3];
+    expect(audit.beforeJson.modelTags).toEqual([{ category: 'extremum', model: 'hu_bu_gui' }]);
+    expect(audit.afterJson.modelTags).toEqual([]);
+  });
+
+  it('非数学题改模型标签 → 400/1001', async () => {
+    const repo = tagRepo({ findById: vi.fn().mockResolvedValue(fullRow({ subject_id: 2 })) });
+    const { svc } = mkSvc(repo);
+    await expect(svc.update(9, {
+      modelTags: [{ category: 'geometry_synthesis', model: 'median_doubling' }],
+      confirmedSource: true,
+    }, USER)).rejects.toMatchObject({ status: 400, response: { code: 1001 } });
+  });
+
+  it('标签与旧值相同 → 400/1001（不产生空 PATCH）', async () => {
+    const repo = tagRepo({
+      findModelTags: vi.fn().mockResolvedValue([
+        { category: 'geometry_synthesis', model: 'median_doubling' },
+      ]),
+    });
+    const { svc } = mkSvc(repo);
+    await expect(svc.update(9, {
+      modelTags: [{ category: 'geometry_synthesis', model: 'median_doubling' }],
+      confirmedSource: true,
+    }, USER)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('tagOptions：数学给知识点 + 模型大类；非数学模型大类为空', async () => {
+    const repo = mkRepo({
+      findKnowledgePointOptions: vi.fn().mockResolvedValue([
+        { id: 1, name: '集合', parentKpId: null },
+      ]),
+    });
+    const { svc } = mkSvc(repo);
+    const math = await svc.tagOptions(1);
+    expect(math.knowledgePoints).toEqual([{ id: 1, name: '集合', parentKpId: null }]);
+    expect(math.modelTagCategories.length).toBe(8);
+    expect(math.modelTagCategories[0].category).toBe('new_definition');
+    const chinese = await svc.tagOptions(2);
+    expect(chinese.modelTagCategories).toEqual([]);
+    await expect(svc.tagOptions(0)).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('normalizeManualModelTags', () => {
+  it('模型驱动类必须给具体模型', () => {
+    expect(() => normalizeManualModelTags([
+      { category: 'geometry_synthesis', model: '' },
+    ])).toThrow(BadRequestException);
+  });
+
+  it('未知大类 / 跨类模型 → 400', () => {
+    expect(() => normalizeManualModelTags([
+      { category: 'unknown', model: '' },
+    ])).toThrow(BadRequestException);
+    expect(() => normalizeManualModelTags([
+      { category: 'circle_synthesis', model: 'median_doubling' },
+    ])).toThrow(BadRequestException);
+  });
+
+  it('最多 2 个大类', () => {
+    expect(() => normalizeManualModelTags([
+      { category: 'new_definition', model: 'algebra_new_definition' },
+      { category: 'function_graph', model: 'basic_graphs' },
+      { category: 'stats_probability', model: 'variance' },
+    ])).toThrow(BadRequestException);
+  });
+
+  it('同一大类同时给仅大类和具体模型时丢掉仅大类行', () => {
+    const out = normalizeManualModelTags([
+      { category: 'stats_probability', model: '' },
+      { category: 'stats_probability', model: 'variance' },
+    ]);
+    expect(out.map((t) => t.model)).toEqual(['variance']);
+  });
+});
+
 describe('UpdateQuestionSchema (parseBody)', () => {
   it('type 只收题库白名单', () => {
     expect(parseBody(UpdateQuestionSchema, { type: 'short_answer', confirmedSource: true }).type)
@@ -374,5 +525,21 @@ describe('UpdateQuestionSchema (parseBody)', () => {
     const options = Array.from({ length: 11 }, (_, i) => ({ label: String(i), text: 'x' }));
     expect(() => parseBody(UpdateQuestionSchema, { options, confirmedSource: true }))
       .toThrow(BadRequestException);
+  });
+
+  it('knowledgePointIds 限 1-3 个正整数；modelTags 最多 3 条', () => {
+    expect(parseBody(UpdateQuestionSchema, {
+      knowledgePointIds: [1, 2, 3], confirmedSource: true,
+    }).knowledgePointIds).toEqual([1, 2, 3]);
+    expect(() => parseBody(UpdateQuestionSchema, {
+      knowledgePointIds: [], confirmedSource: true,
+    })).toThrow(BadRequestException);
+    expect(() => parseBody(UpdateQuestionSchema, {
+      knowledgePointIds: [1, 2, 3, 4], confirmedSource: true,
+    })).toThrow(BadRequestException);
+    expect(() => parseBody(UpdateQuestionSchema, {
+      modelTags: Array.from({ length: 4 }, () => ({ category: 'application', model: '' })),
+      confirmedSource: true,
+    })).toThrow(BadRequestException);
   });
 });

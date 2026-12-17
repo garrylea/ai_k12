@@ -1209,6 +1209,25 @@ export interface ResearchQuestionDetail {
   materialText: string | null;
   answerVerified: boolean;
   isActive: boolean;
+  knowledgePoints: Array<{ id: number; name: string }>;
+  modelTags: Array<{
+    category: string;
+    categoryName: string;
+    model: string;
+    modelName: string;
+    source: string;
+    confidence: number;
+  }>;
+}
+
+export interface ResearchTagOptions {
+  knowledgePoints: Array<{ id: number; name: string; parentKpId: number | null }>;
+  modelTagCategories: Array<{
+    category: string;
+    categoryName: string;
+    modelDriven: boolean;
+    models: Array<{ model: string; modelName: string }>;
+  }>;
 }
 
 export interface ResearchPaperDetailResult {
@@ -1277,6 +1296,12 @@ export function getResearchPaper(id: number): Promise<ResearchPaperDetailResult>
   return fetchApi(`/research/papers/${id}`);
 }
 
+/** 教研编辑抽屉可选项：本学科知识点 + 数学模型大类/模型。 */
+export function getResearchTagOptions(subjectId: number): Promise<ResearchTagOptions> {
+  const qs = new URLSearchParams({ subjectId: String(subjectId) });
+  return fetchApi(`/research/questions/tag-options?${qs.toString()}`);
+}
+
 /** 改试卷名称：只改 title；无实际变更时后端返回 1001。 */
 export function renameResearchPaper(id: number, title: string): Promise<{ id: number; title: string }> {
   return fetchApi(`/research/papers/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) });
@@ -1290,7 +1315,7 @@ export function deleteResearchPaper(id: number): Promise<ResearchPaperDeleteResu
   return fetchApi(`/research/papers/${id}`, { method: 'DELETE' });
 }
 
-/** 题目可编辑字段更正：题型 + 五字段；confirmedSource 必须由调用方显式确认；无变更字段时后端返回 1001。 */
+/** 题目可编辑字段更正：题型 + 五字段 + 知识点/中考模型；confirmedSource 必须由调用方显式确认；无变更字段时后端返回 1001。 */
 export function updateResearchQuestion(id: number, body: {
   /** 补正管线误判的题型（如 short_answer 被识别成 true_false）。 */
   type?: string;
@@ -1302,6 +1327,10 @@ export function updateResearchQuestion(id: number, body: {
   approach?: string;
   /** 私有资料（只属本题的补充语段）。不传 = 保持原值；null = 清空。 */
   materialText?: string | null;
+  /** 1–3 个本学科知识点 id；不传 = 保持原值。 */
+  knowledgePointIds?: number[];
+  /** 中考模型（仅数学）；不传 = 保持原值；[] = 清空并锁定人工决定。 */
+  modelTags?: Array<{ category: string; model: string }>;
   confirmedSource: true;
   note?: string;
 }): Promise<ResearchQuestionUpdateResult> {

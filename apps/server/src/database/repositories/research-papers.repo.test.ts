@@ -83,6 +83,29 @@ describe('ResearchPapersRepository.findPaperDetail', () => {
     expect(questionSql).toContain('q.material_url');
     expect(questionSql).toContain('q.material_text');
   });
+
+  it('按题批量附带知识点与模型标签（避免 N+1）', async () => {
+    const pool = {
+      execute: vi.fn()
+        .mockResolvedValueOnce([[{ id: 1, title: '卷A' }], []])
+        .mockResolvedValueOnce([[{ id: 9, question_no: 1 }], []])
+        .mockResolvedValueOnce([[
+          { question_id: 9, id: 3, name: '一次函数' },
+        ], []])
+        .mockResolvedValueOnce([[
+          {
+            question_id: 9, category: 'geometry_synthesis', category_name: '几何综合',
+            model: 'median_doubling', model_name: '倍长中线', source: 'manual', confidence: '1.00',
+          },
+        ], []]),
+    };
+    const repo = mkRepo(pool);
+    const out = await repo.findPaperDetail(1);
+    expect(out?.questions[0].knowledge_points).toEqual([{ id: 3, name: '一次函数' }]);
+    expect((out?.questions[0].model_tags as any[])[0].model).toBe('median_doubling');
+    expect(String(pool.execute.mock.calls[2][0])).toContain('question_knowledge_points');
+    expect(String(pool.execute.mock.calls[3][0])).toContain('question_model_tags');
+  });
 });
 
 describe('ResearchPapersRepository.countImpact', () => {

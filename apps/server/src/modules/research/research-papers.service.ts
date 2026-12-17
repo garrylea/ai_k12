@@ -54,6 +54,20 @@ export interface AdminPaperDeletePreview extends PaperImpact {
   subjectName: string;
 }
 
+export interface ResearchQuestionKnowledgePoint {
+  id: number;
+  name: string;
+}
+
+export interface ResearchQuestionModelTag {
+  category: string;
+  categoryName: string;
+  model: string;
+  modelName: string;
+  source: string;
+  confidence: number;
+}
+
 /** 教研端试卷详情：题目五字段给当前原值（与学生端相反，不剥离 answer/explanation/approach）。 */
 export interface ResearchQuestionDetail {
   id: number;
@@ -73,6 +87,8 @@ export interface ResearchQuestionDetail {
   materialText: string | null;
   answerVerified: boolean;
   isActive: boolean;
+  knowledgePoints: ResearchQuestionKnowledgePoint[];
+  modelTags: ResearchQuestionModelTag[];
 }
 
 export interface ResearchPaperDetailResult {
@@ -120,6 +136,22 @@ function toQuestionDetail(row: Record<string, unknown>): ResearchQuestionDetail 
     materialText: nullableStr(row.material_text),
     answerVerified: Number(row.answer_verified) === 1,
     isActive: Number(row.is_active) === 1,
+    knowledgePoints: Array.isArray(row.knowledge_points)
+      ? (row.knowledge_points as Array<Record<string, unknown>>).map((p) => ({
+        id: Number(p.id),
+        name: String(p.name ?? ''),
+      }))
+      : [],
+    modelTags: Array.isArray(row.model_tags)
+      ? (row.model_tags as Array<Record<string, unknown>>).map((t) => ({
+        category: String(t.category ?? ''),
+        categoryName: String(t.category_name ?? ''),
+        model: String(t.model ?? ''),
+        modelName: String(t.model_name ?? ''),
+        source: String(t.source ?? 'llm'),
+        confidence: Number(t.confidence ?? 0),
+      }))
+      : [],
   };
 }
 

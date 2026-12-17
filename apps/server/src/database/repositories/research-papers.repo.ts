@@ -216,6 +216,40 @@ export class ResearchPapersRepository {
          FROM paper_questions pq JOIN questions q ON q.id = pq.question_id
         WHERE pq.paper_id = ? ORDER BY pq.question_no, q.sub_no`, [paperId],
     );
+    if (rows.length > 0) {
+      const ids = rows.map((r) => Number(r.id));
+      const ph = ids.map(() => '?').join(',');
+      const [kpRows] = await this.pool.execute<RowDataPacket[]>(
+        `SELECT qkp.question_id, kp.id, kp.name
+           FROM question_knowledge_points qkp
+           JOIN knowledge_points kp ON kp.id = qkp.knowledge_point_id
+          WHERE qkp.question_id IN (${ph})
+          ORDER BY kp.id`, ids,
+      );
+      const [tagRows] = await this.pool.execute<RowDataPacket[]>(
+        `SELECT question_id, category, category_name, model, model_name, source, confidence
+           FROM question_model_tags
+          WHERE question_id IN (${ph})
+          ORDER BY category, model`, ids,
+      );
+      const kpByQ = new Map<number, Array<Record<string, unknown>>>();
+      for (const r of kpRows) {
+        const qid = Number(r.question_id);
+        if (!kpByQ.has(qid)) kpByQ.set(qid, []);
+        kpByQ.get(qid)!.push({ id: Number(r.id), name: String(r.name ?? '') });
+      }
+      const tagByQ = new Map<number, Array<Record<string, unknown>>>();
+      for (const r of tagRows) {
+        const qid = Number(r.question_id);
+        if (!tagByQ.has(qid)) tagByQ.set(qid, []);
+        tagByQ.get(qid)!.push(r);
+      }
+      for (const r of rows) {
+        const qid = Number(r.id);
+        r.knowledge_points = kpByQ.get(qid) ?? [];
+        r.model_tags = tagByQ.get(qid) ?? [];
+      }
+    }
     return { paper: paperRows[0], questions: rows };
   }
 

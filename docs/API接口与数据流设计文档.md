@@ -945,18 +945,19 @@ SSE 事件（HTTP 恒为 **200**；`data: {json}\n\n`）：
 | 方法 | 路径 | 说明 | 阶段 |
 |---|---|---|---|
 | GET | `/api/research/papers` | 试卷列表（迁移） | MVP |
-| GET | `/api/research/papers/{id}` | 试卷详情 + 题目五字段当前值 + 材料字段（新增） | MVP |
+| GET | `/api/research/papers/{id}` | 试卷详情 + 题目五字段当前值 + 材料字段 + 知识点/模型标签（新增） | MVP |
 | PATCH | `/api/research/papers/{id}` | 修改试卷名称（新增） | MVP |
 | GET | `/api/research/papers/{id}/delete-preview` | 删除影响面预览（迁移，只读） | MVP |
 | DELETE | `/api/research/papers/{id}` | 删除套卷 + 图片清理（迁移） | MVP |
-| PATCH | `/api/research/questions/{id}` | 题目可编辑字段纠错（题型 + 五字段 + 私有资料，新增，核心） | MVP |
+| GET | `/api/research/questions/tag-options` | 教研编辑抽屉可选项：本学科知识点 + 数学模型大类/模型（新增） | MVP |
+| PATCH | `/api/research/questions/{id}` | 题目可编辑字段纠错（题型 + 五字段 + 私有资料 + 知识点/中考模型，新增，核心） | MVP |
 | PUT | `/api/research/materials` | 修改共享资料（外置文章文档，new doc_key + 同卷共享题同步，新增） | MVP |
 | GET | `/api/research/audit` | 内容审计日志（新增） | MVP |
 | POST | `/api/research/images` | 上传教研图片（新增，multipart） | MVP |
 | DELETE | `/api/research/images` | 取消编辑时清理未引用图片（新增） | MVP |
 | POST | `/api/research/images/gc` | 孤儿图片 GC 兜底（新增） | MVP |
 
-题目可编辑字段 = `type`（题型）/ `answer`（答案）/ `content`（题干）/ `options`（选项）/ `explanation`（解析）/ `approach`（思路）/ `materialText`（私有资料）。`type` 用于补正数据管线误判的题型（如 `short_answer` 被识别成 `true_false`），只收 `choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`。**材料分两类，语义不可混**：共享资料 = 多题共用的文章（`material_url` 外置文档，只有 `PUT /api/research/materials` 能改）；私有资料 = 只属本题的补充语段（`material_text`，只由本题 `PATCH` 改）。两者可同时存在。详情/纠错接口只涉及这些可编辑字段与材料字段，不查、不返回任何其它历史或页面位置字段。
+题目可编辑字段 = `type`（题型）/ `answer`（答案）/ `content`（题干）/ `options`（选项）/ `explanation`（解析）/ `approach`（思路）/ `materialText`（私有资料）/ `knowledgePointIds`（知识点）/ `modelTags`（中考模型，仅数学）。`type` 用于补正数据管线误判的题型（如 `short_answer` 被识别成 `true_false`），只收 `choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`。**材料分两类，语义不可混**：共享资料 = 多题共用的文章（`material_url` 外置文档，只有 `PUT /api/research/materials` 能改）；私有资料 = 只属本题的补充语段（`material_text`，只由本题 `PATCH` 改）。两者可同时存在。详情/纠错接口只涉及这些可编辑字段与材料字段，不查、不返回任何其它历史或页面位置字段。**标签口径（2026-12-17）**：人工改 `knowledgePointIds` 整体替换 `question_knowledge_points`（`role='primary'`），只影响之后判题写掌握度与专项选题，不回改已有 `student_knowledge_mastery`/错题/历史作答；人工改 `modelTags` 整体替换 `question_model_tags`（`source='manual'`、`confidence=1.00`、`reason='人工标注'`；`[]` = 人工清空全部并锁定），并置 `questions.model_tagged_at` + `model_tag_source='manual'`，自动打标脚本（增量与 `--all`）均跳过人工改过的题。
 
 **1. `GET /api/research/papers`（迁移）**
 
@@ -964,7 +965,7 @@ Query（zod 校验，空串视为未填）：`subjectId?`（正整数）/ `year?
 
 **2. `GET /api/research/papers/{id}`（新增）**
 
-路径参数 `id` 必须正整数 → 1001；卷不存在 → 404。查 `exam_papers JOIN subjects` 取试卷元信息；查 `paper_questions JOIN questions ORDER BY question_no`，取五字段原值 + `type/difficulty/full_score/source/source_year/answer_verified/is_active`。**与学生端相反，`answer/explanation/approach` 不剥离**——教研必须看到当前值。选项经 `parse-options.util.ts` 解析但保留可编辑结构（剥离 `isCorrect`）。返回 `{paper: {...}, questions: [{id, questionNo, type, content, options, answer, explanation, approach, source, sourceYear, materialUrl, materialText, answerVerified, isActive}]}`（题目单元只含以上字段；`materialUrl/materialText` 为 2026-12-10 新增——教研共享材料编辑的数据前提）。错误：1001、1003、1005、404。
+路径参数 `id` 必须正整数 → 1001；卷不存在 → 404。查 `exam_papers JOIN subjects` 取试卷元信息；查 `paper_questions JOIN questions ORDER BY question_no`，取五字段原值 + `type/difficulty/full_score/source/source_year/answer_verified/is_active`；再按题 id 批量查 `question_knowledge_points JOIN knowledge_points`（`knowledgePoints:[{id,name}]`）与 `question_model_tags`（`modelTags:[{category,categoryName,model,modelName,source,confidence}]`）。**与学生端相反，`answer/explanation/approach` 不剥离**——教研必须看到当前值。选项经 `parse-options.util.ts` 解析但保留可编辑结构（剥离 `isCorrect`）。返回 `{paper: {...}, questions: [{id, questionNo, type, content, options, answer, explanation, approach, source, sourceYear, materialUrl, materialText, answerVerified, isActive, knowledgePoints, modelTags}]}`（题目单元只含以上字段；`materialUrl/materialText` 为 2026-12-10 新增——教研共享材料编辑的数据前提；`knowledgePoints/modelTags` 为 2026-12-17 新增）。错误：1001、1003、1005、404。
 
 **2.1 `PATCH /api/research/papers/{id}`（新增，改名）**
 
@@ -980,11 +981,13 @@ Body（zod）：`title`（去首尾空格后 1–200 字，对齐 `exam_papers.t
 
 **5. `PATCH /api/research/questions/{id}`（新增，核心）**
 
-Body（zod）：`type?`（`choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`，用于补正管线误判的题型）/ `answer?`（非空字符串，≤20000）/ `content?`（非空，≤20000）/ `options?`（`[{label:string,text:string}]`，长度 ≤10，透传前剥 `isCorrect`；**可为 null = 显式清空选项**，填空/简答/证明等无选项题保持 null 不被重写；未传 = 保持原值）/ `explanation?`（允许空串=清空，≤20000）/ `approach?`（允许空串，≤20000；出现 `![...](...)` 必须以 `/uploads/`、`http(s)://`、`data:` 开头，禁止相对路径图）/ `materialText?`（私有资料，≤20000；**null 或全空白 = 清空地**，未传 = 保持原值）/ `confirmedSource`（**必须为 true**，否则 1001）/ `note?`（≤255，写审计）。
+Body（zod）：`type?`（`choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation`，用于补正管线误判的题型）/ `answer?`（非空字符串，≤20000）/ `content?`（非空，≤20000）/ `options?`（`[{label:string,text:string}]`，长度 ≤10，透传前剥 `isCorrect`；**可为 null = 显式清空选项**，填空/简答/证明等无选项题保持 null 不被重写；未传 = 保持原值）/ `explanation?`（允许空串=清空，≤20000）/ `approach?`（允许空串，≤20000；出现 `![...](...)` 必须以 `/uploads/`、`http(s)://`、`data:` 开头，禁止相对路径图）/ `materialText?`（私有资料，≤20000；**null 或全空白 = 清空地**，未传 = 保持原值）/ `knowledgePointIds?`（1–3 个不重复正整数，必须属于本题学科；传了即整体替换 primary 关联；未传 = 保持原值）/ `modelTags?`（`[{category,model}]`，最多 3 条；仅数学题可传；枚举白名单校验、模型驱动类（几何综合/圆综/最值问题）必须给具体模型、最多 2 大类；同一大类同时给仅大类与具体模型时丢仅大类行；`[]` = 清空全部并锁定人工决定）/ `confirmedSource`（**必须为 true**，否则 1001）/ `note?`（≤255，写审计）。
 
-逐步逻辑：① 校验 body；字段全缺省或无实际变更 → 400/1001。② 事务内按 id 查 `questions`（不存在 → 404）。③ 记录 `before`（仅本次涉及的字段旧值；`options` 快照记 parse 后的数组/null，与 after 同形状）。④ `UPDATE questions SET <changed fields>, answer_verified=1 WHERE id=?`——`options` 显式传 null 时写 SQL NULL（不是字符串 `"null"`）；`materialText` 同理写 `material_text = NULL`；**不更新 `content_hash`**，`updated_at` 由列级 `ON UPDATE` 自动维护；`answer_verified=1` **只在本次改了 `answer` 时置位**，只改题型/解析/思路/题干/选项/私有资料则保持原值（避免把管线导入未核验的题误标为已核验）。⑤ 计算图片差集：旧（五字段 + 私有资料）URL − 新（五字段 + 私有资料）URL = 待清理 research 图列表。⑥ 写 `content_audit_logs`：`action='question.update'`, `target_type='question'`, `target_id=id`, `paper_id`（由 `:id` 反查任一 `paper_questions`，无则 null）, `before_json/after_json`（只含变更字段，`materialText` 键名落 `material_text`）, `note`；审计失败 → 整个操作回滚。⑦ 提交事务，commit 后删磁盘文件。返回 `{question: {id, <changed fields 新值>, answerVerified: <本次改了 answer 则为 true，否则保持原值>}, changedFields: string[], deletedImages: number}`。**私有资料只属本题**：不同步同卷其它题，也不触碰 `material_url` / `content_hash`。
+逐步逻辑：① 校验 body；字段全缺省或无实际变更 → 400/1001。② 事务内按 id 查 `questions`（不存在 → 404）。③ 记录 `before`（仅本次涉及的字段旧值；`options` 快照记 parse 后的数组/null，与 after 同形状；`knowledgePointIds` 记旧 id 列表；`modelTags` 记旧 `[{category,model}]`）。④ 单事务写库：有正文字段变更时 `UPDATE questions SET <changed fields>, answer_verified=1 WHERE id=?`——`options` 显式传 null 时写 SQL NULL（不是字符串 `"null"`）；`materialText` 同理写 `material_text = NULL`；**不更新 `content_hash`**，`updated_at` 由列级 `ON UPDATE` 自动维护；`answer_verified=1` **只在本次改了 `answer` 时置位**，只改题型/解析/思路/题干/选项/私有资料/标签则保持原值。`knowledgePointIds` 变更：`DELETE FROM question_knowledge_points WHERE question_id=?` 后逐条 `INSERT ... role='primary'`。`modelTags` 变更：`DELETE FROM question_model_tags WHERE question_id=?` 后逐条插入 `source='manual'`、`confidence=1.00`、`reason='人工标注'`，并 `UPDATE questions SET model_tagged_at=CURRENT_TIMESTAMP(3), model_tag_source='manual', updated_at=updated_at`（即使清空为 `[]` 也置标记，锁住人工决定）。⑤ 计算图片差集：旧（五字段 + 私有资料）URL − 新（五字段 + 私有资料）URL = 待清理 research 图列表。⑥ 写 `content_audit_logs`：`action='question.update'`, `target_type='question'`, `target_id=id`, `paper_id`（由 `:id` 反查任一 `paper_questions`，无则 null）, `before_json/after_json`（只含变更字段，`materialText` 键名落 `material_text`，标签键名 `knowledgePointIds` / `modelTags`）, `note`；审计失败 → 整个操作回滚。⑦ 提交事务，commit 后删磁盘文件。返回 `{question: {id, <changed fields 新值>, knowledgePointIds?, modelTags?, answerVerified: <本次改了 answer 则为 true，否则保持原值>}, changedFields: string[], deletedImages: number}`。**私有资料只属本题**：不同步同卷其它题，也不触碰 `material_url` / `content_hash`。**人工模型标签保护**：`question_model_tags` 人工行 `confidence=1.00`（满足模型专项 `>=0.70` 查询门槛）；自动打标 `label_model_tags.py` 对 `model_tag_source='manual'` 或已有 `source='manual'` 行的题在默认增量与 `--all` 下都跳过。
 
-边界：并发两人同改一题 → 后写覆盖先写（本期不做乐观锁，靠审计追溯）；图片差集只对 `source='research'` 的 URL 生效。**不回填**：不写学生作答/错题本/积分/掌握度。
+**5.0.1 `GET /api/research/questions/tag-options`（新增，2026-12-17）**
+
+Query：`subjectId`（正整数，必填；非法 → 400/1001）。返回 `{knowledgePoints: [{id, name, parentKpId}], modelTagCategories: [{category, categoryName, modelDriven, models: [{model, modelName}]}]}`；`modelTagCategories` 仅 `subjectId=1`（数学）返回 8 大类 / 38 模型枚举，其它学科返回 `[]`。枚举与 `common/model-tags.ts` 一致（Python `model_tags.py` 同步）。错误：1001、1003、1005。
 
 **5.1 `PUT /api/research/materials`（新增，共享资料）**
 
@@ -2887,6 +2890,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.57 | 2026-12-17 | **教研手动修正题目标签（知识点 + 中考模型）**：新增 `GET /api/research/questions/tag-options?subjectId=`（本学科知识点 + 数学模型大类/模型）；`GET /api/research/papers/{id}` 题目下发 `knowledgePoints` / `modelTags`；`PATCH /api/research/questions/{id}` body 新增可选 `knowledgePointIds`（1–3 个本学科知识点，整体替换 primary 关联）与 `modelTags`（仅数学，枚举/模型驱动类校验、最多 2 大类 3 标签，整体写入 `source='manual'`、`confidence=1.00` 并置 `model_tagged_at` + `model_tag_source='manual'`，`[]` = 人工清空并锁定；自动打标增量与 `--all` 均跳过人工改过的题）。两者的 before/after 写入 `question.update` 审计；不回改历史掌握度/作答。openapi.yaml 同步。 |
 | v4.56 | 2026-12-16 | **做题判题写入练习记录**（端点与响应字段均无变更）。`POST /api/freeform/judge/stream` 判题落库后写入 `special_practice_sessions`（`module='freeform'`，`session_uid='freeform:{dialogueId}:{questionId}'`，标题 `做题 · 题干前20字`，`question_count=1`，立即 completed）+ `special_answer_records`（`method='ai'`，`isCorrect=verdict==='correct'`，`answer_text=学生作答`）；同会话「再答一次」按 `uniq_sar_session_q` upsert 覆盖，不新增记录；写入失败只 warn、不阻断判题。练习记录列表/详情沿用 `source=special`，列表标签按 `module='freeform'` 显示「做题」，详情不显示「来源」行且禁用推荐精选题单。openapi.yaml 同步描述。 |
 | v4.55 | 2026-12-16 | **训练结果页按需流式解析**：新增 `POST /api/training/questions/{questionId}/explanation/stream`（student JWT，显式 200，SSE；`mode=local\|cloud`；事件 meta/reasoning/content/done/error；免费路径——已有解析/长答案 `answer>=100` 短路——优先于 409/429 频控；同题在途 1、每学生在途 1、每学生 10 分钟 10 次；断开/停止不写库）。`GET /api/training/questions/explanations` 保留为只读预取；`GET .../explanation-wait` 改为纯只读废弃（不等待/不触发生成/不写通知）；训练轨判错与自评不再自动生成解析。`ExplanationCacheService` 显式 `modelKey:'local'`，`llm_routes.explanation` 云端按学科配置（数/物/化 `qwen3.8-max→deepseek-flash`，语/英/道 `deepseek-flash` 无 fallback）。结果页四入口（专项/错题/考试/分段）接入按需生成，共享结果组件在无内容时可流式展示思考+解析、支持停止/重试与本地不可用切云端确认；任何页面不显示“解析生成中…”。openapi.yaml 同步。 |
 | v4.54 | 2026-12-16 | **结果页移除“解析生成中…”占位**：共享结果列表（专项/错题/考试/分段练习）在题库既无思路也无解析时不再渲染解析区域或“解析生成中…”提示；有思路/解析任一才显示“查看解析”。结果页只读库、不轮询，异步解析生成可达数分钟，占位会长期停留。端点与响应字段均无变更，openapi.yaml 同步描述。 |

@@ -293,9 +293,36 @@ describe('ResearchPapersService.detail', () => {
       materialText: null,
       answerVerified: true,
       isActive: true,
+      knowledgePoints: [],
+      modelTags: [],
     });
     // questions 表无 textbook_page 列，DTO 不得透出该字段。
     expect('textbookPage' in res.questions[0]).toBe(false);
+  });
+
+  it('detail 下发知识点名称与模型标签（含来源/置信度）', async () => {
+    const repo = mkRepo({
+      findPaperDetail: vi.fn().mockResolvedValue({
+        paper: { id: 1, title: '卷A' },
+        questions: [detailQuestion({
+          knowledge_points: [{ id: 3, name: '一次函数' }],
+          model_tags: [
+            {
+              question_id: 9, category: 'geometry_synthesis', category_name: '几何综合',
+              model: 'median_doubling', model_name: '倍长中线', source: 'manual', confidence: '1.00',
+            },
+          ],
+        })],
+      }),
+    });
+    const { svc } = mkSvc(repo);
+
+    const res = await svc.detail(1);
+    expect(res.questions[0].knowledgePoints).toEqual([{ id: 3, name: '一次函数' }]);
+    expect(res.questions[0].modelTags).toEqual([{
+      category: 'geometry_synthesis', categoryName: '几何综合',
+      model: 'median_doubling', modelName: '倍长中线', source: 'manual', confidence: 1,
+    }]);
   });
 
   it('options 用 parseOptions 解析并剥 isCorrect；坏 JSON → null', async () => {

@@ -108,6 +108,11 @@ def parse_args(argv=None):
                              "（题数会变的场景；会删除该卷考试作答，不可恢复）")
     parser.add_argument("--skip-answers", action="store_true", help="跳过第 6 步答案回填")
     parser.add_argument("--skip-sections", action="store_true", help="跳过板块映射构建")
+    parser.add_argument("--skip-model-tags", action="store_true",
+                        help="跳过数学中考模型标签自动打标")
+    parser.add_argument("--model-tag-key", default=None,
+                        help="数学模型标签用的 llm_models.model_key"
+                             "（默认同 label_model_tags.py：qwen3.8-max；本地模型传 local）")
     parser.add_argument("--skip-review", action="store_true",
                         help="发现缺题时不进入人工补题（只打印清单与补题命令）")
     parser.add_argument("--fix-only", action="store_true",
@@ -526,6 +531,19 @@ def _resolved_subject_is_chinese(args) -> bool:
     return bool(rel) and Path(rel).parts[0] == "语文"
 
 
+def _resolved_subject_is_math(args) -> bool:
+    """本次导入是否数学（单卷看素材路径；全范围看 --subject，接受中文名或 code）。"""
+    rel = getattr(args, "_resolved_rel", None)
+    if rel:
+        return Path(rel).parts[0] == "数学"
+    raw = getattr(args, "subject", None) or ""
+    subjects = {
+        tok.strip().lower()
+        for tok in str(raw).replace("，", ",").split(",") if tok.strip()
+    }
+    return bool(subjects & {"数学", "math"})
+
+
 def _paper_id_by_source(cfg, resolved_rel: str) -> int | None:
     """按 exam_papers.source_key 精确反查本卷 paper_id；唯一命中才返回。
 
@@ -559,6 +577,85 @@ def _run_section_map(argv: list[str]) -> int:
     """延迟 import：只有语文卷真正跑这一步时才加载构建程序。"""
     from build_section_map import main as build_main
     return build_main(argv)
+
+
+def _run_model_tags(argv: list[str]) -> int:
+    """延迟 import：只有数学卷真正跑这一步时才加载打标程序。"""
+    from label_model_tags import main as model_tags_main
+    return model_tags_main(argv)
+
+
+def _paper_question_ids_for_model_tags(cfg, args) -> list[int] | None:
+    """本卷待打标的在架初中数学题 id。
+
+    返回 None = 没有单卷上下文（全范围导入）；空列表 = 本卷定位到了但没有待打标题；
+    单卷在库中定位不到（教材目录 / 尚未成卷）也返回 None，由调用方跳过、不兜底跑全量。
+    """
+    rel = getattr(args, "_resolved_rel", None)
+    pid = getattr(args, "_resolved_paper_id", None)
+    if pid is None and rel:
+        pid = _paper_id_by_source(cfg, rel)
+    if pid is None:
+        return [] if rel else None
+    conn = _connect_db(cfg)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT pq.question_id FROM paper_questions pq "
+                "JOIN questions q ON q.id = pq.question_id "
+                "WHERE pq.paper_id=%s AND q.subject_id=1 AND q.is_active=1 "
+                "AND (q.grade_band='junior' OR q.grade_band IS NULL) "
+                "AND q.model_tagged_at IS NULL "
+                "AND COALESCE(q.model_tag_source, '') <> 'manual' "
+                "AND NOT EXISTS (SELECT 1 FROM question_model_tags m "
+                "                WHERE m.question_id = q.id AND m.source = 'manual') "
+                "ORDER BY pq.question_id",
+                (pid,),
+            )
+            return [int(r[0]) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def _model_tags_entry(args):
+    """5.5 步：数学导入入库后，对本卷未打标的题增量打中考模型标签。
+
+    打标属增强能力：失败只告警、不阻断导入（model_tagged_at 仍为 NULL，重跑脚本可补）。
+    """
+    def run(_argv=None):
+        cfg = RefineryConfig.from_env()
+        qids = _paper_question_ids_for_model_tags(cfg, args)
+        if qids is not None and not qids:
+            print("[模型标签] 本卷没有待打标的初中数学题，跳过", flush=True)
+            return 0
+        argv: list[str] = []
+        if qids is None:
+            rel = getattr(args, "_resolved_rel", None)
+            if rel:
+                print("[模型标签] 本卷未入库/不是试卷，跳过（存量回填："
+                      "python3 src/label_model_tags.py）", flush=True)
+                return 0
+            print("[模型标签] 全范围导入：按未打标全集增量打标", flush=True)
+        else:
+            for qid in qids:
+                argv += ["--question-id", str(qid)]
+        if getattr(args, "model_tag_key", None):
+            argv += ["--model-key", args.model_tag_key]
+        try:
+            rc = _run_model_tags(argv)
+        except SystemExit as exc:
+            print(f"[WARN] 模型标签失败（{exc}）；不影响已完成的导入，"
+                  f"可重跑 python3 src/label_model_tags.py 补齐", flush=True)
+            return 0
+        except Exception as exc:
+            print(f"[WARN] 模型标签失败（{exc}）；不影响已完成的导入，"
+                  f"可重跑 python3 src/label_model_tags.py 补齐", flush=True)
+            return 0
+        if rc not in (None, 0):
+            print("[WARN] 部分题模型标签失败；不影响已完成的导入，"
+                  "重跑 python3 src/label_model_tags.py 可补齐", flush=True)
+        return 0
+    return run
 
 
 def _section_map_entry(args):
@@ -1199,6 +1296,13 @@ def _execute(args) -> int:
                        paper_meta_main, meta_argv(args)))
     if not args.skip_load:
         stages.append(("5/9 db_loader（published → MySQL，增量）", db_loader_main, load_argv(args)))
+    # 数学中考模型标签：入库后对本卷未打标的题增量打标（新题/重灌重建后的题
+    # model_tagged_at 为 NULL 才会命中）。只在真正写库时跑；失败不阻断后续阶段。
+    if (not args.cards_only and not answers_only and not getattr(args, "_preview", False)
+            and not args.dry_run and not args.skip_load and not args.skip_model_tags
+            and _resolved_subject_is_math(args)):
+        stages.append(("5.5/9 数学中考模型打标（只补未打标）",
+                       _model_tags_entry(args), []))
     # 答案回填必须在入库之后（要按 source_key 反查 paper_id）；--skip-load 时无从查起。
     # --answers 是用户显式给的答案/解析文件：不依赖 md 里的答案段，也不受 --skip-load 限制
     if args.answers:

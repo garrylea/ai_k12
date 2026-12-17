@@ -75,6 +75,8 @@ function question(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionD
     materialText: null,
     answerVerified: true,
     isActive: true,
+    knowledgePoints: [],
+    modelTags: [],
     ...over,
   };
 }

@@ -6,9 +6,13 @@ import {
 } from '../../database/repositories/research-questions.repo.js';
 import type { AuditActor, AuditEntry } from '../../database/repositories/content-audit.repo.js';
 import { QUESTION_TYPES } from '../../common/question-types.js';
+import {
+  MAX_MODEL_TAG_CATEGORIES, MAX_MODEL_TAGS, MODEL_TAG_CATEGORIES,
+  MODEL_TAG_SUBJECT_ID_MATH,
+} from '../../common/model-tags.js';
 import { ResearchImagesService } from './research-images.service.js';
 
-/** 可更正字段：题型 + 五字段 + 私有资料（spec §7.5 / brief Step 4）。confirmedSource 必须勾 true。 */
+/** 可更正字段：题型 + 五字段 + 私有资料 + 知识点/中考模型（spec §7.5 / brief Step 4）。confirmedSource 必须勾 true。 */
 export const UpdateQuestionSchema = z.object({
   // 补正管线误判的题型（如 short_answer 被识别成 true_false），只认题库白名单。
   type: z.enum(QUESTION_TYPES).optional(),
@@ -26,9 +30,92 @@ export const UpdateQuestionSchema = z.object({
   // 私有资料（material_text）：只属本题，不做同卷同步；null / 空白 = 清空。
   // 上限 20000 对齐其它正文字段，避免超出 questions.material_text TEXT 列容量。
   materialText: z.union([z.string().max(20000), z.null()]).optional(),
+  // 知识点：1–3 个本学科知识点 id（整体替换 primary 关联）。
+  knowledgePointIds: z.array(z.number().int().positive()).min(1).max(3).optional(),
+  // 中考模型（仅数学）：大类 + 模型（非模型驱动类 model 可为 ''）；[] = 清空全部并锁定人工决定。
+  modelTags: z.array(z.object({
+    category: z.string().min(1).max(32),
+    model: z.string().max(64).default(''),
+  })).max(MAX_MODEL_TAGS).optional(),
   confirmedSource: z.literal(true),
   note: z.string().max(255).optional(),
 });
+
+const CATEGORY_BY_CODE = new Map(MODEL_TAG_CATEGORIES.map((c) => [c.category, c]));
+
+export interface NormalizedModelTag {
+  category: string;
+  categoryName: string;
+  model: string;
+  modelName: string;
+}
+
+/**
+ * 校验并归一化人工提交的模型标签：枚举合法、模型驱动类必须有具体模型、
+ * 最多 2 个大类 / 3 个标签；同一大类同时给「仅大类」和具体模型时丢掉仅大类那一行。
+ * 非法输入抛 400/1001（不静默丢弃）。
+ */
+export function normalizeManualModelTags(
+  raw: Array<{ category: string; model: string }>,
+): NormalizedModelTag[] {
+  const merged = new Map<string, NormalizedModelTag>();
+  for (const item of raw) {
+    const category = CATEGORY_BY_CODE.get(item.category);
+    if (!category) {
+      throw new BadRequestException({ code: 1001, message: `未知模型大类：${item.category}` });
+    }
+    const modelCode = (item.model ?? '').trim();
+    if (category.modelDriven && !modelCode) {
+      throw new BadRequestException({
+        code: 1001,
+        message: `「${category.categoryName}」必须选择具体模型`,
+      });
+    }
+    let modelName = '';
+    if (modelCode) {
+      const found = category.models.find((m) => m.model === modelCode);
+      if (!found) {
+        throw new BadRequestException({
+          code: 1001,
+          message: `「${category.categoryName}」下没有模型：${modelCode}`,
+        });
+      }
+      modelName = found.modelName;
+    }
+    const key = `${category.category}|${modelCode}`;
+    if (!merged.has(key)) {
+      merged.set(key, {
+        category: category.category,
+        categoryName: category.categoryName,
+        model: modelCode,
+        modelName,
+      });
+    }
+  }
+  const hasConcrete = new Set(
+    [...merged.values()].filter((t) => t.model).map((t) => t.category),
+  );
+  const tags = [...merged.values()].filter((t) => t.model || !hasConcrete.has(t.category));
+  const categories = new Set(tags.map((t) => t.category));
+  if (tags.length > MAX_MODEL_TAGS) {
+    throw new BadRequestException({
+      code: 1001, message: `模型标签最多 ${MAX_MODEL_TAGS} 个`,
+    });
+  }
+  if (categories.size > MAX_MODEL_TAG_CATEGORIES) {
+    throw new BadRequestException({
+      code: 1001, message: `模型标签最多 ${MAX_MODEL_TAG_CATEGORIES} 个大类`,
+    });
+  }
+  // 稳定顺序：大类按枚举顺序、模型按枚举顺序
+  const catIndex = new Map(MODEL_TAG_CATEGORIES.map((c, i) => [c.category, i]));
+  return tags.sort((a, b) => {
+    const ca = catIndex.get(a.category) ?? 0;
+    const cb = catIndex.get(b.category) ?? 0;
+    if (ca !== cb) return ca - cb;
+    return a.model.localeCompare(b.model);
+  });
+}
 
 type UpdateQuestionDto = z.output<typeof UpdateQuestionSchema>;
 
@@ -83,6 +170,33 @@ export class ResearchQuestionsService {
     private readonly images: ResearchImagesService,
   ) {}
 
+  /** 教研编辑抽屉的可选项：本学科知识点 + 数学模型大类/模型（非数学返回空模型数组）。 */
+  async tagOptions(subjectId: number): Promise<{
+    knowledgePoints: Array<{ id: number; name: string; parentKpId: number | null }>;
+    modelTagCategories: Array<{
+      category: string;
+      categoryName: string;
+      modelDriven: boolean;
+      models: Array<{ model: string; modelName: string }>;
+    }>;
+  }> {
+    if (!Number.isInteger(subjectId) || subjectId <= 0) {
+      throw new BadRequestException({ code: 1001, message: 'subjectId 必须是正整数' });
+    }
+    const knowledgePoints = await this.repo.findKnowledgePointOptions(subjectId);
+    return {
+      knowledgePoints,
+      modelTagCategories: subjectId === MODEL_TAG_SUBJECT_ID_MATH
+        ? MODEL_TAG_CATEGORIES.map((c) => ({
+          category: c.category,
+          categoryName: c.categoryName,
+          modelDriven: c.modelDriven,
+          models: c.models.map((m) => ({ model: m.model, modelName: m.modelName })),
+        }))
+        : [],
+    };
+  }
+
   async update(id: number, raw: unknown, user: AuditActor): Promise<UpdateQuestionResult> {
     const dto: UpdateQuestionDto = parseBody(UpdateQuestionSchema, raw);
     if (!Number.isInteger(id) || id <= 0) {
@@ -115,8 +229,53 @@ export class ResearchQuestionsService {
         changed.material_text = next;
       }
     }
+
+    // 知识点：1–3 个、必须属于本题学科；整体替换 primary 关联。
+    let kpChanged = false;
+    let nextKpIds: number[] | undefined;
+    let kpBefore: number[] | undefined;
+    if (dto.knowledgePointIds !== undefined) {
+      const ids = [...new Set(dto.knowledgePointIds)].sort((a, b) => a - b);
+      if (ids.length !== dto.knowledgePointIds.length) {
+        throw new BadRequestException({ code: 1001, message: '知识点不能重复' });
+      }
+      const valid = await this.repo.findValidKnowledgePointIds(Number(old.subject_id), ids);
+      if (valid.length !== ids.length) {
+        throw new BadRequestException({
+          code: 1001, message: '知识点不存在或不属于本学科',
+        });
+      }
+      const before = (await this.repo.findKnowledgePointIds(id))
+        .slice().sort((a, b) => a - b);
+      if (before.length !== ids.length || before.some((v, i) => v !== ids[i])) {
+        kpChanged = true;
+        nextKpIds = ids;
+        kpBefore = before;
+      }
+    }
+
+    // 中考模型：仅数学；人工修改后整体写入 source='manual'、confidence=1.00。
+    let modelChanged = false;
+    let nextModelTags: NormalizedModelTag[] | undefined;
+    let modelBefore: Array<{ category: string; model: string }> | undefined;
+    if (dto.modelTags !== undefined) {
+      if (Number(old.subject_id) !== MODEL_TAG_SUBJECT_ID_MATH) {
+        throw new BadRequestException({ code: 1001, message: '中考模型仅数学题可编辑' });
+      }
+      const next = normalizeManualModelTags(dto.modelTags);
+      const before = await this.repo.findModelTags(id);
+      const key = (t: { category: string; model: string }) => `${t.category}|${t.model}`;
+      const beforeKeys = before.map(key).sort();
+      const nextKeys = next.map(key).sort();
+      if (beforeKeys.length !== nextKeys.length || beforeKeys.some((v, i) => v !== nextKeys[i])) {
+        modelChanged = true;
+        nextModelTags = next;
+        modelBefore = before;
+      }
+    }
+
     const changedFields = Object.keys(changed);
-    if (changedFields.length === 0) {
+    if (changedFields.length === 0 && !kpChanged && !modelChanged) {
       throw new BadRequestException({ code: 1001, message: '无变更字段' });
     }
 
@@ -142,6 +301,11 @@ export class ResearchQuestionsService {
         : ((old as unknown as Record<string, unknown>)[k] ?? null);
       afterJson[k] = k === 'options' ? dto.options : changed[k];
     }
+    const changedAll = [
+      ...changedFields,
+      ...(kpChanged ? ['knowledgePointIds'] : []),
+      ...(modelChanged ? ['modelTags'] : []),
+    ];
     const markVerified = Object.prototype.hasOwnProperty.call(changed, 'answer');
     const audit: AuditEntry = {
       actorId: user.sub,
@@ -155,9 +319,27 @@ export class ResearchQuestionsService {
       afterJson,
       note: dto.note ?? null,
     };
+    if (kpChanged) {
+      beforeJson.knowledgePointIds = kpBefore;
+      afterJson.knowledgePointIds = nextKpIds;
+    }
+    if (modelChanged) {
+      beforeJson.modelTags = modelBefore?.map((t) => ({ category: t.category, model: t.model }));
+      afterJson.modelTags = nextModelTags?.map((t) => ({ category: t.category, model: t.model }));
+    }
 
-    // 4. 同一事务写题目 + 审计；审计失败整单回滚，题目不变。
-    await this.repo.updateWithAudit(id, changed, markVerified, audit);
+    // 4. 同一事务写题目 + 标签 + 审计；审计失败整单回滚，题目不变。
+    const tagChanges = (kpChanged || modelChanged)
+      ? {
+        ...(kpChanged ? { knowledgePointIds: nextKpIds } : {}),
+        ...(modelChanged ? { modelTags: nextModelTags } : {}),
+      }
+      : undefined;
+    if (tagChanges) {
+      await this.repo.updateWithAudit(id, changed, markVerified, audit, tagChanges);
+    } else {
+      await this.repo.updateWithAudit(id, changed, markVerified, audit);
+    }
 
     // 5. commit 后清理磁盘图片（失败只记日志，不回滚 DB）。
     let deleted = 0;
@@ -174,6 +356,10 @@ export class ResearchQuestionsService {
     for (const k of changedFields) {
       question[k] = k === 'options' ? dto.options : changed[k];
     }
-    return { question, changedFields, deletedImages: deleted };
+    if (kpChanged) question.knowledgePointIds = nextKpIds;
+    if (modelChanged) {
+      question.modelTags = nextModelTags?.map((t) => ({ category: t.category, model: t.model }));
+    }
+    return { question, changedFields: changedAll, deletedImages: deleted };
   }
 }
