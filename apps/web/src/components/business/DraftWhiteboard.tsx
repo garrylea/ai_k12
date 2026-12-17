@@ -1893,6 +1893,27 @@ export function DraftWhiteboard({
     redraw();
   };
 
+  /** 框选落定：元素包围盒与框选矩形相交即选中（笔画 + 贴图 + 文本并集） */
+  const applyMarqueeSelection = (startX: number, startY: number, x: number, y: number) => {
+    const x0 = Math.min(startX, x), x1 = Math.max(startX, x);
+    const y0 = Math.min(startY, y), y1 = Math.max(startY, y);
+    const strokes = new Set<Stroke>();
+    for (const s of strokesRef.current) {
+      const b = strokeBounds(s);
+      if (b.x0 <= x1 && b.x1 >= x0 && b.y0 <= y1 && b.y1 >= y0) strokes.add(s);
+    }
+    const imageIds = new Set<string>();
+    for (const im of imagesRef.current) {
+      if (im.x <= x1 && im.x + im.w >= x0 && im.y <= y1 && im.y + im.h >= y0) imageIds.add(im.id);
+    }
+    const textIds = new Set<string>();
+    for (const t of textsRef.current) {
+      const b = textBounds(t);
+      if (b.x <= x1 && b.x + b.w >= x0 && b.y <= y1 && b.y + b.h >= y0) textIds.add(t.id);
+    }
+    setSelection(strokes, imageIds, textIds);
+  };
+
   const selectUp = (x: number, y: number) => {
     const g = selectGestureRef.current;
     if (!g) return;
@@ -1953,31 +1974,24 @@ export function DraftWhiteboard({
       setSelection(new Set(), new Set(), new Set()); // 点按空白：清空选区
       return;
     }
-    // 框选落定：包围盒与框选矩形相交即选中（笔画 + 贴图并集）
-    const x0 = Math.min(g.startX, x), x1 = Math.max(g.startX, x);
-    const y0 = Math.min(g.startY, y), y1 = Math.max(g.startY, y);
-    const strokes = new Set<Stroke>();
-    for (const s of strokesRef.current) {
-      const b = strokeBounds(s);
-      if (b.x0 <= x1 && b.x1 >= x0 && b.y0 <= y1 && b.y1 >= y0) strokes.add(s);
-    }
-    const imageIds = new Set<string>();
-    for (const im of imagesRef.current) {
-      if (im.x <= x1 && im.x + im.w >= x0 && im.y <= y1 && im.y + im.h >= y0) imageIds.add(im.id);
-    }
-    const textIds = new Set<string>();
-    for (const t of textsRef.current) {
-      const b = textBounds(t);
-      if (b.x <= x1 && b.x + b.w >= x0 && b.y <= y1 && b.y + b.h >= y0) textIds.add(t.id);
-    }
-    setSelection(strokes, imageIds, textIds);
+    applyMarqueeSelection(g.startX, g.startY, x, y);
   };
 
-  // 选中手势收尾（系统打断/丢失捕获/两指平移接管）：移动按当前位置落盘，框选丢弃，旋转按当前角度落定
-  const cancelSelect = () => {
+  // 选中手势收尾（系统打断/丢失捕获/两指平移接管）：移动按当前位置落盘，旋转按当前角度落定；
+  // 框选默认丢弃（两指平移接管），系统打断/丢捕获时传 true 按最后已知位置落定——
+  // 手写板/触控笔在抬手前更容易收到 pointercancel / 丢捕获，静默丢弃会让已拖出的框选「选不中」。
+  const cancelSelect = (commitMarquee = false) => {
     const g = selectGestureRef.current;
     if (!g) return;
     selectGestureRef.current = null;
+    if (g.kind === 'marquee') {
+      if (commitMarquee && Math.hypot(g.x - g.startX, g.y - g.startY) > TAP_SLOP) {
+        applyMarqueeSelection(g.startX, g.startY, g.x, g.y);
+        return;
+      }
+      redraw();
+      return;
+    }
     if (g.kind === 'rotate') {
       if (Math.abs(g.total) >= MIN_ROTATE_ANGLE) {
         if (persist) setDraft(questionId, strokesRef.current);
@@ -2479,7 +2493,7 @@ export function DraftWhiteboard({
     eraserActiveRef.current = false; // 系统打断橡皮拖拽：手势结束，撤销恢复可用
     flushEraserHistory(); // 对无橡皮手势幂等
     cancelCompass();
-    cancelSelect();
+    cancelSelect(true); // 手写笔抬手前被系统 cancel：已拖出的框选按当前框落定
     shapeUp(); // 已拖出的直线/矩形按当前预览落定；手写笔在抬手瞬间被系统 cancel 时不能静默丢掉整个图形
     if (triDragRef.current !== null) triangleUp(); // 顶点拖拽固定当前位置（不丢已放的三角形）
     if (activePenId !== null && e.pointerId === activePenId) activePenPointerIdRef.current = null;
@@ -2494,7 +2508,7 @@ export function DraftWhiteboard({
     eraserActiveRef.current = false; // 捕获丢失等同抬手：橡皮手势结束
     flushEraserHistory(); // 对无橡皮手势幂等
     cancelCompass(); // 正常抬手后此事件仍会触发，各 cancel 对无手势态幂等
-    cancelSelect();
+    cancelSelect(true); // 同 pointercancel：捕获丢失时已拖出的框选按当前框落定
     shapeUp(); // 同 pointercancel：捕获丢失时提交已拖出的图形，未成形的点按仍由 shapeUp 清掉
     if (triDragRef.current !== null) triangleUp();
     if (activePenId !== null && e.pointerId === activePenId) activePenPointerIdRef.current = null;

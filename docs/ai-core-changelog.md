@@ -2,6 +2,16 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-17 · 草稿白板手写笔框选常「选不中」（系统打断丢弃框选）
+
+**问题（用户反馈）**：用手写板/触控笔在草稿白板框选内容时，很多次选不中。
+
+**根因**：`handlePointerCancel` / `handleLostPointerCapture` 走 `cancelSelect()`，其中 `marquee` 分支只 `redraw()`，把已拖出的框选静默丢掉；只有正常 `pointerup` 才走 `selectUp()` 落定。手写板/触控笔抬手前更容易发 `pointercancel` / 丢捕获（与 2026-11-27 图形手势同一类），鼠标正常路径复现不到。
+
+**修复**：`DraftWhiteboard.tsx` 抽出 `applyMarqueeSelection()` 供 `selectUp` 与 `cancelSelect` 共用；`cancelSelect(commitMarquee)` 在 `pointercancel` / 丢失捕获传 `true`，已拖出（> `TAP_SLOP`）就按最后已知框位置落定选区，未拖出仍不清选区；两指平移接管保持默认 `false` 丢弃框选。
+
+**测试**：`DraftWhiteboard.test.tsx` 新增 3 条（框选拖出后 `pointercancel` / 丢捕获仍选中、两指平移打断仍丢弃）；全量 web 216 文件 2362 用例、`tsc -b`、ESLint 通过。
+
 ## 2026-12-17 · 草稿白板橡皮擦除未入历史（撤销复活已擦内容）
 
 **问题（用户反馈）**：草稿里用橡皮擦掉一些内容、又写了新内容，按 Ctrl/Cmd+Z 撤销时直接恢复到擦除前（已擦内容复活），而不是回到「擦除后、新写前」的状态。

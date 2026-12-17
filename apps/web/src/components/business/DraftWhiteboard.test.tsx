@@ -1374,6 +1374,51 @@ describe('草稿白板：选中包围盒内的空白点按 = 取消选中', () =
   });
 });
 
+describe('草稿白板：手写笔框选被系统打断', () => {
+  const dragOut = (canvas: Element, pointerId: number, type: 'pen' | 'mouse' | 'touch') => {
+    fireEvent.pointerDown(canvas, { pointerId, pointerType: type, button: 0, clientX: 50, clientY: 50 });
+    fireEvent.pointerMove(canvas, { pointerId, pointerType: type, buttons: 1, clientX: 260, clientY: 220 });
+    rects = [];
+  };
+
+  it('框选已拖出后收到 pointercancel：按当前框落定选中，不能静默丢掉', () => {
+    const { container, canvas } = setup();
+    penLine(canvas, 100);
+    penLine(canvas, 160);
+    pickTool(container, '选中');
+
+    dragOut(canvas, 51, 'pen');
+    fireEvent.pointerCancel(canvas, { pointerId: 51, pointerType: 'pen', clientX: 260, clientY: 220 });
+
+    expect(rects.filter((r) => r.dashed)).toEqual(expect.arrayContaining([boxOf(100), boxOf(160)]));
+  });
+
+  it('框选已拖出后丢捕获：同样按当前框落定选中', () => {
+    const { container, canvas } = setup();
+    penLine(canvas, 100);
+    penLine(canvas, 160);
+    pickTool(container, '选中');
+
+    dragOut(canvas, 52, 'mouse');
+    fireEvent.lostPointerCapture(canvas, { pointerId: 52, pointerType: 'mouse', clientX: 260, clientY: 220 });
+
+    expect(rects.filter((r) => r.dashed)).toEqual(expect.arrayContaining([boxOf(100), boxOf(160)]));
+  });
+
+  it('两指平移打断框选仍丢弃选区框（行为不变）', () => {
+    const { container } = render(<DraftWhiteboard questionId="q1" scrollMode="scroll-y" />);
+    const canvas = container.querySelector('canvas')!;
+    penLine(canvas, 100);
+    pickTool(container, '选中');
+
+    dragOut(canvas, 53, 'touch');
+    fireEvent.pointerDown(canvas, { pointerId: 54, pointerType: 'touch', button: 0, clientX: 90, clientY: 80 });
+    fireEvent.pointerMove(canvas, { pointerId: 54, pointerType: 'touch', buttons: 1, clientX: 90, clientY: 120 });
+
+    expect(rects.filter((r) => r.dashed)).toHaveLength(0);
+  });
+});
+
 describe('草稿白板：手写笔图形手势被系统打断', () => {
   it('直线已拖出后收到 pointercancel：保留当前直线，不能静默丢掉', () => {
     const { container, canvas } = setup();
