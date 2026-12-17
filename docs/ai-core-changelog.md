@@ -2,6 +2,20 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-17 · 草稿白板 scroll-y 改固定视口 + 虚拟纸面（修底部书写被加长/滚动干扰）
+
+**问题（用户反馈）**：草稿白板画到页面底部会自动加长画板，学生继续在底部书写/作图时被长度变化和跟随滚动干扰。
+
+**根因**：旧的 `scroll-y` 把「纸张长度」做成了物理画布高度——`growBoardForY()` 在 pointerdown/move 时改 `board.style.height` + `canvas.height`（清空位图、重置 transform、滚动条长度变化），`handlePointerMove` 每次事件里直接把 `wrap.scrollTop` 跳 2~20px 再用 `shiftActiveGestureForScroll()` 事后补偿手势坐标；改尺寸/滚动与笔尖输入同帧竞争，视觉上就是纸面在笔尖下跳动。
+
+**改法**（对齐 Excalidraw/tldraw/OneNote 的固定视口 + 世界坐标模型，保留板坐标存储/撤销/快照数据结构）：
+- **固定视口画布**：`scroll-y` 下 canvas 改为 sticky 贴视口、位图恒为视口宽高（`canvas.style.height = h`），不再随纸高重设；`redraw` 用 `ctx.setTransform(dpr,0,0,dpr,0,-scrollTop*dpr)` 按 scrollTop 平移世界坐标，只画视口。
+- **虚拟纸面占位层**：`paperHeightRef` 只改 board 占位高度；初始 = 可视高 × 2（视口下方预留一屏），`ensurePaperExtent()` 在视口底下方不足 1 屏或落笔点越界时按整屏提前延长（只增不减、不缩回），书写时不在笔尖下长纸。
+- **平滑边缘跟随**：去掉 pointermove 内逐事件滚动与 `shiftActiveGestureForScroll`；改为 tldraw 式 rAF 边缘跟随（边距 32px、延迟 180ms、加速 180ms、上限 420px/s、单帧 dt 封顶 50ms），视口平移由 `pointFromEvent` 统一按「视口内 y + 当前 scrollTop」换算世界坐标；悬停/离开边缘/抬手/两指平移/丢捕获即停，选中/文本/点不触发。原生滚动监听同步重绘并提前延长纸面，边缘跟随同帧滚动不重复重绘。
+- **配套换算**：旋转旋钮夹取用虚拟纸高；题干图拖入落点加 scrollTop、夹取上界用虚拟纸高（避免滚动下方落点被夹回视口顶）；快照高度 `scroll-y` 取内容包围盒 + 16px 留白（不导虚拟预留空白）；切题加载旧草稿按内容最低点延长占位层。
+
+**测试**：`DraftWhiteboard.test.tsx` 新增/改写 10 条覆盖固定视口/位图不重设、按整屏延长与 resize 不缩回、setTransform 平移、滚动坐标换算、边缘跟随延迟/加速/停止、选区不触发、边缘跟随坐标连续、直线起点固定、拖图世界落点、快照内容裁切；draft 相关 11 文件 161 条、全量 web 216 文件 2366 用例、`tsc -b`、ESLint 通过。
+
 ## 2026-12-17 · 草稿白板手写笔框选常「选不中」（系统打断丢弃框选）
 
 **问题（用户反馈）**：用手写板/触控笔在草稿白板框选内容时，很多次选不中。

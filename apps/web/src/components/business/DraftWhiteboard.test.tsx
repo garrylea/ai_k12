@@ -18,15 +18,17 @@ interface RectRec { x: number; y: number; w: number; h: number; dashed: boolean 
 
 let rects: RectRec[] = [];
 let dash: number[] = [];
+let transforms: number[][] = [];
 
 beforeEach(() => {
   rects = [];
   dash = [];
+  transforms = [];
   clearDraft('q1');
 
-  // jsdom 无 canvas 2d：用记录型 stub 顶替，只关心「最终重绘画了哪些虚线框」
+  // jsdom 无 canvas 2d：用记录型 stub 顶替，只关心「最终重绘画了哪些虚线框」与视口变换
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
-    clearRect() {}, setTransform() {}, beginPath() {}, arc() {}, fill() {},
+    clearRect() {}, setTransform(...args: number[]) { transforms.push(args); }, beginPath() {}, arc() {}, fill() {},
     moveTo() {}, lineTo() {}, quadraticCurveTo() {}, stroke() {},
     save() {}, restore() {}, fillRect() {}, fillText() {},
     setLineDash(segs: number[]) { dash = segs ?? []; },
@@ -427,7 +429,7 @@ describe('草稿白板：scroll-y 陈旧指针清理（手写笔画几笔后画�
   });
 });
 
-describe('草稿白板：scroll-y 画板向下自动加长', () => {
+describe('草稿白板：scroll-y 固定视口 / 虚拟纸面 / 平滑边缘跟随', () => {
   const renderScrollBoard = () => {
     const ro: { cb: (() => void) | null } = { cb: null };
     (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
@@ -441,122 +443,214 @@ describe('草稿白板：scroll-y 画板向下自动加长', () => {
     const canvas = wrap.querySelector('canvas')!;
     Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: 400 });
     Object.defineProperty(wrap, 'clientHeight', { configurable: true, value: 600 });
-    wrap.getBoundingClientRect = () => ({
+    const viewport = () => ({
       left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600, x: 0, y: 0, toJSON: () => ({}),
     }) as DOMRect;
-    ro.cb?.();
-    return { wrap, board, canvas, fireResize: () => ro.cb?.() };
-  };
-
-  it('初始画板高 = 容器高 × 1.6；在中间涂鸦不会触发加长', () => {
-    const { board, canvas } = renderScrollBoard();
-    expect(board.style.height).toBe('960px');
-    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 300 });
-    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 160, clientY: 320 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 160, clientY: 320 });
-    expect(board.style.height).toBe('960px');
-  });
-
-  it('涂鸦到画板底部感应区时向下加长画板，canvas 像素高度同步增长', () => {
-    const { board, canvas } = renderScrollBoard();
-    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 900 });
-    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 120, clientY: 940 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 120, clientY: 940 });
-
-    const grown = parseInt(board.style.height, 10);
-    expect(grown).toBeGreaterThan(960);
-    expect(canvas.height).toBeGreaterThanOrEqual(grown);
-    expect(getDraft('q1')).toHaveLength(1);
-    expect(getDraft('q1')[0].points.at(-1)?.y).toBe(940);
-  });
-
-  it('已加长的画板不会被容器 resize 缩回去', () => {
-    const { board, canvas, fireResize } = renderScrollBoard();
-    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 900 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 900 });
-    const grown = parseInt(board.style.height, 10);
-    expect(grown).toBeGreaterThan(960);
-
-    fireResize();
-    expect(parseInt(board.style.height, 10)).toBe(grown);
-  });
-
-  it('涂鸦靠近可视底边时自动向下滚动（悬停不滚）', () => {
-    const { wrap, canvas } = renderScrollBoard();
-    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 0, clientX: 100, clientY: 590 });
-    expect(wrap.scrollTop).toBe(0);
-
-    fireEvent.pointerDown(canvas, { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 100, clientY: 300 });
-    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 100, clientY: 590 });
-    expect(wrap.scrollTop).toBeGreaterThan(0);
-    fireEvent.pointerUp(canvas, { pointerId: 2, pointerType: 'mouse', clientX: 100, clientY: 590 });
-  });
-
-  // 带真实滚动几何：scrollTop 变化会同步改变 canvas 的 rect.top（浏览器里滚动的效果），
-  // 否则测不出「先滚动再取坐标」导致的笔迹跳变。
-  const renderScrolledBoard = () => {
-    const ro: { cb: (() => void) | null } = { cb: null };
-    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
-      constructor(cb: () => void) { ro.cb = cb; }
-      observe() {}
-      disconnect() {}
-    };
-    const { container } = render(<DraftWhiteboard questionId="q1" scrollMode="scroll-y" />);
-    const wrap = container.querySelector('.overflow-y-auto') as HTMLElement;
-    const board = wrap.firstElementChild as HTMLElement;
-    const canvas = wrap.querySelector('canvas')!;
-    Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: 400 });
-    Object.defineProperty(wrap, 'clientHeight', { configurable: true, value: 600 });
-    wrap.getBoundingClientRect = () => ({
-      left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600, x: 0, y: 0, toJSON: () => ({}),
-    }) as DOMRect;
+    wrap.getBoundingClientRect = viewport;
+    // 固定视口 canvas（sticky）：rect 不随 scrollTop 移动，世界 y = 视口内 y + scrollTop
+    canvas.getBoundingClientRect = viewport;
+    // 真实滚动几何：scrollTop 夹在 [0, 纸高 - 视口高]
     let scrollTop = 0;
     Object.defineProperty(wrap, 'scrollTop', {
       configurable: true,
       get: () => scrollTop,
       set: (v: number) => {
-        const boardH = parseInt(board.style.height, 10) || 960;
-        scrollTop = Math.min(Math.max(0, v), Math.max(0, boardH - 600));
+        const paperH = parseInt(board.style.height, 10) || 1200;
+        scrollTop = Math.min(Math.max(0, v), Math.max(0, paperH - 600));
       },
     });
-    canvas.getBoundingClientRect = () => {
-      const h = parseInt(board.style.height, 10) || 960;
-      return {
-        left: 0, top: -scrollTop, right: 400, bottom: h - scrollTop, width: 400, height: h, x: 0, y: -scrollTop, toJSON: () => ({}),
-      } as DOMRect;
-    };
     ro.cb?.();
-    return { container, wrap, board, canvas };
+    return { container, wrap, board, canvas, fireResize: () => ro.cb?.() };
   };
 
-  it('触底自动滚动时涂鸦笔迹不被拉出向下的假线段', () => {
-    const { wrap, canvas } = renderScrolledBoard();
-    wrap.scrollTop = 9999;
-    expect(wrap.scrollTop).toBe(360); // 960 - 600
-    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 520 });
-    // 同一高度连续横划：自动跟随滚动会让 scrollTop 增大，但板坐标 y 不应跟着跳
-    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 120, clientY: 520 });
-    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 140, clientY: 520 });
-    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 140, clientY: 520 });
+  /** 手动 rAF 队列：测试可控制时间戳推进边缘跟随（延迟/加速/停止可确定性断言） */
+  function installRaf() {
+    const queue = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    vi.stubGlobal('requestAnimationFrame', vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      queue.set(id, cb);
+      return id;
+    }));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn((id: number) => { queue.delete(id); }));
+    return {
+      frame(ts: number) {
+        const entries = Array.from(queue.values());
+        queue.clear();
+        for (const cb of entries) cb(ts);
+      },
+      pending: () => queue.size,
+    };
+  }
 
-    expect(wrap.scrollTop).toBeGreaterThan(360);
-    const pts = getDraft('q1')[0].points;
-    expect(new Set(pts.map((p) => p.y)).size).toBe(1);
-    expect(pts.at(-1)?.x).toBe(140);
+  it('初始为固定视口 canvas + 两屏虚拟纸面；在视口底部书写不在笔尖下改纸高/位图', () => {
+    const { board, canvas } = renderScrollBoard();
+    expect(board.style.height).toBe('1200px');
+    expect(canvas.className).toContain('sticky');
+    expect(canvas.width).toBe(400);
+    expect(canvas.height).toBe(600);
+    expect(canvas.style.height).toBe('600px');
+
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 520 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 160, clientY: 560 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 160, clientY: 560 });
+    expect(board.style.height).toBe('1200px');
+    expect(canvas.height).toBe(600);
+    expect(getDraft('q1')).toHaveLength(1);
+    expect(getDraft('q1')[0].points.at(-1)?.y).toBe(560);
   });
 
-  it('触底自动滚动时直线工具的起止点保持同一水平线', () => {
-    const { container, wrap, canvas } = renderScrolledBoard();
-    pickTool(container, '直线');
-    wrap.scrollTop = 9999;
-    fireEvent.pointerDown(canvas, { pointerId: 3, pointerType: 'mouse', button: 0, clientX: 100, clientY: 520 });
-    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', buttons: 1, clientX: 180, clientY: 520 });
-    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', buttons: 1, clientX: 240, clientY: 520 });
-    fireEvent.pointerUp(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 240, clientY: 520 });
+  it('滚动后按整屏提前延长虚拟纸面占位层，canvas 位图尺寸不变；已延长的不被 resize 缩回', () => {
+    const { wrap, board, canvas, fireResize } = renderScrollBoard();
+    wrap.scrollTop = 120;
+    fireEvent.scroll(wrap);
+    expect(board.style.height).toBe('1800px');
+    expect(canvas.height).toBe(600);
 
-    expect(wrap.scrollTop).toBeGreaterThan(360);
+    fireResize();
+    expect(board.style.height).toBe('1800px');
+    expect(canvas.height).toBe(600);
+  });
+
+  it('画布按 scrollTop 平移绘制（setTransform），不重设 canvas 像素高度', () => {
+    const { wrap, canvas } = renderScrollBoard();
+    transforms = [];
+    wrap.scrollTop = 120;
+    fireEvent.scroll(wrap);
+    const dpr = window.devicePixelRatio || 1;
+    expect(transforms.at(-1)).toEqual([dpr, 0, 0, dpr, 0, -120 * dpr]);
+    expect(canvas.width).toBe(400);
+    expect(canvas.height).toBe(600);
+  });
+
+  it('坐标换算：滚动后同一屏幕点映射到 世界 y = 视口内 y + scrollTop', () => {
+    const { wrap, canvas } = renderScrollBoard();
+    wrap.scrollTop = 200;
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 150, clientY: 120 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 150, clientY: 120 });
+    const pts = getDraft('q1')[0].points;
+    expect(pts[0]).toMatchObject({ x: 100, y: 300 });
+    expect(pts.at(-1)).toMatchObject({ x: 150, y: 320 });
+  });
+
+  it('滚到下方后拖入题干图：落点按世界坐标（+scrollTop），不被视口高夹回顶部', async () => {
+    class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 400;
+      naturalHeight = 300;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    }
+    vi.stubGlobal('Image', FakeImage as unknown as typeof Image);
+    const { wrap, canvas } = renderScrollBoard();
+    Object.defineProperty(canvas, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(canvas, 'clientHeight', { configurable: true, value: 600 });
+    wrap.scrollTop = 300;
+    fireEvent.scroll(wrap);
+
+    beginImageDrag({ src: '/assets/q.png', pointerId: 9, clientX: 200, clientY: 250 });
+    fireEvent.pointerUp(window, { pointerId: 9, clientX: 200, clientY: 250 });
+    await waitFor(() => expect(getDraftImages('q1')).toHaveLength(1));
+    const img = getDraftImages('q1')[0];
+    expect(img.w).toBe(240);
+    expect(img.h).toBe(180);
+    // 落点世界 y = 250 + 300 = 550，图高 180 → y = 460（若用视口高 600 夹取会被夹到 420）
+    expect(img.x).toBe(80);
+    expect(img.y).toBe(460);
+  });
+
+  it('边缘跟随：悬停不滚；按住贴底先延迟 180ms 再平滑加速滚动，离开/抬手即停', () => {
+    const { wrap, board, canvas } = renderScrollBoard();
+    const { frame, pending } = installRaf();
+
+    // 悬停（未按下）贴底：不启动
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 0, clientX: 100, clientY: 590 });
+    expect(pending()).toBe(0);
+    expect(wrap.scrollTop).toBe(0);
+
+    fireEvent.pointerDown(canvas, { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 100, clientY: 590 });
+    expect(pending()).toBe(1);
+
+    frame(0);
+    frame(100);
+    expect(wrap.scrollTop).toBe(0); // 延迟期内不动
+    expect(pending()).toBe(1);
+
+    frame(200);
+    const s1 = wrap.scrollTop;
+    expect(s1).toBeGreaterThan(0);
+    frame(216);
+    const s2 = wrap.scrollTop;
+    expect(s2).toBeGreaterThan(s1);
+    expect(board.style.height).toBe('1800px'); // 提前按整屏延长占位层（视口内无跳动）
+    expect(canvas.height).toBe(600); // 画布位图不随纸面重设
+
+    // 移出边缘区：停止跟随
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 100, clientY: 300 });
+    expect(pending()).toBe(0);
+    frame(232);
+    expect(wrap.scrollTop).toBe(s2);
+
+    // 再贴底后抬手：挂起帧取消
+    fireEvent.pointerMove(canvas, { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 100, clientY: 590 });
+    expect(pending()).toBe(1);
+    fireEvent.pointerUp(canvas, { pointerId: 2, pointerType: 'mouse', clientX: 100, clientY: 590 });
+    expect(pending()).toBe(0);
+  });
+
+  it('选中工具框选不触发边缘跟随', () => {
+    const { container, wrap, canvas } = renderScrollBoard();
+    const { pending } = installRaf();
+    pickTool(container, '选中');
+    fireEvent.pointerDown(canvas, { pointerId: 3, pointerType: 'mouse', button: 0, clientX: 50, clientY: 300 });
+    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', buttons: 1, clientX: 50, clientY: 590 });
+    expect(pending()).toBe(0);
+    expect(wrap.scrollTop).toBe(0);
+    fireEvent.pointerUp(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 50, clientY: 590 });
+  });
+
+  it('边缘跟随滚动期间，新落点按实时 scrollTop 换算世界坐标（无无来源跳变）', () => {
+    const { wrap, canvas } = renderScrollBoard();
+    const { frame } = installRaf();
+    fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 120, clientY: 590 });
+    const scrollAtLastPoint = wrap.scrollTop;
+    frame(0);
+    frame(200);
+    frame(216);
+    frame(232);
+    const scrolled = wrap.scrollTop;
+    expect(scrolled).toBeGreaterThan(scrollAtLastPoint);
+
+    fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 140, clientY: 590 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 140, clientY: 590 });
+    const pts = getDraft('q1')[0].points;
+    const last = pts.at(-1)!;
+    const yAtLastPoint = pts.at(-2)!.y;
+    expect(last.x).toBe(140);
+    expect(last.y).toBeCloseTo(590 + scrolled, 6);
+    expect(last.y - yAtLastPoint).toBeCloseTo(scrolled - scrollAtLastPoint, 6);
+  });
+
+  it('直线工具：边缘跟随滚动时起点保持原世界坐标，终点按当前 scrollTop 换算', () => {
+    const { container, wrap, canvas } = renderScrollBoard();
+    const { frame } = installRaf();
+    pickTool(container, '直线');
+    fireEvent.pointerDown(canvas, { pointerId: 3, pointerType: 'mouse', button: 0, clientX: 100, clientY: 500 });
+    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', buttons: 1, clientX: 180, clientY: 590 });
+    frame(0);
+    frame(200);
+    frame(216);
+    frame(232);
+    const scrolled = wrap.scrollTop;
+    expect(scrolled).toBeGreaterThan(0);
+    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', buttons: 1, clientX: 240, clientY: 590 });
+    fireEvent.pointerUp(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 240, clientY: 590 });
     const stroke = getDraft('q1')[0];
-    expect(stroke.points[0].y).toBe(stroke.points[stroke.points.length - 1].y);
+    expect(stroke.points[0]).toMatchObject({ x: 100, y: 500 });
+    expect(stroke.points.at(-1)!.y).toBeCloseTo(590 + scrolled, 6);
   });
 });
 
@@ -1120,6 +1214,25 @@ describe('草稿白板：导出快照', () => {
     penLine(canvas, 100);
     await snapshotRef.current!();
     expect(sizes).toEqual([{ w: 400, h: 300 }, { w: 400, h: 300 }]);
+  });
+
+  it('scroll-y：高度取内容包围盒 + 留白，不把虚拟纸面预留的空白导进快照', async () => {
+    const sizes: Array<{ w: number; h: number }> = [];
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(function (this: HTMLCanvasElement) {
+      sizes.push({ w: this.width, h: this.height });
+      return 'data:image/jpeg;base64,AAA';
+    });
+    const snapshotRef: MutableRefObject<(() => Promise<string | null>) | null> = { current: null };
+    const view = render(<DraftWhiteboard questionId="q1" scrollMode="scroll-y" snapshotRef={snapshotRef} />);
+    const canvas = view.container.querySelector('canvas')!;
+    const wrap = view.container.querySelector('.overflow-y-auto') as HTMLElement;
+    const board = wrap.firstElementChild as HTMLElement;
+    Object.defineProperty(board, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(board, 'clientHeight', { configurable: true, value: 1200 });
+
+    penLine(canvas, 100); // 水平线 y=100、线宽 2 → 最低点 101；虚拟纸面仍预留到 1200
+    expect(await snapshotRef.current!()).toBe('data:image/jpeg;base64,AAA');
+    expect(sizes).toEqual([{ w: 400, h: 117 }]);
   });
 });
 

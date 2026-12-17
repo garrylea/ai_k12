@@ -8,7 +8,7 @@ export interface DraftDropTarget {
   /** 命中判定用它的 getBoundingClientRect（草稿白板传 canvas） */
   el: HTMLElement;
   onHover: (over: boolean) => void;
-  /** pt = 相对 el 的本地坐标（canvas 即 board 坐标） */
+  /** pt = 相对 el 的本地坐标（草稿白板在 scroll-y 下自行加 scrollTop 转成世界坐标） */
   onDrop: (src: string, pt: { x: number; y: number }) => void;
 }
 

@@ -371,16 +371,26 @@ interface EditingText {
 /** 双击文本的判定窗口（ms）：鼠标双击与触屏双击轻点共用 */
 const TEXT_DOUBLE_TAP_MS = 350;
 
-/** scroll-y 模式画板高 = 容器可视高 × 该系数（纵向滚动条由此产生） */
-const SCROLL_Y_FACTOR = 1.6;
-/** scroll-y：落笔点距画板底边小于 max(48px, 可视高 × 该比例) 时向下加长画板 */
-const SCROLL_Y_GROW_MARGIN_RATIO = 0.18;
-/** scroll-y：每次向下加长的步长（至少 240px，否则取可视高 × 该比例） */
-const SCROLL_Y_GROW_STEP_RATIO = 0.6;
-/** scroll-y：涂鸦靠近可视底边时每次 pointermove 自动滚动的最大距离（px） */
-const SCROLL_Y_FOLLOW_MAX_STEP = 20;
-/** scroll-y：按住拖动时需要自动跟随滚动的工具（选中/文本/点不靠拖动持续作画，不触发） */
+/** scroll-y 初始虚拟纸高 = 可视高 × 该系数（2 屏：视口下方先预留一屏空白） */
+const SCROLL_Y_FACTOR = 2;
+/** scroll-y 虚拟纸面始终在可视视口下方保留的空白比例（按可视高算）：提前加长，不在笔尖下长纸 */
+const SCROLL_Y_AHEAD_RATIO = 1;
+/** scroll-y 指针距视口底边多少 px 内触发边缘跟随（tldraw 式边缘滚动） */
+const SCROLL_Y_EDGE_ZONE = 32;
+/** 进入边缘区后延迟多久才开始跟手滚动（ms）：正常贴底书写不误触发 */
+const SCROLL_Y_EDGE_DELAY_MS = 180;
+/** 从 0 加速到满速的时间（ms） */
+const SCROLL_Y_EDGE_EASE_MS = 180;
+/** 边缘跟随最大速度（CSS px / 秒） */
+const SCROLL_Y_EDGE_MAX_SPEED = 420;
+/** 单帧最大时间差（ms）：切后台回来不会跳一大段滚动 */
+const SCROLL_Y_EDGE_MAX_DT_MS = 50;
+/** scroll-y 按住拖动时允许边缘跟随的工具（选中/文本/点不靠拖动持续作画，不触发） */
 const SCROLL_Y_AUTOSCROLL_TOOLS: ReadonlySet<Tool> = new Set(['pen', 'eraser', 'compass', 'line', 'rect', 'ellipse', 'triangle']);
+/** 拖出/加长时在指针下方额外保留的余地（比例，按可视高算） */
+const SCROLL_Y_POINTER_MARGIN_RATIO = 0.25;
+/** 导出快照时内容下方留白（CSS px） */
+const SNAPSHOT_BOTTOM_PAD = 16;
 
 /** 选中集初始值（模块级常量，避免每次渲染新 Set 触发贴图层不必要更新） */
 const EMPTY_SET: ReadonlySet<never> = new Set();
@@ -842,8 +852,18 @@ export function DraftWhiteboard({
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
-  /** scroll-y 当前画板高（CSS px）：初始 容器高 × 1.6，落笔接近底边时只增不减 */
-  const boardHeightRef = useRef(0);
+  /** scroll-y 虚拟纸高（世界坐标 CSS px）：只影响占位层/滚动条，画布位图恒为视口大小，只增不减 */
+  const paperHeightRef = useRef(0);
+  /** 最近一次重绘采用的 scrollTop：边缘跟随帧与滚动事件同帧到达时不重复全量重绘 */
+  const renderedScrollTopRef = useRef(0);
+  /** scroll-y 边缘跟随状态：指针贴视口底边时进入延迟/加速，rAF 平滑平移视口（不重排纸面/不重设 canvas） */
+  const edgePanRef = useRef<{
+    pointerY: number;
+    /** 第一帧 rAF 时间戳（首次帧才初始化，延迟从指针进入边缘区后的下一帧起算） */
+    startedAt: number | null;
+    lastTs: number | null;
+    raf: number | null;
+  } | null>(null);
   // 两指平移（仅 scroll-y 模式）：活动指针表（pointerId -> clientY / 类型 / 最后活动时间）+ 平移标志 + 上一帧质心 clientY
   const activePointersRef = useRef<Map<number, { y: number; type: string; at: number }>>(new Map());
   /** 当前落笔的手写笔 pointerId：它抬起前，后续 touch 触点属于手掌/指腹，绝不能拿来起第二笔或触发两指平移 */
@@ -958,9 +978,16 @@ export function DraftWhiteboard({
     };
   };
 
-  /** 画板可视尺寸（CSS px）：旋转旋钮的夹取边界。只读 ref，dep-free 的 redraw 也是同一口径 */
+  /** 画板可视尺寸（CSS px）：旋转旋钮的夹取边界。只读 ref，dep-free 的 redraw 也是同一口径。
+   *  scroll-y 下夹取范围是虚拟纸面尺寸（世界坐标高度），不是视口高度。 */
   const boardSize = () => {
     const c = canvasRef.current;
+    const wrap = wrapRef.current;
+    if (scrollMode === 'scroll-y') {
+      const viewH = Math.max(1, Math.round(wrap?.clientHeight ?? 0));
+      const h = paperHeightRef.current || Math.round(viewH * SCROLL_Y_FACTOR);
+      return { w: c?.clientWidth ?? wrap?.clientWidth ?? 0, h };
+    }
     return { w: c?.clientWidth ?? 0, h: c?.clientHeight ?? 0 };
   };
 
@@ -968,12 +995,31 @@ export function DraftWhiteboard({
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
+    // 先按物理像素清整张视口位图；再把世界坐标按 DPR + scrollTop 映射到视口（固定视口不重设 canvas 尺寸）
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const scrollY = scrollMode === 'scroll-y' ? (wrapRef.current?.scrollTop ?? 0) : 0;
+    renderedScrollTopRef.current = scrollY;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, -scrollY * dpr);
     const ink = (getComputedStyle(canvas).getPropertyValue('--text-primary') || '#333').trim();
     const style = styleRef.current;
     ctx.strokeStyle = ink;
     ctx.fillStyle = ink;
-    drawStrokes(ctx, strokesRef.current);
+    const viewH = wrapRef.current?.clientHeight ?? canvas.clientHeight;
+    // scroll-y：只绘制与可视窗口相交的笔迹（纸面可无限长，避免每帧遍历/描画屏幕外内容）
+    const drawableStrokes = scrollMode === 'scroll-y' && viewH > 0
+      ? strokesRef.current.filter((s) => {
+          let minY = Infinity;
+          let maxY = -Infinity;
+          for (const pt of s.points) {
+            if (pt.y < minY) minY = pt.y;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+          return maxY >= scrollY - 32 && minY <= scrollY + viewH + 32;
+        })
+      : strokesRef.current;
+    drawStrokes(ctx, drawableStrokes);
     if (toolRef.current === 'compass') {
       drawCompassOverlay(ctx, canvas, compassRef.current, compassHandleAngleRef.current, ink, style);
     }
@@ -1001,7 +1047,12 @@ export function DraftWhiteboard({
         g && g.kind === 'marquee' ? g : null,
         selB && !textSelected
           ? {
-              handle: rotateHandleFor(selB, { w: canvas.clientWidth, h: canvas.clientHeight }),
+              handle: rotateHandleFor(selB, {
+                w: canvas.clientWidth,
+                h: scrollMode === 'scroll-y'
+                  ? (paperHeightRef.current || Math.round(Math.max(1, wrapRef.current?.clientHeight ?? 0) * SCROLL_Y_FACTOR))
+                  : canvas.clientHeight,
+              }),
               deg: g && g.kind === 'rotate' ? (g.total * 180) / Math.PI : null,
               pivots: shapePivots?.candidates ?? null,
               activePivot,
@@ -1020,7 +1071,7 @@ export function DraftWhiteboard({
     if (toolRef.current === 'triangle') {
       drawTriangleOverlay(ctx, canvas, triangleRef.current, ink, style);
     }
-  }, []);
+  }, [scrollMode]);
 
   // 贴图：React state 渲染 + ref 镜像（异步插入/连续更新不拿旧闭包）；persist 时同步落 draft-store；
   // 图片被删除（删除钮/Delete 键）后同步从选区清掉 + 重绘（否则 canvas 上残留已删图片的选中框）
@@ -1085,9 +1136,14 @@ export function DraftWhiteboard({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const currentQ = questionIdRef.current;
+    const wrap = wrapRef.current;
+    // scroll-y 画布位图恒为视口高，夹取上界要用虚拟纸高（否则滚动到下方时落点被夹回视口顶）
+    const boardH = scrollMode === 'scroll-y'
+      ? (paperHeightRef.current || Math.round(Math.max(1, wrap?.clientHeight ?? 0) * SCROLL_Y_FACTOR))
+      : canvas.clientHeight;
     let img: DraftImage;
     try {
-      img = await draftImageFromSrc(src, canvas.clientWidth, canvas.clientHeight, at);
+      img = await draftImageFromSrc(src, canvas.clientWidth, boardH, at);
     } catch {
       console.warn('[draft] 图片解码失败，已跳过', src);
       return;
@@ -1095,7 +1151,7 @@ export function DraftWhiteboard({
     if (questionIdRef.current !== currentQ) return; // 切题了：丢弃在途插入
     updateImages((prev) => [...prev, img]);
     pushHistory();
-  }, [updateImages, pushHistory]);
+  }, [scrollMode, updateImages, pushHistory]);
 
   // 剪贴板粘贴：组件随抽屉/面板条件挂载，监听生命周期 = 草稿可见期；
   // 焦点在输入框时放行（正常粘贴文本），只拦图片文件
@@ -2009,7 +2065,34 @@ export function DraftWhiteboard({
     redraw();
   };
 
-  // 尺寸：DPR 适配 + ResizeObserver。fit：canvas 贴合容器；scroll-y：画板高 = 容器高 × 1.6（纵向滚动）
+  /** scroll-y：确保虚拟纸面在「当前视口 + 预留空白」以及落笔点下方都够长。
+   *  只改占位层高度（滚动条长度），绝不改 canvas 位图尺寸/内容坐标 —— 提前在视口下方留空白，
+   *  笔尖附近不会触发布局变化；按整屏取整，避免滚动时滚动条逐像素抖动。 */
+  const ensurePaperExtent = useCallback((pointerY?: number) => {
+    if (scrollMode !== 'scroll-y') return;
+    const wrap = wrapRef.current;
+    const board = boardRef.current;
+    if (!wrap || !board) return;
+    const viewH = Math.max(1, Math.round(wrap.clientHeight));
+    const scrollTop = wrap.scrollTop;
+    const needed = Math.max(
+      scrollTop + viewH + Math.round(viewH * SCROLL_Y_AHEAD_RATIO),
+      pointerY !== undefined
+        ? pointerY + Math.max(48, Math.round(viewH * SCROLL_Y_POINTER_MARGIN_RATIO))
+        : 0,
+    );
+    if (paperHeightRef.current >= needed) return;
+    const nextH = Math.max(
+      Math.round(viewH * SCROLL_Y_FACTOR),
+      Math.ceil(needed / viewH) * viewH,
+    );
+    if (nextH <= paperHeightRef.current) return;
+    paperHeightRef.current = nextH;
+    board.style.height = `${nextH}px`;
+  }, [scrollMode]);
+
+  // 尺寸：DPR 适配 + ResizeObserver。fit：canvas 贴合容器；
+  // scroll-y：canvas 固定为视口大小（不再随纸高重设位图），纸高走虚拟占位层（只增不减）
   useEffect(() => {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
@@ -2020,39 +2103,62 @@ export function DraftWhiteboard({
       const w = Math.max(1, Math.round(wrap.clientWidth));
       const h = Math.max(1, Math.round(wrap.clientHeight));
       if (scrollMode === 'scroll-y') {
-        // 已被涂鸦/操作加长过的画板不能被容器 resize 缩回去（否则下方笔迹被裁掉）
-        const boardH = Math.max(Math.round(h * SCROLL_Y_FACTOR), boardHeightRef.current);
-        boardHeightRef.current = boardH;
-        if (board) board.style.height = `${boardH}px`;
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(boardH * dpr);
+        // 已被涂鸦/操作加长过的纸面不能被容器 resize 缩回去（否则下方笔迹被裁掉）
+        const paperH = Math.max(Math.round(h * SCROLL_Y_FACTOR), paperHeightRef.current);
+        paperHeightRef.current = paperH;
+        if (board) board.style.height = `${paperH}px`;
+        canvas.style.height = `${h}px`; // sticky 画布恒贴视口；高度不随纸高变
       } else {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
+        canvas.style.height = '';
       }
-      const ctx = canvas.getContext('2d');
-      ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      if (scrollMode === 'scroll-y') ensurePaperExtent();
       redraw();
     };
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [redraw, scrollMode]);
+  }, [ensurePaperExtent, redraw, scrollMode]);
+
+  // scroll-y：原生滚动（滚轮/拖动滚动条/程序设置）后同步平移 canvas 渲染，并按需提前延长虚拟纸面
+  useEffect(() => {
+    if (scrollMode !== 'scroll-y') return;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const onScroll = () => {
+      ensurePaperExtent();
+      if (renderedScrollTopRef.current !== wrap.scrollTop) redraw();
+    };
+    wrap.addEventListener('scroll', onScroll, { passive: true });
+    return () => wrap.removeEventListener('scroll', onScroll);
+  }, [ensurePaperExtent, redraw, scrollMode]);
 
   // 快照出口：供判题附草稿图。只读 ref（strokesRef/imagesRef 是最新态，闭包不会拿旧值）；
-  // board 的 clientWidth/Height 是 CSS px 坐标系的画板尺寸（含 scroll-y 的超一屏高）。
+  // fit 模式取画板尺寸；scroll-y 取内容包围盒 + 留白（虚拟纸面预留的空白不进快照）。
   useEffect(() => {
     if (!snapshotRef) return;
     snapshotRef.current = async () => {
-      // boardRef 只在 scroll-y 模式挂载（超一屏的定高画板）；fit 模式下画板就是容器本身
+      // boardRef 只在 scroll-y 模式挂载（虚拟纸面占位层）；fit 模式下画板就是容器本身
       const board = boardRef.current ?? wrapRef.current;
       if (!board) return null;
-      // 尺寸只读一次：等待图片解码期间画板可能被滚动/改高度，重试时沿用同一坐标系，
-      // 否则首张与重试张的 scale 不同、贴图位置会漂
       const width = board.clientWidth;
-      const height = board.clientHeight;
-      // 文本按「学生看到的可见文本」导出（innerText）；元素不在时退回源码去标签
+      let height = board.clientHeight;
+      if (scrollMode === 'scroll-y') {
+        let bottom = 0;
+        for (const s of strokesRef.current) {
+          for (const pt of s.points) bottom = Math.max(bottom, pt.y + s.size / 2);
+        }
+        for (const im of imagesRef.current) bottom = Math.max(bottom, im.y + im.h);
+        for (const t of textsRef.current) {
+          const el = textElsRef.current.get(t.id);
+          bottom = Math.max(bottom, t.y + (el?.offsetHeight || DEFAULT_TEXT_HEIGHT));
+        }
+        height = Math.max(1, Math.ceil(bottom + SNAPSHOT_BOTTOM_PAD));
+      }
+      // 尺寸只读一次：等待图片解码期间画板可能被滚动/改高度，重试时沿用同一坐标系，
+      // 否则首张与重试张的 scale 不同、贴图位置会漂；文本按「学生看到的可见文本」导出
       const textBlocks = textsRef.current.map((t) => {
         const el = textElsRef.current.get(t.id);
         return {
@@ -2080,18 +2186,21 @@ export function DraftWhiteboard({
       return first;
     };
     return () => { if (snapshotRef) snapshotRef.current = null; };
-  }, [snapshotRef]);
+  }, [snapshotRef, scrollMode]);
 
-  // 拖拽落点 = canvas（画布坐标系原点）；注销函数随卸载调用
+  // 拖拽落点 = canvas（视口坐标系）；scroll-y 下落点要加上当前 scrollTop 才是世界坐标；注销函数随卸载调用
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     return registerDropTarget({
       el: canvas,
       onHover: setDropHover,
-      onDrop: (src, pt) => { void insertImageFromSrc(src, pt); },
+      onDrop: (src, pt) => {
+        const scrollY = scrollMode === 'scroll-y' ? (wrapRef.current?.scrollTop ?? 0) : 0;
+        void insertImageFromSrc(src, { x: pt.x, y: pt.y + scrollY });
+      },
     });
-  }, [insertImageFromSrc]);
+  }, [insertImageFromSrc, scrollMode]);
 
   // 主题变化：笔迹颜色自适应（不存色值，重绘时读 CSS 变量）
   useEffect(() => { redraw(); }, [themeMode, redraw]);
@@ -2127,9 +2236,19 @@ export function DraftWhiteboard({
       images: imagesRef.current,
       texts: textsRef.current,
     });
+    if (scrollMode === 'scroll-y') {
+      // 切题/重挂载时加载回来的旧草稿可能比初始虚拟纸面更长：按内容最低点先延长占位层
+      let bottom = 0;
+      for (const s of strokesRef.current) {
+        for (const pt of s.points) bottom = Math.max(bottom, pt.y + s.size / 2);
+      }
+      for (const im of imagesRef.current) bottom = Math.max(bottom, im.y + im.h);
+      for (const t of textsRef.current) bottom = Math.max(bottom, t.y + DEFAULT_TEXT_HEIGHT);
+      if (bottom > 0) ensurePaperExtent(bottom);
+    }
     bumpHistory((v) => v + 1);
     redraw();
-  }, [questionId, persist, redraw, closeEditing]);
+  }, [questionId, persist, redraw, closeEditing, scrollMode, ensurePaperExtent]);
 
   // 工具切换：同步 redraw 用的 toolRef 并重绘（圆规参考层随工具显隐；圆规状态本身保留——
   // 学生擦掉画歪的弧后切回继续画，符合「放下圆规再拿起」的心智）
@@ -2151,71 +2270,92 @@ export function DraftWhiteboard({
     eraserSizeRef.current = eraserSize;
   }, [eraserSize]);
 
-  /** scroll-y：落笔点进入画板底部感应区时向下加长画板（只增不减）。
-   *  改 canvas 高度会清空画布并重置 transform，必须按 DPR 重设后立即重绘已有笔迹。 */
-  const growBoardForY = useCallback((y: number) => {
-    if (scrollMode !== 'scroll-y') return;
-    const wrap = wrapRef.current;
-    const canvas = canvasRef.current;
-    const board = boardRef.current;
-    if (!wrap || !canvas || !board) return;
-    const viewH = Math.max(1, Math.round(wrap.clientHeight));
-    const boardH = boardHeightRef.current || Math.round(viewH * SCROLL_Y_FACTOR);
-    const margin = Math.max(48, Math.round(viewH * SCROLL_Y_GROW_MARGIN_RATIO));
-    if (y < boardH - margin) return;
-    const step = Math.max(240, Math.round(viewH * SCROLL_Y_GROW_STEP_RATIO));
-    const nextH = Math.max(boardH + step, Math.ceil(y + margin));
-    boardHeightRef.current = nextH;
-    board.style.height = `${nextH}px`;
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(wrap.clientWidth));
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(nextH * dpr);
-    canvas.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
-    redraw();
-  }, [scrollMode, redraw]);
+  const scheduleFrame = (cb: FrameRequestCallback) => {
+    if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(cb);
+    return window.setTimeout(() => cb(performance.now()), 16);
+  };
+  const cancelFrame = (id: number) => {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+    else clearTimeout(id);
+  };
 
-  /** scroll-y 自动跟随滚动后，把正在进行的那个手势的板坐标整体下移同样的距离。
-   *  滚动会让画布 rect.top 上移，同一支笔的板坐标 y 会凭空增大「滚动量」；不抵消的话，
-   *  涂鸦/直线/圆/圆规的当前笔迹会被拉出一段竖直向下的假线段。只改未落盘的手势，抬手后自然留在新位置。 */
-  const shiftActiveGestureForScroll = useCallback((delta: number) => {
-    if (delta <= 0) return;
-    const shape = shapeGestureRef.current;
-    if (shape) {
-      shape.y0 += delta;
-      shape.y1 += delta;
+  /** 停掉边缘跟随并取消挂起帧（抬手/移出边缘/两指平移/丢捕获/切工具） */
+  const stopEdgePan = () => {
+    const s = edgePanRef.current;
+    if (!s) return;
+    if (s.raf !== null) cancelFrame(s.raf);
+    edgePanRef.current = null;
+  };
+
+  /** 边缘跟随 rAF 帧：延迟 + 平滑加速平移视口（tldraw 口径）；不重设 canvas、不改纸面尺寸 */
+  const edgePanFrame = (
+    state: NonNullable<typeof edgePanRef.current>,
+    ts: number,
+  ) => {
+    if (edgePanRef.current !== state) return;
+    const wrap = wrapRef.current;
+    if (
+      !wrap
+      || scrollMode !== 'scroll-y'
+      || panRef.current
+      || !SCROLL_Y_AUTOSCROLL_TOOLS.has(toolRef.current)
+    ) {
+      stopEdgePan();
+      return;
     }
-    const c = compassRef.current;
-    if (c.phase === 'placing' || c.phase === 'resizing' || c.phase === 'drawing') {
-      if (compassDownRef.current) compassDownRef.current.y += delta;
-      updateCompass({ ...c, cy: c.cy + delta });
+    if (state.startedAt === null) {
+      state.startedAt = ts;
+      state.lastTs = ts;
     }
-    if (triDragRef.current !== null) {
-      const t = triangleRef.current;
-      const shiftVert = (v: TriVert): TriVert => ({ ...v, y: v.y + delta });
-      if (t.phase === 'placing') {
-        updateTriangle({
-          ...t,
-          verts: t.verts.map(shiftVert),
-          cursor: { ...t.cursor, y: t.cursor.y + delta },
-        });
-      } else if (t.phase === 'adjust') {
-        updateTriangle({ ...t, verts: [shiftVert(t.verts[0]), shiftVert(t.verts[1]), shiftVert(t.verts[2])] });
+    const elapsed = ts - state.startedAt;
+    if (elapsed >= SCROLL_Y_EDGE_DELAY_MS) {
+      const last = state.lastTs ?? ts;
+      const dt = Math.min(SCROLL_Y_EDGE_MAX_DT_MS, Math.max(0, ts - last));
+      state.lastTs = ts;
+      const ease = Math.min(1, (elapsed - SCROLL_Y_EDGE_DELAY_MS) / SCROLL_Y_EDGE_EASE_MS);
+      const dist = wrap.getBoundingClientRect().bottom - state.pointerY;
+      const proximity = Math.max(0, Math.min(1, dist / SCROLL_Y_EDGE_ZONE));
+      const speed = SCROLL_Y_EDGE_MAX_SPEED * ease * proximity;
+      if (dt > 0 && speed > 0) {
+        ensurePaperExtent();
+        wrap.scrollTop += (speed * dt) / 1000;
+        redraw();
       }
     }
-    if (drawingRef.current) {
-      const stroke = strokesRef.current[strokesRef.current.length - 1];
-      if (stroke) {
-        for (const pt of stroke.points) pt.y += delta;
-      }
+    state.raf = scheduleFrame((next) => edgePanFrame(state, next));
+  };
+
+  /** 指针在视口底边感应区内且按住作画时启动/更新边缘跟随；离开边缘区或悬停则停 */
+  const updateEdgePan = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (scrollMode !== 'scroll-y') return;
+    if (e.buttons === 0 || !SCROLL_Y_AUTOSCROLL_TOOLS.has(toolRef.current)) {
+      stopEdgePan();
+      return;
     }
-  }, [updateCompass, updateTriangle]);
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const dist = wrap.getBoundingClientRect().bottom - e.clientY;
+    if (dist < 0 || dist > SCROLL_Y_EDGE_ZONE) {
+      stopEdgePan();
+      return;
+    }
+    const s = edgePanRef.current;
+    if (s) {
+      s.pointerY = e.clientY;
+      return;
+    }
+    const state = { pointerY: e.clientY, startedAt: null as number | null, lastTs: null as number | null, raf: null as number | null };
+    edgePanRef.current = state;
+    state.raf = scheduleFrame((ts) => edgePanFrame(state, ts));
+  };
 
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    // scroll-y：画布是固定视口（sticky），世界 y = 视口内 y + 当前滚动偏移
+    const scrollY = scrollMode === 'scroll-y' ? (wrapRef.current?.scrollTop ?? 0) : 0;
     return {
       x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      y: e.clientY - rect.top + scrollY,
       pressure: e.pointerType === 'mouse' ? 0.5 : e.pressure || 0.5,
     };
   };
@@ -2296,6 +2436,7 @@ export function DraftWhiteboard({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const activePenId = activePenPointerIdRef.current;
     if (activePenId !== null && e.pointerId !== activePenId && e.pointerType === 'touch') return;
+    stopEdgePan();
     if (e.pointerType === 'pen') activePenPointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -2318,6 +2459,7 @@ export function DraftWhiteboard({
       activePointersRef.current.set(e.pointerId, { y: e.clientY, type: e.pointerType, at: Date.now() });
       if (!wasPanning && prevCount === 1 && activePointersRef.current.size === 2) {
         panRef.current = true;
+        stopEdgePan();
         if (editingRef.current) closeEditing(); // 第一根手指可能刚打开文本输入框，第二根进入平移时收掉
         panLastYRef.current = meanActiveY();
         if (drawingRef.current) {
@@ -2351,7 +2493,7 @@ export function DraftWhiteboard({
       }
     }
     const p = pointFromEvent(e);
-    growBoardForY(p.y);
+    ensurePaperExtent(p.y);
     lastPointerRef.current = { x: p.x, y: p.y };
     if (tool === 'text') {
       openNewText(p.x, p.y);
@@ -2403,27 +2545,19 @@ export function DraftWhiteboard({
       const meanY = meanActiveY();
       const delta = meanY - panLastYRef.current;
       panLastYRef.current = meanY;
-      // 内容跟随手指：wrap.scrollTop 实时读（边界由浏览器自动夹紧）
+      // 内容跟随手指：wrap.scrollTop 实时读（边界由浏览器自动夹紧）；固定视口 canvas 需同步重绘
       const wrap = wrapRef.current;
-      if (wrap) wrap.scrollTop -= delta;
+      if (wrap) {
+        wrap.scrollTop -= delta;
+        ensurePaperExtent();
+        redraw();
+      }
       return;
     }
-    // scroll-y 涂鸦靠近可视底边时自动向下滚动，否则画板加长后新区域在视口外看不到。
-    // 滚动后必须同步平移进行中的手势坐标，否则 scrollTop 的变化会被算成笔的位移，拉出竖直假线段。
-    if (scrollMode === 'scroll-y' && e.buttons !== 0 && SCROLL_Y_AUTOSCROLL_TOOLS.has(toolRef.current)) {
-      const wrap = wrapRef.current;
-      if (wrap && wrap.clientHeight > 0) {
-        const margin = Math.max(48, Math.round(wrap.clientHeight * SCROLL_Y_GROW_MARGIN_RATIO));
-        const over = e.clientY - (wrap.getBoundingClientRect().bottom - margin);
-        if (over > 0) {
-          const before = wrap.scrollTop;
-          wrap.scrollTop += Math.min(SCROLL_Y_FOLLOW_MAX_STEP, Math.max(2, Math.ceil(over / 3)));
-          shiftActiveGestureForScroll(wrap.scrollTop - before);
-        }
-      }
-    }
+    // scroll-y：按住作画贴近视口底边时进入延迟+加速的边缘跟随（rAF 平滑平移，不在 pointermove 里瞬移）
+    updateEdgePan(e);
     const p = pointFromEvent(e);
-    growBoardForY(p.y);
+    ensurePaperExtent(p.y);
     lastPointerRef.current = { x: p.x, y: p.y };
     if (tool === 'eraser') {
       if (e.buttons === 0) return; // 未按下不擦
@@ -2456,6 +2590,7 @@ export function DraftWhiteboard({
   };
 
   const endPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    stopEdgePan();
     if (scrollMode !== 'scroll-y') return;
     activePointersRef.current.delete(e.pointerId);
     if (activePointersRef.current.size < 2) panRef.current = false;
@@ -2529,6 +2664,7 @@ export function DraftWhiteboard({
       setDraftTexts(questionId, []);
     }
     // 清空可能发生在另一个输入源还按着画布时（触屏第二指）：顺手结束进行中的笔/橡皮手势
+    stopEdgePan();
     drawingRef.current = false;
     eraserActiveRef.current = false;
     eraserDirtyRef.current = false;
@@ -2604,11 +2740,13 @@ export function DraftWhiteboard({
   };
   const resetCompass = () => updateCompass({ phase: 'idle' });
 
-  // 画布元素：两种模式共用一份 JSX（refs/handlers/样式相同），差异只在套的外层容器
+  // 画布元素：两种模式共用一份 JSX（refs/handlers/样式相同），差异只在套的外层容器。
+  // scroll-y 下画布 sticky 贴住视口（高度在 resize 里设为视口高），按 scrollTop 平移绘制世界坐标；
+  // 纸面只是一层可滚动的虚拟占位，书写的笔尖下不发生 canvas 重设/布局跳动。
   const canvasEl = (
     <canvas
       ref={canvasRef}
-      className="absolute inset-0 w-full h-full"
+      className={scrollMode === 'scroll-y' ? 'sticky top-0 block w-full' : 'absolute inset-0 w-full h-full'}
       // 所有工具 canvas 都接管指针（贴图本体穿透，选中/拖动/缩放控制点由各自层接事件）；
       // scroll-y 两指平移走 canvas 指针逻辑（touch-action:none 拦截原生手势）
       style={{ touchAction: 'none', pointerEvents: 'auto', cursor: cursorForTool(tool, eraserSize) }}
@@ -2829,7 +2967,7 @@ export function DraftWhiteboard({
             )}
           </div>
         )}
-        {/* 手写画布：fit 直接贴容器；scroll-y 包定高画板 div，外层 overflow-y-auto（仅纵向可滚） */}
+        {/* 手写画布：fit 直接贴容器；scroll-y 为固定视口 canvas（sticky）+ 可滚动虚拟纸面占位层 */}
         {scrollMode === 'scroll-y' ? (
           <div ref={wrapRef} className="absolute inset-0 overflow-y-auto overflow-x-hidden">
             <div ref={boardRef} className="relative" style={{ width: '100%' }}>
