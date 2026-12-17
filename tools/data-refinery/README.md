@@ -391,7 +391,7 @@ B
 >
 > 完整参数表、选择器 `--where` 全量取值、锚文档格式见 [使用手册 §4.8](../../docs/data-refinery-使用手册.md)；设计见 `docs/superpowers/specs/2026-09-10-question-content-importer-design.md`。
 
-**从 import_cli 一条命令导入（2026-11-05）**：`--answers PATH` 把答案文件交给第 6 步，不必单独跑本 CLI。
+**从 import_cli 一条命令导入（2026-11-05）**：`--answers PATH|KEYWORD` 把答案文件（或按关键词匹配到的答案文件）交给第 6 步，不必单独跑本 CLI。
 
 ```bash
 # 单卷：按关键词定位（空格分词、所有词都命中；命中多份会让你选）
@@ -403,6 +403,10 @@ python src/import_cli.py --subject 数学 --files "西城35中" \
 
 # 已有卷只补答案：只给 --answers，自动只跑这一步
 python src/import_cli.py --answers output/answers/西城35中期中练习1.md
+
+# 只给关键词：按空格分词模糊匹配 exam_papers 试卷列表（多份让你选），
+# 再按选中试卷素材名在 output/answers / ~/Downloads / 素材目录找答案文件（多份同样让你选）
+python src/import_cli.py --answers "35中 期末月考"
 ```
 
 交互选中一份后，`import_cli` 会把该卷的完整相对路径作为精确选择器传给 convert/extract/publish/meta/db_loader/扫描/补题；即使另一份卷名包含所选短卷的全部关键词，也不会被再次匹配。公开 `--file` 仍保持“空格等分词、全部命中”的语义。

@@ -27,7 +27,7 @@ import pymysql  # noqa: E402
 from asset_store import LocalAssetStore  # noqa: E402
 from checkpoint import RefineryCheckpoint  # noqa: E402
 from config import RefineryConfig  # noqa: E402
-from db_loader import content_hash  # noqa: E402
+from db_loader import PAPER_QUESTION_RENUMBER_SQL, content_hash  # noqa: E402
 from image_rewrite import MissingImageError, rewrite_fields  # noqa: E402
 from review_queue import mark_issue  # noqa: E402
 from scope_filter import match_keyword  # noqa: E402
@@ -345,21 +345,12 @@ def _duplicate_numbers(cur, paper_id: int) -> list[int]:
 def _renumber(cur, paper_id: int) -> int:
     """按卷面题号重排 question_no，返回受影响行数。
 
-    与 db_loader 同一口径：`question_no = COALESCE(group_order, 行序)`，
-    所以补回缺题后题号会对上（而不是把空缺挤掉、整卷顺序错位）。
+    与 db_loader 同一口径：`question_no = COALESCE(pq.group_order, q.group_order, rn)`；
+    跨卷共用同一 question 行时 `questions.group_order` 是原卷题号（如别的卷第 10 题在本卷是第 9 题），
+    必须优先用本卷 `paper_questions.group_order`，否则补完一题重排会把本卷第 9 题改成 10，
+    与真正的第 10 题撞号、第 9 题消失（35中期末月考 2026-12-17 实测）。
     """
-    cur.execute(
-        "UPDATE paper_questions pq "
-                    "JOIN questions q ON q.id = pq.question_id "
-                    "JOIN ("
-        "  SELECT pq2.question_id, "
-        "         ROW_NUMBER() OVER (ORDER BY q2.group_order, q2.sub_no, pq2.question_no) rn"
-        "  FROM paper_questions pq2 JOIN questions q2 ON q2.id = pq2.question_id"
-        "  WHERE pq2.paper_id=%s) t"
-        " ON t.question_id = pq.question_id "
-        "SET pq.question_no = COALESCE(q.group_order, t.rn) "
-        "WHERE pq.paper_id=%s",
-        (paper_id, paper_id))
+    cur.execute(PAPER_QUESTION_RENUMBER_SQL, (paper_id, paper_id))
     return cur.rowcount
 
 

@@ -375,6 +375,25 @@ def _grade_band_from_path(toc_path: str) -> str:
 
 # ---------- DbLoader ----------
 
+# 按卷面题号重排 paper_questions.question_no（db_loader 与 apply_fixes 共用一份，
+# 两处各写一份曾漂移：apply_fixes 漏掉 pq.group_order 优先级，把跨卷共用题的本卷
+# 第 9 题写成原卷第 10 题，制造同号题/丢题号，2026-12-17 实测）。
+# 跨卷复用题（同 content_hash）的 questions.group_order 是原卷题号，必须优先用本卷
+# paper_questions.group_order，不能用 q.group_order 覆盖。
+PAPER_QUESTION_RENUMBER_SQL = (
+    "UPDATE paper_questions pq "
+    "JOIN questions q ON q.id = pq.question_id "
+    "JOIN ("
+    "  SELECT pq2.question_id, "
+    "         ROW_NUMBER() OVER (ORDER BY COALESCE(pq2.group_order, q2.group_order), "
+    "                                    q2.sub_no, pq2.question_no) rn"
+    "  FROM paper_questions pq2 JOIN questions q2 ON q2.id = pq2.question_id"
+    "  WHERE pq2.paper_id=%s) t"
+    " ON t.question_id = pq.question_id "
+    "SET pq.question_no = COALESCE(pq.group_order, q.group_order, t.rn) "
+    "WHERE pq.paper_id=%s"
+)
+
 import json  # noqa: E402
 
 import pymysql  # noqa: E402
@@ -1604,18 +1623,7 @@ class DbLoader:
                 # question_no 以卷面题号为准（缺题时才用行序兜底），删掉历史行后会重排，
                 # 否则会出现「第一题编号是 2」这种错位。小问共用一个卷面题号，
                 # 排序时用 sub_no 保证 26(1) 在 26(2) 前。
-                self._exec(
-                    "UPDATE paper_questions pq "
-                    "JOIN questions q ON q.id = pq.question_id "
-                    "JOIN ("
-                    "  SELECT pq2.question_id, "
-                    "         ROW_NUMBER() OVER (ORDER BY q2.group_order, q2.sub_no, pq2.question_no) rn"
-                    "  FROM paper_questions pq2 JOIN questions q2 ON q2.id = pq2.question_id"
-                    "  WHERE pq2.paper_id=%s) t"
-                    " ON t.question_id = pq.question_id "
-                    "SET pq.question_no = COALESCE(pq.group_order, q.group_order, t.rn) "
-                    "WHERE pq.paper_id=%s",
-                    (paper[1], paper[1]))
+                self._exec(PAPER_QUESTION_RENUMBER_SQL, (paper[1], paper[1]))
             self._exec(
                 "UPDATE exam_papers SET question_count=%s WHERE id=%s", (linked, paper[1]))
             # 组卷守卫：同一份卷不允许出现两个同号题（会出现「两道 18 题」）。

@@ -8,6 +8,7 @@
     python src/import_cli.py --subject 语文 --year 2025             # PDF → md → jsonl → 题库
     python src/import_cli.py --subject 道法 --file "2026 海淀"       # 关键词定位单卷
     python src/import_cli.py --answers 题解.md --paper-id 362         # 卷名重名时指定卷
+    python src/import_cli.py --answers "35中 期末月考"                # 关键词模糊匹配试卷 + 找答案文件
     python src/import_cli.py --subject 物理 --file "汇文" --fix-only   # 只补题，不重跑转换/切题/入库
 
 `--file` 是**关键词**不是文件路径，也不是一段连续子串：按空格等分隔符分词，
@@ -42,6 +43,7 @@ import argparse
 import copy
 import re
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -73,6 +75,7 @@ def parse_args(argv=None):
   python src/import_cli.py --answers /path/to/八中语文期中试卷答案.pdf --paper-id 667
                                                           # PDF 答案：自动转 md→提取→回写
   python src/import_cli.py --answers 题解.md                          # 只导 .md 答案
+  python src/import_cli.py --answers "35中 期末月考"                  # 关键词匹配试卷 + 找答案文件
   python src/import_cli.py --answers 题解.md --dry-run                # 只看会改哪些题
         """,
     )
@@ -92,10 +95,10 @@ def parse_args(argv=None):
     parser.add_argument("--skip-meta", action="store_true",
                         help="跳过卷面元数据（output/meta sidecar），文件名缺区县时不再补")
     parser.add_argument("--skip-load", action="store_true", help="跳过 db_loader（只到 published）")
-    parser.add_argument("--answers", metavar="PATH",
-                        help="指定答案/解析文件：.pdf 答案 PDF（自动转 md → 按学科提取 → "
-                             "回写）、.md 按卷答案文档（# 试卷 / # 试卷：<标题> + ## / ### 题号 "
-                             "+ 答案/思路/解析）、.jsonl 记录；第 6 步写入，非 dry-run 自动 --apply --yes。"
+    parser.add_argument("--answers", metavar="PATH|KEYWORD",
+                        help="指定答案/解析文件（.pdf 自动转 md 提取回写；.md 按卷答案文档；"
+                             ".jsonl 记录），或给关键词（如 \"35中 期末月考\"）按空格分词模糊"
+                             "匹配试卷列表并自动查找对应答案文件（多份时终端里选择）。"
                              "按文件名自动定位试卷（去「答案」后缀模糊查），重名时在终端里选择；"
                              "只做答案导入，不带其它范围/重建参数；可搭配 --paper-id / --dry-run。")
     parser.add_argument("--paper-id", type=int, default=None,
@@ -574,21 +577,77 @@ def _section_map_entry(args):
     return run
 
 
+def _connect_db(cfg):
+    import pymysql
+
+    return pymysql.connect(
+        host=cfg.db_host, port=cfg.db_port, user=cfg.db_user,
+        password=cfg.db_pass, database=cfg.db_name, charset="utf8mb4",
+        connect_timeout=5,
+    )
+
+
+def _all_paper_rows(cfg) -> list[tuple[int, str, str]]:
+    conn = _connect_db(cfg)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, title, source_key FROM exam_papers ORDER BY id"
+            )
+            return [(int(r[0]), r[1] or "", r[2] or "") for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def _paper_row_by_id(cfg, paper_id: int) -> tuple[int, str, str] | None:
+    conn = _connect_db(cfg)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, title, source_key FROM exam_papers WHERE id=%s",
+                (paper_id,),
+            )
+            row = cur.fetchone()
+            return (int(row[0]), row[1] or "", row[2] or "") if row else None
+    finally:
+        conn.close()
+
+
+def _nfkc(text) -> str:
+    return unicodedata.normalize("NFKC", str(text)).casefold()
+
+
+def _keyword_tokens(keyword: str) -> tuple[str, ...]:
+    """关键词分词（与 --file 同规则，另做 NFKC 统一全/半角括号等）。"""
+    return split_keyword(_nfkc(keyword))
+
+
+def _matches_tokens(text: str, tokens: tuple[str, ...]) -> bool:
+    hay = _nfkc(text)
+    return bool(tokens) and all(t in hay for t in tokens)
+
+
+def _filter_paper_rows(rows: list[tuple[int, str, str]], keyword: str):
+    tokens = _keyword_tokens(keyword)
+    if not tokens:
+        return []
+    return [r for r in rows if _matches_tokens(f"{r[1]}\n{r[2]}", tokens)]
+
+
+def _find_papers_by_keyword(cfg, keyword: str) -> list[tuple[int, str, str]]:
+    """按关键词（空格分词，所有词都出现在 title 或 source_key）模糊匹配试卷列表。"""
+    return _filter_paper_rows(_all_paper_rows(cfg), keyword)
+
+
 def _lookup_paper_rows(cfg, keyword: str) -> list[tuple[int, str, str]]:
     """按卷名/来源键子串查 exam_papers，返回全部命中的 (id, title, source_key)。
 
     --answers 的定位需要区分「0 份 / 1 份 / 多份」三种情况，故不能像旧版
     _lookup_paper_id 那样只返回唯一命中。
     """
-    import pymysql
-
     # LIKE 的通配符必须转义：卷名里出现 % 或 _（如「2025_一模」）会扩成通配，误命中别的卷
     escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    conn = pymysql.connect(
-        host=cfg.db_host, port=cfg.db_port, user=cfg.db_user,
-        password=cfg.db_pass, database=cfg.db_name, charset="utf8mb4",
-        connect_timeout=5,
-    )
+    conn = _connect_db(cfg)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -596,9 +655,15 @@ def _lookup_paper_rows(cfg, keyword: str) -> list[tuple[int, str, str]]:
                 "WHERE title LIKE %s OR source_key LIKE %s ORDER BY id",
                 (f"%{escaped}%", f"%{escaped}%"),
             )
-            return [(int(r[0]), r[1] or "", r[2] or "") for r in cur.fetchall()]
+            rows = [(int(r[0]), r[1] or "", r[2] or "") for r in cur.fetchall()]
     finally:
         conn.close()
+    if rows:
+        return rows
+    # 素材名里的全角括号/下划线常与答案文件名（半角括号/连字符）不同
+    # （如 `数学-初三(下)-...-35中-期末月考-试卷-答案.md` vs 库内 source_key），
+    # LIKE 0 命中时退回分词匹配，避免唯一可定位的答案文件被报「没有匹配到试卷」。
+    return _filter_paper_rows(_all_paper_rows(cfg), keyword)
 
 
 def _lookup_paper_id(cfg, keyword: str) -> int | None:
@@ -651,6 +716,125 @@ def _paper_label(title: str, source_key: str) -> str:
     return title if leaf in ("", title) else f"{title}（来源：{leaf}）"
 
 
+_ANSWER_SEARCH_SUFFIXES = (".md", ".jsonl", ".pdf")
+_ANSWER_NAME_MARKERS = ("答案", "题解", "解题")
+
+
+def _downloads_dir() -> Path:
+    """用户下载目录：LLM 生成的答案 md 常落在这里。"""
+    return Path.home() / "Downloads"
+
+
+def _answer_candidate_roots(cfg) -> list[tuple[Path, bool]]:
+    """答案文件候选目录（靠前者优先；同 stem 的 md/pdf 只留靠前那份）。"""
+    return [
+        (Path(cfg.output_dir) / "answers", False),
+        (_downloads_dir(), False),
+        (Path.cwd(), False),
+        (Path(cfg.input_dir), True),
+    ]
+
+
+def _find_answer_files(cfg, keywords: list[str]) -> list[Path]:
+    """按关键词（空格分词、所有词都命中文件名）在候选目录找答案文件。"""
+    token_sets = [tokens for k in keywords if (tokens := _keyword_tokens(k))]
+    if not token_sets:
+        return []
+    best: dict[str, tuple[int, Path]] = {}
+    for prio, (root, recursive) in enumerate(_answer_candidate_roots(cfg)):
+        if not root.is_dir():
+            continue
+        try:
+            paths = root.rglob("*") if recursive else root.iterdir()
+            for path in paths:
+                if not path.is_file() or path.suffix.lower() not in _ANSWER_SEARCH_SUFFIXES:
+                    continue
+                if recursive and not any(m in _nfkc(path.name) for m in _ANSWER_NAME_MARKERS):
+                    continue
+                if not any(_matches_tokens(path.name, tokens) for tokens in token_sets):
+                    continue
+                key = _nfkc(path.stem)
+                if key not in best or prio < best[key][0]:
+                    best[key] = (prio, path)
+        except OSError:
+            continue
+    return sorted((p for _, p in best.values()), key=lambda p: (p.name, str(p)))
+
+
+def _select_answer_file(files: list[Path], keyword: str) -> Path | None:
+    """唯一命中直接返回；多份时列出来让用户选；非交互终端直接报错。"""
+    if len(files) == 1:
+        print(f"[解析] 答案关键词「{keyword}」→ {files[0]}", flush=True)
+        return files[0]
+    print(f"[匹配] 关键词「{keyword}」命中 {len(files)} 份答案文件，请选择：", flush=True)
+    for i, path in enumerate(files, 1):
+        print(f"  {i}. {path}", flush=True)
+    if not sys.stdin.isatty():
+        print("[ERROR] 非交互终端无法选择，请直接给 --answers <答案文件路径>。",
+              flush=True)
+        return None
+    ans = input("输入序号选择（直接回车取消）› ").strip()
+    if not ans.isdigit() or not (1 <= int(ans) <= len(files)):
+        print("[取消] 未选择答案文件，未做任何改动", flush=True)
+        return None
+    return files[int(ans) - 1]
+
+
+def _resolve_answers_keyword(cfg, keyword: str, paper_id: int | None = None
+                             ) -> tuple[Path, int] | None:
+    """--answers 给关键词（非文件路径）：模糊匹配试卷列表，多份让用户选，
+    再按选中试卷的素材名找对应答案文件（output/answers / ~/Downloads / 素材目录）。
+    """
+    stripped = Path(keyword).stem if Path(keyword).suffix.lower() in _ANSWER_SEARCH_SUFFIXES \
+        else keyword
+    stripped = _strip_answer_suffix(stripped)
+
+    if paper_id is not None:
+        row = _paper_row_by_id(cfg, paper_id)
+        if row is None:
+            print(f"[ERROR] --paper-id {paper_id} 在 exam_papers 中不存在。", flush=True)
+            return None
+        papers = [row]
+    else:
+        papers = _find_papers_by_keyword(cfg, stripped)
+        if not papers:
+            print(f"[ERROR] 关键词「{keyword}」没有匹配到试卷。", flush=True)
+            print("  换个关键词（空格分词、所有词都要出现在卷名/素材路径里），"
+                  "或直接给 --answers <答案文件路径> / --paper-id。", flush=True)
+            return None
+
+    if len(papers) == 1:
+        chosen = papers[0]
+        print(f"[匹配] 关键词「{keyword}」→ 试卷 #{chosen[0]} "
+              f"{_paper_label(chosen[1], chosen[2])}", flush=True)
+    else:
+        print(f"[匹配] 关键词「{keyword}」命中 {len(papers)} 份试卷：", flush=True)
+        for i, (pid, title, source_key) in enumerate(papers, 1):
+            print(f"  {i}. #{pid} {_paper_label(title, source_key)}", flush=True)
+        if not sys.stdin.isatty():
+            print("[ERROR] 非交互终端无法选择，请用 --paper-id 指定；或在终端交互运行。",
+                  flush=True)
+            return None
+        ans = input("输入序号选择（直接回车取消）› ").strip()
+        if not ans.isdigit() or not (1 <= int(ans) <= len(papers)):
+            print("[取消] 未选择试卷，未做任何改动", flush=True)
+            return None
+        chosen = papers[int(ans) - 1]
+
+    leaf = (chosen[2] or "").rstrip("/").rsplit("/", 1)[-1] or chosen[1]
+    files = _find_answer_files(cfg, [leaf])
+    if not files:
+        print(f"[ERROR] 试卷 #{chosen[0]} {_paper_label(chosen[1], chosen[2])} "
+              f"没有找到对应答案文件（关键词：「{leaf}」）。", flush=True)
+        print("  请把答案文件放到 output/answers/ 或 ~/Downloads，"
+              "或直接给 --answers <答案文件路径>。", flush=True)
+        return None
+    path = _select_answer_file(files, keyword)
+    if path is None:
+        return None
+    return path, chosen[0]
+
+
 def _resolve_answers_paper(cfg, args, path: Path) -> tuple[int | None, str]:
     """--answers 专用：按答案文件名定位试卷，返回 (paper_id, 匹配依据)。
 
@@ -663,6 +847,9 @@ def _resolve_answers_paper(cfg, args, path: Path) -> tuple[int | None, str]:
     """
     if args.paper_id is not None:
         return args.paper_id, "显式 --paper-id"
+    keyword_pid = getattr(args, "_keyword_paper_id", None)
+    if keyword_pid is not None:
+        return keyword_pid, "关键词匹配试卷"
 
     keyword = _strip_answer_suffix(path.stem)
     rows = _lookup_paper_rows(cfg, keyword)
@@ -800,10 +987,18 @@ def _answers_file_entry(args):
     def run(_argv=None) -> int:
         from answer_importer_cli import main as importer_main
 
-        path = Path(args.answers).expanduser()
+        raw = str(args.answers)
+        path = Path(raw).expanduser()
         if not path.exists():
-            print(f"[ERROR] --answers 文件不存在：{path}", flush=True)
-            return 2
+            if "/" in raw or "\\" in raw or raw.startswith(("~", ".")):
+                print(f"[ERROR] --answers 文件不存在：{path}", flush=True)
+                return 2
+            resolved = _resolve_answers_keyword(
+                RefineryConfig.from_env(), raw, paper_id=args.paper_id)
+            if resolved is None:
+                return 2
+            path, pid = resolved
+            args._keyword_paper_id = pid
         if path.suffix.lower() == ".pdf":
             return _run_pdf_answers(args, path, importer_main)
         is_jsonl = path.suffix.lower() == ".jsonl"

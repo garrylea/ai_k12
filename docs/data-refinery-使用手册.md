@@ -1049,6 +1049,10 @@ python src/import_cli.py --subject 语文 --year 2025             # 正式导入
 # 已有卷只补答案：只给 --answers，自动只跑这一步
 python src/import_cli.py --answers output/answers/西城35中期中练习1.md
 
+# 只给关键词：按空格分词模糊匹配 exam_papers 试卷列表（多份让你选），
+# 再按选中试卷素材名在 output/answers / ~/Downloads / 素材目录找答案文件（多份同样让你选）
+python src/import_cli.py --answers "35中 期末月考"
+
 # 直接给答案 PDF（八中 2026 期中语文）：文件名去「答案」自动定位到 paper 667，终端里会先让你确认
 python src/import_cli.py --answers "tools/crawler/data/语文/初中/first/2026/北京市第八中学2026-2027学年上学期九年级期中语文试卷答案.pdf"
 

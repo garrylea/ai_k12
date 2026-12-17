@@ -167,6 +167,9 @@ def test_renumbers_and_refreshes_question_count():
     renumber = [sql for sql, _ in cur.sql if "ROW_NUMBER()" in sql]
     count = [sql for sql, _ in cur.sql if "SET question_count" in sql]
     assert len(renumber) == 1 and len(count) == 1
+    # 跨卷共用 question 行：优先本卷 paper_questions.group_order，
+    # 不能用原卷的 questions.group_order（会把本卷第 9 题改成 10 撞号）
+    assert "COALESCE(pq.group_order, q.group_order, t.rn)" in renumber[0]
 
 
 def test_hash_includes_options_so_same_stem_does_not_collide():

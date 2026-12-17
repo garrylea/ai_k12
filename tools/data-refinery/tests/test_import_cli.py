@@ -1365,3 +1365,146 @@ def test_files_batch_pairs_each_keyword(monkeypatch):
                             "物理/初中/second/2026/A-答案")
     assert materials[1] == "物理/初中/second/2026/B-试卷"
     assert "A-答案" not in materials[1]          # 第二轮不能继承上一轮的答案
+
+
+# ---------- --answers：关键词模糊匹配试卷列表 + 自动找答案文件 ----------
+
+def _keyword_cfg(tmp_path):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        output_dir=tmp_path / "out",
+        input_dir=tmp_path / "data",
+        db_host="localhost", db_port=3306, db_user="u", db_pass="", db_name="db",
+    )
+
+
+def _write_answer(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# 试卷\n## 1\n答案：A\n", encoding="utf-8")
+    return path
+
+
+def test_filter_paper_rows_handles_fullwidth_and_underscore(tmp_path):
+    rows = [
+        (1859, "2026 西城·北京市第三十五中学 初三 期末",
+         "数学/初中/second/2026/数学-初三（下）-20261217-西城-35中_期末月考-试卷/数学-初三（下）-20261217-西城-35中_期末月考-试卷"),
+    ]
+    matched = import_cli._filter_paper_rows(
+        rows, "数学-初三(下)-20261217-西城-35中-期末月考-试卷")
+    assert [r[0] for r in matched] == [1859]
+
+
+def test_answers_keyword_resolves_paper_and_finds_downloads_file(monkeypatch, tmp_path):
+    cfg = _keyword_cfg(tmp_path)
+    download = _write_answer(
+        tmp_path / "Downloads" / "数学-初三(下)-20261217-西城-35中-期末月考-试卷-答案.md")
+    rows = [(1859, "2026 西城·北京市第三十五中学 初三 期末",
+             "数学/初中/second/2026/数学-初三（下）-20261217-西城-35中_期末月考-试卷/数学-初三（下）-20261217-西城-35中_期末月考-试卷")]
+    monkeypatch.setattr(import_cli, "_all_paper_rows", lambda _cfg: rows)
+    monkeypatch.setattr(import_cli, "_downloads_dir", lambda: tmp_path / "Downloads")
+    monkeypatch.chdir(tmp_path)
+
+    resolved = import_cli._resolve_answers_keyword(cfg, "35中 期末月考")
+
+    assert resolved == (download, 1859)
+
+
+def test_answers_keyword_prefers_md_over_same_stem_pdf(monkeypatch, tmp_path):
+    cfg = _keyword_cfg(tmp_path)
+    md = _write_answer(tmp_path / "out" / "answers" / "2026初三语文平谷二模-答案.md")
+    _write_answer(tmp_path / "data" / "语文" / "2026初三语文平谷二模-答案.pdf")
+    rows = [(1759, "2026 平谷 初三 模拟二",
+             "语文/初中/second/2026/2026初三语文平谷二模/2026初三语文平谷二模")]
+    monkeypatch.setattr(import_cli, "_all_paper_rows", lambda _cfg: rows)
+    monkeypatch.setattr(import_cli, "_downloads_dir", lambda: tmp_path / "Downloads")
+    monkeypatch.chdir(tmp_path)
+
+    resolved = import_cli._resolve_answers_keyword(cfg, "平谷 二模")
+
+    assert resolved == (md, 1759)
+
+
+def test_answers_keyword_multiple_papers_let_user_choose(monkeypatch, tmp_path, capsys):
+    cfg = _keyword_cfg(tmp_path)
+    rows = [
+        (1700, "2026 35中 初三 期末", "道法/初中/first/2026/35中...期末/35中...期末"),
+        (1859, "2026 西城·北京市第三十五中学 初三 期末",
+         "数学/初中/second/2026/数学-初三（下）-20261217-西城-35中_期末月考-试卷/数学-初三（下）-20261217-西城-35中_期末月考-试卷"),
+    ]
+    answer = _write_answer(
+        tmp_path / "Downloads" / "数学-初三(下)-20261217-西城-35中-期末月考-试卷-答案.md")
+    monkeypatch.setattr(import_cli, "_all_paper_rows", lambda _cfg: rows)
+    monkeypatch.setattr(import_cli, "_downloads_dir", lambda: tmp_path / "Downloads")
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(builtins, "input", lambda _p="": "2")
+    monkeypatch.chdir(tmp_path)
+
+    resolved = import_cli._resolve_answers_keyword(cfg, "35中 期末")
+
+    out = capsys.readouterr().out
+    assert "命中 2 份试卷" in out and "#1700" in out
+    assert resolved == (answer, 1859)
+
+
+def test_answers_keyword_non_tty_multi_paper_refuses(monkeypatch, tmp_path, capsys):
+    cfg = _keyword_cfg(tmp_path)
+    rows = [(1700, "2026 35中 初三 期末", "道法/x/35中期末"),
+            (1859, "2026 35中 初三 期末月考", "数学/x/35中期末月考")]
+    monkeypatch.setattr(import_cli, "_all_paper_rows", lambda _cfg: rows)
+    monkeypatch.setattr(import_cli, "_downloads_dir", lambda: tmp_path / "Downloads")
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.chdir(tmp_path)
+
+    assert import_cli._resolve_answers_keyword(cfg, "35中 期末") is None
+    assert "非交互终端无法选择" in capsys.readouterr().out
+
+
+def test_answers_keyword_multiple_files_let_user_choose(monkeypatch, tmp_path):
+    cfg = _keyword_cfg(tmp_path)
+    rows = [(1859, "2026 西城·北京市第三十五中学 初三 期末",
+             "数学/初中/second/2026/数学-初三（下）-20261217-西城-35中_期末月考-试卷/数学-初三（下）-20261217-西城-35中_期末月考-试卷")]
+    first = _write_answer(tmp_path / "Downloads" / "数学-初三(下)-20261217-西城-35中-期末月考-试卷-答案A.md")
+    second = _write_answer(tmp_path / "out" / "answers" / "数学-初三（下）-20261217-西城-35中_期末月考-试卷-答案B.md")
+    monkeypatch.setattr(import_cli, "_all_paper_rows", lambda _cfg: rows)
+    monkeypatch.setattr(import_cli, "_downloads_dir", lambda: tmp_path / "Downloads")
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(builtins, "input", lambda _p="": "2")
+    monkeypatch.chdir(tmp_path)
+
+    resolved = import_cli._resolve_answers_keyword(cfg, "35中 期末月考")
+
+    assert resolved == (second, 1859)
+
+
+def test_answers_keyword_no_paper_match_returns_none(monkeypatch, tmp_path, capsys):
+    cfg = _keyword_cfg(tmp_path)
+    monkeypatch.setattr(import_cli, "_all_paper_rows", lambda _cfg: [])
+    monkeypatch.setattr(import_cli, "_downloads_dir", lambda: tmp_path / "Downloads")
+    monkeypatch.chdir(tmp_path)
+
+    assert import_cli._resolve_answers_keyword(cfg, "不存在 的 卷") is None
+    out = capsys.readouterr().out
+    assert "没有匹配到试卷" in out
+
+
+def test_answers_file_entry_keyword_imports_into_matched_paper(
+        monkeypatch, tmp_path):
+    import answer_importer_cli
+    from types import SimpleNamespace
+
+    doc = _write_answer(tmp_path / "out" / "answers" / "答案.md")
+    calls = []
+    monkeypatch.setattr(answer_importer_cli, "main",
+                        lambda argv: calls.append(argv) or 0)
+    monkeypatch.setattr(
+        import_cli.RefineryConfig, "from_env",
+        staticmethod(lambda *a, **k: SimpleNamespace()))
+    monkeypatch.setattr(import_cli, "_resolve_answers_keyword",
+                        lambda *a, **k: (doc, 1859))
+    args = SimpleNamespace(answers="35中 期末月考", file=None,
+                           dry_run=True, paper_id=None)
+
+    assert import_cli._answers_file_entry(args)() == 0
+    assert calls == [["--doc", str(doc), "--paper-id", "1859"]]
+    assert args._keyword_paper_id == 1859
