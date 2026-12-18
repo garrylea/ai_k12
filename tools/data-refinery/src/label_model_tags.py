@@ -39,7 +39,7 @@ from PIL import Image
 from config import RefineryConfig
 from llm import create_llm_client
 from model_tags import (
-    LOW_CONFIDENCE, build_review_rows, build_system_prompt,
+    LOW_CONFIDENCE, TAG_JSON_SCHEMA, build_review_rows, build_system_prompt,
     build_user_prompt, collect_image_data_urls, compute_flags,
     extract_image_refs, normalize_base_url, pick_review_sample, validate_tags,
 )
@@ -398,7 +398,11 @@ def label_one(question: dict, llm: Any, system_prompt: str,
         raw = call(user_prompt)
         parsed = parse_tags_response(raw)
         if parsed is None:
-            raw = call(user_prompt + "\n\n上次输出无法解析。只输出 JSON，不要解释。")
+            raw = call(
+                user_prompt + "\n\n上次输出无法解析：最终回答必须是一个 JSON 对象，"
+                "最外层是 {\"tags\":[...]}，不能是裸数组 [...]。"
+                "只输出该 JSON，不要解释、不要 Markdown 围栏。"
+            )
             parsed = parse_tags_response(raw)
         if parsed is None:
             return Outcome(question, [], [], 0, image_missing,
@@ -568,6 +572,10 @@ def main(argv: list[str] | None = None) -> int:
                 "请加 --no-images 或换带 OpenAI 协议端点的渠道"
             )
         preflight(llm, with_images)
+        if model_cfg.protocol != "anthropic":
+            # 预检不能带打标 schema（会把 {"status":"ok"} 也约束成 {"tags":[]}）；
+            # 正式打标用 json_schema 强制 {"tags":[...]}，端点不支持时 _request 自动降级
+            llm = create_llm_client(**{**llm_kwargs, "response_format": TAG_JSON_SCHEMA})
 
         try:
             prompt_rules = PROMPT_FILE.read_text(encoding="utf-8")

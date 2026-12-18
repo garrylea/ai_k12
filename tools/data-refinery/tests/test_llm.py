@@ -92,6 +92,11 @@ class TestResponseFormat:
         c = LLMClient(api_key="fake", model="m", thinking=True)
         assert c._response_format_param() is None
 
+    def test_custom_response_format_overrides_json_object(self):
+        schema = {"type": "json_schema", "json_schema": {"name": "tags"}}
+        c = LLMClient(api_key="fake", model="m", response_format=schema)
+        assert c._response_format_param() == {"response_format": schema}
+
 
 class TestComplete:
     def _mock_client(self, llm, content='{"items": []}'):
@@ -157,6 +162,23 @@ class TestComplete:
         assert resp.content == '{"items": []}'
         # 第二次调用不带 extra_body
         assert "extra_body" not in mock.chat.completions.create.call_args.kwargs
+
+    def test_bad_param_fallback_drops_json_schema_keeps_working(self):
+        class _BadRequest(Exception):
+            status_code = 400
+
+        schema = {"type": "json_schema", "json_schema": {"name": "tags"}}
+        llm = LLMClient(api_key="fake", model="m", response_format=schema)
+        mock = MagicMock()
+        ok = MagicMock()
+        ok.choices = [MagicMock(message=MagicMock(content='{"tags": []}'))]
+        ok.usage = None
+        mock.chat.completions.create.side_effect = [_BadRequest("bad schema"), ok]
+        llm._client = mock
+        resp = llm.complete("system", "user")
+        assert mock.chat.completions.create.call_count == 2
+        assert "response_format" not in mock.chat.completions.create.call_args.kwargs
+        assert resp.content == '{"tags": []}'
 
     def test_non_param_error_not_swallowed(self):
         llm = LLMClient(api_key="fake", model="m", thinking=True)

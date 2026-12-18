@@ -129,6 +129,14 @@ def test_system_prompt_contains_rules_and_taxonomy():
     assert "倍长中线" in prompt
 
 
+def test_system_prompt_puts_output_contract_last():
+    rules = "【判定规则】\n只看题干。\n\n【输出格式（强制）】\n只输出 {\"tags\":[]}"
+    prompt = build_system_prompt(rules)
+    assert prompt.startswith("【判定规则】")
+    assert prompt.rstrip().endswith("只输出 {\"tags\":[]}")
+    assert prompt.index("median_doubling") < prompt.index("【输出格式（强制）】")
+
+
 def _raw(cat, model="", conf=0.9, reason="依据"):
     return {"category": cat, "model": model, "confidence": conf, "reason": reason}
 

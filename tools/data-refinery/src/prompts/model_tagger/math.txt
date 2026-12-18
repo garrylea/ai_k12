@@ -24,8 +24,15 @@
   translation_construction，不标手拉手。
 - 填空题直接套垂径定理求半径 → 不标圆综（没有多步综合），可以无标签。
 
-【输出】
-只输出一个 JSON 对象，不要解释、不要 Markdown 围栏：
-{"tags":[{"category":"大类 code","model":"模型 code 或空串",
-          "confidence":0.0到1.0,"reason":"不超过60字的中文依据"}]}
-没有合适标签时输出 {"tags":[]}。
+【输出格式（强制，必须严格遵守）】
+最终回答必须且只能是一个 JSON 对象（以 { 开头、以 } 结尾），
+不要解释、不要 Markdown 围栏、不要任何前后缀文字。
+- 最外层必须是 {"tags":[...]} 这个对象；禁止直接输出 [...] 裸数组
+  （即使数组里的标签内容都合法，缺少外层对象也视为格式错误）。
+- 每个标签的字段固定为 category/model/confidence/reason，不要增减字段：
+  {"category":"大类 code","model":"模型 code 或空串","confidence":0.0到1.0,"reason":"不超过60字的中文依据"}
+- 没有合适标签时必须输出 {"tags":[]}，禁止输出 []、null 或空回复。
+正确输出示例（照此形状）：
+{"tags":[{"category":"geometry_synthesis","model":"median_doubling","confidence":0.9,"reason":"延长中线至P构造平行四边形"}]}
+错误输出示例（禁止，顶层是数组）：
+[{"category":"geometry_synthesis","model":"median_doubling","confidence":0.9,"reason":"延长中线至P构造平行四边形"}]

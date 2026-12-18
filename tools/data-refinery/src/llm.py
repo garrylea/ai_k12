@@ -39,13 +39,15 @@ class LLMClient:
                  base_url: str | None = None, timeout: int | None = None,
                  max_tokens: int = 16384, max_retries: int = 0,
                  thinking: bool = False, enable_cache: bool = False,
-                 thinking_budget: int = 8192):
+                 thinking_budget: int = 8192,
+                 response_format: dict | None = None):
         self._provider = provider
         self._model = model
         self._max_tokens = max_tokens
         self._thinking = bool(thinking)
         self._enable_cache = bool(enable_cache)
         self._thinking_budget = thinking_budget
+        self._response_format = response_format
         self._max_retries = max_retries
         self._base_url = base_url or self.default_base_url
         self._timeout = timeout if timeout is not None else self.default_timeout
@@ -77,7 +79,11 @@ class LLMClient:
     def _response_format_param(self) -> dict | None:
         """JSON 模式参数。thinking 开启时返回 None（推理输出先于 JSON，
         llama.cpp GBNF Grammar 会与 <think> 标签冲突，需降级纯文本由下游解析）。"""
-        if self._thinking or not self.supports_json_object:
+        if self._thinking:
+            return None
+        if self._response_format is not None:
+            return {"response_format": self._response_format}
+        if not self.supports_json_object:
             return None
         return {"response_format": {"type": "json_object"}}
 
@@ -126,13 +132,24 @@ class LLMClient:
         try:
             return self._client.chat.completions.create(**kwargs)
         except Exception as e:
-            # 容错降级：端点不支持 thinking/cache 参数（400/422）时，去掉后重试一次
-            if (self._thinking or self._enable_cache) and self._is_bad_param_error(e):
-                print(f"[llm] {self._provider}: 端点不支持 thinking/cache 参数（{e}），"
-                      f"降级为无参数重试", flush=True)
-                kwargs.pop("extra_body", None)
-                return self._client.chat.completions.create(**kwargs)
-            raise
+            # 容错降级：端点不支持 thinking/cache 参数或 json_schema（400/422）时，
+            # 去掉额外参数重试一次
+            if not self._is_bad_param_error(e):
+                raise
+            retry = dict(kwargs)
+            dropped = False
+            if "extra_body" in retry:
+                retry.pop("extra_body")
+                dropped = True
+            rf = retry.get("response_format")
+            if isinstance(rf, dict) and rf.get("type") == "json_schema":
+                retry.pop("response_format")
+                dropped = True
+            if not dropped:
+                raise
+            print(f"[llm] {self._provider}: 端点不支持额外请求参数（{e}），"
+                  f"降级重试", flush=True)
+            return self._client.chat.completions.create(**retry)
 
     def _to_response(self, response: Any) -> LLMResponse:
         return LLMResponse(

@@ -88,6 +88,38 @@ MODEL_NAMES: dict[str, dict[str, str]] = {
 
 MODEL_DRIVEN: set[str] = {"geometry_synthesis", "circle_synthesis", "extremum"}
 
+# 结构化输出 schema：qwen4-max（ali-token-plan）在 response_format=json_object 下
+# 会忽略 prompt 里的外层对象，常直接吐顶层数组（parse_tags_response 判失败）；
+# 换成 json_schema 约束 {tags:[...]} 后输出稳定。
+TAG_JSON_SCHEMA: dict = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "model_tags",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["tags"],
+            "properties": {
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["category", "model", "confidence", "reason"],
+                        "properties": {
+                            "category": {"type": "string"},
+                            "model": {"type": "string"},
+                            "confidence": {"type": "number"},
+                            "reason": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        },
+    },
+}
+
 _CATEGORY_BY_NAME = {name: code for code, name in CATEGORY_NAMES.items()}
 _MODEL_BY_NAME = {
     cat: {name: code for code, name in models.items()}
@@ -138,7 +170,14 @@ def build_taxonomy_block() -> str:
 
 
 def build_system_prompt(rules: str) -> str:
-    return f"{rules.strip()}\n\n{build_taxonomy_block()}"
+    rules = rules.strip()
+    taxonomy = build_taxonomy_block()
+    # 输出格式指令必须排在 system prompt 最后（模型对末尾指令最敏感）；
+    # 枚举块插到【输出格式…】之前，避免长枚举把输出要求挤出末尾。
+    marker = rules.find("【输出")
+    if marker == -1:
+        return f"{rules}\n\n{taxonomy}"
+    return f"{rules[:marker].rstrip()}\n\n{taxonomy}\n\n{rules[marker:].strip()}"
 
 
 MAX_CATEGORIES = 2
