@@ -1001,6 +1001,9 @@ export function DraftWhiteboard({
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const scrollY = scrollMode === 'scroll-y' ? (wrapRef.current?.scrollTop ?? 0) : 0;
     renderedScrollTopRef.current = scrollY;
+    // scroll-y：canvas 自身放在世界坐标的 scrollY 处随内容原生滚动（不再 sticky），
+    // 与图片/文本共享同一个滚动变换，避免 Mac 触控板合成滚动时 DOM 先动、canvas 重绘晚一帧导致相对晃动。
+    canvas.style.top = scrollMode === 'scroll-y' ? `${scrollY}px` : '';
     ctx.setTransform(dpr, 0, 0, dpr, 0, -scrollY * dpr);
     const ink = (getComputedStyle(canvas).getPropertyValue('--text-primary') || '#333').trim();
     const style = styleRef.current;
@@ -2107,7 +2110,7 @@ export function DraftWhiteboard({
         const paperH = Math.max(Math.round(h * SCROLL_Y_FACTOR), paperHeightRef.current);
         paperHeightRef.current = paperH;
         if (board) board.style.height = `${paperH}px`;
-        canvas.style.height = `${h}px`; // sticky 画布恒贴视口；高度不随纸高变
+        canvas.style.height = `${h}px`; // 视口高的画布随世界坐标 top 原生滚动；高度不随纸高变
       } else {
         canvas.style.height = '';
       }
@@ -2188,12 +2191,13 @@ export function DraftWhiteboard({
     return () => { if (snapshotRef) snapshotRef.current = null; };
   }, [snapshotRef, scrollMode]);
 
-  // 拖拽落点 = canvas（视口坐标系）；scroll-y 下落点要加上当前 scrollTop 才是世界坐标；注销函数随卸载调用
+  // scroll-y 下落点注册在固定视口 wrap 上（local 坐标即视口内坐标，加 scrollTop = 世界坐标）；
+  // canvas 的 rect 会随滚动/重绘滞后一帧，不能当命中框。fit 模式 wrap 与 canvas 同框。
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     return registerDropTarget({
-      el: canvas,
+      el: scrollMode === 'scroll-y' ? (wrapRef.current ?? canvas) : canvas,
       onHover: setDropHover,
       onDrop: (src, pt) => {
         const scrollY = scrollMode === 'scroll-y' ? (wrapRef.current?.scrollTop ?? 0) : 0;
@@ -2350,9 +2354,10 @@ export function DraftWhiteboard({
   };
 
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    // scroll-y：画布是固定视口（sticky），世界 y = 视口内 y + 当前滚动偏移
-    const scrollY = scrollMode === 'scroll-y' ? (wrapRef.current?.scrollTop ?? 0) : 0;
+    const wrap = wrapRef.current;
+    // scroll-y：canvas 随内容滚动、其 top 可能滞后于当前 scrollTop 一帧，坐标基准必须取固定视口 wrap
+    const rect = (scrollMode === 'scroll-y' && wrap ? wrap : e.currentTarget).getBoundingClientRect();
+    const scrollY = scrollMode === 'scroll-y' ? (wrap?.scrollTop ?? 0) : 0;
     return {
       x: e.clientX - rect.left,
       y: e.clientY - rect.top + scrollY,
@@ -2741,12 +2746,12 @@ export function DraftWhiteboard({
   const resetCompass = () => updateCompass({ phase: 'idle' });
 
   // 画布元素：两种模式共用一份 JSX（refs/handlers/样式相同），差异只在套的外层容器。
-  // scroll-y 下画布 sticky 贴住视口（高度在 resize 里设为视口高），按 scrollTop 平移绘制世界坐标；
+  // scroll-y 下画布随世界坐标 top 原生滚动（高度在 resize 里设为视口高），按 scrollTop 平移绘制世界坐标；
   // 纸面只是一层可滚动的虚拟占位，书写的笔尖下不发生 canvas 重设/布局跳动。
   const canvasEl = (
     <canvas
       ref={canvasRef}
-      className={scrollMode === 'scroll-y' ? 'sticky top-0 block w-full' : 'absolute inset-0 w-full h-full'}
+      className={scrollMode === 'scroll-y' ? 'absolute top-0 left-0 block w-full' : 'absolute inset-0 w-full h-full'}
       // 所有工具 canvas 都接管指针（贴图本体穿透，选中/拖动/缩放控制点由各自层接事件）；
       // scroll-y 两指平移走 canvas 指针逻辑（touch-action:none 拦截原生手势）
       style={{ touchAction: 'none', pointerEvents: 'auto', cursor: cursorForTool(tool, eraserSize) }}
@@ -2967,7 +2972,7 @@ export function DraftWhiteboard({
             )}
           </div>
         )}
-        {/* 手写画布：fit 直接贴容器；scroll-y 为固定视口 canvas（sticky）+ 可滚动虚拟纸面占位层 */}
+        {/* 手写画布：fit 直接贴容器；scroll-y 为世界坐标 top 随纸面原生滚动的视口高 canvas + 可滚动虚拟纸面占位层 */}
         {scrollMode === 'scroll-y' ? (
           <div ref={wrapRef} className="absolute inset-0 overflow-y-auto overflow-x-hidden">
             <div ref={boardRef} className="relative" style={{ width: '100%' }}>

@@ -483,10 +483,12 @@ describe('草稿白板：scroll-y 固定视口 / 虚拟纸面 / 平滑边缘跟�
     };
   }
 
-  it('初始为固定视口 canvas + 两屏虚拟纸面；在视口底部书写不在笔尖下改纸高/位图', () => {
+  it('初始为视口高 canvas + 两屏虚拟纸面；在视口底部书写不在笔尖下改纸高/位图', () => {
     const { board, canvas } = renderScrollBoard();
     expect(board.style.height).toBe('1200px');
-    expect(canvas.className).toContain('sticky');
+    // canvas 随内容原生滚动（不再 sticky），与图片/文本共享同一滚动变换
+    expect(canvas.className).toContain('absolute');
+    expect(canvas.className).not.toContain('sticky');
     expect(canvas.width).toBe(400);
     expect(canvas.height).toBe(600);
     expect(canvas.style.height).toBe('600px');
@@ -512,20 +514,26 @@ describe('草稿白板：scroll-y 固定视口 / 虚拟纸面 / 平滑边缘跟�
     expect(canvas.height).toBe(600);
   });
 
-  it('画布按 scrollTop 平移绘制（setTransform），不重设 canvas 像素高度', () => {
+  it('画布按 scrollTop 平移绘制（setTransform）+ 世界坐标 top 随内容原生滚动，不重设 canvas 像素高度', () => {
     const { wrap, canvas } = renderScrollBoard();
     transforms = [];
     wrap.scrollTop = 120;
     fireEvent.scroll(wrap);
     const dpr = window.devicePixelRatio || 1;
     expect(transforms.at(-1)).toEqual([dpr, 0, 0, dpr, 0, -120 * dpr]);
+    expect(canvas.style.top).toBe('120px');
     expect(canvas.width).toBe(400);
     expect(canvas.height).toBe(600);
   });
 
-  it('坐标换算：滚动后同一屏幕点映射到 世界 y = 视口内 y + scrollTop', () => {
+  it('坐标换算：滚动后同一屏幕点映射到 世界 y = 视口内 y + scrollTop（基准取 wrap 而非滞后的 canvas rect）', () => {
     const { wrap, canvas } = renderScrollBoard();
     wrap.scrollTop = 200;
+    fireEvent.scroll(wrap);
+    // canvas 随滚动移动（或重绘滞后时 top 尚未追上），其自身 rect 会偏移；坐标换算必须稳定按 wrap 视口算
+    canvas.getBoundingClientRect = () => ({
+      left: 0, top: -50, right: 400, bottom: 550, width: 400, height: 600, x: 0, y: -50, toJSON: () => ({}),
+    }) as DOMRect;
     fireEvent.pointerDown(canvas, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
     fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 150, clientY: 120 });
     fireEvent.pointerUp(canvas, { pointerId: 1, pointerType: 'mouse', clientX: 150, clientY: 120 });
