@@ -453,6 +453,9 @@ python3 src/label_model_tags.py --model qwen4-max
 python3 src/label_model_tags.py --year 2026 --grade 初三 --question-no 27
 python3 src/label_model_tags.py --year 2026 --grade 初三 --exam-type 模拟一 --question-no 27 --model deepseek-flash
 
+# 先看会命中哪些题（只查库打印，不调 LLM、不写库）
+python3 src/label_model_tags.py --year 2026 --grade 初三 --exam-type 模拟一 --question-no 27 --dry-run
+
 # 重标已有标签的题 / 指定单题 / 不送图片
 python3 src/label_model_tags.py --redo
 python3 src/label_model_tags.py --question-id 123 --question-id 456

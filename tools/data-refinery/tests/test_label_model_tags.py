@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from label_model_tags import (
-    ModelConfig, PaperFilter, build_question_where, label_one,
-    load_model_config, parse_paper_filter, parse_tags_response, write_tags,
+    ModelConfig, PaperFilter, build_question_where, format_question_line,
+    label_one, load_model_config, parse_paper_filter, parse_tags_response,
+    write_tags,
 )
 from api_key_crypto import encrypt_api_key
 from model_tags import Tag, normalize_base_url
@@ -180,6 +181,23 @@ def test_write_tags_rolls_back_when_insert_fails():
     ops = [entry[0] for entry in conn.log]
     assert "rollback" in ops
     assert "commit" not in ops
+
+
+def test_format_question_line_preview():
+    q = {
+        "id": 42, "type": "解答题", "difficulty": 4,
+        "paper_refs": "2026年北京市初三模拟一 第27题",
+        "content": "如图，\n  已知 AB=AC，" + "很长的题干" * 20,
+    }
+    line = format_question_line(q)
+    assert "id=42" in line
+    assert "第27题" in line
+    assert "解答题" in line and "难度4" in line
+    assert "\n" not in line and line.endswith("…")
+    short = format_question_line(
+        {"id": 1, "type": None, "difficulty": None, "paper_refs": None,
+         "content": "已知 x=1"})
+    assert "id=1" in short and "-" in short and "已知 x=1" in short
 
 
 def test_model_config_repr_hides_api_key():

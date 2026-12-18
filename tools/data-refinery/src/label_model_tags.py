@@ -7,6 +7,7 @@
     python3 src/label_model_tags.py --list-models         # 看可选模型、默认模型、最近测试是否可用
     python3 src/label_model_tags.py --model qwen4-max      # 指定模型（llm_plans 模型名/别名）
     python3 src/label_model_tags.py --year 2026 --grade 初三 --question-no 27   # 按试卷条件选目标题
+    python3 src/label_model_tags.py --year 2026 --grade 初三 --question-no 27 --dry-run   # 只列出将标注的题
 
 增量依据 `questions.model_tagged_at`：成功写库（含判定「无标签」的空结果）后置时间戳；
 LLM/写库失败保持 NULL，下次运行自动重试。新导入/重灌删题重建后时间戳为 NULL，会被自动捡起。
@@ -301,6 +302,17 @@ def build_question_where(question_ids: list[int] | None,
     return where, params
 
 
+def format_question_line(question: dict) -> str:
+    """dry-run 预览的一行：题号 + 卷面出处 + 题型/难度 + 题干摘要。"""
+    content = " ".join((question.get("content") or "").split())
+    if len(content) > 60:
+        content = content[:60] + "…"
+    refs = question.get("paper_refs") or "-"
+    return (f"  id={question['id']}  {refs}  "
+            f"[{question.get('type') or '-'} | 难度{question.get('difficulty') or '-'}]  "
+            f"{content}")
+
+
 def load_questions(conn, limit: int | None, question_ids: list[int] | None,
                    only_untagged: bool = True,
                    paper_filter: PaperFilter | None = None) -> list[dict]:
@@ -479,6 +491,8 @@ def main(argv: list[str] | None = None) -> int:
                              "未设置时回退 qwen3.8-max；--model-key 为旧写法）")
     parser.add_argument("--list-models", action="store_true",
                         help="列出可选模型（含打标默认/默认渠道/最近可用性测试结果）后退出")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="只查询并列出将标注的题，不调 LLM、不写库")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--no-images", action="store_true")
     args = parser.parse_args(argv)
@@ -504,8 +518,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.list_models:
             print_available_models(conn)
             return 0
-        model_cfg = load_model_config(conn, args.model_key)
-        # 先查题再预检：空集合直接返回，不建客户端、不发任何网络请求。
+        # 先查题再预检：空集合或 --dry-run 直接返回，不建客户端、不发任何网络请求。
         questions = load_questions(conn, args.limit, args.question_id,
                                    only_untagged=not args.redo,
                                    paper_filter=paper_filter)
@@ -522,6 +535,16 @@ def main(argv: list[str] | None = None) -> int:
                       f"（无此卷/此卷无此题号 / 非数学 / 已停用 / 非初中 / "
                       f"已处理过且未加 --redo），请核对条件", flush=True)
             return 0
+        if args.dry_run:
+            filter_note = (f"，筛选 {paper_filter.describe()}"
+                           if paper_filter.active else "")
+            print(f"[dry-run] 命中 {len(questions)} 题{filter_note}；未调 LLM、未写库，"
+                  f"去掉 --dry-run 执行才会打标", flush=True)
+            for q in questions:
+                print(format_question_line(q), flush=True)
+            return 0
+
+        model_cfg = load_model_config(conn, args.model_key)
 
         llm_kwargs: dict[str, Any] = {
             "provider": model_cfg.provider,
