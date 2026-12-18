@@ -2,6 +2,75 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-18 · 后台「打标模型套餐」UI 美化 + 模型管理弹窗加宽
+
+**问题**：套餐区原 9 列表格拥挤、模型只显示数量；「管理模型」弹窗沿用 Modal 默认 `max-w-lg`（32rem）且表格操作列 `nowrap`，窗口过小内容挤在一起。
+
+**改动**：
+- `Modal` 新增 `size` 属性（`sm/md/lg/xl`，默认 `md` 保持原 `max-w-lg` 兼容）：模型管理弹窗用 `xl`（`max-w-5xl` ≈1024px），套餐编辑弹窗用 `lg`。
+- 套餐区从宽表格改为卡片列表：每个套餐一张卡（标题+状态徽标、planKey/厂商/协议/Key/优先级/来源/Base URL、右上操作），下方单独一块模型区（模型数/可用/不可用/未测试统计 + 可滚动模型 chips + 「管理模型」入口）；模型 chip 用等宽字体并按可用性着色，带「打标默认/默认渠道」小标签。
+- 模型管理弹窗重排：顶部添加模型表单放进浅灰卡片；新增搜索框（模型名/别名）与 全部/可用/不可用/未测试 筛选计数；模型列表改行式布局（模型名+徽标+状态信息在左，操作按钮在右可换行），不再挤压模型名。
+- 文档：README 配置段同步说明搜索/筛选。测试：`AdminModelsPage.test.tsx` 增搜索/筛选用例。
+
+## 2026-12-18 · 打标模型选择更可发现：列表直接显示模型名/状态 + 打标默认模型 + 测试结果持久化
+
+**问题**：admin 套餐列表只显示「N 个模型」看不到名字；测试结果不保存，刷新即丢；`label_model_tags.py` 默认写死 `qwen3.8-max`，用户不知道有哪些模型可用、该用哪个。
+
+**改动**：
+- 迁移 `2026-12-18_llm_plan_model_health.sql`：`llm_plan_models` 加 `is_label_default`（全局唯一的脚本默认模型）+ `last_test_at/last_test_ok/last_test_message`；schema / DB 设计文档 v3.13 同步；初始打标默认设为 `ali-token-plan / qwen3.8-max`。
+- 后端：新增 `POST /api/admin/llm-plans/{planKey}/models/{id}/label-default`（显式 200，事务清其他行再置位）；`validate` 结果成功/失败都落库；GET 列表返回 `isLabelDefault/lastTestAt/lastTestOk/lastTestMessage`。
+- 前端：套餐表「模型」列直接列出全部模型名（滚动区）+ 默认/打标默认标记 + 可用性圆点与统计（可用/不可用/未测试）；模型弹窗显示持久化测试状态，按钮区分为「设为打标默认」「设为默认渠道」。
+- `label_model_tags.py`：新增 `--list-models`（列出可选模型、打标默认、默认渠道、最近测试状态）；不传 `--model` 时按后台打标默认模型解析，其次回退 `qwen3.8-max`；`[start]` 日志打印渠道与模型。`llm_plans_cli.py list --models` 同步展示状态标记。
+- 实测落库最新状态：阿里 Token Plan 的 qwen3.8-max/qwen4-max/deepseek-v4.1-flash-1017 与 DeepSeek 的 deepseek-flash/deepseek-v4-pro 可用；火山 Coding、Kimi Code、Apicursor 当前对应模型不可用（404/403），已在列表/CLI 可见。
+- 文档：API 设计文档 §4.17 + v4.59、openapi（+label-default path + schema 字段）、README、constraints、数据库设计文档。
+
+**测试**：data-refinery 40 用例通过（含 label 默认/列表输出/无 --model 走默认）；server admin 相关 23 用例 + tsc 通过；web `AdminModelsPage.test.tsx` 14 用例 + tsc 通过；`schema_reconcile` 92 表 0 差异。
+
+## 2026-12-18 · 校正 llm_plans 粒度：按「套餐产品」一行（不按本地配置/协议拆行）
+
+**问题**：首版把本机 `~/.claude/settings.json.*` / `~/.codex` 的每个 profile/每把 key 以及 OpenAI/Anthropic 两种协议各拆成一行（22 行，plan_key 带 key hash 和 `-openai/-anthropic` 后缀），把「参考用的本地配置」误当成了分类维度。
+
+**校正（用户确认）**：一行 = 一个套餐产品（阿里 Token Plan、阿里按量、火山 Coding Plan、火山 AgentPlan、DeepSeek、Kimi Code、本地 llama.cpp、Apicursor 共 8 行）；一行一个主协议（OpenAI/Anthropic 都有时取 OpenAI 地址）、一把 key、多个模型（`llm_plan_models`）。同一套餐本地有多份 profile/多把 key 时合并一行、key 取 mtime 最新那份（本机结果：DeepSeek 取 codex 的 key、火山 Coding Plan 取最新 profile 的 key），模型取并集；`sync` 自动清理旧版按 profile/key/协议拆出的自动导入行（`source` 为 claude:/codex:/llm_models: 开头且不在当前集合的），`manual` 行保留。plan_key 改为 `vendor-plan_type`（`ali-token-plan` / `volc-coding-plan` / `deepseek-payg` / `kimi-coding-plan` / `local-llama` …）。admin 维护/测试/默认渠道功能不变，只是行更干净。
+
+**测试**：`test_llm_plans.py` 增「同套餐多 profile 取最新 key」与 plan_key 断言；本机 sync 后 8 套餐 / 277 模型，`qwen4-max`→ali-token-plan、`deepseek-flash`→deepseek-payg、`local`→local-llama；admin/web 相关测试复跑通过。
+
+## 2026-12-18 · 管理端维护打标模型套餐（llm_plans）+ 模型可用性测试 + 默认渠道
+
+**需求**：在系统 admin 中可对 `llm_plans` / `llm_plan_models` 增删改；对每个模型测可用性；同名模型多渠道时可选择默认渠道。旧 `llm_models` / 场景路由不动，新表只给 `label_model_tags.py` 用。
+
+**改动**：
+- 迁移 `tools/db/migrations/2026-12-18_llm_plan_defaults.sql`：`llm_plan_models` 加 `is_default`（同名模型全局至多一行为 1）；schema.sql / 数据库设计文档 v3.11 同步。
+- 后端：新增 `llm-plans.repo.ts`、`admin-llm-plans.service.ts`；`AdminController` 增 10 个 `llm-plans*` 端点（CRUD 套餐/模型、`POST .../models/{id}/default` 显式 200 事务清同名默认再置位、`POST .../models/{id}/validate` 显式 200 按协议真发最小请求：openai→`{base}/v1/chat/completions`、anthropic→`{base}/v1/messages`，15s 超时，失败 502/1009）；model 操作按 `planKey` 归属校验。
+- 前端：`AdminModelsPage` 新增「打标模型套餐」块（套餐表 + 套餐表单 Modal + 模型管理 Modal：增删/启停/别名/测试可用性并在行内展示耗时或错误/设为默认并显示「默认」徽标）；旧模型池/场景路由/识图不动。
+- 解析：`label_model_tags.py` 解析模型名时排序改为 `is_default DESC → OpenAI 协议优先 → priority DESC`；`llm_plans_cli.py resolve` 同步生效。
+- 文档：`docs/API接口与数据流设计文档.md` §4.17 + v4.58、`openapi.yaml`（7 path key / 10 operation + schemas）、数据库设计文档、`docs/constraints/数据管线.md`、`tools/data-refinery/README.md`。
+
+**测试**：server `admin-llm-plans.service.test.ts`（10 例）+ `admin.controller.test.ts` 新端点路由/委派 + `tsc --noEmit`；web `AdminModelsPage.test.tsx` 新增 6 例 + `tsc -b --noEmit`；data-refinery `test_llm_plans.py` 补 `is_default` 排序断言。
+
+## 2026-12-18 · 模型套餐/渠道表 llm_plans + label 脚本支持按模型名选渠道
+
+**背景**：coding plan / token plan 普遍是「同一地址 + 同一 key 选不同模型名」（阿里 Token Plan、火山 Coding Plan、Kimi Code、DeepSeek 等）；旧 `llm_models` 每个模型重复存一份 key/base_url，且没有协议概念。同时发现 `label_model_tags.py` 直接把 DB 里的 AES-GCM 密文当 API Key 传给 SDK——这是此前「DB 里 Key 全 401」的真正原因（不是 key 失效）。
+
+**数据面**：新增 `llm_plans`（一行 = 协议端点 + 凭据：`vendor`/`plan_type`/`protocol`(openai|anthropic|custom)/`provider_type`/`base_url`/加密 `api_key`/`priority`/`source`）+ `llm_plan_models`（`model_id` + 可选别名 `model_key`）；迁移 `tools/db/migrations/2026-12-18_llm_plans.sql`，schema.sql 与数据库设计文档 v3.10 同步。
+
+**管线**：
+- 新增 `tools/data-refinery/src/api_key_crypto.py`（与服务端 `api-key-crypto.ts` 同款 AES-256-GCM，`LLM_CONFIG_ENC_KEY` 回落 dev key）；requirements 加 `cryptography`。
+- 新增 `tools/data-refinery/src/llm_plans.py` + `llm_plans_cli.py`：`sync` 读取 `~/.claude/settings.json*`、`~/.codex/config.toml`（含 backup）与旧 `llm_models`，按 vendor/plan_type/key 合并渠道，自动补齐 OpenAI+Anthropic 协议地址，可选调 `/models` 探测聊天模型（过滤生图/音视频/向量）；`list` / `resolve` / `add-model` / `remove-model`。
+- `label_model_tags.py`：`--model`（兼容 `--model-key`）按模型名先查 `llm_plans`（OpenAI 协议优先、priority 降序）再回落 `llm_models`，两处都解密 key；Anthropic 渠道用 `auth_token` 且不允许带图（需 `--no-images`）；预检提示词带 JSON 字样、红图改 32×32（适配阿里 Token Plan 的 json_object 与图片尺寸限制）。
+- ~~本机导入 12 个渠道账户（22 个协议端点）：阿里 Token Plan、阿里按量、DeepSeek 3 把 key、火山 Coding Plan 3 把 key、火山 AgentPlan、Kimi Code、Apicursor、本地 llama.cpp~~（**同日按用户反馈校正为一套餐产品一行、共 8 行，见上方条目**）；`qwen4-max`/`qwen3.8-max`/`deepseek-flash`/`local` 已按名可解析，前三者真机 preflight（文本+图片）通过。
+
+**测试**：新增 `test_api_key_crypto.py` / `test_llm_plans.py`，补 `test_label_model_tags.py` 的 load_model_config 用例；相关 149 用例通过。`schema_reconcile.py` 92 表 0 差异。
+
+## 2026-12-18 · label_model_tags.py 支持按试卷条件筛题
+
+**需求**：只想对某年某考试的第 N 题定向标中考模型，此前必须先用 SQL 查 `question_id` 再传 `--question-id`。
+
+**改动**：`label_model_tags.py` 新增 `--year` / `--grade` / `--semester` / `--question-no` / `--exam-type` / `--district`（`--subject` 只接受数学/math）；多值逗号分隔（OR），条件之间须在同一份卷子上（`paper_questions` + `exam_papers` 同一行的 EXISTS 子查询，避免同题多卷重复）。仍默认增量（已打标签的跳过），`--redo` 才重标已有标签的题；`--subject` 默认数学；`parse_paper_filter()` / `PaperFilter` 为纯函数可测。
+
+**调整**：重标开关由 `--all` 改名 `--redo`，默认行为不变（已有标签的题跳过）；`--subject` 默认 `数学`。
+
+**测试**：`test_label_model_tags.py` 补筛选解析、非法值、WHERE 参数顺序用例；真实库 dry-run 验证 2026 初三上学期 27 题命中 25 题、模拟一命中 1 题（13567）。
+
 ## 2026-12-17 · 教研端手动修正题目的知识点与中考模型
 
 **背景**：`research` 题目编辑抽屉此前只能改题型 + 五字段 + 私有资料；反馈/人工纠正模型标签只能直接改库，没有校验、没有审计，还会被自动打标覆盖。

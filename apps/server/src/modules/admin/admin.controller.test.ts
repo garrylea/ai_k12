@@ -4,6 +4,7 @@ import { RequestMethod } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AdminController } from './admin.controller.js';
 import type { AdminModelsService } from './admin-models.service.js';
+import type { AdminLlmPlansService } from './admin-llm-plans.service.js';
 import type { AdminAccountsService } from './admin-accounts.service.js';
 import type { AdminMessagesService } from './admin-messages.service.js';
 import type { AdminNotificationsService } from './admin-notifications.service.js';
@@ -46,6 +47,19 @@ function makeController(over: { preview?: MockFn; purge?: MockFn } = {}) {
     validate: vi.fn().mockResolvedValue({ ok: true, latencyMs: 5, sample: '# 1+1=?' }),
   };
   const stub = () => vi.fn();
+  const llmPlans = {
+    list: vi.fn().mockResolvedValue({ plans: [], protocols: [], providerTypes: [] }),
+    create: vi.fn().mockResolvedValue(undefined),
+    update: vi.fn().mockResolvedValue(undefined),
+    setEnabled: vi.fn().mockResolvedValue(undefined),
+    remove: vi.fn().mockResolvedValue(undefined),
+    addModel: vi.fn().mockResolvedValue(undefined),
+    updateModel: vi.fn().mockResolvedValue(undefined),
+    removeModel: vi.fn().mockResolvedValue(undefined),
+    setDefault: vi.fn().mockResolvedValue(undefined),
+    setLabelDefault: vi.fn().mockResolvedValue(undefined),
+    validateModel: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1, sample: '2' }),
+  };
   const controller = new AdminController(
     stub() as unknown as AdminModelsService,
     stub() as unknown as AdminAccountsService,
@@ -55,8 +69,9 @@ function makeController(over: { preview?: MockFn; purge?: MockFn } = {}) {
     stub() as unknown as AdminDashboardService,
     alerts as unknown as AdminAlertsService,
     mineru as unknown as MineruConfigService,
+    llmPlans as unknown as AdminLlmPlansService,
   );
-  return { controller, alerts, mineru };
+  return { controller, alerts, mineru, llmPlans };
 }
 
 describe('AdminController 预警端点：路由形状', () => {
@@ -169,5 +184,63 @@ describe('AdminController 识图（MinerU）配置端点', () => {
     const { controller, mineru } = makeController();
     await expect(controller.validateMineruConfig()).resolves.toMatchObject({ ok: true });
     expect(mineru.validate).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+const HTTP_CODE_METADATA = '__httpCode__';
+
+describe('AdminController 打标模型套餐（llm-plans）端点', () => {
+  const routes = [
+    ['listLlmPlans', 'llm-plans', RequestMethod.GET],
+    ['createLlmPlan', 'llm-plans', RequestMethod.POST],
+    ['updateLlmPlan', 'llm-plans/:planKey', RequestMethod.PATCH],
+    ['setLlmPlanStatus', 'llm-plans/:planKey/status', RequestMethod.PATCH],
+    ['removeLlmPlan', 'llm-plans/:planKey', RequestMethod.DELETE],
+    ['addLlmPlanModel', 'llm-plans/:planKey/models', RequestMethod.POST],
+    ['updateLlmPlanModel', 'llm-plans/:planKey/models/:id', RequestMethod.PATCH],
+    ['removeLlmPlanModel', 'llm-plans/:planKey/models/:id', RequestMethod.DELETE],
+    ['setLlmPlanModelDefault', 'llm-plans/:planKey/models/:id/default', RequestMethod.POST],
+    ['setLlmPlanModelLabelDefault', 'llm-plans/:planKey/models/:id/label-default', RequestMethod.POST],
+    ['validateLlmPlanModel', 'llm-plans/:planKey/models/:id/validate', RequestMethod.POST],
+  ] as const;
+
+  it('路由路径与方法', () => {
+    for (const [method, path, httpMethod] of routes) {
+      const fn = (AdminController.prototype as unknown as Record<string, unknown>)[method];
+      expect(Reflect.getMetadata(PATH_METADATA, fn as object)).toBe(path);
+      expect(Reflect.getMetadata(METHOD_METADATA, fn as object)).toBe(httpMethod);
+    }
+  });
+
+  it('设为默认与可用性测试显式 @HttpCode(200)（不是 201）', () => {
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, AdminController.prototype.setLlmPlanModelDefault)).toBe(200);
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, AdminController.prototype.setLlmPlanModelLabelDefault)).toBe(200);
+    expect(Reflect.getMetadata(HTTP_CODE_METADATA, AdminController.prototype.validateLlmPlanModel)).toBe(200);
+  });
+
+  it('create 校验后委派，非法协议被 zod 拒（不落库）', async () => {
+    const { controller, llmPlans } = makeController();
+    const body = {
+      planKey: 'my-plan', vendor: 'ali', displayName: 'My Plan', planType: 'token_plan',
+      protocol: 'openai', providerType: 'qwen', baseUrl: 'https://x/v1', apiKey: 'sk-1',
+    };
+    await controller.createLlmPlan(body);
+    expect(llmPlans.create).toHaveBeenCalledWith(body);
+
+    await expect(controller.createLlmPlan({ ...body, protocol: 'bad' })).rejects.toBeTruthy();
+    expect(llmPlans.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('validate 委派 service 并返回结果；default/delete 委派', async () => {
+    const { controller, llmPlans } = makeController();
+    await expect(controller.validateLlmPlanModel('my-plan', 5)).resolves.toMatchObject({ ok: true });
+    expect(llmPlans.validateModel).toHaveBeenCalledWith('my-plan', 5);
+    await controller.setLlmPlanModelDefault('my-plan', 5);
+    expect(llmPlans.setDefault).toHaveBeenCalledWith('my-plan', 5);
+    await controller.setLlmPlanModelLabelDefault('my-plan', 5);
+    expect(llmPlans.setLabelDefault).toHaveBeenCalledWith('my-plan', 5);
+    await controller.removeLlmPlanModel('my-plan', 5);
+    expect(llmPlans.removeModel).toHaveBeenCalledWith('my-plan', 5);
   });
 });

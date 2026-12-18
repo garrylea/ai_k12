@@ -4592,6 +4592,235 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans:
+    get:
+      tags: [Admin]
+      summary: 打标模型套餐列表（仅 label_model_tags.py 使用；apiKey 打码）
+      operationId: listAdminLlmPlans
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLlmPlansList'
+    post:
+      tags: [Admin]
+      summary: 新增打标模型套餐
+      operationId: createAdminLlmPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminLlmPlanCreateRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans/{planKey}:
+    patch:
+      tags: [Admin]
+      summary: 编辑打标模型套餐（apiKey 省略/空串=不改；planKey 不可改）
+      operationId: updateAdminLlmPlan
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminLlmPlanUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+    delete:
+      tags: [Admin]
+      summary: 删除打标模型套餐（级联删除其模型）
+      operationId: deleteAdminLlmPlan
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans/{planKey}/status:
+    patch:
+      tags: [Admin]
+      summary: 启用/停用打标模型套餐
+      operationId: setAdminLlmPlanStatus
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                isEnabled: { type: boolean }
+              required: [isEnabled]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans/{planKey}/models:
+    post:
+      tags: [Admin]
+      summary: 给打标模型套餐添加模型
+      operationId: addAdminLlmPlanModel
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminLlmPlanModelCreateRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans/{planKey}/models/{id}:
+    patch:
+      tags: [Admin]
+      summary: 修改套餐模型（别名 / 启停）
+      operationId: updateAdminLlmPlanModel
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminLlmPlanModelUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+    delete:
+      tags: [Admin]
+      summary: 删除套餐模型
+      operationId: deleteAdminLlmPlanModel
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans/{planKey}/models/{id}/default:
+    post:
+      tags: [Admin]
+      summary: 设为同名模型默认渠道（全局至多一个默认；200）
+      operationId: setAdminLlmPlanModelDefault
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans/{planKey}/models/{id}/label-default:
+    post:
+      tags: [Admin]
+      summary: 设为打标默认模型（label_model_tags.py 不传 --model 时使用；全局唯一；200）
+      operationId: setAdminLlmPlanModelLabelDefault
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommonResponse'
+  /admin/llm-plans/{planKey}/models/{id}/validate:
+    post:
+      tags: [Admin]
+      summary: 单模型可用性测试（真发最小 chat 请求，15s 超时，不落库；200）
+      operationId: validateAdminLlmPlanModel
+      parameters:
+        - name: planKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminModelValidateResult'
+        '502':
+          description: 连通失败（code=1009，message 含上游错误）
   /admin/routes:
     get:
       tags: [Admin]
@@ -10616,6 +10845,104 @@ components:
         deleted: { type: integer }
         skipped: { type: integer }
         failed: { type: integer }
+    AdminLlmPlanModelItem:
+      type: object
+      properties:
+        id: { type: integer }
+        modelId: { type: string }
+        modelKey: { type: [string, 'null'] }
+        isDefault: { type: boolean }
+        isLabelDefault: { type: boolean }
+        isEnabled: { type: boolean }
+        lastTestAt: { type: [string, 'null'] }
+        lastTestOk: { type: [boolean, 'null'] }
+        lastTestMessage: { type: [string, 'null'] }
+    AdminLlmPlanItem:
+      type: object
+      properties:
+        id: { type: integer }
+        planKey: { type: string }
+        vendor: { type: string }
+        displayName: { type: string }
+        planType: { type: string }
+        protocol: { type: string, enum: [openai, anthropic, custom] }
+        providerType: { type: string, enum: [openai, qwen, kimi, deepseek, local, anthropic] }
+        baseUrl: { type: string }
+        apiKeyMasked: { type: string }
+        priority: { type: integer }
+        isEnabled: { type: boolean }
+        source: { type: [string, 'null'] }
+        notes: { type: [string, 'null'] }
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminLlmPlanModelItem'
+    AdminLlmPlansList:
+      allOf:
+        - $ref: '#/components/schemas/CommonResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                plans:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/AdminLlmPlanItem'
+                protocols:
+                  type: array
+                  items: { type: string }
+                providerTypes:
+                  type: array
+                  items: { type: string }
+    AdminLlmPlanCreateRequest:
+      type: object
+      properties:
+        planKey: { type: string, pattern: '^[a-zA-Z0-9_-]{2,64}$' }
+        vendor: { type: string, maxLength: 32 }
+        displayName: { type: string, maxLength: 120 }
+        planType: { type: string, maxLength: 20 }
+        protocol: { type: string, enum: [openai, anthropic, custom] }
+        providerType: { type: string, enum: [openai, qwen, kimi, deepseek, local, anthropic] }
+        baseUrl: { type: string, format: uri }
+        apiKey: { type: string }
+        priority: { type: integer, minimum: 0, maximum: 9999 }
+        notes: { type: [string, 'null'] }
+      required: [planKey, vendor, displayName, planType, protocol, providerType, baseUrl, apiKey]
+    AdminLlmPlanUpdateRequest:
+      type: object
+      properties:
+        vendor: { type: string, maxLength: 32 }
+        displayName: { type: string, maxLength: 120 }
+        planType: { type: string, maxLength: 20 }
+        protocol: { type: string, enum: [openai, anthropic, custom] }
+        providerType: { type: string, enum: [openai, qwen, kimi, deepseek, local, anthropic] }
+        baseUrl: { type: string, format: uri }
+        apiKey: { type: string, description: 省略或空串=不修改 }
+        priority: { type: integer, minimum: 0, maximum: 9999 }
+        notes: { type: [string, 'null'] }
+    AdminLlmPlanModelCreateRequest:
+      type: object
+      properties:
+        modelId: { type: string, maxLength: 120 }
+        modelKey: { type: [string, 'null'], maxLength: 120 }
+      required: [modelId]
+    AdminLlmPlanModelUpdateRequest:
+      type: object
+      properties:
+        modelKey: { type: [string, 'null'], maxLength: 120 }
+        isEnabled: { type: boolean }
+    AdminModelValidateResult:
+      allOf:
+        - $ref: '#/components/schemas/CommonResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                ok: { type: boolean }
+                latencyMs: { type: integer }
+                sample: { type: string }
     AdminModelCreateRequest:
       type: object
       properties:

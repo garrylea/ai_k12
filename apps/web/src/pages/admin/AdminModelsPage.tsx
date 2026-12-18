@@ -11,12 +11,27 @@ import {
   getAdminMineruConfig,
   saveAdminMineruConfig,
   validateMineruConfig,
+  listAdminLlmPlans,
+  createAdminLlmPlan,
+  updateAdminLlmPlan,
+  setAdminLlmPlanStatus,
+  deleteAdminLlmPlan,
+  addAdminLlmPlanModel,
+  updateAdminLlmPlanModel,
+  deleteAdminLlmPlanModel,
+  setAdminLlmPlanModelDefault,
+  setAdminLlmPlanModelLabelDefault,
+  validateAdminLlmPlanModel,
   type AdminModelItem,
   type AdminRouteItem,
   type AdminMineruConfig,
+  type AdminLlmPlanItem,
 } from '@/services/api';
 
 const PROVIDER_TYPES = ['kimi', 'qwen', 'deepseek', 'gemini', 'openai_compatible', 'local'];
+const PLAN_TYPES = ['token_plan', 'coding_plan', 'agent_plan', 'payg', 'local', 'proxy'];
+const LLM_PLAN_PROTOCOLS = ['openai', 'anthropic', 'custom'];
+const LLM_PLAN_PROVIDER_TYPES = ['openai', 'qwen', 'kimi', 'deepseek', 'local', 'anthropic'];
 const SUBJECTS = ['math', 'chinese', 'english', 'physics', 'chemistry', 'politics', '*'];
 
 interface ModelFormState {
@@ -43,6 +58,32 @@ const emptyModelForm: ModelFormState = {
 
 const fieldCls =
   'w-full px-3 py-2 text-sm border border-gray-200 rounded-md bg-white focus:border-[var(--brand-500)] outline-none';
+
+interface LlmPlanFormState {
+  planKey: string;
+  displayName: string;
+  vendor: string;
+  planType: string;
+  protocol: string;
+  providerType: string;
+  baseUrl: string;
+  apiKey: string;
+  priority: string;
+  notes: string;
+}
+
+const emptyLlmPlanForm: LlmPlanFormState = {
+  planKey: '',
+  displayName: '',
+  vendor: 'ali',
+  planType: 'token_plan',
+  protocol: 'openai',
+  providerType: 'qwen',
+  baseUrl: '',
+  apiKey: '',
+  priority: '100',
+  notes: '',
+};
 
 interface MineruFormState {
   enabled: boolean;
@@ -91,6 +132,23 @@ export default function AdminModelsPage() {
   const [mineruSaving, setMineruSaving] = useState(false);
   const [mineruValidating, setMineruValidating] = useState(false);
 
+  const [llmPlans, setLlmPlans] = useState<AdminLlmPlanItem[]>([]);
+  const [llmProtocols, setLlmProtocols] = useState<string[]>(LLM_PLAN_PROTOCOLS);
+  const [llmProviderTypes, setLlmProviderTypes] = useState<string[]>(LLM_PLAN_PROVIDER_TYPES);
+  const [planModalMode, setPlanModalMode] = useState<'create' | 'edit' | null>(null);
+  const [editingPlanKey, setEditingPlanKey] = useState<string | null>(null);
+  const [planForm, setPlanForm] = useState<LlmPlanFormState>(emptyLlmPlanForm);
+  const [planFormError, setPlanFormError] = useState('');
+  const [planSaving, setPlanSaving] = useState(false);
+  const [modelsPlanKey, setModelsPlanKey] = useState<string | null>(null);
+  const [newModelId, setNewModelId] = useState('');
+  const [newModelAlias, setNewModelAlias] = useState('');
+  const [modelAdding, setModelAdding] = useState(false);
+  const [testingModelId, setTestingModelId] = useState<number | null>(null);
+  const [modelTestResults, setModelTestResults] = useState<Record<number, { ok: boolean; message: string }>>({});
+  const [modelSearch, setModelSearch] = useState('');
+  const [modelFilter, setModelFilter] = useState<'all' | 'ok' | 'bad' | 'untested'>('all');
+
   const loadModels = async () => {
     try {
       setModels(await listAdminModels());
@@ -105,14 +163,26 @@ export default function AdminModelsPage() {
     setMineruForm(toMineruForm(cfg));
   };
 
+  const loadLlmPlans = async () => {
+    try {
+      const data = await listAdminLlmPlans();
+      setLlmPlans(data.plans);
+      setLlmProtocols(data.protocols.length > 0 ? data.protocols : LLM_PLAN_PROTOCOLS);
+      setLlmProviderTypes(data.providerTypes.length > 0 ? data.providerTypes : LLM_PLAN_PROVIDER_TYPES);
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '套餐刷新失败');
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [modelList, routeData, mineruCfg] = await Promise.all([
+        const [modelList, routeData, mineruCfg, planData] = await Promise.all([
           listAdminModels(),
           listAdminRoutes(),
           getAdminMineruConfig(),
+          listAdminLlmPlans(),
         ]);
         if (cancelled) return;
         setModels(modelList);
@@ -121,6 +191,9 @@ export default function AdminModelsPage() {
         setProviderTypes(routeData.providerTypes);
         setMineru(mineruCfg);
         setMineruForm(toMineruForm(mineruCfg));
+        setLlmPlans(planData.plans);
+        setLlmProtocols(planData.protocols.length > 0 ? planData.protocols : LLM_PLAN_PROTOCOLS);
+        setLlmProviderTypes(planData.providerTypes.length > 0 ? planData.providerTypes : LLM_PLAN_PROVIDER_TYPES);
         setNewRule((r) => ({ ...r, scene: r.scene || routeData.scenes[0] || '' }));
       } catch (err: unknown) {
         toast('error', err instanceof Error ? err.message : '加载失败');
@@ -143,6 +216,236 @@ export default function AdminModelsPage() {
   const optionKeys = (currentKey: string | null) => {
     const keys = enabledModels.map((m) => m.modelKey);
     return currentKey && !keys.includes(currentKey) ? [currentKey, ...keys] : keys;
+  };
+
+  const modelsPlan = useMemo(
+    () => llmPlans.find((p) => p.planKey === modelsPlanKey) ?? null,
+    [llmPlans, modelsPlanKey],
+  );
+
+  const openModelsModal = (planKey: string) => {
+    setModelsPlanKey(planKey);
+    setModelSearch('');
+    setModelFilter('all');
+  };
+
+  const modelCounts = useMemo(() => {
+    const models = modelsPlan?.models ?? [];
+    return {
+      all: models.length,
+      ok: models.filter((m) => m.lastTestOk === true).length,
+      bad: models.filter((m) => m.lastTestOk === false).length,
+      untested: models.filter((m) => m.lastTestOk === null).length,
+    };
+  }, [modelsPlan]);
+
+  const filteredModels = useMemo(() => {
+    const models = modelsPlan?.models ?? [];
+    const keyword = modelSearch.trim().toLowerCase();
+    return models.filter((m) => {
+      if (modelFilter === 'ok' && m.lastTestOk !== true) return false;
+      if (modelFilter === 'bad' && m.lastTestOk !== false) return false;
+      if (modelFilter === 'untested' && m.lastTestOk !== null) return false;
+      if (keyword) {
+        const hay = `${m.modelId} ${m.modelKey ?? ''}`.toLowerCase();
+        if (!hay.includes(keyword)) return false;
+      }
+      return true;
+    });
+  }, [modelsPlan, modelSearch, modelFilter]);
+
+  // --- 打标模型套餐（llm_plans）CRUD ---
+
+  const openCreatePlan = () => {
+    setEditingPlanKey(null);
+    setPlanForm(emptyLlmPlanForm);
+    setPlanFormError('');
+    setPlanModalMode('create');
+  };
+
+  const openEditPlan = (p: AdminLlmPlanItem) => {
+    setEditingPlanKey(p.planKey);
+    setPlanForm({
+      planKey: p.planKey,
+      displayName: p.displayName,
+      vendor: p.vendor,
+      planType: p.planType,
+      protocol: p.protocol,
+      providerType: p.providerType,
+      baseUrl: p.baseUrl,
+      apiKey: '',
+      priority: String(p.priority),
+      notes: p.notes ?? '',
+    });
+    setPlanFormError('');
+    setPlanModalMode('edit');
+  };
+
+  const handleTogglePlanStatus = async (p: AdminLlmPlanItem) => {
+    try {
+      await setAdminLlmPlanStatus(p.planKey, !p.isEnabled);
+      toast('success', p.isEnabled ? '已停用套餐' : '已启用套餐');
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '操作失败');
+    }
+  };
+
+  const handleDeletePlan = async (p: AdminLlmPlanItem) => {
+    if (!window.confirm(`确认删除套餐「${p.displayName}」及其 ${p.models.length} 个模型？`)) return;
+    try {
+      await deleteAdminLlmPlan(p.planKey);
+      toast('success', '套餐已删除');
+      if (modelsPlanKey === p.planKey) setModelsPlanKey(null);
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '删除失败');
+    }
+  };
+
+  const handleCreatePlan = async () => {
+    setPlanFormError('');
+    if (
+      !planForm.planKey.trim() || !planForm.displayName.trim() || !planForm.vendor.trim() ||
+      !planForm.planType || !planForm.protocol || !planForm.providerType ||
+      !planForm.baseUrl.trim() || !planForm.apiKey
+    ) {
+      setPlanFormError('请完整填写必填项（planKey/名称/厂商/类型/协议/适配器/Base URL/apiKey）');
+      return;
+    }
+    setPlanSaving(true);
+    try {
+      await createAdminLlmPlan({
+        planKey: planForm.planKey.trim(),
+        displayName: planForm.displayName.trim(),
+        vendor: planForm.vendor.trim(),
+        planType: planForm.planType,
+        protocol: planForm.protocol,
+        providerType: planForm.providerType,
+        baseUrl: planForm.baseUrl.trim(),
+        apiKey: planForm.apiKey,
+        priority: Number(planForm.priority || '100'),
+        notes: planForm.notes.trim() || null,
+      });
+      toast('success', `套餐 ${planForm.planKey.trim()} 已创建`);
+      setPlanModalMode(null);
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      setPlanFormError(err instanceof Error ? err.message : '创建失败');
+    } finally {
+      setPlanSaving(false);
+    }
+  };
+
+  const handleUpdatePlan = async () => {
+    setPlanFormError('');
+    if (!editingPlanKey) return;
+    if (
+      !planForm.displayName.trim() || !planForm.vendor.trim() ||
+      !planForm.planType || !planForm.protocol || !planForm.providerType ||
+      !planForm.baseUrl.trim()
+    ) {
+      setPlanFormError('请完整填写必填项（名称/厂商/类型/协议/适配器/Base URL）');
+      return;
+    }
+    setPlanSaving(true);
+    try {
+      await updateAdminLlmPlan(editingPlanKey, {
+        displayName: planForm.displayName.trim(),
+        vendor: planForm.vendor.trim(),
+        planType: planForm.planType,
+        protocol: planForm.protocol,
+        providerType: planForm.providerType,
+        baseUrl: planForm.baseUrl.trim(),
+        ...(planForm.apiKey ? { apiKey: planForm.apiKey } : {}),
+        priority: Number(planForm.priority || '100'),
+        notes: planForm.notes.trim() || null,
+      });
+      toast('success', `套餐 ${editingPlanKey} 已更新`);
+      setPlanModalMode(null);
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      setPlanFormError(err instanceof Error ? err.message : '更新失败');
+    } finally {
+      setPlanSaving(false);
+    }
+  };
+
+  const handleAddPlanModel = async () => {
+    if (!modelsPlanKey || !newModelId.trim()) return;
+    setModelAdding(true);
+    try {
+      await addAdminLlmPlanModel(modelsPlanKey, {
+        modelId: newModelId.trim(),
+        ...(newModelAlias.trim() ? { modelKey: newModelAlias.trim() } : {}),
+      });
+      toast('success', `模型 ${newModelId.trim()} 已添加`);
+      setNewModelId('');
+      setNewModelAlias('');
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '添加失败');
+    } finally {
+      setModelAdding(false);
+    }
+  };
+
+  const handleTestPlanModel = async (planKey: string, modelId: number) => {
+    setTestingModelId(modelId);
+    try {
+      const res = await validateAdminLlmPlanModel(planKey, modelId);
+      const message = `可用 · ${res.latencyMs}ms${res.sample ? ` · ${res.sample}` : ''}`;
+      setModelTestResults((prev) => ({ ...prev, [modelId]: { ok: true, message } }));
+    } catch (err: unknown) {
+      setModelTestResults((prev) => ({
+        ...prev,
+        [modelId]: { ok: false, message: err instanceof Error ? err.message : '测试失败' },
+      }));
+    } finally {
+      setTestingModelId(null);
+      await loadLlmPlans();
+    }
+  };
+
+  const handleSetDefaultModel = async (planKey: string, modelId: number) => {
+    try {
+      await setAdminLlmPlanModelDefault(planKey, modelId);
+      toast('success', '已设为默认渠道');
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '设置失败');
+    }
+  };
+
+  const handleSetLabelDefaultModel = async (planKey: string, modelId: number) => {
+    try {
+      await setAdminLlmPlanModelLabelDefault(planKey, modelId);
+      toast('success', '已设为打标默认模型');
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '设置失败');
+    }
+  };
+
+  const handleTogglePlanModelStatus = async (planKey: string, modelId: number, isEnabled: boolean) => {
+    try {
+      await updateAdminLlmPlanModel(planKey, modelId, { isEnabled: !isEnabled });
+      toast('success', isEnabled ? '模型已停用' : '模型已启用');
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '操作失败');
+    }
+  };
+
+  const handleDeletePlanModel = async (planKey: string, modelId: number, label: string) => {
+    if (!window.confirm(`确认从该套餐移除模型「${label}」？`)) return;
+    try {
+      await deleteAdminLlmPlanModel(planKey, modelId);
+      toast('success', '模型已移除');
+      await loadLlmPlans();
+    } catch (err: unknown) {
+      toast('error', err instanceof Error ? err.message : '删除失败');
+    }
   };
 
   // --- 模型池 CRUD ---
@@ -426,6 +729,144 @@ export default function AdminModelsPage() {
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* 打标模型套餐（llm_plans）：仅 label_model_tags.py 使用，不影响旧模型池/路由 */}
+      <div data-testid="llm-plans-section" className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>打标模型套餐</h2>
+            <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              仅用于数学中考模型打标（label_model_tags.py）。点「管理模型」设打标默认模型并逐个测试可用性，或运行
+              <code className="mx-1 px-1 py-0.5 rounded bg-gray-100 text-[11px]">label_model_tags.py --list-models</code>
+              查看全部可选模型；上方模型池与下方场景路由仍使用旧表。
+            </p>
+          </div>
+          <Button variant="primary" size="sm" data-testid="llm-plan-add-btn" onClick={openCreatePlan}>新增套餐</Button>
+        </div>
+        <div className="p-4 space-y-3">
+          {llmPlans.map((p) => {
+            const okCount = p.models.filter((m) => m.lastTestOk === true).length;
+            const badCount = p.models.filter((m) => m.lastTestOk === false).length;
+            const untestedCount = p.models.filter((m) => m.lastTestOk === null).length;
+            return (
+              <div key={p.planKey} className="rounded-xl border border-gray-200 px-4 py-3 hover:border-gray-300 transition-colors">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[15px] font-bold" style={{ color: 'var(--text-primary)' }}>{p.displayName}</span>
+                      <span
+                        className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded"
+                        style={{
+                          color: p.isEnabled ? '#059669' : 'var(--text-secondary)',
+                          backgroundColor: p.isEnabled ? 'rgba(5,150,105,0.08)' : 'rgba(0,0,0,0.04)',
+                        }}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${p.isEnabled ? 'bg-[#059669]' : 'bg-[var(--text-secondary)]'}`}></span>
+                        {p.isEnabled ? '启用' : '停用'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      <span className="font-mono">{p.planKey}</span>
+                      <span>{p.vendor} / {p.planType}</span>
+                      <span>协议 {p.protocol} · 适配器 {p.providerType}</span>
+                      <span>Key {p.apiKeyMasked || '-'}</span>
+                      <span>优先级 {p.priority}</span>
+                      {p.source && <span>来源 {p.source}</span>}
+                    </div>
+                    <div className="mt-1 text-xs truncate" style={{ color: 'var(--text-secondary)' }} title={p.baseUrl}>{p.baseUrl}</div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 text-xs font-semibold">
+                    <button
+                      data-testid={`llm-plan-edit-${p.planKey}`}
+                      className="px-2 py-1 rounded-md text-[var(--brand-500)] hover:bg-blue-50 transition-colors"
+                      onClick={() => openEditPlan(p)}
+                    >
+                      编辑
+                    </button>
+                    <button
+                      data-testid={`llm-plan-toggle-${p.planKey}`}
+                      className="px-2 py-1 rounded-md hover:bg-gray-100 transition-colors"
+                      style={{ color: 'var(--text-secondary)' }}
+                      onClick={() => handleTogglePlanStatus(p)}
+                    >
+                      {p.isEnabled ? '停用' : '启用'}
+                    </button>
+                    <button
+                      data-testid={`llm-plan-delete-${p.planKey}`}
+                      className="px-2 py-1 rounded-md text-[var(--error)] hover:bg-red-50 transition-colors"
+                      onClick={() => handleDeletePlan(p)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-3 pt-3 border-t border-gray-100">
+                  {p.models.length === 0 ? (
+                    <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>暂无模型</span>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-3 mb-2">
+                        <div className="flex items-center gap-1.5 flex-wrap text-xs" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>模型 {p.models.length} 个</span>
+                          <span className="mx-0.5">·</span>
+                          <span style={{ color: okCount > 0 ? '#059669' : undefined }}>可用 {okCount}</span>
+                          <span> / </span>
+                          <span style={{ color: badCount > 0 ? 'var(--error)' : undefined }}>不可用 {badCount}</span>
+                          <span> / </span>
+                          <span>未测试 {untestedCount}</span>
+                        </div>
+                        <button
+                          data-testid={`llm-plan-models-${p.planKey}`}
+                          className="text-xs font-semibold text-[var(--brand-500)] hover:underline shrink-0"
+                          onClick={() => openModelsModal(p.planKey)}
+                        >
+                          管理模型
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
+                        {p.models.map((m) => {
+                          const statusColor = m.lastTestOk === null
+                            ? 'var(--text-secondary)'
+                            : m.lastTestOk ? '#059669' : 'var(--error)';
+                          const statusLabel = m.lastTestOk === null ? '未测试' : m.lastTestOk ? '可用' : '不可用';
+                          const chipTone = m.lastTestOk === null
+                            ? 'border-gray-200 bg-white'
+                            : m.lastTestOk ? 'border-emerald-200 bg-emerald-50/60' : 'border-red-200 bg-red-50/60';
+                          return (
+                            <span
+                              key={m.id}
+                              data-testid={`llm-plan-model-chip-${m.id}`}
+                              title={`${statusLabel}${m.lastTestMessage ? `：${m.lastTestMessage}` : ''}`}
+                              className={`inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-md border ${chipTone}`}
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: statusColor }}></span>
+                              <span className="font-mono text-[11px] break-all">{m.modelId}</span>
+                              {m.isLabelDefault && (
+                                <span className="rounded bg-blue-50 px-1 py-px text-[10px] font-semibold text-blue-600">打标默认</span>
+                              )}
+                              {m.isDefault && (
+                                <span className="rounded bg-blue-50 px-1 py-px text-[10px] font-semibold text-blue-600">默认渠道</span>
+                              )}
+                              {m.lastTestOk === true && <span className="text-[10px] font-semibold text-emerald-600">可用</span>}
+                              {m.lastTestOk === false && <span className="text-[10px] font-semibold text-red-600">不可用</span>}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {llmPlans.length === 0 && (
+            <div className="px-5 py-10 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
+              暂无套餐
+            </div>
+          )}
         </div>
       </div>
 
@@ -757,6 +1198,352 @@ export default function AdminModelsPage() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* 新增 / 编辑套餐 Modal */}
+      <Modal
+        open={planModalMode !== null}
+        onClose={() => {
+          if (!planSaving) setPlanModalMode(null);
+        }}
+        title={planModalMode === 'edit' ? `编辑套餐 ${editingPlanKey ?? ''}` : '新增套餐'}
+        size="lg"
+        className="max-h-[88vh] overflow-y-auto"
+      >
+        <div className="space-y-4" data-testid="llm-plan-form">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>套餐键（planKey）</label>
+              <input
+                data-testid="llm-plan-input-planKey"
+                value={planForm.planKey}
+                onChange={(e) => setPlanForm({ ...planForm, planKey: e.target.value })}
+                placeholder="如：ali-token-plan"
+                disabled={planModalMode === 'edit'}
+                maxLength={64}
+                className={fieldCls}
+              />
+              {planModalMode === 'edit' && (
+                <p className="text-[11px] mt-1 text-[var(--text-secondary)]">套餐键创建后不可修改</p>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>展示名</label>
+              <input
+                data-testid="llm-plan-input-displayName"
+                value={planForm.displayName}
+                onChange={(e) => setPlanForm({ ...planForm, displayName: e.target.value })}
+                placeholder="如：阿里云百炼 Token Plan"
+                maxLength={120}
+                className={fieldCls}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>厂商（vendor）</label>
+              <input
+                data-testid="llm-plan-input-vendor"
+                value={planForm.vendor}
+                onChange={(e) => setPlanForm({ ...planForm, vendor: e.target.value })}
+                placeholder="如：ali / volc / deepseek / kimi / local"
+                maxLength={32}
+                className={fieldCls}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>套餐类型</label>
+              <select
+                data-testid="llm-plan-input-planType"
+                value={planForm.planType}
+                onChange={(e) => setPlanForm({ ...planForm, planType: e.target.value })}
+                className={fieldCls}
+              >
+                {(PLAN_TYPES.includes(planForm.planType) ? PLAN_TYPES : [planForm.planType, ...PLAN_TYPES]).map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>协议（protocol）</label>
+              <select
+                data-testid="llm-plan-input-protocol"
+                value={planForm.protocol}
+                onChange={(e) => setPlanForm({ ...planForm, protocol: e.target.value })}
+                className={fieldCls}
+              >
+                {(llmProtocols.includes(planForm.protocol) ? llmProtocols : [planForm.protocol, ...llmProtocols]).map((v) => (
+                  <option key={v} value={v}>{v}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>客户端适配器</label>
+              <select
+                data-testid="llm-plan-input-providerType"
+                value={planForm.providerType}
+                onChange={(e) => setPlanForm({ ...planForm, providerType: e.target.value })}
+                className={fieldCls}
+              >
+                {(llmProviderTypes.includes(planForm.providerType) ? llmProviderTypes : [planForm.providerType, ...llmProviderTypes]).map((v) => (
+                  <option key={v} value={v}>{v}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>Base URL</label>
+            <input
+              data-testid="llm-plan-input-baseUrl"
+              value={planForm.baseUrl}
+              onChange={(e) => setPlanForm({ ...planForm, baseUrl: e.target.value })}
+              placeholder="如：https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+              maxLength={255}
+              className={fieldCls}
+            />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>apiKey</label>
+              <input
+                data-testid="llm-plan-input-apiKey"
+                type="password"
+                value={planForm.apiKey}
+                onChange={(e) => setPlanForm({ ...planForm, apiKey: e.target.value })}
+                placeholder={planModalMode === 'edit' ? '留空则不修改' : '输入该渠道 API Key'}
+                maxLength={400}
+                className={fieldCls}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>优先级</label>
+              <input
+                data-testid="llm-plan-input-priority"
+                type="number"
+                value={planForm.priority}
+                onChange={(e) => setPlanForm({ ...planForm, priority: e.target.value })}
+                min={0}
+                max={9999}
+                className={fieldCls}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>备注（可选）</label>
+            <input
+              data-testid="llm-plan-input-notes"
+              value={planForm.notes}
+              onChange={(e) => setPlanForm({ ...planForm, notes: e.target.value })}
+              maxLength={255}
+              className={fieldCls}
+            />
+          </div>
+          {planFormError && <p className="text-sm" style={{ color: 'var(--error)' }}>{planFormError}</p>}
+          <div className="flex gap-3 justify-end pt-2 border-t border-gray-100">
+            <Button variant="ghost" size="sm" disabled={planSaving} onClick={() => setPlanModalMode(null)}>取消</Button>
+            <Button
+              data-testid="llm-plan-submit"
+              variant="primary"
+              size="sm"
+              loading={planSaving}
+              onClick={planModalMode === 'edit' ? handleUpdatePlan : handleCreatePlan}
+            >
+              {planModalMode === 'edit' ? '保存修改' : '确认创建'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 套餐模型管理 Modal */}
+      <Modal
+        open={modelsPlan !== null}
+        onClose={() => setModelsPlanKey(null)}
+        title={modelsPlan ? `模型管理 · ${modelsPlan.displayName}` : '模型管理'}
+        size="xl"
+        className="max-h-[90vh] flex flex-col overflow-hidden"
+      >
+        {modelsPlan && (
+          <div data-testid="llm-plan-models-modal" className="flex-1 min-h-0 flex flex-col gap-4">
+            <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="flex-1 min-w-[220px]">
+                  <label className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>modelId</label>
+                  <input
+                    data-testid="llm-plan-add-model-id"
+                    value={newModelId}
+                    onChange={(e) => setNewModelId(e.target.value)}
+                    placeholder="如：qwen3.8-max"
+                    maxLength={120}
+                    className={fieldCls}
+                  />
+                </div>
+                <div className="w-44">
+                  <label className="block text-xs font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>别名（可选）</label>
+                  <input
+                    data-testid="llm-plan-add-model-alias"
+                    value={newModelAlias}
+                    onChange={(e) => setNewModelAlias(e.target.value)}
+                    placeholder="如：local"
+                    maxLength={120}
+                    className={fieldCls}
+                  />
+                </div>
+                <Button
+                  data-testid="llm-plan-add-model-btn"
+                  variant="primary"
+                  size="sm"
+                  loading={modelAdding}
+                  onClick={handleAddPlanModel}
+                >
+                  添加模型
+                </Button>
+              </div>
+              <p className="text-xs mt-2 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                「设为打标默认」是 label_model_tags.py 不传 --model 时使用的模型；「设为默认渠道」用于多个套餐提供同名模型时指定优先渠道。测试结果会保存并显示在套餐列表与 --list-models。
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 flex-wrap">
+              <input
+                data-testid="llm-plan-model-search"
+                value={modelSearch}
+                onChange={(e) => setModelSearch(e.target.value)}
+                placeholder="搜索模型名 / 别名"
+                className="w-60 px-3 py-1.5 text-sm border border-gray-200 rounded-md bg-white focus:border-[var(--brand-500)] outline-none"
+              />
+              <div className="flex items-center gap-1 rounded-lg border border-gray-200 p-0.5 text-xs">
+                {([
+                  ['all', `全部 ${modelCounts.all}`],
+                  ['ok', `可用 ${modelCounts.ok}`],
+                  ['bad', `不可用 ${modelCounts.bad}`],
+                  ['untested', `未测试 ${modelCounts.untested}`],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    data-testid={`llm-plan-model-filter-${key}`}
+                    onClick={() => setModelFilter(key)}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${modelFilter === key ? 'bg-[var(--brand-500)] text-white' : 'text-[var(--text-secondary)] hover:bg-gray-100'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="ml-auto text-xs" style={{ color: 'var(--text-secondary)' }}>
+                显示 {filteredModels.length} / {modelsPlan.models.length}
+              </span>
+            </div>
+
+            <div className="border border-gray-200 rounded-xl overflow-hidden flex-1 min-h-0">
+              <div className="overflow-y-auto max-h-[55vh] divide-y divide-gray-100">
+                {filteredModels.map((m) => {
+                  const result = modelTestResults[m.id];
+                  const testing = testingModelId === m.id;
+                  const persisted = m.lastTestOk === null
+                    ? null
+                    : { ok: m.lastTestOk, message: m.lastTestOk ? `可用${m.lastTestMessage ? ` · ${m.lastTestMessage}` : ''}` : `不可用${m.lastTestMessage ? ` · ${m.lastTestMessage}` : ''}` };
+                  const shown = testing ? { ok: true, message: '测试中...' } : (result ?? persisted);
+                  return (
+                    <div key={m.id} className="flex items-start justify-between gap-4 px-4 py-3 hover:bg-gray-50/60">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-sm font-semibold break-all" style={{ color: 'var(--text-primary)' }}>{m.modelId}</span>
+                          {m.modelKey && (
+                            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                              别名：{m.modelKey}
+                            </span>
+                          )}
+                          {m.isDefault && (
+                            <span
+                              data-testid={`llm-plan-model-default-badge-${m.id}`}
+                              className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-600"
+                            >
+                              默认渠道
+                            </span>
+                          )}
+                          {m.isLabelDefault && (
+                            <span
+                              data-testid={`llm-plan-model-label-default-badge-${m.id}`}
+                              className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-600"
+                            >
+                              打标默认
+                            </span>
+                          )}
+                          <span
+                            className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded"
+                            style={{
+                              color: m.isEnabled ? '#059669' : 'var(--text-secondary)',
+                              backgroundColor: m.isEnabled ? 'rgba(5,150,105,0.08)' : 'rgba(0,0,0,0.04)',
+                            }}
+                          >
+                            {m.isEnabled ? '启用' : '停用'}
+                          </span>
+                        </div>
+                        {shown ? (
+                          <div
+                            data-testid={`llm-plan-model-result-${m.id}`}
+                            className="text-xs mt-1.5 break-all"
+                            style={{ color: testing ? '#059669' : shown.ok ? '#059669' : 'var(--error)' }}
+                          >
+                            {shown.message}
+                          </div>
+                        ) : (
+                          <div data-testid={`llm-plan-model-result-${m.id}`} className="text-xs mt-1.5" style={{ color: 'var(--text-secondary)' }}>
+                            未测试
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs font-semibold max-w-[320px] shrink-0">
+                        <button
+                          data-testid={`llm-plan-model-test-${m.id}`}
+                          className="text-[var(--brand-500)] hover:underline"
+                          disabled={testing}
+                          onClick={() => handleTestPlanModel(modelsPlan.planKey, m.id)}
+                        >
+                          {testing ? '测试中' : '测试可用性'}
+                        </button>
+                        {!m.isLabelDefault && (
+                          <button
+                            data-testid={`llm-plan-model-label-default-${m.id}`}
+                            className="text-[var(--text-secondary)] hover:underline"
+                            onClick={() => handleSetLabelDefaultModel(modelsPlan.planKey, m.id)}
+                          >
+                            设为打标默认
+                          </button>
+                        )}
+                        {!m.isDefault && (
+                          <button
+                            data-testid={`llm-plan-model-default-${m.id}`}
+                            className="text-[var(--text-secondary)] hover:underline"
+                            onClick={() => handleSetDefaultModel(modelsPlan.planKey, m.id)}
+                          >
+                            设为默认渠道
+                          </button>
+                        )}
+                        <button
+                          data-testid={`llm-plan-model-toggle-${m.id}`}
+                          className="text-[var(--text-secondary)] hover:underline"
+                          onClick={() => handleTogglePlanModelStatus(modelsPlan.planKey, m.id, m.isEnabled)}
+                        >
+                          {m.isEnabled ? '停用' : '启用'}
+                        </button>
+                        <button
+                          data-testid={`llm-plan-model-delete-${m.id}`}
+                          className="text-[var(--error)] hover:underline"
+                          onClick={() => handleDeletePlanModel(modelsPlan.planKey, m.id, m.modelId)}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {filteredModels.length === 0 && (
+                  <div className="px-4 py-10 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    {modelsPlan.models.length === 0 ? '暂无模型' : '没有匹配的模型'}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

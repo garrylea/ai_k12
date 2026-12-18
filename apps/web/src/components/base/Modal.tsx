@@ -2,15 +2,25 @@ import { ReactNode, useEffect } from 'react';
 import clsx from 'clsx';
 import { motion, AnimatePresence } from 'framer-motion';
 
+export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
+
 interface ModalProps {
   open: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
   className?: string;
+  size?: ModalSize;
 }
 
-export function Modal({ open, onClose, title, children, className }: ModalProps) {
+const MODAL_SIZE_CLASS: Record<ModalSize, string> = {
+  sm: 'max-w-md',
+  md: 'max-w-lg',
+  lg: 'max-w-3xl',
+  xl: 'max-w-5xl',
+};
+
+export function Modal({ open, onClose, title, children, className, size = 'md' }: ModalProps) {
   useEffect(() => {
     if (open) {
       document.body.style.overflow = 'hidden';
@@ -40,7 +50,8 @@ export function Modal({ open, onClose, title, children, className }: ModalProps)
           <motion.div
             className={clsx(
               'relative bg-[var(--bg-elevated)] rounded-[var(--radius-card)] shadow-[var(--shadow-elevated)]',
-              'p-6 m-4 max-w-lg w-full',
+              'p-6 m-4 w-full',
+              MODAL_SIZE_CLASS[size],
               className,
             )}
             initial={{ opacity: 0, scale: 0.95, y: 16 }}

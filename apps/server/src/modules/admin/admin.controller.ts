@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, HttpException, Param, ParseIntPipe, Patch, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, ParseIntPipe, Patch, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { AdminModelsService } from './admin-models.service.js';
+import { AdminLlmPlansService, LLM_PLAN_PROTOCOLS, LLM_PLAN_PROVIDER_TYPES } from './admin-llm-plans.service.js';
 import { AdminAccountsService } from './admin-accounts.service.js';
 import { AdminMessagesService } from './admin-messages.service.js';
 import { AdminNotificationsService } from './admin-notifications.service.js';
@@ -36,6 +37,32 @@ const RoutesSchema = z.object({
   })),
 });
 
+const LlmPlanBaseSchema = z.object({
+  vendor: z.string().min(1).max(32),
+  displayName: z.string().min(1).max(120),
+  planType: z.string().min(1).max(20),
+  protocol: z.enum(LLM_PLAN_PROTOCOLS),
+  providerType: z.enum(LLM_PLAN_PROVIDER_TYPES),
+  baseUrl: z.string().url().max(255),
+  apiKey: z.string().min(1).max(400),
+  priority: z.number().int().min(0).max(9999).optional(),
+  notes: z.string().max(255).nullable().optional(),
+});
+const LlmPlanCreateSchema = LlmPlanBaseSchema.extend({
+  planKey: z.string().min(2).max(64).regex(/^[a-zA-Z0-9_-]+$/),
+});
+const LlmPlanUpdateSchema = LlmPlanBaseSchema.partial().omit({ apiKey: true }).extend({
+  apiKey: z.string().max(400).optional(),
+});
+const LlmPlanModelCreateSchema = z.object({
+  modelId: z.string().min(1).max(120),
+  modelKey: z.string().min(1).max(120).nullable().optional(),
+});
+const LlmPlanModelUpdateSchema = z.object({
+  modelKey: z.string().max(120).nullable().optional(),
+  isEnabled: z.boolean().optional(),
+});
+
 const MessageSchema = z.object({
   type: z.string().min(1).max(20),
   title: z.string().min(1).max(100),
@@ -65,6 +92,7 @@ export class AdminController {
     private dashboardService: AdminDashboardService,
     private alertsService: AdminAlertsService,
     private mineruConfig: MineruConfigService,
+    private llmPlansService: AdminLlmPlansService,
   ) {}
 
   @Get('dashboard') dashboard() { return this.dashboardService.get(); }
@@ -147,6 +175,75 @@ export class AdminController {
       if (err instanceof HttpException) throw err;
       throw new HttpException({ code: 1009, message: `连通失败: ${err instanceof Error ? err.message : String(err)}` }, 502);
     }
+  }
+
+
+  // --- 打标模型套餐 llm_plans（仅 label_model_tags.py 使用；不影响 ai-core 的 llm_models） ---
+
+  @Get('llm-plans')
+  listLlmPlans() { return this.llmPlansService.list(); }
+
+  @Post('llm-plans')
+  async createLlmPlan(@Body() b: unknown) {
+    await this.llmPlansService.create(LlmPlanCreateSchema.parse(b));
+    return null;
+  }
+
+  @Patch('llm-plans/:planKey')
+  async updateLlmPlan(@Param('planKey') planKey: string, @Body() b: unknown) {
+    await this.llmPlansService.update(planKey, LlmPlanUpdateSchema.parse(b));
+    return null;
+  }
+
+  @Patch('llm-plans/:planKey/status')
+  async setLlmPlanStatus(@Param('planKey') planKey: string, @Body() b: unknown) {
+    const { isEnabled } = z.object({ isEnabled: z.boolean() }).parse(b);
+    await this.llmPlansService.setEnabled(planKey, isEnabled);
+    return null;
+  }
+
+  @Delete('llm-plans/:planKey')
+  async removeLlmPlan(@Param('planKey') planKey: string) {
+    await this.llmPlansService.remove(planKey);
+    return null;
+  }
+
+  @Post('llm-plans/:planKey/models')
+  async addLlmPlanModel(@Param('planKey') planKey: string, @Body() b: unknown) {
+    await this.llmPlansService.addModel(planKey, LlmPlanModelCreateSchema.parse(b));
+    return null;
+  }
+
+  @Patch('llm-plans/:planKey/models/:id')
+  async updateLlmPlanModel(@Param('planKey') planKey: string, @Param('id', ParseIntPipe) id: number, @Body() b: unknown) {
+    await this.llmPlansService.updateModel(planKey, id, LlmPlanModelUpdateSchema.parse(b));
+    return null;
+  }
+
+  @Delete('llm-plans/:planKey/models/:id')
+  async removeLlmPlanModel(@Param('planKey') planKey: string, @Param('id', ParseIntPipe) id: number) {
+    await this.llmPlansService.removeModel(planKey, id);
+    return null;
+  }
+
+  @Post('llm-plans/:planKey/models/:id/default')
+  @HttpCode(200)
+  async setLlmPlanModelDefault(@Param('planKey') planKey: string, @Param('id', ParseIntPipe) id: number) {
+    await this.llmPlansService.setDefault(planKey, id);
+    return null;
+  }
+
+  @Post('llm-plans/:planKey/models/:id/label-default')
+  @HttpCode(200)
+  async setLlmPlanModelLabelDefault(@Param('planKey') planKey: string, @Param('id', ParseIntPipe) id: number) {
+    await this.llmPlansService.setLabelDefault(planKey, id);
+    return null;
+  }
+
+  @Post('llm-plans/:planKey/models/:id/validate')
+  @HttpCode(200)
+  validateLlmPlanModel(@Param('planKey') planKey: string, @Param('id', ParseIntPipe) id: number) {
+    return this.llmPlansService.validateModel(planKey, id);
   }
 
   @Get('parents') async parents(@Query('search') search?: string) {

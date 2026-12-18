@@ -44,6 +44,10 @@ tools/data-refinery/
 │   ├── pipeline_cli.py       # 总控：toc_parse→extract→publish→toc_merge→db_loader
 │   ├── pipeline_wizard.py     # pipeline_cli 无参运行时的交互式向导
 │   ├── llm.py                # LLM 客户端（多 provider 工厂）
+│   ├── api_key_crypto.py     # AES-256-GCM 加解密（与服务端 llm_models/llm_plans 密文兼容）
+│   ├── llm_plans.py          # 模型套餐/渠道解析与同步（llm_plans + llm_plan_models）
+│   ├── llm_plans_cli.py      # 渠道管理 CLI（sync/list/resolve/add-model/remove-model）
+│   ├── label_model_tags.py   # 数学题中考模型标签（按模型名解析渠道 + 按试卷条件筛题）
 │   ├── models.py             # Pydantic 数据模型
 │   ├── generate_kp_tree.py   # 知识点树生成（LLM -> 校验 -> 种子 SQL）
 │   ├── prompts/              # Prompt 模板
@@ -430,6 +434,53 @@ python src/import_cli.py --subject 物理 --file "汇文" --fix-only --skip-revi
 ```
 
 `--fix-only` 与 `--answers` / `--cards-only` / `--reconvert` / `--re-extract` / `--re-publish` / `--redo` 互斥（同给会直接报错）。
+
+### 7. label_model_tags：数学题中考模型打标
+
+给在架初中数学题按「大类 + 具体模型」打 `question_model_tags` 标签（只写标签表，不改题/知识点/掌握度）。**默认增量**：只处理 `questions.model_tagged_at IS NULL` 的题（含判定「无标签」的空结果也会置时间戳）；已打过标签的跳过，除非加 `--redo`（人工改过的题 `model_tag_source='manual'` 永远不碰）。
+
+```bash
+# 看有哪些模型可选、默认用哪个、最近一次测试是否可用
+python3 src/label_model_tags.py --list-models
+
+# 增量：只补未处理的题（不传 --model 时用后台「打标默认」模型，未设置时回退 qwen3.8-max）
+python3 src/label_model_tags.py
+
+# 指定模型（llm_plans 模型名或别名：qwen4-max / qwen3.8-max / deepseek-flash / local 等）
+python3 src/label_model_tags.py --model qwen4-max
+
+# 按试卷条件筛出一批题（多个值逗号分隔，不同条件须同一份卷子）
+python3 src/label_model_tags.py --year 2026 --grade 初三 --question-no 27
+python3 src/label_model_tags.py --year 2026 --grade 初三 --exam-type 模拟一 --question-no 27 --model deepseek-flash
+
+# 重标已有标签的题 / 指定单题 / 不送图片
+python3 src/label_model_tags.py --redo
+python3 src/label_model_tags.py --question-id 123 --question-id 456
+python3 src/label_model_tags.py --no-images
+```
+
+- 教材/试卷过滤：`--subject`（默认数学，只支持数学）、`--year`、`--grade`、`--semester`（`first/second/上/下/上册/下册`）、`--question-no`（试卷题号）、`--exam-type`、`--district`。
+- 模型解析：显式 `--model` > 后台「打标默认」模型（`llm_plan_models.is_label_default=1`，初始为 `ali-token-plan / qwen3.8-max`）> 回退 `qwen3.8-max`；先查 `llm_plans` / `llm_plan_models`（同名模型默认渠道 `is_default` > OpenAI 协议优先 > `priority` 降序），未命中回落旧 `llm_models`；两处 `api_key` 都是 AES-256-GCM 密文，脚本用 `src/api_key_crypto.py` 解密后调用。`--model-key` 是 `--model` 的旧写法，仍兼容。
+- 输出：本轮快照 `output/model_tags/review.csv`、`review_sample.csv`（30 条抽检），失败题在 `failures.jsonl`。定向运行会整份覆盖 CSV，全量重跑后与库对齐。
+- 数学试卷导入时 `import_cli` 会自动对本卷未打标题跑一次（`--skip-model-tags` 关闭，`--model-tag-key` 指定模型）。
+
+### 7.1 模型套餐/渠道管理（llm_plans）
+
+coding plan / token plan / 按量 API / 本地服务统一登记在 `llm_plans`（**一行 = 一个套餐产品**：`protocol`=openai/anthropic/custom、`base_url`、一把加密 `api_key`、`priority`）+ `llm_plan_models`（该套餐的多个模型 `model_id` + 可选别名 `model_key`）。按模型名即可找到对应接口与 key。
+
+```bash
+python3 src/llm_plans_cli.py sync                # 从 ~/.claude/settings.json*、~/.codex/config.toml（含 backup）和旧 llm_models 同步（含 /models 探测）
+python3 src/llm_plans_cli.py sync --no-discover  # 不联网探测额外模型
+python3 src/llm_plans_cli.py list --models       # 查看所有渠道与模型（key 打码）
+python3 src/llm_plans_cli.py resolve qwen4-max   # 查看某个模型名路由到哪个渠道/协议/地址
+python3 src/llm_plans_cli.py add-model --plan PLAN_KEY --model MODEL_ID [--model-key 别名]
+python3 src/llm_plans_cli.py remove-model --plan PLAN_KEY --model MODEL_ID
+```
+
+- 后台管理端「模型配置」页的「打标模型套餐」块（`/api/admin/llm-plans*`）可新增/编辑/删除套餐与模型、逐模型做可用性测试，并可设为「打标默认」（`is_label_default`）或同名模型「默认渠道」（`is_default`）。套餐列表直接列出每个模型名、默认标记与最近测试状态（测试结果持久化在 `last_test_*`）；模型弹窗支持按模型名/别名搜索与按可用性筛选；`--list-models` 同样展示这些信息。
+- `sync` 幂等：按 `vendor + plan_type` 归并为一家/一个套餐一行（`ali-token-plan` / `volc-coding-plan` / `deepseek-payg` / `kimi-coding-plan` / `local-llama` 等）；同一套餐本地有多份 profile/多把 key 时只保留 mtime 最新那份的 key，模型取并集；同时支持 OpenAI/Anthropic 时主协议取 OpenAI；旧版按 profile/key/协议拆出的自动导入行会被清理（`manual` 手工新增的保留）；`is_enabled` 手工停用的行不会被 sync 重新启用。
+- 已知网关自动映射：阿里百炼 Token Plan / 按量、火山方舟 Coding Plan / AgentPlan、DeepSeek 官方（OpenAI + Anthropic 地址）、Kimi Code、Apicursor、本地 llama.cpp；未知 Base URL 记为 `custom`。
+- 依赖：`cryptography`（已在 `requirements.txt`）；`.env` 不需要额外变量，`LLM_CONFIG_ENC_KEY` 未设置时自动用服务端同款 dev key（生产需与服务端一致）。
 
 ## 配置
 

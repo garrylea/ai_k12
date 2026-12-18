@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { LlmModelsRepository } from '../../database/repositories/llm-models.repo.js';
 import { LlmRoutesRepository } from '../../database/repositories/llm-routes.repo.js';
+import { LlmPlansRepository } from '../../database/repositories/llm-plans.repo.js';
 import { ParentMessagesRepository } from '../../database/repositories/parent-messages.repo.js';
 import { AdminChatRepository } from '../../database/repositories/admin-chat.repo.js';
 import { AdminNotificationsRepository } from '../../database/repositories/admin-notifications.repo.js';
@@ -14,6 +15,7 @@ import { AdminController } from './admin.controller.js';
 import { AdminStaffController } from './admin-staff.controller.js';
 import { AdminStaffService } from './admin-staff.service.js';
 import { AdminModelsService } from './admin-models.service.js';
+import { AdminLlmPlansService } from './admin-llm-plans.service.js';
 import { AdminAccountsService } from './admin-accounts.service.js';
 import { AdminMessagesService } from './admin-messages.service.js';
 import { AdminNotificationsService } from './admin-notifications.service.js';
@@ -39,6 +41,7 @@ export function createAdminRegistryProxy(): Pick<ModelConfigRegistry, 'reload'> 
   providers: [
     LlmModelsRepository,
     LlmRoutesRepository,
+    LlmPlansRepository,
     ParentMessagesRepository,
     AdminChatRepository,
     AdminNotificationsRepository,
@@ -46,6 +49,7 @@ export function createAdminRegistryProxy(): Pick<ModelConfigRegistry, 'reload'> 
     { provide: ModelConfigRegistry, useFactory: () => createAdminRegistryProxy() },
     { provide: ModelClient, useFactory: () => new ModelClient() },
     AdminModelsService,
+    AdminLlmPlansService,
     AdminStaffService,
     AdminAccountsService,
     AdminMessagesService,

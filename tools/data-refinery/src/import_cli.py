@@ -111,7 +111,7 @@ def parse_args(argv=None):
     parser.add_argument("--skip-model-tags", action="store_true",
                         help="跳过数学中考模型标签自动打标")
     parser.add_argument("--model-tag-key", default=None,
-                        help="数学模型标签用的 llm_models.model_key"
+                        help="数学模型标签用的模型名（llm_plans / llm_models，如 qwen4-max / qwen3.8-max / deepseek-flash / local）"
                              "（默认同 label_model_tags.py：qwen3.8-max；本地模型传 local）")
     parser.add_argument("--skip-review", action="store_true",
                         help="发现缺题时不进入人工补题（只打印清单与补题命令）")

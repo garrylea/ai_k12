@@ -1005,6 +1005,63 @@ export function validateModelConnection(modelKey: string): Promise<{ ok: boolean
   return fetchApi('/admin/routes/validate-connection', { method: 'POST', body: JSON.stringify({ modelKey }) });
 }
 
+// --- Admin: 打标模型套餐（llm_plans，仅 label_model_tags.py 使用） ---
+export interface AdminLlmPlanModel {
+  id: number; modelId: string; modelKey: string | null;
+  isDefault: boolean; isLabelDefault: boolean; isEnabled: boolean;
+  lastTestAt: string | null; lastTestOk: boolean | null; lastTestMessage: string | null;
+}
+export interface AdminLlmPlanItem {
+  id: number; planKey: string; vendor: string; displayName: string;
+  planType: string; protocol: string; providerType: string;
+  baseUrl: string; apiKeyMasked: string; priority: number; isEnabled: boolean;
+  source: string | null; notes: string | null; models: AdminLlmPlanModel[];
+}
+export interface AdminLlmPlansResponse {
+  plans: AdminLlmPlanItem[];
+  protocols: string[];
+  providerTypes: string[];
+}
+export interface AdminLlmPlanCreateRequest {
+  planKey: string; vendor: string; displayName: string; planType: string;
+  protocol: string; providerType: string; baseUrl: string; apiKey: string;
+  priority?: number; notes?: string | null;
+}
+export type AdminLlmPlanUpdateRequest = Omit<Partial<AdminLlmPlanCreateRequest>, 'planKey'>;
+export function listAdminLlmPlans(): Promise<AdminLlmPlansResponse> {
+  return fetchApi('/admin/llm-plans');
+}
+export function createAdminLlmPlan(req: AdminLlmPlanCreateRequest): Promise<null> {
+  return fetchApi('/admin/llm-plans', { method: 'POST', body: JSON.stringify(req) });
+}
+export function updateAdminLlmPlan(planKey: string, req: AdminLlmPlanUpdateRequest): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}`, { method: 'PATCH', body: JSON.stringify(req) });
+}
+export function setAdminLlmPlanStatus(planKey: string, isEnabled: boolean): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}/status`, { method: 'PATCH', body: JSON.stringify({ isEnabled }) });
+}
+export function deleteAdminLlmPlan(planKey: string): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}`, { method: 'DELETE' });
+}
+export function addAdminLlmPlanModel(planKey: string, req: { modelId: string; modelKey?: string | null }): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}/models`, { method: 'POST', body: JSON.stringify(req) });
+}
+export function updateAdminLlmPlanModel(planKey: string, id: number, req: { modelKey?: string | null; isEnabled?: boolean }): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}/models/${id}`, { method: 'PATCH', body: JSON.stringify(req) });
+}
+export function deleteAdminLlmPlanModel(planKey: string, id: number): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}/models/${id}`, { method: 'DELETE' });
+}
+export function setAdminLlmPlanModelDefault(planKey: string, id: number): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}/models/${id}/default`, { method: 'POST' });
+}
+export function setAdminLlmPlanModelLabelDefault(planKey: string, id: number): Promise<null> {
+  return fetchApi(`/admin/llm-plans/${planKey}/models/${id}/label-default`, { method: 'POST' });
+}
+export function validateAdminLlmPlanModel(planKey: string, id: number): Promise<{ ok: boolean; latencyMs: number; sample: string }> {
+  return fetchApi(`/admin/llm-plans/${planKey}/models/${id}/validate`, { method: 'POST' });
+}
+
 // --- Admin: 识图（MinerU）配置 ---
 export interface AdminMineruConfig {
   enabled: boolean;

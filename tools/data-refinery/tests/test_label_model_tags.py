@@ -6,9 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from label_model_tags import (
-    ModelConfig, build_question_where, label_one, parse_tags_response,
-    write_tags,
+    ModelConfig, PaperFilter, build_question_where, label_one,
+    load_model_config, parse_paper_filter, parse_tags_response, write_tags,
 )
+from api_key_crypto import encrypt_api_key
 from model_tags import Tag, normalize_base_url
 
 
@@ -187,7 +188,172 @@ def test_model_config_repr_hides_api_key():
 
 
 def test_build_question_where_never_touches_manual_edited():
-    # 人工改过（含人工清空）的题：增量与 --all 都必须排除
+    # 人工改过（含人工清空）的题：增量与 --redo 都必须排除
     where, _ = build_question_where(None, only_untagged=False)
     assert "COALESCE(q.model_tag_source, '') <> 'manual'" in where
     assert any("qmt_manual.source = 'manual'" in w for w in where)
+
+
+def test_parse_paper_filter_normalizes_values():
+    f = parse_paper_filter(
+        subject="数学", years="2026, 2025", grades="初三",
+        semesters="上,second,上册", question_nos="27,27,26",
+        exam_types="期末,模拟一", districts="海淀, 西城",
+    )
+    assert f.years == (2026, 2025)
+    assert f.grades == ("初三",)
+    assert f.semesters == ("first", "second")
+    assert f.question_nos == (27, 26)
+    assert f.exam_types == ("期末", "模拟一")
+    assert f.districts == ("海淀", "西城")
+    assert f.active
+    assert "year=2026,2025" in f.describe()
+    assert "question_no=27,26" in f.describe()
+
+
+def test_parse_paper_filter_empty_is_inactive():
+    f = parse_paper_filter()
+    assert not f.active
+    assert f.describe() == ""
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"subject": "语文"},
+    {"years": "26"},
+    {"years": "abc"},
+    {"question_nos": "0"},
+    {"semesters": "上学期末"},
+])
+def test_parse_paper_filter_rejects_bad_values(kwargs):
+    with pytest.raises(ValueError):
+        parse_paper_filter(**kwargs)
+
+
+def test_build_question_where_with_paper_filter():
+    f = parse_paper_filter(years="2026", grades="初三",
+                           semesters="first", question_nos="27")
+    where, params = build_question_where(None, only_untagged=True,
+                                         paper_filter=f)
+    exists = [w for w in where if w.startswith("EXISTS (")]
+    assert len(exists) == 1
+    sql = exists[0]
+    assert "paper_questions fpq" in sql and "exam_papers fep" in sql
+    assert "fpq.question_id = q.id" in sql
+    assert "fep.year IN (%s)" in sql
+    assert "fep.grade IN (%s)" in sql
+    assert "fep.semester IN (%s)" in sql
+    assert "fpq.question_no IN (%s)" in sql
+    # q.subject_id + EXISTS 内 fep.subject_id 固定数学，再按条件顺序
+    assert params == [1, 1, 2026, "初三", "first", 27]
+
+
+def test_build_question_where_without_paper_filter_has_no_exists():
+    where, _ = build_question_where(None, only_untagged=True,
+                                    paper_filter=PaperFilter())
+    assert not any("EXISTS (SELECT 1 FROM paper_questions fpq" in w
+                   for w in where)
+
+
+# ---- load_model_config（先 llm_plans 后 llm_models，key 解密） ----
+
+class _ScriptedCursor:
+    def __init__(self, conn):
+        self.conn = conn
+        self._last = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.conn.sqls.append(sql)
+        if "pm.is_label_default=1" in sql:
+            self._last = self.conn.default_row
+        elif "LIMIT 1" in sql and "llm_plan_models" in sql:
+            self._last = self.conn.plan_row
+        elif "FROM llm_models" in sql:
+            self._last = self.conn.legacy_row
+        elif "DISTINCT pm.model_id" in sql:
+            self._last = self.conn.available
+        else:
+            self._last = None
+
+    def fetchone(self):
+        return self._last
+
+    def fetchall(self):
+        return list(self._last or [])
+
+
+class _ScriptedConn:
+    def __init__(self, *, plan_row=None, default_row=None, legacy_row=None, available=()):
+        self.plan_row = plan_row
+        self.default_row = default_row
+        self.legacy_row = legacy_row
+        self.available = list(available)
+        self.sqls = []
+
+    def cursor(self):
+        return _ScriptedCursor(self)
+
+
+def test_load_model_config_from_llm_plans_decrypts_key():
+    enc = encrypt_api_key("sk-sp-realkey")
+    conn = _ScriptedConn(plan_row=(
+        "ali-token-plan-x-openai", "openai", "qwen", "qwen4-max",
+        "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", enc,
+    ))
+    cfg = load_model_config(conn, "qwen4-max")
+    assert cfg.provider == "qwen"
+    assert cfg.model == "qwen4-max"
+    assert cfg.base_url == "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    assert cfg.api_key == "sk-sp-realkey"
+    assert cfg.protocol == "openai"
+    assert cfg.source == "ali-token-plan-x-openai"
+
+
+def test_load_model_config_anthropic_keeps_base_without_v1():
+    enc = encrypt_api_key("sk-ant-key")
+    conn = _ScriptedConn(plan_row=(
+        "ali-token-plan-x-anthropic", "anthropic", "anthropic", "qwen4-max",
+        "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", enc,
+    ))
+    cfg = load_model_config(conn, "qwen4-max")
+    assert cfg.provider == "anthropic"
+    assert cfg.protocol == "anthropic"
+    assert cfg.base_url == "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic"
+    assert cfg.api_key == "sk-ant-key"
+
+
+def test_load_model_config_falls_back_to_legacy_llm_models_with_decrypt():
+    enc = encrypt_api_key("sk-legacy-key")
+    conn = _ScriptedConn(legacy_row=(
+        "qwen", "qwen3.8-max", "https://dashscope.aliyuncs.com/compatible-mode", enc,
+    ))
+    cfg = load_model_config(conn, "qwen3.8-max")
+    assert cfg.provider == "qwen"
+    assert cfg.api_key == "sk-legacy-key"
+    assert cfg.base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    assert cfg.source == "llm_models:qwen3.8-max"
+
+
+def test_load_model_config_without_model_uses_db_label_default():
+    enc = encrypt_api_key("sk-default-key")
+    conn = _ScriptedConn(default_row=(
+        "ali-token-plan", "openai", "qwen", "qwen3.8-max",
+        "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", enc,
+    ))
+    cfg = load_model_config(conn, None)
+    assert cfg.model == "qwen3.8-max"
+    assert cfg.source == "ali-token-plan"
+    assert cfg.api_key == "sk-default-key"
+    assert any("pm.is_label_default=1" in sql for sql in conn.sqls)
+
+
+def test_load_model_config_missing_lists_available_models():
+    conn = _ScriptedConn(available=[("qwen4-max",), ("deepseek-flash",)])
+    with pytest.raises(SystemExit) as exc:
+        load_model_config(conn, "nope")
+    assert "qwen4-max" in str(exc.value) and "deepseek-flash" in str(exc.value)
