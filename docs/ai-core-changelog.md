@@ -2,6 +2,16 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-18 · label_model_tags.py 支持按试卷关键词模糊选择（--file） / --paper-id
+
+**需求**：针对某套卷子打标此前只能先查 `question_id` 再传 `--question-id`；用户希望直接输入文字模糊匹配试卷，由脚本列出候选后人工选择。并澄清 `--question-id` 是题目主键 `questions.id`（不是试卷 id），`--question-no` 是卷面印刷题号（不是题 id）。
+
+**改动**：
+- `label_model_tags.py` 新增 `--file <关键词>`（与 `import_cli --file` 统一，参数名按用户要求不叫 `--paper`）：按 `exam_papers.title`/`source_key` 模糊匹配数学试卷（复用 `split_keyword`，NFKC + casefold，所有词命中）；0 命中报错、1 命中直接定位、多份列编号交互选择（非交互终端报错不猜，引导 `--paper-id`）。新增 `--paper-id <exam_papers.id>` 直接指定整卷，二者互斥。
+- 选卷条件并入 `build_question_where` 的 EXISTS 子查询，与 `--year/--grade/...` 同用必须落在同一份卷子上。
+- 帮助与 docstring 明确 `--question-id`（题目主键）/`--question-no`（卷面题号）/`--paper-id`（试卷 id）语义；README、constraints 数据管线同步。
+- 测试：`test_label_model_tags.py` 新增关键词过滤、`--paper-id` WHERE 参数、同卷条件组合、`resolve_paper` 唯一/多选/非交互/取消用例。
+
 ## 2026-12-18 · 后台「打标模型套餐」UI 美化 + 模型管理弹窗加宽
 
 **问题**：套餐区原 9 列表格拥挤、模型只显示数量；「管理模型」弹窗沿用 Modal 默认 `max-w-lg`（32rem）且表格操作列 `nowrap`，窗口过小内容挤在一起。

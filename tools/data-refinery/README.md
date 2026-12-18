@@ -449,6 +449,11 @@ python3 src/label_model_tags.py
 # 指定模型（llm_plans 模型名或别名：qwen4-max / qwen3.8-max / deepseek-flash / local 等）
 python3 src/label_model_tags.py --model qwen4-max
 
+# 按试卷定位整卷：关键词模糊匹配（同 import_cli --file，命中多份时交互选择）或直接给试卷 id
+python3 src/label_model_tags.py --file "2026 海淀 模拟一"
+python3 src/label_model_tags.py --file "2026 海淀 模拟一" --dry-run
+python3 src/label_model_tags.py --paper-id 42
+
 # 按试卷条件筛出一批题（多个值逗号分隔，不同条件须同一份卷子）
 python3 src/label_model_tags.py --year 2026 --grade 初三 --question-no 27
 python3 src/label_model_tags.py --year 2026 --grade 初三 --exam-type 模拟一 --question-no 27 --model deepseek-flash
@@ -462,6 +467,7 @@ python3 src/label_model_tags.py --question-id 123 --question-id 456
 python3 src/label_model_tags.py --no-images
 ```
 
+- 定位方式：`--file <关键词>`（与 `import_cli --file` 同规则，不是文件路径；空格分词，所有词须出现在数学试卷 `title` 或 `source_key`；命中多份时列编号交互选择，非交互终端报错并提示改用 `--paper-id`）、`--paper-id`（`exam_papers.id` 整卷）；`--question-id` 是题目主键（`questions.id`），`--question-no` 是卷面印刷题号（可多卷同号，须配合卷子条件，不是题 id）。
 - 教材/试卷过滤：`--subject`（默认数学，只支持数学）、`--year`、`--grade`、`--semester`（`first/second/上/下/上册/下册`）、`--question-no`（试卷题号）、`--exam-type`、`--district`。
 - 模型解析：显式 `--model` > 后台「打标默认」模型（`llm_plan_models.is_label_default=1`，初始为 `ali-token-plan / qwen3.8-max`）> 回退 `qwen3.8-max`；先查 `llm_plans` / `llm_plan_models`（同名模型默认渠道 `is_default` > OpenAI 协议优先 > `priority` 降序），未命中回落旧 `llm_models`；两处 `api_key` 都是 AES-256-GCM 密文，脚本用 `src/api_key_crypto.py` 解密后调用。`--model-key` 是 `--model` 的旧写法，仍兼容。
 - 输出：本轮快照 `output/model_tags/review.csv`、`review_sample.csv`（30 条抽检），失败题在 `failures.jsonl`。定向运行会整份覆盖 CSV，全量重跑后与库对齐。

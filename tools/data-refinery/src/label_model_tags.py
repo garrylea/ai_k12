@@ -4,10 +4,15 @@
     cd tools/data-refinery && python3 src/label_model_tags.py            # 增量：只补未处理/上次失败的题
     cd tools/data-refinery && python3 src/label_model_tags.py --redo     # 重标已有标签的题（忽略已处理标记）
     python3 src/label_model_tags.py --question-id 123 --question-id 456  # 指定题（仍默认增量，配 --redo 强制重标）
+    python3 src/label_model_tags.py --file "2026 海淀 模拟一"           # 按卷名/来源关键词模糊找卷（同 import_cli --file），命中多份时交互选择
+    python3 src/label_model_tags.py --paper-id 42                       # 直接指定试卷 id（整卷待打标题）
     python3 src/label_model_tags.py --list-models         # 看可选模型、默认模型、最近测试是否可用
     python3 src/label_model_tags.py --model qwen4-max      # 指定模型（llm_plans 模型名/别名）
     python3 src/label_model_tags.py --year 2026 --grade 初三 --question-no 27   # 按试卷条件选目标题
     python3 src/label_model_tags.py --year 2026 --grade 初三 --question-no 27 --dry-run   # 只列出将标注的题
+
+`--question-id` 是题目主键（`questions.id`），`--question-no` 是卷面印刷题号
+（`paper_questions.question_no`，多卷可同号）；整卷打标用 `--file`（关键词）或 `--paper-id`。
 
 增量依据 `questions.model_tagged_at`：成功写库（含判定「无标签」的空结果）后置时间戳；
 LLM/写库失败保持 NULL，下次运行自动重试。新导入/重灌删题重建后时间戳为 NULL，会被自动捡起。
@@ -27,11 +32,12 @@ import csv
 import io
 import json
 import sys
+import unicodedata
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pymysql
 from PIL import Image
@@ -49,7 +55,7 @@ from llm_plans import (
     list_available_model_names, print_available_models,
     resolve_label_default_model, resolve_model_plan,
 )
-from scope_filter import TERM_ALIASES
+from scope_filter import TERM_ALIASES, split_keyword
 
 SUBJECT_ID = 1
 MATH_SUBJECT_NAMES = {"数学", "math"}
@@ -258,9 +264,107 @@ def parse_paper_filter(*, subject: str | None = None, years: str | None = None,
     )
 
 
+def _nfkc(text: str) -> str:
+    return unicodedata.normalize("NFKC", str(text)).casefold()
+
+
+def paper_label(title: str, source_key: str) -> str:
+    """候选卷的可读标签：同名卷带上素材原名才能区分。"""
+    leaf = (source_key or "").rstrip("/").rsplit("/", 1)[-1]
+    return title if leaf in ("", title) else f"{title}（来源：{leaf}）"
+
+
+def filter_papers_by_keyword(rows: list[tuple[int, str, str]],
+                             keyword: str) -> list[tuple[int, str, str]]:
+    """试卷关键词筛选：空格等分词后所有词都出现在 title 或 source_key（NFKC + casefold）。"""
+    tokens = split_keyword(_nfkc(keyword))
+    if not tokens:
+        return []
+    return [
+        row for row in rows
+        if all(t in _nfkc(f"{row[1]}\n{row[2]}") for t in tokens)
+    ]
+
+
+def load_all_papers(conn) -> list[tuple[int, str, str]]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, title, source_key FROM exam_papers "
+            "WHERE subject_id=%s ORDER BY id",
+            (SUBJECT_ID,),
+        )
+        return [(int(r[0]), r[1] or "", r[2] or "") for r in cur.fetchall()]
+
+
+def _fetch_paper_row(conn, paper_id: int) -> tuple[int, str, str] | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, title, source_key FROM exam_papers "
+            "WHERE id=%s AND subject_id=%s",
+            (paper_id, SUBJECT_ID),
+        )
+        row = cur.fetchone()
+    return (int(row[0]), row[1] or "", row[2] or "") if row else None
+
+
+def resolve_paper(conn, *, paper_id: int | None = None, keyword: str | None = None,
+                  interactive: bool | None = None,
+                  read_input: Callable[[str], str] | None = None,
+                  out: Callable[..., Any] = print) -> tuple[int, str, str] | None:
+    """定位要打标的试卷：--paper-id 直接取；--file 按关键词模糊匹配，多份时交互选择。
+
+    返回 (paper_id, title, source_key)；未定位/用户取消返回 None（不猜测）。
+    """
+    if paper_id is not None:
+        row = _fetch_paper_row(conn, paper_id)
+        if row is None:
+            out(f"[error] --paper-id {paper_id} 在 exam_papers 中不存在或不是数学试卷",
+                flush=True)
+            return None
+        out(f"[匹配] --paper-id {paper_id} → 试卷 #{row[0]} "
+            f"{paper_label(row[1], row[2])}", flush=True)
+        return row
+
+    if not split_keyword(_nfkc(keyword or "")):
+        out("[error] 试卷关键词不能为空（空格分词，所有词需出现在卷名或 source_key）",
+            flush=True)
+        return None
+    rows = filter_papers_by_keyword(load_all_papers(conn), keyword or "")
+    if not rows:
+        out(f"[error] 关键词「{keyword}」没有匹配到试卷。"
+            "换个关键词（空格分词、所有词都要出现在卷名/素材路径里），"
+            "或直接给 --paper-id。", flush=True)
+        return None
+    if len(rows) == 1:
+        row = rows[0]
+        out(f"[匹配] 关键词「{keyword}」→ 试卷 #{row[0]} "
+            f"{paper_label(row[1], row[2])}", flush=True)
+        return row
+
+    out(f"[匹配] 关键词「{keyword}」命中 {len(rows)} 份试卷：", flush=True)
+    for i, (pid, title, source_key) in enumerate(rows, 1):
+        out(f"  {i}. #{pid} {paper_label(title, source_key)}", flush=True)
+    if interactive is None:
+        try:
+            interactive = sys.stdin.isatty()
+        except Exception:
+            interactive = False
+    if not interactive:
+        out("[error] 非交互终端无法选择，请用 --paper-id 指定；或在终端交互运行。",
+            flush=True)
+        return None
+    read = read_input or input
+    ans = read("输入序号选择（直接回车取消）› ").strip()
+    if not ans.isdigit() or not (1 <= int(ans) <= len(rows)):
+        out("[取消] 未选择试卷，未做任何改动", flush=True)
+        return None
+    return rows[int(ans) - 1]
+
+
 def build_question_where(question_ids: list[int] | None,
                          only_untagged: bool,
-                         paper_filter: PaperFilter | None = None
+                         paper_filter: PaperFilter | None = None,
+                         paper_id: int | None = None
                          ) -> tuple[list[str], list[Any]]:
     """load_questions 的 WHERE 片段与参数（纯函数，便于测增量口径）。"""
     where = [
@@ -278,21 +382,25 @@ def build_question_where(question_ids: list[int] | None,
     if question_ids:
         where.append(f"q.id IN ({','.join(['%s'] * len(question_ids))})")
         params.extend(question_ids)
-    if paper_filter and paper_filter.active:
+    if (paper_filter and paper_filter.active) or paper_id is not None:
         # 试卷维度条件必须落在同一份卷子上：用 EXISTS 避免同题多卷时行重复。
         conds = ["fpq.question_id = q.id", "fep.subject_id=%s"]
         filter_params: list[Any] = [SUBJECT_ID]
-        for column, values in (
-            ("fep.year", paper_filter.years),
-            ("fep.grade", paper_filter.grades),
-            ("fep.semester", paper_filter.semesters),
-            ("fpq.question_no", paper_filter.question_nos),
-            ("fep.exam_type", paper_filter.exam_types),
-            ("fep.district", paper_filter.districts),
-        ):
-            if values:
-                conds.append(f"{column} IN ({','.join(['%s'] * len(values))})")
-                filter_params.extend(values)
+        if paper_id is not None:
+            conds.append("fpq.paper_id=%s")
+            filter_params.append(paper_id)
+        if paper_filter and paper_filter.active:
+            for column, values in (
+                ("fep.year", paper_filter.years),
+                ("fep.grade", paper_filter.grades),
+                ("fep.semester", paper_filter.semesters),
+                ("fpq.question_no", paper_filter.question_nos),
+                ("fep.exam_type", paper_filter.exam_types),
+                ("fep.district", paper_filter.districts),
+            ):
+                if values:
+                    conds.append(f"{column} IN ({','.join(['%s'] * len(values))})")
+                    filter_params.extend(values)
         where.append(
             "EXISTS (SELECT 1 FROM paper_questions fpq "
             "JOIN exam_papers fep ON fep.id = fpq.paper_id "
@@ -315,8 +423,10 @@ def format_question_line(question: dict) -> str:
 
 def load_questions(conn, limit: int | None, question_ids: list[int] | None,
                    only_untagged: bool = True,
-                   paper_filter: PaperFilter | None = None) -> list[dict]:
-    where, params = build_question_where(question_ids, only_untagged, paper_filter)
+                   paper_filter: PaperFilter | None = None,
+                   paper_id: int | None = None) -> list[dict]:
+    where, params = build_question_where(
+        question_ids, only_untagged, paper_filter, paper_id)
     sql = f"""
         SELECT q.id, q.type, q.difficulty, q.grade_band,
                q.content, q.options, q.material_text, q.explanation, q.approach,
@@ -475,14 +585,25 @@ def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="数学题中考模型标签")
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--question-id", type=int, action="append", default=None)
+    parser.add_argument("--question-id", type=int, action="append", default=None,
+                        help="题目 id（questions.id，不是试卷 id；可重复传多个；"
+                             "整卷打标请用 --file / --paper-id）")
     parser.add_argument("--subject", default="数学",
                         help="学科过滤（默认数学；只支持数学/math）")
+    paper_group = parser.add_mutually_exclusive_group()
+    paper_group.add_argument("--paper-id", type=int, default=None,
+                             help="试卷 id（exam_papers.id）；整卷所有待打标题")
+    paper_group.add_argument("--file", default=None,
+                             help="试卷关键词（同 import_cli --file：空格分词，"
+                                  "所有词须命中 title 或 source_key，不是文件路径；"
+                                  "命中多份时列编号选择）")
     parser.add_argument("--year", help="试卷年份过滤（4 位，如 2026），逗号分隔多个")
     parser.add_argument("--grade", help="试卷年级过滤（如 初三），逗号分隔多个")
     parser.add_argument("--semester",
                         help="试卷学期过滤（first/second/上/下/上册/下册），逗号分隔多个")
-    parser.add_argument("--question-no", help="试卷题号过滤（如 27），逗号分隔多个")
+    parser.add_argument("--question-no",
+                        help="卷面印刷题号（paper_questions.question_no，如 27；"
+                             "须配合卷子条件，不是题 id），逗号分隔多个")
     parser.add_argument("--exam-type", help="试卷类型过滤（如 期末/期中/模拟一），逗号分隔多个")
     parser.add_argument("--district", help="试卷区县过滤（如 海淀），逗号分隔多个")
     parser.add_argument("--redo", action="store_true",
@@ -504,6 +625,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--limit 必须 >= 1")
     if args.concurrency < 1:
         parser.error("--concurrency 必须 >= 1")
+    if args.paper_id is not None and args.paper_id <= 0:
+        parser.error("--paper-id 必须是正整数")
     try:
         paper_filter = parse_paper_filter(
             subject=args.subject, years=args.year, grades=args.grade,
@@ -522,10 +645,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.list_models:
             print_available_models(conn)
             return 0
+        paper_id = None
+        paper_note = ""
+        if args.paper_id is not None or args.file:
+            chosen = resolve_paper(conn, paper_id=args.paper_id, keyword=args.file)
+            if chosen is None:
+                return 2
+            paper_id = chosen[0]
+            paper_note = (f"，试卷 #{chosen[0]} "
+                          f"{paper_label(chosen[1], chosen[2])}")
         # 先查题再预检：空集合或 --dry-run 直接返回，不建客户端、不发任何网络请求。
         questions = load_questions(conn, args.limit, args.question_id,
                                    only_untagged=not args.redo,
-                                   paper_filter=paper_filter)
+                                   paper_filter=paper_filter,
+                                   paper_id=paper_id)
         if not questions:
             print("[done] 没有需要标注的题（已全部处理过；重标已有标签的题加 --redo）",
                   flush=True)
@@ -534,14 +667,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[warn] --question-id {requested} 没有匹配到可标注的题"
                       f"（不存在 / 非数学 / 已停用 / 非初中 / 已处理过且未加 --redo），"
                       f"请核对题号", flush=True)
+            if paper_id is not None:
+                print(f"[warn] 试卷 #{paper_id} 没有匹配到可标注的题"
+                      f"（无在架初中数学待标题 / 已处理过且未加 --redo / 其他条件不符），"
+                      f"请核对试卷或条件", flush=True)
             if paper_filter.active:
                 print(f"[warn] 试卷条件 {paper_filter.describe()} 没有匹配到可标注的题"
                       f"（无此卷/此卷无此题号 / 非数学 / 已停用 / 非初中 / "
                       f"已处理过且未加 --redo），请核对条件", flush=True)
             return 0
         if args.dry_run:
-            filter_note = (f"，筛选 {paper_filter.describe()}"
-                           if paper_filter.active else "")
+            filter_note = paper_note + (
+                f"，筛选 {paper_filter.describe()}" if paper_filter.active else "")
             print(f"[dry-run] 命中 {len(questions)} 题{filter_note}；未调 LLM、未写库，"
                   f"去掉 --dry-run 执行才会打标", flush=True)
             for q in questions:
@@ -583,7 +720,8 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"[error] 找不到 prompt 文件 {PROMPT_FILE}：{e}") from e
         system_prompt = build_system_prompt(prompt_rules)
         assets_root = cfg.output_dir / "assets"
-        filter_note = f"，筛选 {paper_filter.describe()}" if paper_filter.active else ""
+        filter_note = paper_note + (
+            f"，筛选 {paper_filter.describe()}" if paper_filter.active else "")
         model_note = "" if args.model_key else "，后台打标默认"
         print(f"[start] 待标注 {len(questions)} 题，模型 {model_cfg.model}"
               f"（{model_cfg.source}{model_note}），"

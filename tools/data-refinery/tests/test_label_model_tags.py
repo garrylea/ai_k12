@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from label_model_tags import (
-    ModelConfig, PaperFilter, build_question_where, format_question_line,
-    label_one, load_model_config, parse_paper_filter, parse_tags_response,
-    write_tags,
+    ModelConfig, PaperFilter, build_question_where, filter_papers_by_keyword,
+    format_question_line, label_one, load_model_config, paper_label,
+    parse_paper_filter, parse_tags_response, resolve_paper, write_tags,
 )
 from api_key_crypto import encrypt_api_key
 from model_tags import Tag, normalize_base_url
@@ -270,6 +270,118 @@ def test_build_question_where_without_paper_filter_has_no_exists():
                                     paper_filter=PaperFilter())
     assert not any("EXISTS (SELECT 1 FROM paper_questions fpq" in w
                    for w in where)
+
+
+def test_build_question_where_with_paper_id():
+    where, params = build_question_where(None, only_untagged=True, paper_id=42)
+    exists = [w for w in where if w.startswith("EXISTS (")]
+    assert len(exists) == 1
+    assert "fpq.paper_id=%s" in exists[0]
+    assert params == [1, 1, 42]
+
+
+def test_build_question_where_paper_id_and_filter_same_paper():
+    f = parse_paper_filter(years="2026")
+    where, params = build_question_where(
+        None, only_untagged=True, paper_filter=f, paper_id=42)
+    exists = [w for w in where if w.startswith("EXISTS (")]
+    assert len(exists) == 1
+    sql = exists[0]
+    assert "fpq.paper_id=%s" in sql and "fep.year IN (%s)" in sql
+    assert params == [1, 1, 42, 2026]
+
+
+def test_filter_papers_by_keyword_matches_title_and_source():
+    rows = [
+        (1, "2026年北京市初三模拟一", "数学/初中/first/2026/2026_海淀_模拟一"),
+        (2, "2026年北京市初三期末", "数学/初中/first/2026/2026_西城_期末"),
+        (3, "2025年北京市初三一模", "数学/初中/first/2025/2025_海淀_一模"),
+    ]
+    # 顺序无关；所有词都需命中 title/source_key
+    assert [r[0] for r in filter_papers_by_keyword(rows, "模拟一 海淀")] == [1]
+    assert [r[0] for r in filter_papers_by_keyword(rows, "西城　2026")] == [2]
+    assert filter_papers_by_keyword(rows, "海淀 期末") == []
+    assert filter_papers_by_keyword(rows, "  ") == []
+
+
+def test_paper_label_disambiguates_same_title_by_source_leaf():
+    assert paper_label("2026_海淀模拟一", "数学/初中/first/2026/2026_海淀模拟一") \
+        == "2026_海淀模拟一"
+    assert paper_label("2026 海淀模拟一", "数学/初中/first/2026/2026_海淀模拟一-副本") \
+        == "2026 海淀模拟一（来源：2026_海淀模拟一-副本）"
+
+
+class _PaperCursor:
+    def __init__(self, conn):
+        self.conn = conn
+        self.rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        if "WHERE id=%s" in sql:
+            pid = int(params[0])
+            self.rows = [r for r in self.conn.rows if r[0] == pid]
+        else:
+            self.rows = list(self.conn.rows)
+
+    def fetchall(self):
+        return list(self.rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class _PaperConn:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def cursor(self):
+        return _PaperCursor(self)
+
+
+def test_resolve_paper_unique_and_paper_id():
+    rows = [
+        (1, "2026年北京市初三模拟一", "数学/初中/first/2026/2026_海淀_模拟一"),
+        (2, "2026年北京市初三期末", "数学/初中/first/2026/2026_西城_期末"),
+    ]
+    conn = _PaperConn(rows)
+    out: list[str] = []
+    sink = lambda msg, **kw: out.append(msg)
+
+    assert resolve_paper(conn, keyword="海淀 模拟一", out=sink)[0] == 1
+    assert resolve_paper(conn, paper_id=2, out=sink)[0] == 2
+    assert resolve_paper(conn, paper_id=99, out=sink) is None
+    assert any("不存在" in line for line in out)
+
+
+def test_resolve_paper_multiple_needs_interactive_choice():
+    rows = [
+        (1, "2026年海淀初三模拟一", "数学/初中/first/2026/2026_海淀_模拟一"),
+        (2, "2026年海淀初三模拟二", "数学/初中/first/2026/2026_海淀_模拟二"),
+    ]
+    conn = _PaperConn(rows)
+    out: list[str] = []
+    sink = lambda msg, **kw: out.append(msg)
+
+    assert resolve_paper(conn, keyword="海淀", interactive=False, out=sink) is None
+    assert any("非交互终端无法选择" in line for line in out)
+
+    chosen = resolve_paper(
+        conn, keyword="海淀", interactive=True,
+        read_input=lambda _prompt: "2", out=sink)
+    assert chosen[0] == 2
+    assert any("命中 2 份试卷" in line for line in out)
+
+    cancelled = resolve_paper(
+        conn, keyword="海淀", interactive=True,
+        read_input=lambda _prompt: "", out=sink)
+    assert cancelled is None
+    assert any("未选择试卷" in line for line in out)
 
 
 # ---- load_model_config（先 llm_plans 后 llm_models，key 解密） ----
