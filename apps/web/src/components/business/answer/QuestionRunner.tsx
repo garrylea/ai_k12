@@ -33,10 +33,10 @@ import { formatPaperQuestionNo, formatQuestionSource } from '@/utils/questionSou
 
 /** 数学 subject_id（tools/db/schema.sql subjects seed 首行）——仅数学启用内嵌草稿（PRD §7.12） */
 const MATH_SUBJECT_ID = 1;
-/** 题干拖拽调高的下限；作答区保底：理科与 min-h-[280px] 对齐，非理科保 160px */
+/** 题干拖拽调高的下限；作答区保底：理科与 min-h-[140px] 对齐，非理科保 80px */
 const STEM_MIN_PX = 72;
-const STEM_ANSWER_MIN_PX_NON_SCIENCE = 160;
-const STEM_ANSWER_MIN_PX_SCIENCE = 280;
+const STEM_ANSWER_MIN_PX_NON_SCIENCE = 80;
+const STEM_ANSWER_MIN_PX_SCIENCE = 140;
 
 /**
  * 学生作答专用 components（作答大图）：手绘/拍照的图按题面小图会被压成细线。
@@ -204,7 +204,7 @@ export function QuestionRunner({
   const hasUploadFailure = /上传失败］/.test(answer);
   // 文本作答形态：理科（数学/物理/化学）保留左输入+右预览；语文/英语等单栏纯文本
   const latexInput = (answerInput ?? (isMathLikeSubject(subjectId) ? 'latex' : 'plain')) === 'latex';
-  // 非理科（语文/英语等文字学科）：阅读量大、作答字数少 —— 题干上限提到 2/3，作答区不再留 280px 保底；
+  // 非理科（语文/英语等文字学科）：阅读量大、作答字数少 —— 题干上限提到 2/3，作答区不再留理科保底；
   // 理科反过来（题干 1/3、作答区 2/3），因为它要写演算过程。两套比例的取舍见下方两处 className。
   const nonScienceSubject = !isMathLikeSubject(subjectId);
   // 左输入区 → 右预览区的滚动跟随通道（ref 而非 state：滚动 60fps 不触发本组件重渲染，
@@ -888,13 +888,13 @@ export function QuestionRunner({
         )}
 
         {/* 作答区：选择题点选（flex-1 吃剩余空间、无保底——题干可占 60%，选项靠内部滚动兜底，
-            避免 280px 保底把底部提交按钮顶出可视区）/ 理科文本作答（左编辑右预览草稿，占卡片 2/3：
+            避免 140px 保底把底部提交按钮顶出可视区）/ 理科文本作答（左编辑右预览草稿，占卡片 2/3：
             flex-[2] + 保底高度，题面限高 1/3 时不被挤没）/ 非理科文本作答（单栏 textarea，题干可占
             2/3，故无保底：带保底会与 66.67% 的题干相加溢出卡片、把提交按钮裁掉） */}
         <div
           ref={answerRef}
           data-testid="question-answer"
-          className={choiceOptions || nonScienceSubject ? 'flex-1 min-h-0 flex' : 'flex-[2] min-h-[280px] flex'}
+          className={choiceOptions || nonScienceSubject ? 'flex-1 min-h-0 flex' : 'flex-[2] min-h-[140px] flex'}
         >
           {choiceOptions ? (
             <div className="flex-1 min-h-0 overflow-auto">

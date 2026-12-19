@@ -663,21 +663,21 @@ describe('QuestionRunner 题面高度比例（非理科 2/3 / 理科 1/3）', ()
   const textQ: RunnerQuestion = { n: '1', text: '长文段题干', type: 'short_answer' };
   const choiceQ: RunnerQuestion = { n: '1', text: '选择题题干', type: 'choice', options: [{ label: 'A', text: '选项A' }] };
 
-  it('语文/英语（非理科）：题干上限 66.67%，作答区无 280px 保底', () => {
+  it('语文/英语（非理科）：题干上限 66.67%，作答区无理科保底', () => {
     for (const id of [2, 3]) {
       const { unmount } = renderQ(id, textQ);
       expect(screen.getByTestId('question-stem').className).toContain('max-h-[66.67%]');
       expect(screen.getByTestId('question-stem').className).not.toContain('max-h-[33%]');
-      expect(screen.getByTestId('question-answer').className).not.toContain('min-h-[280px]');
+      expect(screen.getByTestId('question-answer').className).not.toContain('min-h-[140px]');
       unmount();
     }
   });
 
-  it('数学/物理/化学（理科）：题干上限 1/3，作答区保留 280px 保底', () => {
+  it('数学/物理/化学（理科）：题干上限 1/3，作答区保留 140px 保底', () => {
     for (const id of [1, 4, 5]) {
       const { unmount } = renderQ(id, textQ);
       expect(screen.getByTestId('question-stem').className).toContain('max-h-[33%]');
-      expect(screen.getByTestId('question-answer').className).toContain('min-h-[280px]');
+      expect(screen.getByTestId('question-answer').className).toContain('min-h-[140px]');
       unmount();
     }
   });
@@ -689,7 +689,7 @@ describe('QuestionRunner 题面高度比例（非理科 2/3 / 理科 1/3）', ()
 
     renderQ(1, choiceQ);
     expect(screen.getByTestId('question-stem').className).toContain('max-h-[60%]');
-    expect(screen.getByTestId('question-answer').className).not.toContain('min-h-[280px]');
+    expect(screen.getByTestId('question-answer').className).not.toContain('min-h-[140px]');
   });
 
   it('阅读材料：非理科去掉 38vh 独立上限（交给题干区统一滚动），理科保留', () => {
@@ -773,25 +773,25 @@ describe('QuestionRunner 题干高度拖拽（文本作答题）', () => {
     expect(stem.style.height).toBe('300px');
     expect(stem.className).not.toContain('max-h-[66.67%]');
 
-    // 非理科作答区保底 160：上限 = 200 + 400 - 160 = 440
+    // 非理科作答区保底 80：上限 = 200 + 400 - 80 = 520
     fireEvent.pointerMove(separator, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientY: 1300 });
-    expect(stem.style.height).toBe('440px');
+    expect(stem.style.height).toBe('520px');
 
     fireEvent.pointerMove(separator, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientY: -800 });
     expect(stem.style.height).toBe('72px');
     fireEvent.pointerUp(separator, { pointerId: 1, pointerType: 'mouse', clientY: -800 });
   });
 
-  it('理科作答区 280px 保底同样限制题干最大高度', () => {
+  it('理科作答区 140px 保底同样限制题干最大高度', () => {
     renderQ(1, { n: '1', text: '解答题题干', type: 'short_answer' });
     const stem = screen.getByTestId('question-stem');
     const answer = screen.getByTestId('question-answer');
     const separator = screen.getByRole('separator', { name: /调整题干高度/ });
     setRects(stem, answer, 200, 300);
 
-    // 上限 = 200 + 300 - 280 = 220
+    // 上限 = 200 + 300 - 140 = 360
     dragY(separator, 300, 900);
-    expect(stem.style.height).toBe('220px');
+    expect(stem.style.height).toBe('360px');
   });
 
   it('双击分隔条恢复学科默认比例', () => {
