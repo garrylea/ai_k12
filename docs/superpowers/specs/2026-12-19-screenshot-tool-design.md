@@ -1,13 +1,16 @@
 # 系统截图工具（Ctrl/Cmd+Shift+X）— 设计文档
 
 日期：2026-12-19
-状态：已确认（用户确认方案）
+状态：已修订（v2，按用户评审意见修订 #1–#9，待复审）
 关联：
 
+- `docs/K12智学系统-产品需求文档.md` §8「输入与交互」（截图工具已补录）
 - `apps/web/src/App.tsx`（根挂载点，与 `ToastContainer` / `PointsToast` 同级）
+- `apps/web/src/main.tsx`（截图键盘接管监听在渲染前安装）
+- `apps/web/src/components/base/Toast.tsx`（层级需高于截图悬浮层）
 - `apps/web/src/kiosk/desktopBridge.ts`（桌面壳桥类型）
 - `apps/desktop/main.js`、`apps/desktop/preload.js`、`apps/desktop/lib/`、`apps/desktop/scripts/verify-asar.js`
-- `docs/constraints/pc-app-学习管控.md`（桌面壳约束）
+- `docs/constraints/pc-app-学习管控.md`（桌面壳约束、`config.json` 已接受逃逸口）
 
 ## 1. 目标
 
@@ -51,21 +54,22 @@
        └─ 取图适配层 captureScreen()
             ├─ Electron：preload 桥 k12Desktop.captureScreen()
             │     → ipcRenderer.invoke('screenshot:capture')
-            │     → 主进程 lib/screenshot.js：desktopCapturer 截当前显示器
+            │     → 主进程先校验 sender + 页面来源 origin，再 desktopCapturer 截当前显示器
             └─ Web：navigator.mediaDevices.getDisplayMedia()
                   → 抓取一帧完整画面，立即停止所有 track
        └─ 得到 { dataUrl, width, height }（原图自然像素尺寸）
             └─ <ScreenshotOverlay> 打开：冻结画面 fit 到视口，进入编辑态
                  ├─ 框选 / 调整选区 / 标注 / 撤销重做
-                 └─ 完成（Enter / 双击 / 点击完成）
-                      ├─ 按选区在原图分辨率上合成 → PNG Blob
-                      ├─ 写剪贴板适配层 writePngToClipboard(blob)
-                      │    ├─ Electron：k12Desktop.writeClipboardImage(dataUrl)
+                 └─ 完成（Enter / 双击 / 点击完成，同一用户手势内）
+                      ├─ 按选区在原图分辨率上合成 PNG
+                      ├─ 写剪贴板适配层 writePngToClipboard(...)
+                      │    ├─ Electron：blob → dataURL → k12Desktop.writeClipboardImage(dataUrl)
                       │    │     → ipcRenderer.invoke('screenshot:write-clipboard', dataUrl)
-                      │    │     → 主进程校验 PNG data URL 后 clipboard.writeImage
-                      │    └─ Web：navigator.clipboard.write([ClipboardItem({'image/png': blob})])
+                      │    │     → 主进程校验 sender + 页面来源 origin + PNG data URL 后 clipboard.writeImage
+                      │    └─ Web：同一点击手势内同步 new ClipboardItem({'image/png': blobPromise})
+                      │          并同步发起 navigator.clipboard.write([...])（Safari 要求，见 §7.6）
                       ├─ 成功：关闭悬浮层 + toast「截图已复制到剪贴板」
-                      └─ 失败：保留悬浮层（不丢用户标注）+ toast 失败原因
+                      └─ 失败：保留悬浮层（不丢用户标注）+ toast 失败原因（toast 层级高于悬浮层，见 §7.2）
 ```
 
 `<ScreenshotHost />` 挂在 `App.tsx` 根节点（`RouterProvider` 之外、与 `ToastContainer` 同级），保证任何路由——包括训练轨全屏页、登录页、家长端——都能触发。
@@ -85,9 +89,23 @@
 - 不限定登录角色与页面：学生、家长、管理员页面均可用。
 - Electron 的 Windows 键盘钩子只吞指定管控组合（`Alt+Tab` / `Win` / `Alt+F4` / `Ctrl+Shift+Esc` 等），`Ctrl+Shift+X` 放行，不受影响。桌面壳不额外注册 `globalShortcut`，窗口失去焦点时不触发。
 
-### 5.2 截图层内的键盘
+### 5.2 截图层内的键盘与捕获阶段接管
 
-截图层打开期间，键盘事件由截图层接管，页面原有快捷键不响应；文字输入框内正常输入、中文输入法组合正常。
+截图层打开期间，键盘事件必须由截图层独占：页面原有快捷键不响应，文字输入框内正常输入、中文输入法组合正常。
+
+**接管机制（必须写死，不能只靠 overlay 节点冒泡 stopPropagation）**：
+
+- 页面里存在**捕获阶段**的 `window.keydown` 监听（已知实例：`apps/web/src/components/business/draft-image-drag.ts:140`，图片拖拽期间在 window 捕获阶段监听 keydown 用于取消拖拽）。事件到达 overlay 节点前就会先经过 window 捕获监听，仅在 overlay 根节点 `stopPropagation` 挡不住它。
+- 因此键盘接管由一个**独立于 React 渲染、尽早安装的 window 捕获监听**（`screenshot/keyGuard.ts`）负责：
+  - 在 `main.tsx` 入口、`createRoot().render()` **之前**同步安装（模块加载即 `window.addEventListener('keydown', fn, true)`），保证它注册早于任何页面交互期间后注册的捕获监听（同目标同阶段监听按注册顺序触发，随后 `stopImmediatePropagation()` 可阻断）。
+  - 安装后区分两种状态：
+    1. **未打开截图层**：只检查 Ctrl/Cmd+Shift+X 热键；命中则 `preventDefault()` + `stopImmediatePropagation()` 并调用 `ScreenshotHost` 的启动函数；其余事件原样放行，不得干扰页面。
+    2. **截图层打开期间**：对**所有** `keydown` 先调用 `stopImmediatePropagation()`，阻止同一 window 上的后续捕获监听、document/window 冒泡监听和页面快捷键；然后：
+       - 若事件目标在截图层自己的文字输入框内：**不** `preventDefault()`，按原生输入框行为处理（输入、输入法组合、原生编辑键）；文字输入框的 `Enter` / `Esc` 由输入框自己处理，屏蔽输入法组合态（`isComposing` / `keyCode === 229`）。
+       - 其余情况：由 overlay 键盘处理器统一处理下表中的键；可识别键 `preventDefault()`，未绑定键也拦截掉，避免穿透触发下层页面行为（如浏览器/页面快捷键）。
+  - overlay 根节点仍保留冒泡阶段的 `stopPropagation()` 作为第二道兜底（防止其他挂在元素上的监听）。
+  - 该监听器常驻、单例；`ScreenshotHost` 通过模块内回调注册启动/键盘处理函数，组件卸载时清理回调但不移除 window 监听（应用根组件不会卸载）。
+- 自动化测试必须覆盖：截图层打开后，一个注册在 `window` 捕获阶段的页面监听器（模拟 `draft-image-drag`）收不到 keydown；页面挂在 document/window 冒泡阶段的监听也收不到。
 
 | 按键（非文字编辑态） | 行为 |
 |---|---|
@@ -119,6 +137,7 @@ export type CaptureErrorCode =
   | 'cancelled'              // Web 用户关闭共享选择器
   | 'permission-denied'      // Electron 无屏幕录制权限
   | 'bridge-unavailable'     // 桌面壳仍是旧 preload（缺少截图接口）
+  | 'too-large'              // Electron 截屏结果超过 IPC 数据上限（见 §6.4）
   | 'failed';                // 其他异常
 ```
 
@@ -152,13 +171,30 @@ createScreenshotService({
   systemPreferences, log, platform,
 }):
   captureForWindow(window) -> { ok: true, dataUrl, width, height }
-                             | { ok: false, code: 'permission-denied'|'empty'|'forbidden'|'error' }
+                             | { ok: false, code: 'permission-denied'|'empty'|'forbidden'|'too-large'|'error' }
   writePngToClipboard(dataUrl) -> { ok: boolean }
 ```
 
-截屏步骤：
+#### 6.3.1 来源校验（安全硬约束）
 
-1. **sender 校验**：仅接受当前主窗口 `webContents` 发来的请求（`event.sender === win.webContents`）；否则 `{ ok:false, code:'forbidden' }`，不返回屏幕内容。
+`preload.js` 原有约束是「不暴露有返回数据的 invoke 口子」，本功能新增的两个 invoke 打破了这一点：`captureScreen` 把整屏像素交回渲染层，`writeClipboardImage` 可覆盖系统剪贴板。**只校验 `event.sender === win.webContents` 不够**——它只证明事件来自主窗口，不证明窗口里加载的是可信页面。必须在两个 handler 入口统一执行 `isTrustedSender(event)`：
+
+1. `event.sender === win.webContents`（当前主窗口）；且来源 frame 必须是主 frame（`event.senderFrame === win.webContents.mainFrame`）。
+2. `event.senderFrame.url` 能解析为 URL，且其 **origin** 与当前生效服务器地址的 origin 完全相等：
+   - 生效服务器地址 = `main.js` 启动时 `resolveServerUrl(env, config.json, server-url.js)` 得出的 `WEB_URL`；
+   - 期望 origin = `new URL(WEB_URL).origin`（如 `http://192.168.1.5:5173`）；
+   - 比较 `new URL(frameUrl).origin === expectedOrigin`；`file:`（离线页）、`about:blank`、`data:`、解析失败、跨源 iframe 一律拒绝。
+3. 校验失败直接拒绝，**不采集屏幕、不读写剪贴板**：`screenshot:capture` 返回 `{ ok:false, code:'forbidden' }`，`screenshot:write-clipboard` 返回 `{ ok:false }`；不抛异常、不把屏幕数据带出去。
+
+**威胁模型与已知残余风险（明确写下）**：
+
+- 来源校验拦截：非当前生效服务器的页面（含被导航/嵌入的第三方 iframe、被劫持后的跨源页面）无法静默截屏或写剪贴板；原有 `will-navigate` 同源拦截仍是第一道门，本校验是第二道。
+- **已接受的残余逃逸口不变**：`docs/constraints/pc-app-学习管控.md` 记录 `userData/config.json` 的 `serverUrl` 用户可写、可指向自建服务器，这是为可用性有意接受的代价。指向自建服务器后该地址即「当前生效服务器」，来源校验会通过——本设计不对该场景提供额外保护（渲染层本就是该服务器提供的代码）。该限制不得在文档中隐去；截图 capability 的存在不改变「config.json 路径不在 App 内披露」等既有约束。
+- `preload.js` 顶部注释必须更新：旧句「不要加 ipcRenderer.invoke 之类的口子」改为说明**仅允许本 spec 定义的两个有返回值的窄接口**（`captureScreen` / `writeClipboardImage`），仍禁止 `require`/`fs`/任意参数 IPC/路径访问；并注明主进程有 sender+origin 校验，改动必须保持校验与护栏测试。
+
+#### 6.3.2 截屏步骤
+
+1. **sender + origin 校验**（见 §6.3.1）；失败 `{ ok:false, code:'forbidden' }`，不返回屏幕内容。
 2. 选显示器：`screen.getDisplayMatching(win.getBounds())`（当前窗口所在的那块屏幕；窗口跨屏时取重叠最大的）。减少多显示器截错：不用光标所在屏。
 3. 物理分辨率缩略图尺寸：
    - `scale = display.scaleFactor || 1`
@@ -168,19 +204,20 @@ createScreenshotService({
 5. 权限与空图：
    - macOS 上若 `systemPreferences.getMediaAccessStatus('screen')` 为 `denied` / `restricted` → 直接 `{ ok:false, code:'permission-denied' }`（不白白调一次产生黑图）。
    - `not-determined` 或 Windows/Linux：照常调用，由系统弹首次授权；若 `source.thumbnail.isEmpty()` 或尺寸为 0，macOS 归为 `permission-denied`，其他平台归为 `empty`。
-6. 返回 `source.thumbnail.toDataURL()`（PNG data URL）与 `getSize()` 的宽高。任何异常被捕获，记录 `log` 后返回 `{ ok:false, code:'error' }`，**不向渲染层抛 reject**。
+6. 生成 `const dataUrl = source.thumbnail.toDataURL()`，先做大小预检（§6.4）：`dataUrl.length > MAX_DATA_URL_CHARS` → 返回 `{ ok:false, code:'too-large' }`（在进入编辑前就失败并提示，不让用户标注完才报错）；否则返回 `{ ok:true, dataUrl, width, height }`。任何异常被捕获，记录 `log` 后返回 `{ ok:false, code:'error' }`，**不向渲染层抛 reject**。
 
 多显示器/缩放边界：`display.scaleFactor` 可能是 1.25、1.5 等非整数，取整即可，渲染层按实际返回的 `width/height` 做坐标映射，不假设 2 倍。
 
 ### 6.4 Electron 写剪贴板
 
+- `MAX_DATA_URL_CHARS = 64 * 1024 * 1024`（64 MiB 个字符）。PNG 经 base64 编码膨胀约 `4/3`，64 MiB 字符约等于 **48 MiB 二进制**，足够 5K / 6K 高密度全屏 PNG（5K 14.7MP 密集内容约 15–30MB 二进制）。**同一个常量**同时用于截屏返回前预检（§6.3 步骤 6）与写剪贴板校验；文档与实现不得再把字符数说成二进制的约 20MB。
 - IPC 入参只接受一个字符串，校验：
   - `typeof dataUrl === 'string'`
   - 以 `data:image/png;base64,` 开头
-  - 长度上限 `20 * 1024 * 1024` 字符（约 20 MB 的 PNG 数据，足够 5K 屏全屏截图）
+  - `dataUrl.length <= MAX_DATA_URL_CHARS`
   - `nativeImage.createFromDataURL(dataUrl)` 非 `isEmpty()` 且宽高 > 0
 - 通过后 `clipboard.writeImage(image)`，返回 `{ ok: true }`；任一校验失败或写入异常返回 `{ ok: false }`。
-- 不写文件系统、不接受路径、不接受任意 MIME。IPC handler 同样校验 sender 属于主窗口。
+- 不写文件系统、不接受路径、不接受任意 MIME。IPC handler 同样校验 sender + origin（§6.3.1）。
 
 ## 7. 截图编辑层（`<ScreenshotOverlay>`）
 
@@ -208,7 +245,8 @@ copying
 
 ### 7.2 舞台与坐标系
 
-- 悬浮层 `position: fixed; inset: 0; z-index: 高于页面所有内容（如 z-[999]）；background: 深色遮罩`，全屏不可滚动，阻断下层页面的鼠标/触摸事件。
+- 悬浮层 `position: fixed; inset: 0; z-index: 999（Tailwind z-[999]）；background: 深色遮罩`，全屏不可滚动，阻断下层页面的鼠标/触摸事件。
+- **Toast 必须显示在截图层之上**：`Toast.tsx` 的 `ToastContainer` 当前是 `z-[100]`，会被 `z-[999]` 遮罩盖住——复制失败时用户看不到任何原因。实现时把 `ToastContainer` 层级提高到 **`z-[1000]`**（全局 toast 本就是最顶层反馈，高于所有弹层/遮罩合理），并加测试断言层级/失败 toast 可见。截图悬浮层自身**不**再做独立提示条，统一用全局 toast。
 - 冻结画面按 `object-fit: contain` 等比例缩放居中放入视口（必要时四周留黑边），称为「舞台图区」：
   - 原图自然像素：`W_s = captured.width`、`H_s = captured.height`。
   - 舞台图区 CSS 尺寸：`(W_css, H_css) = fitContain(W_s, H_s, viewportW, viewportH)`。
@@ -219,6 +257,7 @@ copying
   - Web 或 Electron 非全屏窗口时图被缩小显示，但导出仍从原图裁剪原始像素，清晰度不损失；
   - 尺寸标签显示源像素（如 `640 × 480`）。
 - 舞台上的画布是 `<canvas>`：backing store 固定为原图自然像素 `W_s × H_s`，CSS 显示尺寸为舞台图区 `W_css × H_css`（由浏览器缩放显示）。绘制始终在源像素坐标系里进行，预览与导出复用同一绘制函数，天然所见即所得，马赛克块大小也不会因预览缩放而失真。
+- **窗口 resize / 屏幕旋转**：监听 `window` 的 `resize` 与舞台容器的 `ResizeObserver`（去重/requestAnimationFrame 合并），视口变化后重新计算舞台图区 `fitContain` 与 `stageScale`（以及图像 DOM rect，或在每次 pointer 事件按当前 rect 实时换算）。选区、所有标注与文字输入位置都以源像素保存，**不变动**；仅重绘预览与重算指针映射。若 resize 时正有拖拽中的草稿（框选/画笔/形状/马赛克/文字输入），取消该未提交草稿（已提交标注与选区保留），避免半截坐标错乱；文字输入框按其源坐标重新定位。工具栏 `clamp` 到新视口。
 - 触摸/鼠标统一用 Pointer Events（`pointerdown/move/up/cancel`，`setPointerCapture`），鼠标左键/触摸/手写笔均可用。
 
 ### 7.3 选区
@@ -257,7 +296,7 @@ type Annotation =
   | BaseAnno & { type: 'mosaic';  x: number; y: number; w: number; h: number; block: number };
 ```
 
-（`Point = { x: number; y: number }`，全部为源像素坐标；`id` 用 `crypto.randomUUID()?.() ?? 随机串`；`stroke`、`fontSize`、`block` 均为源像素值，由 CSS 像素值除以 `stageScale` 换算，保证视觉一致。）
+（`Point = { x: number; y: number }`，全部为源像素坐标；`id` 用 `crypto.randomUUID?.() ?? 随机串`；`stroke`、`fontSize`、`block` 均为源像素值，由 CSS 像素值除以 `stageScale` 换算，保证视觉一致。）
 
 工具栏（深色中性浮条，不随页面主题变化，线性 SVG 图标、无 emoji、按钮带 `aria-label` 与 `title`）：
 
@@ -311,11 +350,21 @@ type Annotation =
   2. 取整/夹紧选区：`x0 = clamp(Math.round(sel.x), 0, W_s - 1)`、`y0` 同理；`w = clamp(Math.round(sel.w), 1, W_s - x0)`、`h` 同理。若选区无效（不存在或宽高 < 1）→ 不复制，无操作或 toast「请先选择截图区域」（建议完成按钮在无选区时禁用，Enter 无选区时无操作）。
   3. 创建输出 canvas（`width = w`、`height = h`），把「底图 + 全部已提交标注 + 已提交文字」按源像素合成结果裁剪绘制：
      - 等价于先在完整合成画布绘制，再 `drawImage(full, x0, y0, w, h, 0, 0, w, h)`；或直接在输出 canvas 上平移 `-x0,-y0` 后重放同一绘制函数。
-  4. `toBlob('image/png')`（异步；失败归复制失败）→ `copying` 状态 → 写剪贴板适配层：
-     - Electron：blob → data URL（`FileReader.readAsDataURL`）→ `k12Desktop.writeClipboardImage(dataUrl)`；返回 `{ ok: false }` 或桥缺失 → 失败。
-     - Web：`navigator.clipboard?.write` 与 `ClipboardItem` 存在时 `write([new ClipboardItem({ 'image/png': blob })])`；任一缺失或抛错 → 失败。
+  4. **Web 必须在用户手势的同步调用栈里发起 `clipboard.write`（Safari 硬要求）**：`canvas.toBlob` 是异步的，若先 `await toBlob` 再 `write`，Safari 的 transient user activation 已过期，必抛 `NotAllowedError`。正确写法：
+     ```ts
+     // 在 Enter/点击/双击同步处理链中立即执行，中间不能 await 任何东西
+     const blobPromise = new Promise<Blob>((resolve, reject) => {
+       outputCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png');
+     });
+     const writePromise = navigator.clipboard.write([
+       new ClipboardItem({ 'image/png': blobPromise }),
+     ]);
+     await writePromise; // 构造并调用 write 后才可以 await
+     ```
+     `ClipboardItem`/`blobPromise` 需在 `renderSelectionToBlob` 之前同步构造；`navigator.clipboard?.write` 或 `ClipboardItem` 缺失 → 失败。若 `toBlob` 失败，`blobPromise` reject 会让 `write` reject → 按失败处理。
+     - Electron 不受手势限制：可以 await `toBlob` 得到 Blob → data URL → `k12Desktop.writeClipboardImage(dataUrl)`；返回 `{ ok: false }` 或桥缺失 → 失败。
   5. 成功：关闭悬浮层 + `toast('success', '截图已复制到剪贴板')`。
-  6. 失败：回到 `editing`（保留全部状态），`toast('error', 失败文案)`。
+  6. 失败：回到 `editing`（保留全部状态），`toast('error', 失败文案)`；toast 位于 `z-[1000]`，在截图层（`z-[999]`）之上可见。
 
 失败文案：
 
@@ -326,6 +375,8 @@ type Annotation =
 | 桌面壳旧 preload 缺少接口 | 「桌面端截图功能未就绪，请重启 PC App」 |
 | 桌面壳 macOS 屏幕录制权限不足（或 macOS 空图） | 「无法截屏：请在系统设置 → 隐私与安全性 → 屏幕录制中允许本应用，然后重试」 |
 | 桌面壳其他截屏失败 | 「截屏失败，请重试」 |
+| 桌面壳截屏结果超过 `MAX_DATA_URL_CHARS` | 「截屏图片过大，无法复制到剪贴板」（在进入编辑前提示） |
+| 桌面壳 IPC 来源校验失败（非当前页面 origin） | 用户无感知（不渲染提示）；返回 forbidden，记录日志 |
 | Web 写剪贴板失败 | 「复制失败：浏览器未允许写入剪贴板」 |
 | Electron 写剪贴板失败/桥缺失 | 「复制失败，请重试」 |
 | 完成时无选区 | 不触发；完成按钮 disabled；Enter 无操作 |
@@ -350,19 +401,22 @@ type Annotation =
 | `annotations.ts` | 纯函数：标注创建/校验、撤销/重做栈逻辑（可与 React 状态分离）、箭头几何点计算、文字分行 |
 | `render.ts` | 合成绘制：`drawAnnotations(ctx, annotations, opts)`、`renderSelectionToBlob(...)`；马赛克像素化；可注入 canvas factory 便于测试 |
 | `capture.ts` | `captureScreen()`：桌面桥 / Web `getDisplayMedia`、错误映射、轨道清理 |
-| `clipboard.ts` | `writePngToClipboard(blob)`：桌面桥 / Web Clipboard API、错误映射 |
-| `ScreenshotOverlay.tsx` | 编辑界面组件（舞台、选区、8 控制点、工具栏、文字输入框、键盘与 pointer 手柄） |
-| `ScreenshotHost.tsx` | 根级宿主：全局快捷键监听、状态机（idle/capturing/editing/copying）、调用取图/复制适配、toast 与关闭 |
-| `ScreenshotOverlay.test.tsx` / `geometry.test.ts` / `annotations.test.ts` / `render.test.ts` / `capture.test.ts` / `clipboard.test.ts` / `ScreenshotHost.test.tsx` | 测试 |
+| `clipboard.ts` | `writePngToClipboard(blobOrCanvas)`：桌面桥 / Web Clipboard API；**Web 分支同步构造 `ClipboardItem({'image/png': blobPromise})` 并立即 `write`**，支持传入已在手势内构造好的 blobPromise；错误映射 |
+| `keyGuard.ts` | 常驻 window 捕获阶段键盘接管（`installScreenshotKeyGuard`，在 `main.tsx` 渲染前调用）：热键匹配、截图层打开期间阻断页面捕获/冒泡监听、文字输入态放行输入框 |
+| `ScreenshotOverlay.tsx` | 编辑界面组件（舞台、选区、8 控制点、工具栏、文字输入框、resize 重算、键盘与 pointer 手柄） |
+| `ScreenshotHost.tsx` | 根级宿主：快捷键回调、状态机（idle/capturing/editing/copying）、调用取图/复制适配、toast 与关闭 |
+| `ScreenshotOverlay.test.tsx` / `geometry.test.ts` / `annotations.test.ts` / `render.test.ts` / `capture.test.ts` / `clipboard.test.ts` / `keyGuard.test.ts` / `ScreenshotHost.test.tsx` | 测试 |
 
 接入：
 
 - `apps/web/src/App.tsx`：挂 `<ScreenshotHost />`（与 `ToastContainer` 同级，`AppRouter` 之外）。
+- `apps/web/src/main.tsx`：在 `createRoot(...).render` 之前调用 `installScreenshotKeyGuard()`（确保 window 捕获监听早于页面任何监听注册）。
+- `apps/web/src/components/base/Toast.tsx`：`ToastContainer` 层级 `z-[100]` → `z-[1000]`（高于截图悬浮层 `z-[999]`，保证失败 toast 可见）。
 - `apps/web/src/kiosk/desktopBridge.ts`：`K12DesktopBridge` 增加可选方法
   ```ts
   captureScreen?: () => Promise<
     | { ok: true; dataUrl: string; width: number; height: number }
-    | { ok: false; code: 'permission-denied' | 'empty' | 'forbidden' | 'error'; message?: string }
+    | { ok: false; code: 'permission-denied' | 'empty' | 'forbidden' | 'too-large' | 'error'; message?: string }
   >;
   writeClipboardImage?: (dataUrl: string) => Promise<{ ok: boolean }>;
   ```
@@ -372,31 +426,32 @@ type Annotation =
 
 | 文件 | 改动 |
 |---|---|
-| `lib/screenshot.js`（新增） | `createScreenshotService(deps)`：`captureForWindow(win)`、`writePngToClipboard(dataUrl)`；纯依赖注入，不直接 `require('electron')`，便于测试 |
+| `lib/screenshot.js`（新增） | `createScreenshotService(deps)`：`captureForWindow(win)`、`writePngToClipboard(dataUrl)`、`isTrustedSender(event, win, expectedOrigin)`；纯依赖注入，不直接 `require('electron')`，便于测试；`MAX_DATA_URL_CHARS` 常量导出供测试 |
 | `lib/screenshot.test.js`（新增） | 单测（见 §10） |
-| `main.js` | 引入 service；注册 `ipcMain.handle('screenshot:capture', ...)` 与 `ipcMain.handle('screenshot:write-clipboard', ...)`（sender 校验为当前主窗口 `webContents`）；窗口销毁/重建后仍指向当前窗口（闭包读取模块级当前 window 或按 win 注册并清理） |
-| `preload.js` | `contextBridge` 增加 `captureScreen`、`writeClipboardImage`；更新顶部注释说明：这是两个**窄能力**（只取当前屏幕 PNG / 只写 PNG data URL 到剪贴板），不接受路径、不暴露 `fs`/任意 `ipcRenderer.invoke`；其他约束不变 |
+| `main.js` | 引入 service；`app.whenReady()` 解析 `WEB_URL` 后注册 `ipcMain.handle('screenshot:capture', ...)` 与 `ipcMain.handle('screenshot:write-clipboard', ...)`；两个 handler 入口都先做 **sender 校验 + 主 frame + origin 与 `new URL(WEB_URL).origin` 匹配**（§6.3.1），不匹配直接拒绝且不调用截屏/剪贴板；窗口销毁/重建后仍指向当前窗口（闭包读取模块级当前 window 或按 win 注册并清理） |
+| `preload.js` | `contextBridge` 增加 `captureScreen`、`writeClipboardImage`；更新顶部注释：**仅允许这两个窄接口**（取当前屏幕 PNG / 写 PNG data URL 到剪贴板），不接受路径、不暴露 `fs`/任意 `ipcRenderer.invoke`；主进程对二者做 sender + origin 校验；原「不要加 invoke 之类口子」的警戒语义保留并注明例外范围 |
 | `scripts/verify-asar.js` | `REQUIRED` 增加 `'lib/screenshot.js'`（漏了安装包缺件，护栏测试会红） |
-| 相关护栏/桥接测试 | 若现有测试断言 preload 暴露字段或 main 接线，同步更新；新增接线护栏测试：preload 含两个方法名、main 注册两个 IPC 通道且调用 sender 校验、`REQUIRED` 含 `lib/screenshot.js` |
+| 相关护栏/桥接测试 | 若现有测试断言 preload 暴露字段或 main 接线，同步更新；新增接线护栏测试：preload 含两个方法名、main 注册两个 IPC 通道且两处都调用 `isTrustedSender`（sender + origin 与 `WEB_URL` origin 比较）、`REQUIRED` 含 `lib/screenshot.js` |
 
-安全约束：IPC 请求不带路径/任意参数；`capture` 无入参；`write-clipboard` 严格校验 PNG data URL 前缀与大小并检查 sender；不扩大 preload 其它暴露面；不改 kiosk 逻辑。
+安全约束：IPC 请求不带路径/任意参数；`capture` 无入参；`write-clipboard` 严格校验 PNG data URL 前缀与大小并检查 sender + origin；不扩大 preload 其它暴露面；不改 kiosk 逻辑；`config.json` 指向自建服务器的已接受残余风险照实保留（§6.3.1）。
 
 ## 10. 测试与验收
 
 ### 10.1 Web 单测（vitest）
 
-- **快捷键**：Ctrl+Shift+X 与 Meta+Shift+X 触发；忽略 repeat、alt 组合、输入法组合态；触发时 `preventDefault` 且不冒泡；生命周期非 idle 时忽略；卸载后监听移除。
-- **坐标换算**：不同视口/图片比例（1:1、缩小、黑边偏移）下 CSS↔源坐标往返误差；Retina 0.5 stageScale 情况。
+- **快捷键与捕获阶段接管**：Ctrl+Shift+X 与 Meta+Shift+X 触发；忽略 repeat、alt 组合、输入法组合态；触发时 `preventDefault` 且不冒泡；生命周期非 idle 时忽略；卸载后监听移除；**截图层打开期间，注册在 `window` 捕获阶段的页面 keydown 监听器（模拟 `draft-image-drag`）以及 document/window 冒泡监听均收不到事件**；文字输入框内输入正常、`Enter` 提交文字、`Esc` 取消文字（截图层仍在）。
+- **坐标换算与 resize**：不同视口/图片比例（1:1、缩小、黑边偏移）下 CSS↔源坐标往返误差；Retina 0.5 stageScale 情况；视口 resize 后 `stageScale`/图像 rect 重算、指针映射使用新值，而选区/标注源坐标不变、已提交标注保留、进行中草稿取消。
 - **选区几何**：拖选正向/反向归一化、clamp 到边界、最小尺寸补齐、小于 4px 不产生；8 向 resize 各固定对边、最小尺寸限制；move clamp；尺寸标签四舍五入。
 - **标注与历史**：新增/撤销/重做/重做栈清空/上限；重新框选清空；空文字丢弃；短点击不产生形状；箭头端点/三角尺寸；画笔采样；文字分行。
 - **渲染**：用 mock 2D context 或 node-canvas 不可用时 mock 断言调用顺序/裁剪路径/马赛克缩放大参数；验证导出按选区取整裁剪、尺寸等于选区源像素；预览与导出一致性（同函数同参数）。
 - **取图适配**：无桌面桥 + 非安全上下文 → `unsupported-insecure`；`getDisplayMedia` 成功时最终停止所有 track（成功/异常两条路径都测）；`NotAllowedError` → `cancelled`；其他异常 → `failed`；桌面桥缺失方法 → `bridge-unavailable`；桌面桥返回映射。
-- **剪贴板适配**：桌面桥调用入参为 PNG data URL；Web 调用 `ClipboardItem` 且 MIME 为 `image/png`；失败抛错映射为失败文案；无 API 失败。
+- **剪贴板适配**：桌面桥调用入参为 PNG data URL；Web 调用 `ClipboardItem` 且 MIME 为 `image/png`；**Web 同步链测试**：mock `toBlob` 延迟回调、`ClipboardItem` 记录传入的 Promise<Blob>，断言调用返回前（toBlob 尚未完成时）`navigator.clipboard.write` 已被同步调用，且 resolve 后能拿到正确 Blob；失败抛错映射为失败文案；无 API 失败。
+- **Toast 可见性**：`ToastContainer` 根容器为 `fixed ... z-[1000]`，截图层为 `z-[999]`（断言层级关系）；复制失败时 toast 仍渲染且文案正确、截图层未关闭、标注仍在。
 - **组件渲染/交互（React Testing Library + 指针事件模拟）**：
   - 拖选出选区后工具栏出现，尺寸标签正确；
   - 各工具可用指针画出标注，撤销/重做按钮启用状态变化；
   - 文字：点击弹出 textarea，输入中文（含 composition 事件）Enter 提交，Esc 取消本次文字且截图层仍在；
-  - Esc 关闭不调用复制；Enter/双击/完成调用复制并关闭；复制失败保留悬浮层与标注并显示错误 toast；
+  - Esc 取消不调用复制；Enter/双击/完成调用复制并关闭；复制失败保留悬浮层与标注并显示错误 toast（且 toast 容器层级高于截图层）；
   - 无选区时完成按钮 disabled、Enter 无操作；
   - 截图层打开时页面快捷键监听不收到键盘事件（stopPropagation）。
   - 注意 `globals: false`：多用例文件自行 `afterEach(cleanup)`。
@@ -410,10 +465,11 @@ type Annotation =
   - macOS `getMediaAccessStatus('screen')` 为 `denied` / `restricted` 返回 `permission-denied` 且不调用 `desktopCapturer`；
   - macOS 空图归 `permission-denied`，其他平台归 `empty`；
   - 异常返回 `{ ok:false, code:'error' }` 不抛；
-  - `writePngToClipboard`：非字符串 / 错误前缀 / 超长 / nativeImage 空 → 拒绝且不调用 `clipboard.writeImage`；合法 PNG data URL → `createFromDataURL` + `writeImage` 调用一次。
+  - 尺寸上限（`MAX_DATA_URL_CHARS = 64 * 1024 * 1024` 字符）：`toDataURL()` 超长返回 `{ ok:false, code:'too-large' }` 且不进入编辑；`writePngToClipboard`：超长 / nativeImage 空 → 拒绝且不调用 `clipboard.writeImage`；
+  - **来源校验 `isTrustedSender`**：sender 不是当前窗口 webContents → 拒绝；senderFrame 不是主 frame → 拒绝；frame URL 为 `file:` / `about:blank` / 解析失败 / 与 `WEB_URL` origin 不同的 http(s) 地址（含其他端口/协议/主机、内嵌第三方 iframe origin）→ 拒绝；与 `WEB_URL` origin 完全一致才通过。IPC handler 层测试断言校验失败时 `desktopCapturer.getSources` 与 `clipboard.writeImage` 均未被调用，capture 返回 `forbidden`、clipboard 返回 `{ ok:false }`。
 - 护栏测试（`*.guard.test.js`）：
   - preload 暴露 `captureScreen` / `writeClipboardImage` 且仍只通过 `contextBridge`；
-  - main 注册 `screenshot:capture` / `screenshot:write-clipboard` 且使用 sender 校验；
+  - main 注册 `screenshot:capture` / `screenshot:write-clipboard` 且两个 handler 都调用 `isTrustedSender`（origin 匹配 `WEB_URL` origin），不是只做 `event.sender` 比较；
   - `verify-asar.js` 的 `REQUIRED` 含 `lib/screenshot.js`（参与现有 asar 校验用例）。
 
 ### 10.3 手动验收（必须真环境）
@@ -421,9 +477,10 @@ type Annotation =
 - **Web localhost**（Chrome/Safari）：
   1. 任意页面按 Ctrl/Cmd+Shift+X → 浏览器弹共享屏幕选择 → 选择屏幕 → 进入冻结画面。
   2. 框选、移动、8 向调整、各标注工具、中文文字、马赛克、撤销/重做均正常。
-  3. Enter/完成 → toast「截图已复制到剪贴板」；粘贴到系统截图/画图或本系统作答区，像素与选区一致、无缩放损失。
+  3. Enter/完成 → toast「截图已复制到剪贴板」；粘贴到系统截图/画图或本系统作答区，像素与选区一致、无缩放损失。**Safari 真机必验**：Safari 的同步 `ClipboardItem` 写法可成功写入，不出现 NotAllowedError。
   4. Esc 取消不污染剪贴板；共享指示在抓帧后立即消失。
-  5. 复制失败场景（拒绝剪贴板权限等）保留标注并提示；无选区 Enter 无效。
+  5. 复制失败场景（拒绝剪贴板权限等）保留标注并提示，且 **toast 在截图层之上可见**；无选区 Enter 无效。
+  6. 拖拽/改变窗口尺寸（resize）后选区与标注位置保持、指针命中正确。
 - **Web 非安全地址**（`http://192.168.x.x:5173`）：按快捷键提示 HTTPS / PC App 引导，不进入截图层、不请求共享。
 - **Electron 开发态 + 打包态**（macOS 本机真机；Windows 如有环境）：
   1. 全屏 kiosk 学生页面按 Cmd/Ctrl+Shift+X → 无共享选择器，直接进入冻结画面；画面即整屏 1:1。
@@ -432,6 +489,8 @@ type Annotation =
   4. 首次未授权 macOS 屏幕录制 → 出现明确引导文案；授权后重启/重试可用。
   5. 多显示器时截的是应用窗口所在屏。
   6. 恢复/退出 kiosk、单点登录、考试页等原有流程不受影响；preload 更新后需重启壳（在验收步骤说明）。
+  7. **来源校验**：dev 下手动验证非生效 origin 页面/iframe 调两个 IPC 被拒（或由单测 + 杆栏测试覆盖）；`WEB_URL` 指向正常服务器时可截图。
+  8. **中文输入法热键可达性**：在装有主流中文输入法（搜狗 / 百度 / 微信输入法等）的 Windows 与 macOS 机器上实按 `Ctrl/Cmd+Shift+X`，确认页面能收到并进入截图层。若被输入法系统级吞掉：记录具体输入法/版本与冲突表现，按用户 2026-12-19 裁决**另行立项补页内入口按钮**，本期不预先改动页面 UI。
 - 运行既有全量测试：`apps/web` 的 `npm test`、`apps/desktop` 的 `npm test`、类型检查/构建通过。
 
 ## 11. 边界与已知取舍
@@ -443,4 +502,6 @@ type Annotation =
 - 不做标注对象的选择/删除/移动（只能撤销/重做），不做文字再次编辑；这能覆盖绝大多数学情截图需求并显著降低状态复杂度。
 - macOS 屏幕录制权限属于系统级授权，应用无法绕过；提示文案给出设置路径。
 - 桌面壳旧的运行中实例（旧 preload）不具备新桥接口：提示重启 PC App，不静默失败。
+- **安全残余风险**：主进程来源校验只信任「当前生效服务器 origin」；`config.json` 被用户改指向自建/恶意服务器时该 origin 即生效服务器，页面仍可截屏——这是既有文档记录、为可用性有意接受的逃逸口，本期不改变该策略，也不在 App 内披露 config.json 路径。
+- **中文输入法可能抢占快捷键**：Ctrl+Shift+X 属于部分输入法常见的系统级截图/工具热键，若被 OS/输入法级吞掉，页面 keydown 收不到，`isComposing` 过滤无法挽救。已列入真机验收（§10.3 #8）；按用户裁决本期不加页内入口按钮，若验收确认冲突再单独立项补常用输入区/全局入口按钮（`ScreenshotHost` 的启动函数设计为独立可调用，便于后续挂按钮）。
 - `data:` 图片用于在页面内显示截屏结果，不新增服务端上传/存储；截图内容留在本机内存与剪贴板，不发送到网络。
