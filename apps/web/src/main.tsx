@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles/global.css';
 import './styles/print.css';
+import { installScreenshotKeyGuard } from './screenshot/keyGuard';
+
+installScreenshotKeyGuard();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

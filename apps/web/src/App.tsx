@@ -2,6 +2,7 @@ import { AppRouter } from '@/routes';
 import { ToastContainer } from '@/components/base';
 import { PointsToast } from '@/components/business/PointsToast';
 import { JudgeConsentHost } from '@/components/business/JudgeConsentHost';
+import { ScreenshotHost } from '@/screenshot/ScreenshotHost';
 
 /**
  * `<PointsToast />` 必须挂在根上（`RouterProvider` 之内、任何 Layout 之外）：
@@ -15,6 +16,7 @@ export default function App() {
       <ToastContainer />
       <PointsToast />
       <JudgeConsentHost />
+      <ScreenshotHost />
     </>
   );
 }
