@@ -14,10 +14,16 @@ const { contextBridge, ipcRenderer } = require('electron');
  *
  * **不要**在这里加 `require`/`fs`/`ipcRenderer.invoke` 之类的口子：渲染层加载的是
  * 远端页面（云端时是公网），暴露 Node 能力等于把整台机器交出去。
+ *
+ * 唯一例外（截图 spec §6.3.1）：captureScreen / writeClipboardImage 两个有返回值的窄接口，
+ * 主进程对二者都做 sender + 主 frame(parent===null) + origin 与生效 WEB_URL 的比较，
+ * 只返回当前显示器 PNG / 只写 PNG data URL 到剪贴板；护栏测试钉住校验，改动必须保留。
  */
 contextBridge.exposeInMainWorld('k12Desktop', {
   setStudentMode: (on) => ipcRenderer.send('kiosk:set-student-mode', Boolean(on)),
   isDesktop: true,
+  captureScreen: () => ipcRenderer.invoke('screenshot:capture'),
+  writeClipboardImage: (dataUrl) => ipcRenderer.invoke('screenshot:write-clipboard', dataUrl),
 });
 
 /**

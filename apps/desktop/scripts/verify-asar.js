@@ -37,6 +37,7 @@ const REQUIRED = [
   'lib/exit-audit.js',
   'lib/app-heartbeat.js',
   'lib/watchdog.js',
+  'lib/screenshot.js',
   'pages/offline.html',
 ];
 

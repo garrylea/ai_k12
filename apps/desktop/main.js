@@ -1,4 +1,7 @@
-const { app, BrowserWindow, ipcMain, powerMonitor, screen } = require('electron');
+const {
+  app, BrowserWindow, ipcMain, powerMonitor, screen,
+  desktopCapturer, clipboard, nativeImage, systemPreferences,
+} = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { SERVER_URL } = require('./server-url.js');
@@ -12,6 +15,7 @@ const { createKeyboardHook } = require('./lib/keyboard-hook.js');
 const { markRunning, wasAbnormalExit, markCleanExit } = require('./lib/exit-audit.js');
 const { installWatchdog, removeWatchdog } = require('./lib/watchdog.js');
 const { markAlive, clearAlive } = require('./lib/app-heartbeat.js');
+const { createScreenshotService, isTrustedSender } = require('./lib/screenshot.js');
 
 /**
  * 看护（学生强杀后自动拉起）**总开关 —— 2026-11-11 重新打开**。
@@ -98,6 +102,7 @@ if (!singleInstance) app.quit();
  */
 let studentMode = false;
 let win = null;
+let screenshotService = null;
 
 /**
  * 窗口**当前是否真的处于锁定**（kiosk + 关不掉），与 `studentMode`（学生模式意图）分开。
@@ -547,6 +552,30 @@ app.whenReady().then(() => {
   );
   // 打一行日志：排障时一眼看出壳到底在连哪个地址（人工冒烟 #14/#16 靠它验证）
   console.log(`[shell] 加载地址: ${WEB_URL}`);
+
+  screenshotService = createScreenshotService({
+    desktopCapturer,
+    screen,
+    clipboard,
+    nativeImage,
+    systemPreferences,
+    log: appendKioskLog,
+    platform: process.platform,
+  });
+
+  // 截图 IPC：sender + 顶层主 frame（parent===null）+ origin 必须匹配当前生效 WEB_URL。
+  // 失败直接拒绝、不采集屏幕、不读写剪贴板（spec §6.3.1）。
+  ipcMain.handle('screenshot:capture', async (event) => {
+    if (!isTrustedSender(event, win, WEB_URL)) return { ok: false, code: 'forbidden' };
+    if (!screenshotService) return { ok: false, code: 'error' };
+    return screenshotService.captureForWindow(win);
+  });
+
+  ipcMain.handle('screenshot:write-clipboard', (event, dataUrl) => {
+    if (!isTrustedSender(event, win, WEB_URL)) return { ok: false };
+    if (!screenshotService) return { ok: false };
+    return screenshotService.writePngToClipboard(dataUrl);
+  });
 
   // 补洞（spec §1.4 / §4.3）：kiosk 由页面里的渲染层经 IPC 驱动，而**离线时页面
   // 根本加载不出来** → 渲染层不执行 → studentMode 恒为 false → 窗口不是 kiosk
