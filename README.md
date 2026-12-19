@@ -49,6 +49,25 @@ bash tools/services.sh log server  # 跟踪 server 日志（log web 同理）
 
 PID/日志与 deploy.sh 共用 `tools/deploy/runtime/`；由 deploy.sh 启动的服务也可用本脚本停止/重启。
 
+#### 英语训练轨数据初始化（`tools/english-training/setup.sh`）
+
+一条命令完成英语训练轨四模块（真题 / 专项 / 错题 / 薄弱点图谱）上线所需的收尾步骤，按顺序执行：
+
+1. 读取 `apps/server/.env`（缺失时用当前 shell 环境变量）
+2. 预检：`mysql` / `python3` / `node` / `npm` 可用，`exam_papers` 可读，迁移与回填脚本就位
+3. 确认一次（唯一需要人操作的步骤；`SETUP_YES=1` 可跳过）
+4. 幂等应用迁移 `tools/db/migrations/2026-11-24_english_knowledge_points.sql`（写入 35 个英语知识点）
+5. 材料感知回填：`python3 src/backfill_question_kps.py --subject english --include-material --answerable-only`
+6. 测试与构建：`apps/server` 与 `apps/web` 各跑一遍测试和 build
+7. 复查断言：英语知识点 = 35 个，在架有答案且已打标题 ≥ 70 道
+
+```bash
+bash tools/english-training/setup.sh
+SETUP_YES=1 bash tools/english-training/setup.sh   # 非交互，跳过确认
+```
+
+注意：第 6 步的 build 会覆盖 `dist/`，正在跑的 dev server 需自行重启；完成后启动后端仍用 `node dist/main.js`。
+
 #### 局域网部署运维清单（让学生机接入本机服务器）
 
 本机同时是**服务器**：`vite preview`（`:5173`）对外提供页面并反代 `/api`、`/assets`、`/uploads`
