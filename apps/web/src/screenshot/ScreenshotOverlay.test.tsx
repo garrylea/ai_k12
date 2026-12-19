@@ -256,6 +256,51 @@ describe('ScreenshotOverlay', () => {
     expect((getByLabelText('撤销') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('文字输入中点击撤销/重做先提交文字再执行历史操作', async () => {
+    const { container, getByLabelText } = setup();
+    await waitReady(container);
+    dragSelect(container);
+    const stage = container.querySelector('[data-screenshot-stage]')!;
+
+    fireEvent.click(getByLabelText('矩形'));
+    fireEvent.pointerDown(stage, { clientX: 150, clientY: 100, pointerId: 2 });
+    fireEvent.pointerMove(stage, { clientX: 250, clientY: 160, pointerId: 2 });
+    fireEvent.pointerUp(stage, { clientX: 250, clientY: 160, pointerId: 2 });
+
+    fireEvent.click(getByLabelText('文字'));
+    fireEvent.pointerDown(stage, { clientX: 180, clientY: 120, pointerId: 3 });
+    fireEvent.pointerUp(stage, { clientX: 180, clientY: 120, pointerId: 3 });
+    const textarea = container.querySelector('[data-screenshot-text-input]') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '注意' } });
+
+    const undoBtn = getByLabelText('撤销') as HTMLButtonElement;
+    const redoBtn = getByLabelText('重做') as HTMLButtonElement;
+    fireEvent.click(undoBtn);
+    // 文字先提交再被撤销：输入框关闭、可重做、画面上没有该文字
+    expect(container.querySelector('[data-screenshot-text-input]')).toBeNull();
+    expect(redoBtn.disabled).toBe(false);
+    expect(fakeCtx.fillText).not.toHaveBeenCalledWith('注意', 360, 240);
+
+    fakeCtx.fillText.mockClear();
+    fireEvent.click(redoBtn);
+    expect(fakeCtx.fillText).toHaveBeenCalledWith('注意', 360, 240);
+
+    fireEvent.click(undoBtn);
+    fireEvent.pointerDown(stage, { clientX: 200, clientY: 130, pointerId: 4 });
+    fireEvent.pointerUp(stage, { clientX: 200, clientY: 130, pointerId: 4 });
+    const secondTextarea = container.querySelector('[data-screenshot-text-input]') as HTMLTextAreaElement;
+    fireEvent.change(secondTextarea, { target: { value: '新' } });
+    expect(redoBtn.disabled).toBe(false);
+
+    fakeCtx.fillText.mockClear();
+    fireEvent.click(redoBtn);
+    // 重做按钮点击时先提交当前文字（同时清空 redo 栈），输入框关闭且新文字保留
+    expect(container.querySelector('[data-screenshot-text-input]')).toBeNull();
+    expect(fakeCtx.fillText).toHaveBeenCalledWith('新', 400, 260);
+    expect(redoBtn.disabled).toBe(true);
+    expect(undoBtn.disabled).toBe(false);
+  });
+
   it('点击输入框外只提交文字，不同时开启新的输入或动作', async () => {
     const { container, getByLabelText } = setup();
     await waitReady(container);

@@ -187,12 +187,20 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
   }, [onComplete, screen.width, screen.height]);
 
   const doUndo = () => {
-    if (latest.current.copying) return;
-    setHistory((prev) => undoHistory(prev));
+    const cur = latest.current;
+    if (cur.copying) return;
+    const next = undoHistory(cur.history);
+    if (next === cur.history) return;
+    latest.current = { ...cur, history: next };
+    setHistory(next);
   };
   const doRedo = () => {
-    if (latest.current.copying) return;
-    setHistory((prev) => redoHistory(prev));
+    const cur = latest.current;
+    if (cur.copying) return;
+    const next = redoHistory(cur.history);
+    if (next === cur.history) return;
+    latest.current = { ...cur, history: next };
+    setHistory(next);
   };
 
   const runToolbarAction = useCallback((action: () => void) => {
@@ -525,10 +533,10 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
             </button>
           ))}
           <span className="mx-1 h-5 w-px bg-white/15" />
-          <button type="button" aria-label="撤销" title="撤销" disabled={copying || history.undoStack.length === 0} onClick={doUndo} className="flex h-8 w-8 items-center justify-center rounded text-white/85 hover:bg-white/10 disabled:opacity-35">
+          <button type="button" aria-label="撤销" title="撤销" disabled={copying || history.undoStack.length === 0} onClick={() => runToolbarAction(doUndo)} className="flex h-8 w-8 items-center justify-center rounded text-white/85 hover:bg-white/10 disabled:opacity-35">
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3" /></svg>
           </button>
-          <button type="button" aria-label="重做" title="重做" disabled={copying || history.redoStack.length === 0} onClick={doRedo} className="flex h-8 w-8 items-center justify-center rounded text-white/85 hover:bg-white/10 disabled:opacity-35">
+          <button type="button" aria-label="重做" title="重做" disabled={copying || history.redoStack.length === 0} onClick={() => runToolbarAction(doRedo)} className="flex h-8 w-8 items-center justify-center rounded text-white/85 hover:bg-white/10 disabled:opacity-35">
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M15 14l5-5-5-5M20 9H9a5 5 0 000 10h3" /></svg>
           </button>
           <span className="mx-1 h-5 w-px bg-white/15" />
