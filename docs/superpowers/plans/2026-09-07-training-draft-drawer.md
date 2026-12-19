@@ -32,7 +32,7 @@
 **Interfaces:**
 - Produces:
   - `export function DraftWhiteboard({ questionId, scrollMode = 'fit', persist = true }: { questionId: string; scrollMode?: 'fit' | 'scroll-y'; persist?: boolean })`
-  - `scrollMode='scroll-y'`：**2026-12-17 已修订为固定视口 + 虚拟纸面**——canvas sticky 贴视口、位图恒为视口大小并按 scrollTop 平移绘制；外层容器 `overflow-y-auto overflow-x-hidden`，虚拟纸高 = 占位层高度（初始容器高 × 2，视口下预留一屏，写到底部平滑边缘跟随，不再物理重设 canvas 或逐事件跳滚动；详见 `docs/ai-core-changelog.md` 2026-12-17 条目）。下文旧代码片段中的 1.6 倍/改 canvas 高度为历史实现，不代表现行行为。
+  - `scrollMode='scroll-y'`：**2026-12-17 已修订为固定视口 + 虚拟纸面，2026-12-19 改为底边停画**——canvas 随世界坐标原生滚动、位图恒为视口大小并按 scrollTop 平移绘制；外层容器 `overflow-y-auto overflow-x-hidden`，虚拟纸高 = 占位层高度（初始容器高 × 2，手动滚到下方时按整屏提前延长）；作画不自动滚动，指针拖到可视底边（含拖出视口）时坐标夹在底边停画，手动滚动露出下方白板后才能继续向下画（详见 `docs/ai-core-changelog.md` 2026-12-17 / 2026-12-19 条目）。下文旧代码片段中的 1.6 倍/改 canvas 高度为历史实现，不代表现行行为。
   - `persist=false`：不读写 `draft-store`，`strokesRef` 纯本地；`questionId` 变化时清空笔迹。
 
 - [x] **Step 1: 读文件确认现状**

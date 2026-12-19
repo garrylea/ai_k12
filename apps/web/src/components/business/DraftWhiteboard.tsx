@@ -373,20 +373,8 @@ const TEXT_DOUBLE_TAP_MS = 350;
 
 /** scroll-y 初始虚拟纸高 = 可视高 × 该系数（2 屏：视口下方先预留一屏空白） */
 const SCROLL_Y_FACTOR = 2;
-/** scroll-y 虚拟纸面始终在可视视口下方保留的空白比例（按可视高算）：提前加长，不在笔尖下长纸 */
+/** scroll-y 虚拟纸面始终在可视视口下方保留的空白比例（按可视高算）：手动滚到下方时提前加长，不在笔尖下长纸 */
 const SCROLL_Y_AHEAD_RATIO = 1;
-/** scroll-y 指针距视口底边多少 px 内触发边缘跟随（tldraw 式边缘滚动） */
-const SCROLL_Y_EDGE_ZONE = 32;
-/** 进入边缘区后延迟多久才开始跟手滚动（ms）：正常贴底书写不误触发 */
-const SCROLL_Y_EDGE_DELAY_MS = 180;
-/** 从 0 加速到满速的时间（ms） */
-const SCROLL_Y_EDGE_EASE_MS = 180;
-/** 边缘跟随最大速度（CSS px / 秒） */
-const SCROLL_Y_EDGE_MAX_SPEED = 420;
-/** 单帧最大时间差（ms）：切后台回来不会跳一大段滚动 */
-const SCROLL_Y_EDGE_MAX_DT_MS = 50;
-/** scroll-y 按住拖动时允许边缘跟随的工具（选中/文本/点不靠拖动持续作画，不触发） */
-const SCROLL_Y_AUTOSCROLL_TOOLS: ReadonlySet<Tool> = new Set(['pen', 'eraser', 'compass', 'line', 'rect', 'ellipse', 'triangle']);
 /** 拖出/加长时在指针下方额外保留的余地（比例，按可视高算） */
 const SCROLL_Y_POINTER_MARGIN_RATIO = 0.25;
 /** 导出快照时内容下方留白（CSS px） */
@@ -854,16 +842,8 @@ export function DraftWhiteboard({
   const boardRef = useRef<HTMLDivElement>(null);
   /** scroll-y 虚拟纸高（世界坐标 CSS px）：只影响占位层/滚动条，画布位图恒为视口大小，只增不减 */
   const paperHeightRef = useRef(0);
-  /** 最近一次重绘采用的 scrollTop：边缘跟随帧与滚动事件同帧到达时不重复全量重绘 */
+  /** 最近一次重绘采用的 scrollTop：同帧重复滚动通知时不重复全量重绘 */
   const renderedScrollTopRef = useRef(0);
-  /** scroll-y 边缘跟随状态：指针贴视口底边时进入延迟/加速，rAF 平滑平移视口（不重排纸面/不重设 canvas） */
-  const edgePanRef = useRef<{
-    pointerY: number;
-    /** 第一帧 rAF 时间戳（首次帧才初始化，延迟从指针进入边缘区后的下一帧起算） */
-    startedAt: number | null;
-    lastTs: number | null;
-    raf: number | null;
-  } | null>(null);
   // 两指平移（仅 scroll-y 模式）：活动指针表（pointerId -> clientY / 类型 / 最后活动时间）+ 平移标志 + 上一帧质心 clientY
   const activePointersRef = useRef<Map<number, { y: number; type: string; at: number }>>(new Map());
   /** 当前落笔的手写笔 pointerId：它抬起前，后续 touch 触点属于手掌/指腹，绝不能拿来起第二笔或触发两指平移 */
@@ -2274,93 +2254,22 @@ export function DraftWhiteboard({
     eraserSizeRef.current = eraserSize;
   }, [eraserSize]);
 
-  const scheduleFrame = (cb: FrameRequestCallback) => {
-    if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(cb);
-    return window.setTimeout(() => cb(performance.now()), 16);
-  };
-  const cancelFrame = (id: number) => {
-    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
-    else clearTimeout(id);
-  };
-
-  /** 停掉边缘跟随并取消挂起帧（抬手/移出边缘/两指平移/丢捕获/切工具） */
-  const stopEdgePan = () => {
-    const s = edgePanRef.current;
-    if (!s) return;
-    if (s.raf !== null) cancelFrame(s.raf);
-    edgePanRef.current = null;
-  };
-
-  /** 边缘跟随 rAF 帧：延迟 + 平滑加速平移视口（tldraw 口径）；不重设 canvas、不改纸面尺寸 */
-  const edgePanFrame = (
-    state: NonNullable<typeof edgePanRef.current>,
-    ts: number,
-  ) => {
-    if (edgePanRef.current !== state) return;
-    const wrap = wrapRef.current;
-    if (
-      !wrap
-      || scrollMode !== 'scroll-y'
-      || panRef.current
-      || !SCROLL_Y_AUTOSCROLL_TOOLS.has(toolRef.current)
-    ) {
-      stopEdgePan();
-      return;
-    }
-    if (state.startedAt === null) {
-      state.startedAt = ts;
-      state.lastTs = ts;
-    }
-    const elapsed = ts - state.startedAt;
-    if (elapsed >= SCROLL_Y_EDGE_DELAY_MS) {
-      const last = state.lastTs ?? ts;
-      const dt = Math.min(SCROLL_Y_EDGE_MAX_DT_MS, Math.max(0, ts - last));
-      state.lastTs = ts;
-      const ease = Math.min(1, (elapsed - SCROLL_Y_EDGE_DELAY_MS) / SCROLL_Y_EDGE_EASE_MS);
-      const dist = wrap.getBoundingClientRect().bottom - state.pointerY;
-      const proximity = Math.max(0, Math.min(1, dist / SCROLL_Y_EDGE_ZONE));
-      const speed = SCROLL_Y_EDGE_MAX_SPEED * ease * proximity;
-      if (dt > 0 && speed > 0) {
-        ensurePaperExtent();
-        wrap.scrollTop += (speed * dt) / 1000;
-        redraw();
-      }
-    }
-    state.raf = scheduleFrame((next) => edgePanFrame(state, next));
-  };
-
-  /** 指针在视口底边感应区内且按住作画时启动/更新边缘跟随；离开边缘区或悬停则停 */
-  const updateEdgePan = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (scrollMode !== 'scroll-y') return;
-    if (e.buttons === 0 || !SCROLL_Y_AUTOSCROLL_TOOLS.has(toolRef.current)) {
-      stopEdgePan();
-      return;
-    }
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const dist = wrap.getBoundingClientRect().bottom - e.clientY;
-    if (dist < 0 || dist > SCROLL_Y_EDGE_ZONE) {
-      stopEdgePan();
-      return;
-    }
-    const s = edgePanRef.current;
-    if (s) {
-      s.pointerY = e.clientY;
-      return;
-    }
-    const state = { pointerY: e.clientY, startedAt: null as number | null, lastTs: null as number | null, raf: null as number | null };
-    edgePanRef.current = state;
-    state.raf = scheduleFrame((ts) => edgePanFrame(state, ts));
-  };
-
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const wrap = wrapRef.current;
     // scroll-y：canvas 随内容滚动、其 top 可能滞后于当前 scrollTop 一帧，坐标基准必须取固定视口 wrap
     const rect = (scrollMode === 'scroll-y' && wrap ? wrap : e.currentTarget).getBoundingClientRect();
     const scrollY = scrollMode === 'scroll-y' ? (wrap?.scrollTop ?? 0) : 0;
+    let y = e.clientY - rect.top + scrollY;
+    // scroll-y：作画不随边缘自动滚动，指针拖出视口底边时坐标夹在可视底边 ——
+    // 画到底部就停住，想继续向下画必须手动滚动露出下面的白板（scrollTop 变大后底边随之下移）
+    if (scrollMode === 'scroll-y' && wrap) {
+      const viewH = wrap.clientHeight;
+      const maxY = scrollY + viewH;
+      if (viewH > 0 && y > maxY) y = maxY;
+    }
     return {
       x: e.clientX - rect.left,
-      y: e.clientY - rect.top + scrollY,
+      y,
       pressure: e.pointerType === 'mouse' ? 0.5 : e.pressure || 0.5,
     };
   };
@@ -2441,7 +2350,6 @@ export function DraftWhiteboard({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const activePenId = activePenPointerIdRef.current;
     if (activePenId !== null && e.pointerId !== activePenId && e.pointerType === 'touch') return;
-    stopEdgePan();
     if (e.pointerType === 'pen') activePenPointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -2464,7 +2372,6 @@ export function DraftWhiteboard({
       activePointersRef.current.set(e.pointerId, { y: e.clientY, type: e.pointerType, at: Date.now() });
       if (!wasPanning && prevCount === 1 && activePointersRef.current.size === 2) {
         panRef.current = true;
-        stopEdgePan();
         if (editingRef.current) closeEditing(); // 第一根手指可能刚打开文本输入框，第二根进入平移时收掉
         panLastYRef.current = meanActiveY();
         if (drawingRef.current) {
@@ -2559,8 +2466,6 @@ export function DraftWhiteboard({
       }
       return;
     }
-    // scroll-y：按住作画贴近视口底边时进入延迟+加速的边缘跟随（rAF 平滑平移，不在 pointermove 里瞬移）
-    updateEdgePan(e);
     const p = pointFromEvent(e);
     ensurePaperExtent(p.y);
     lastPointerRef.current = { x: p.x, y: p.y };
@@ -2595,7 +2500,6 @@ export function DraftWhiteboard({
   };
 
   const endPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    stopEdgePan();
     if (scrollMode !== 'scroll-y') return;
     activePointersRef.current.delete(e.pointerId);
     if (activePointersRef.current.size < 2) panRef.current = false;
@@ -2669,7 +2573,6 @@ export function DraftWhiteboard({
       setDraftTexts(questionId, []);
     }
     // 清空可能发生在另一个输入源还按着画布时（触屏第二指）：顺手结束进行中的笔/橡皮手势
-    stopEdgePan();
     drawingRef.current = false;
     eraserActiveRef.current = false;
     eraserDirtyRef.current = false;
