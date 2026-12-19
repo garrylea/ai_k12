@@ -50,6 +50,8 @@ export interface DraftImage {
   y: number;
   w: number; // 显示宽（CSS px）
   h: number; // 显示高（CSS px）
+  /** 绕贴图中心旋转角（弧度，顺时针）。缺省 = 0；x/y/w/h 始终是未旋转外框的左上角与尺寸 */
+  angle?: number;
 }
 
 const imageStore = new Map<string, DraftImage[]>();

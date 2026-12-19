@@ -85,4 +85,53 @@ describe('DraftImageLayer', () => {
     unmount();
     expect(onGesture).toHaveBeenLastCalledWith(false);
   });
+
+  it('按 angle 绕中心旋转渲染', () => {
+    const { container } = render(
+      <DraftImageLayer images={[{ ...IMG, angle: Math.PI / 2 }]} onImagesChange={() => {}} selectedIds={new Set()} handlesEnabled={false} />,
+    );
+    const outer = container.querySelector('img')!.parentElement!;
+    expect(outer.style.transform).toBe(`rotate(${Math.PI / 2}rad)`);
+    expect(outer.style.transformOrigin).toBe('center center');
+  });
+
+  it('点按角点控制点（未拖动）回调 onCornerPick，不改尺寸', () => {
+    const onChange = vi.fn();
+    const onPick = vi.fn();
+    const onCommit = vi.fn();
+    const { container } = render(
+      <DraftImageLayer
+        images={[IMG]}
+        onImagesChange={onChange}
+        selectedIds={new Set(['i1'])}
+        handlesEnabled
+        onCommit={onCommit}
+        onCornerPick={onPick}
+      />,
+    );
+    const handle = container.querySelector('[data-corner="nw"]')!;
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 10, clientY: 20 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 10, clientY: 20 });
+    expect(onPick).toHaveBeenCalledWith('i1', 'nw');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('旋转后拖角点缩放：沿贴图自身水平轴，固定对角锚点', () => {
+    const onChange = vi.fn();
+    const img = { ...IMG, angle: Math.PI / 2 };
+    const { container } = render(
+      <DraftImageLayer images={[img]} onImagesChange={onChange} selectedIds={new Set(['i1'])} handlesEnabled />,
+    );
+    const handle = container.querySelector('[data-corner="se"]')!;
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 0, clientY: 0 });
+    // 转 90° 后，贴图局部 +x 朝屏幕下方 → 屏幕向下拖 20px = 宽 +20
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 0, clientY: 20 });
+    const updater = onChange.mock.calls[0][0] as (prev: typeof img[]) => typeof img[];
+    const next = updater([img])[0];
+    expect(next.w).toBe(120);
+    expect(next.h).toBe(72);
+    expect(next.x + next.w / 2).toBeCloseTo(54, 6);
+    expect(next.y + next.h / 2).toBeCloseTo(60, 6);
+  });
 });

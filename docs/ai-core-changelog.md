@@ -9,6 +9,18 @@
 - Electron 主进程 `lib/screenshot.js` 新增截屏/写剪贴板服务，两个 IPC handler 均做 sender + `senderFrame.parent === null` + origin 与生效 `WEB_URL` 比较；`preload.js` 仅新增 `captureScreen` / `writeClipboardImage` 两个窄接口；`verify-asar.js` REQUIRED 增加 `lib/screenshot.js`。
 - Web 剪贴板在用户手势同步链构造 Promise 版 `ClipboardItem`（Safari 要求）；非 localhost/HTTPS 明确提示改用 PC App。
 
+## 2026-12-19 · 草稿贴图支持旋转（中心 + 四角可选旋转中心）
+
+**需求**：贴图要像线段/矩形那样可指定旋转点——绕中心（默认）或四个角点旋转；此前贴图明确不参与旋转。
+
+**改动**：
+- `DraftImage` 新增可选 `angle`（弧度，绕贴图中心；x/y/w/h 仍是未旋转外框）；新增纯几何 `draft-image-geometry.ts`（角点/旋转包围盒/旋转命中/`imagePivots` 中心+四角/`rotateImageAround` 刚性旋转）。
+- 白板选中：旋转手柄与选区包围盒纳入选中贴图；单选贴图显示中心+四角候选点并支持点选改中心；起手旋转每帧从快照 `rotateImageAround` 生成新贴图对象（历史只读），支持贴图与笔迹混合选区绕选区包围盒中心转。
+- `DraftImageLayer`：按 `angle` 绕中心 transform 旋转；点按角点缩放控制点（未拖动）回传 `onCornerPick` 选为旋转中心；旋转后缩放沿贴图自身水平轴并固定对角锚点。
+- 判题快照（`draft-render.ts`）按同一中心/角度绘制旋转贴图；滚动纸面底部按旋转后包围盒计算。PRD §7.12 同步贴图旋转与中心候选点口径。
+
+**测试**：新增 `draft-image-geometry.test.ts` 6 条；`DraftWhiteboard.test.tsx` 增贴图绕中心/绕角点旋转+撤销 2 条；`DraftImageLayer.test.tsx` 增旋转渲染/角点点选/旋转后缩放 3 条；`draft-render.test.ts` 增旋转快照 1 条。草稿相关测试全过。
+
 ## 2026-12-19 · 草稿白板 scroll-y 画到底边不再自动向下滚动
 
 **问题（用户反馈）**：画直线/涂鸦拖到可视区域底边时会自动向下滚、线一直向下延伸；用户要求画到底边就停住，除非手动滚动露出下面的白板才能继续向下画（2026-12-17 改固定视口时保留的 tldraw 式边缘跟随所致）。

@@ -48,6 +48,8 @@ function makeCtx(): { ctx: CanvasRenderingContext2D; rec: CtxRecord } {
     fillRect: push('fillRect'),
     drawImage: push('drawImage'),
     scale: push('scale'),
+    translate: push('translate'),
+    rotate: push('rotate'),
     save: push('save'),
     restore: push('restore'),
     fillText: push('fillText'),
@@ -187,6 +189,25 @@ describe('renderDraftSnapshot', () => {
     });
     expect(out).toBe('data:image/jpeg;base64,AAA');
     expect(rec.calls.find((c) => c.op === 'drawImage')?.args).toEqual([expect.any(Object), 10, 20, 100, 60]);
+  });
+
+  it('旋转贴图按中心 rotate 后绘制（与页面 DOM transform 同口径）', async () => {
+    class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+    }
+    vi.stubGlobal('Image', FakeImage as unknown as typeof Image);
+
+    await renderDraftSnapshot({
+      strokes: [],
+      images: [{ id: 'i1', src: '/assets/x.png', x: 10, y: 20, w: 100, h: 60, angle: Math.PI / 2 }],
+      width: 400, height: 300,
+    });
+    expect(rec.calls.find((c) => c.op === 'translate')?.args).toEqual([60, 50]);
+    expect(rec.calls.find((c) => c.op === 'rotate')?.args).toEqual([Math.PI / 2]);
+    expect(rec.calls.find((c) => c.op === 'drawImage')?.args).toEqual([expect.any(Object), -50, -30, 100, 60]);
+    expect(rec.ops).toContain('restore');
   });
 
   it('白底 + JPEG + 默认质量 0.85', async () => {

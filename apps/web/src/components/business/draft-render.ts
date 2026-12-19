@@ -171,7 +171,18 @@ export async function renderDraftSnapshot(opts: {
   ctx.scale(scale, scale);
   for (const img of opts.images) {
     const el = await loadImage(img.src);
-    if (el) ctx.drawImage(el, img.x, img.y, img.w, img.h);
+    if (!el) continue;
+    const angle = img.angle ?? 0;
+    if (angle) {
+      // 与页面 DOM 的 transform: rotate(angle) 同口径：绕贴图中心旋转
+      ctx.save();
+      ctx.translate(img.x + img.w / 2, img.y + img.h / 2);
+      ctx.rotate(angle);
+      ctx.drawImage(el, -img.w / 2, -img.h / 2, img.w, img.h);
+      ctx.restore();
+    } else {
+      ctx.drawImage(el, img.x, img.y, img.w, img.h);
+    }
   }
   // 与页面图层顺序一致：贴图 → 文本 → 笔迹
   drawSnapshotTexts(ctx, texts, height);

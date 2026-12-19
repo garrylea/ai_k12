@@ -5,11 +5,12 @@
 // 选中态由父级 selectedIds 驱动（与笔画选区同一套）。
 import { useEffect, useRef } from 'react';
 import type { DraftImage } from './draft-store';
+import type { ImageCorner } from './draft-image-geometry';
 
 /** 四角拖拽宽度下限（px） */
 const MIN_SIZE = 40;
 
-type Corner = 'nw' | 'ne' | 'sw' | 'se';
+type Corner = ImageCorner;
 
 interface Props {
   images: DraftImage[];
@@ -23,14 +24,16 @@ interface Props {
   onCommit?: () => void;
   /** 缩放手势起止（true = 手势进行中）：父级据此把手势算进 gestureBusy，途中不响应撤销 */
   onGestureChange?: (active: boolean) => void;
+  /** 点按（未拖动）某个角点控制点：把它选为贴图的旋转中心（与图形候选点同语义） */
+  onCornerPick?: (id: string, corner: Corner) => void;
 }
 
-export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEnabled, onCommit, onGestureChange }: Props) {
+export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEnabled, onCommit, onGestureChange, onCornerPick }: Props) {
   const layerRef = useRef<HTMLDivElement>(null);
   // 缩放：corner 决定锚定对角（nw 锚 se、ne 锚 sw、sw 锚 ne、se 锚 nw）
   const resizeRef = useRef<{
-    id: string; corner: Corner; startX: number;
-    origX: number; origY: number; origW: number; origH: number;
+    id: string; corner: Corner; startX: number; startY: number; moved: boolean;
+    origX: number; origY: number; origW: number; origH: number; origAngle: number;
   } | null>(null);
 
   const patchImage = (id: string, patch: Partial<DraftImage>) =>
@@ -40,29 +43,60 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     resizeRef.current = {
-      id: img.id, corner, startX: e.clientX,
-      origX: img.x, origY: img.y, origW: img.w, origH: img.h,
+      id: img.id, corner, startX: e.clientX, startY: e.clientY, moved: false,
+      origX: img.x, origY: img.y, origW: img.w, origH: img.h, origAngle: img.angle ?? 0,
     };
     onGestureChange?.(true);
   };
   const onResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = resizeRef.current;
     if (!r) return;
-    // 缩放只响应水平位移 dxTotal，垂直拖拽忽略——等比高度已由宽度决定，垂直位移只会造成抖动
-    const dxTotal = e.clientX - r.startX;
+    const rawDx = e.clientX - r.startX;
+    const rawDy = e.clientY - r.startY;
+    if (rawDx === 0 && rawDy === 0) return;
+    r.moved = true;
+    // 缩放只响应贴图自身水平轴的位移（旋转后按角度投影），垂直拖拽忽略——等比高度已由宽度决定
+    const cos = Math.cos(r.origAngle);
+    const sin = Math.sin(r.origAngle);
+    const dxTotal = rawDx * cos + rawDy * sin;
     const east = r.corner === 'ne' || r.corner === 'se';
-    const boardW = layerRef.current?.clientWidth ?? Infinity;
+    const south = r.corner[0] === 's';
+    const boardW = layerRef.current?.clientWidth || Infinity;
     const w = Math.min(Math.max(MIN_SIZE, Math.round(east ? r.origW + dxTotal : r.origW - dxTotal)), boardW);
     const h = Math.round((w / r.origW) * r.origH); // 等比
-    // 西/北角缩放会把 x/y 推向负值，夹到 0（只在右/下溢出由 board 裁切）
-    const x = Math.max(0, east ? r.origX : r.origX + (r.origW - w));
-    const y = Math.max(0, r.corner[0] === 'n' ? r.origY + (r.origH - h) : r.origY);
+    let x: number;
+    let y: number;
+    if (r.origAngle === 0) {
+      // 西/北角缩放会把 x/y 推向负值，夹到 0（只在右/下溢出由 board 裁切）
+      x = Math.max(0, east ? r.origX : r.origX + (r.origW - w));
+      y = Math.max(0, south ? r.origY : r.origY + (r.origH - h));
+    } else {
+      // 旋转后缩放：固定对角锚点的世界坐标不动，再按新尺寸反推中心（中心变了 x/y 跟着变）
+      const anchor: Corner = r.corner === 'nw' ? 'se' : r.corner === 'ne' ? 'sw' : r.corner === 'sw' ? 'ne' : 'nw';
+      const asx = anchor === 'ne' || anchor === 'se' ? 1 : -1;
+      const asy = anchor === 'sw' || anchor === 'se' ? 1 : -1;
+      const ocx = r.origX + r.origW / 2;
+      const ocy = r.origY + r.origH / 2;
+      const alx = (asx * r.origW) / 2;
+      const aly = (asy * r.origH) / 2;
+      const anchorX = ocx + alx * cos - aly * sin;
+      const anchorY = ocy + alx * sin + aly * cos;
+      const nlx = (asx * w) / 2;
+      const nly = (asy * h) / 2;
+      const ncx = anchorX - (nlx * cos - nly * sin);
+      const ncy = anchorY - (nlx * sin + nly * cos);
+      // 旋转后的未旋转外框左上角本就可以落在负坐标（旋转前旋转中心/角点已可能为负），不能夹回 0
+      x = ncx - w / 2;
+      y = ncy - h / 2;
+    }
     patchImage(r.id, { x, y, w, h });
   };
   const endResize = () => {
-    if (!resizeRef.current) return;
+    const r = resizeRef.current;
+    if (!r) return;
     resizeRef.current = null;
     onGestureChange?.(false); // 上面的守卫保证只发一次（up/cancel/lostcapture 都会进来）
+    if (!r.moved) onCornerPick?.(r.id, r.corner);
     onCommit?.();   // 缩放逐帧落 store，历史只在手势结束记一步
   };
 
@@ -103,11 +137,14 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
     <div ref={layerRef} className="absolute inset-0" style={{ pointerEvents: 'none' }}>
       {images.map((img) => {
         const selected = handlesEnabled && selectedIds.has(img.id);
+        const angle = img.angle ?? 0;
         return (
           <div
             key={img.id}
             style={{
               position: 'absolute', left: img.x, top: img.y, width: img.w, height: img.h,
+              transform: angle ? `rotate(${angle}rad)` : undefined,
+              transformOrigin: 'center center',
               pointerEvents: 'none',
             }}
             className={`rounded-lg ${selected ? 'border-2 border-[var(--brand-500)]' : 'border border-[var(--bg-subtle)]'}`}

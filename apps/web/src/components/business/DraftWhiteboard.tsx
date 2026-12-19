@@ -15,7 +15,11 @@ import {
 import { DraftImageLayer } from './DraftImageLayer';
 import { fileToDraftImage, draftImageFromSrc, isEditableTarget } from './draft-image-utils';
 import { registerDropTarget } from './draft-image-drag';
-import { strokePivots, nearestPivot, type PivotCandidate } from './draft-shape-pivots';
+import { strokePivots, nearestPivot, type PivotCandidate, type ShapePivots } from './draft-shape-pivots';
+import {
+  imageBounds, imageCorner, imageCorners, imagePivots, pointInImage, rotateImageAround,
+  type ImageCorner,
+} from './draft-image-geometry';
 import { rotateHandleFor, hitRotateHandle, ROTATE_HANDLE_R, type RotateHandle } from './draft-rotate-handle';
 import { drawStroke, drawStrokes, renderDraftSnapshot } from './draft-render';
 import { DraftTextLayer } from './DraftTextLayer';
@@ -335,13 +339,6 @@ const MIN_MOVE_PX = 0.5;
 const PIVOT_DOT_R = 4.5;
 const PIVOT_HIT = 16;
 
-/** 单选的那一条笔迹（空选/多选返回 null）：只有单选时才有"可调中心"这回事 */
-function singleSelectedStroke(sel: ReadonlySet<Stroke>): Stroke | null {
-  if (sel.size !== 1) return null;
-  const [only] = sel;
-  return only;
-}
-
 interface RotateGesture {
   kind: 'rotate';
   cx: number;
@@ -357,7 +354,16 @@ interface RotateGesture {
     oy: number[];
     oc?: { x: number; y: number };
   }>;
+  /** 选中贴图的起手快照（每帧从它重算：贴图对象不可原地改，历史快照里的是旧引用） */
+  origImages: Map<string, DraftImage>;
 }
+
+/** 旋转中心选择记住「哪条笔迹 / 哪张贴图 + 哪个空间坐标点」。
+ *  坐标而非候选点编号：图形/贴图转过一次后角点的“名字”会换位，坐标点不会。
+ *  笔迹用对象身份，贴图用 id；选区换了别的对象自动失配、退回默认中心。 */
+type RotatePivotChoice =
+  | { kind: 'stroke'; stroke: Stroke; x: number; y: number }
+  | { kind: 'image'; id: string; x: number; y: number };
 
 /** 文本输入框状态：id=null 新建；id 有值 = 编辑已有文本（此时该文本在层里隐藏） */
 interface EditingText {
@@ -696,7 +702,17 @@ function drawSelectionOverlay(
   }
   for (const im of images) {
     if (!selectedImageIds.has(im.id)) continue;
-    ctx.strokeRect(im.x - 2, im.y - 2, im.w + 4, im.h + 4);
+    if ((im.angle ?? 0) === 0) {
+      ctx.strokeRect(im.x - 2, im.y - 2, im.w + 4, im.h + 4);
+    } else {
+      // 旋转后的贴图按旋转后的四角画虚线框（外扩 2px == 宽高 +4、中心不变）
+      const pts = imageCorners({ ...im, x: im.x - 2, y: im.y - 2, w: im.w + 4, h: im.h + 4 });
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.lineTo(pts[0].x, pts[0].y);
+      ctx.stroke();
+    }
   }
   for (const b of selectedTextBounds) {
     ctx.strokeRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
@@ -897,11 +913,11 @@ export function DraftWhiteboard({
     | RotateGesture
     | null
   >(null);
-  /** 旋转中心的选择：记住「哪条笔迹 + 哪个空间坐标点」。
-   *  用坐标而不是候选点编号：矩形转过一次后角点的编号会换位，坐标点不会（绕角点转时该点本来就不动）。
-   *  用 stroke 对象做身份：选区换了另一条笔迹就自动失配、退回默认中心；
-   *  移动/旋转会克隆笔迹，那两个手势里会把它改挂到克隆上，否则转一次中心就丢。 */
-  const rotatePivotRef = useRef<{ stroke: Stroke; x: number; y: number } | null>(null);
+  /** 旋转中心的选择：记住「哪条笔迹 / 哪张贴图 + 哪个空间坐标点」。
+   *  用坐标而不是候选点编号：图形/贴图转过一次后角点的编号会换位，坐标点不会（绕角点转时该点本来就不动）。
+   *  选区换了别的对象就自动失配、退回默认中心；
+   *  笔迹移动/旋转会克隆，那两个手势里会把它改挂到克隆上；贴图用 id，旋转生成新对象也不失配。 */
+  const rotatePivotRef = useRef<RotatePivotChoice | null>(null);
   const themeMode = useThemeStore((s) => s.mode);
   /** 拖拽悬停在画布上：落点高亮（拖进草稿时让学生看见「松手会放这里」） */
   const [dropHover, setDropHover] = useState(false);
@@ -971,6 +987,43 @@ export function DraftWhiteboard({
     return { w: c?.clientWidth ?? 0, h: c?.clientHeight ?? 0 };
   };
 
+  /** 选中笔迹 + 选中贴图（旋转后取旋转包围盒）的并集包围盒；旋转手柄定位/命中用 */
+  const selectionBounds = (): { x0: number; y0: number; x1: number; y1: number } | null => {
+    let out = selectedStrokesRef.current.size ? unionStrokeBounds(selectedStrokesRef.current) : null;
+    for (const im of imagesRef.current) {
+      if (!selectedImageIdsRef.current.has(im.id)) continue;
+      const b = imageBounds(im);
+      if (!out) out = { ...b };
+      else {
+        out.x0 = Math.min(out.x0, b.x0);
+        out.y0 = Math.min(out.y0, b.y0);
+        out.x1 = Math.max(out.x1, b.x1);
+        out.y1 = Math.max(out.y1, b.y1);
+      }
+    }
+    return out;
+  };
+
+  /** 单选一个可旋转对象（单条笔迹 / 单张贴图）时的旋转中心候选点；多选返回 null */
+  const selectionPivots = ():
+    | { kind: 'stroke'; stroke: Stroke; pivots: ShapePivots }
+    | { kind: 'image'; id: string; pivots: ShapePivots }
+    | null => {
+    const strokes = selectedStrokesRef.current;
+    const imageIds = selectedImageIdsRef.current;
+    if (imageIds.size === 0 && strokes.size === 1) {
+      const [only] = strokes;
+      const pivots = strokePivots(only.points);
+      return pivots ? { kind: 'stroke', stroke: only, pivots } : null;
+    }
+    if (strokes.size === 0 && imageIds.size === 1) {
+      const [id] = imageIds;
+      const im = imagesRef.current.find((v) => v.id === id);
+      return im ? { kind: 'image', id, pivots: imagePivots(im) } : null;
+    }
+    return null;
+  };
+
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
@@ -1008,15 +1061,17 @@ export function DraftWhiteboard({
     }
     if (toolRef.current === 'select') {
       const g = selectGestureRef.current;
-      const selB = selectedStrokesRef.current.size ? unionStrokeBounds(selectedStrokesRef.current) : null;
-      // 单选的直线/矩形/三角形给出候选中心点；选了哪个点记在 ref 里（换笔迹自动失配 → 退回形状默认中心）
-      const only = singleSelectedStroke(selectedStrokesRef.current);
-      const shapePivots = only ? strokePivots(only.points) : null;
+      const selB = selectionBounds();
+      // 单选的直线/矩形/三角形/贴图给出候选中心点；选了哪个点记在 ref 里（换对象自动失配 → 退回默认中心）
+      const selP = selectionPivots();
       const choice = rotatePivotRef.current;
-      const activePivot = only && choice && choice.stroke === only
-        ? { x: choice.x, y: choice.y }
-        : shapePivots?.defaultCenter
-          ?? (selB ? { x: (selB.x0 + selB.x1) / 2, y: (selB.y0 + selB.y1) / 2 } : null);
+      const chosen = selP && choice && (
+        (selP.kind === 'stroke' && choice.kind === 'stroke' && choice.stroke === selP.stroke)
+        || (selP.kind === 'image' && choice.kind === 'image' && choice.id === selP.id)
+      ) ? { x: choice.x, y: choice.y } : null;
+      const activePivot = chosen
+        ?? selP?.pivots.defaultCenter
+        ?? (selB ? { x: (selB.x0 + selB.x1) / 2, y: (selB.y0 + selB.y1) / 2 } : null);
       const selectedTextBounds = Array.from(selectedTextIdsRef.current)
         .map((id) => {
           const t = textsRef.current.find((v) => v.id === id);
@@ -1037,7 +1092,7 @@ export function DraftWhiteboard({
                   : canvas.clientHeight,
               }),
               deg: g && g.kind === 'rotate' ? (g.total * 180) / Math.PI : null,
-              pivots: shapePivots?.candidates ?? null,
+              pivots: selP?.pivots.candidates ?? null,
               activePivot,
             }
           : null,
@@ -1707,7 +1762,7 @@ export function DraftWhiteboard({
     }
     for (let i = imagesRef.current.length - 1; i >= 0; i--) {
       const im = imagesRef.current[i];
-      if (x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h) return { imageId: im.id };
+      if (pointInImage(im, x, y)) return { imageId: im.id };
     }
     return null;
   };
@@ -1721,7 +1776,8 @@ export function DraftWhiteboard({
     }
     for (const im of imagesRef.current) {
       if (!selectedImageIdsRef.current.has(im.id)) continue;
-      if (x >= im.x - 4 && x <= im.x + im.w + 4 && y >= im.y - 4 && y <= im.y + im.h + 4) return true;
+      const b = imageBounds(im);
+      if (x >= b.x0 - 4 && x <= b.x1 + 4 && y >= b.y0 - 4 && y <= b.y1 + 4) return true;
     }
     for (const t of textsRef.current) {
       if (!selectedTextIdsRef.current.has(t.id)) continue;
@@ -1731,13 +1787,18 @@ export function DraftWhiteboard({
     return false;
   };
 
-  /** 起手旋转：先克隆选中笔迹（写时复制），再改克隆——历史快照里的旧对象必须保持不变 */
+  /** 起手旋转：先克隆选中笔迹（写时复制），再改克隆——历史快照里的旧对象必须保持不变；
+   *  贴图不原地改，每帧从起手快照生成新对象（updateImages 落 store），历史里的旧对象同样不动。 */
   const startRotate = (x: number, y: number, b: { x0: number; y0: number; x1: number; y1: number }) => {
-    // 中心点：单选一条笔迹且点选过候选点就用它；否则用形状自己的默认中心（三角形是重心，不是包围盒中心）
-    const only = singleSelectedStroke(selectedStrokesRef.current);
+    // 中心点：单选一条笔迹/一张贴图且点选过候选点就用它；否则用形状/贴图自己的默认中心
+    // （三角形是重心、贴图是中心，不是选区包围盒中心）
+    const selP = selectionPivots();
     const choice = rotatePivotRef.current;
-    const chosen = only && choice && choice.stroke === only ? { x: choice.x, y: choice.y } : null;
-    const fallback = only ? strokePivots(only.points)?.defaultCenter : null;
+    const chosen = selP && choice && (
+      (selP.kind === 'stroke' && choice.kind === 'stroke' && choice.stroke === selP.stroke)
+      || (selP.kind === 'image' && choice.kind === 'image' && choice.id === selP.id)
+    ) ? { x: choice.x, y: choice.y } : null;
+    const fallback = selP?.pivots.defaultCenter ?? null;
     const cx = chosen ? chosen.x : fallback ? fallback.x : (b.x0 + b.x1) / 2;
     const cy = chosen ? chosen.y : fallback ? fallback.y : (b.y0 + b.y1) / 2;
     const cloneOf = new Map<Stroke, Stroke>();
@@ -1754,19 +1815,26 @@ export function DraftWhiteboard({
     }
     strokesRef.current = strokesRef.current.map((s) => cloneOf.get(s) ?? s);
     // 克隆把对象换了：中心点选择要改挂到克隆上，否则转一次就退回默认中心
-    if (only && chosen) {
-      const clone = cloneOf.get(only);
-      rotatePivotRef.current = clone ? { stroke: clone, x: chosen.x, y: chosen.y } : null;
+    if (selP?.kind === 'stroke' && chosen) {
+      const clone = cloneOf.get(selP.stroke);
+      rotatePivotRef.current = clone ? { kind: 'stroke', stroke: clone, x: chosen.x, y: chosen.y } : null;
     }
-    setSelection(new Set(items.map((it) => it.stroke)), new Set(selectedImageIdsRef.current), new Set());
-    selectGestureRef.current = { kind: 'rotate', cx, cy, a0: angleAt(cx, cy, x, y), total: 0, items };
+    const origImages = new Map(
+      imagesRef.current
+        .filter((im) => selectedImageIdsRef.current.has(im.id))
+        .map((im) => [im.id, im] as const),
+    );
+    setSelection(new Set(items.map((it) => it.stroke)), new Set(origImages.keys()), new Set());
+    selectGestureRef.current = {
+      kind: 'rotate', cx, cy, a0: angleAt(cx, cy, x, y), total: 0, items, origImages,
+    };
     const canvas = canvasRef.current;
     if (canvas) canvas.style.cursor = 'grabbing';
   };
 
   const selectDown = (x: number, y: number, shiftKey: boolean) => {
     // 旋转手柄的命中优先于元素命中：手柄常常压在选择框外/贴图上方，否则会变成拖走底下那条笔画
-    const selBounds = selectedStrokesRef.current.size ? unionStrokeBounds(selectedStrokesRef.current) : null;
+    const selBounds = selectionBounds();
     if (selBounds && selectedTextIdsRef.current.size === 0 && hitRotateHandle(selBounds, x, y, boardSize())) {
       startRotate(x, y, selBounds);
       return;
@@ -1809,11 +1877,13 @@ export function DraftWhiteboard({
     if (cloneOf.size) {
       strokesRef.current = strokesRef.current.map((s) => cloneOf.get(s) ?? s);
       selectedStrokesRef.current = new Set(cloneOf.values());
-      // 中心点选择跟着克隆搬，移动之后还绕原来那个点转
+      // 中心点选择跟着克隆搬，移动之后还绕原来那个点转（贴图按 id 记，旋转生成新对象也不失配）
       const pivotChoice = rotatePivotRef.current;
-      const pivotClone = pivotChoice ? cloneOf.get(pivotChoice.stroke) : undefined;
-      if (pivotChoice && pivotClone) {
-        rotatePivotRef.current = { stroke: pivotClone, x: pivotChoice.x, y: pivotChoice.y };
+      if (pivotChoice?.kind === 'stroke') {
+        const pivotClone = cloneOf.get(pivotChoice.stroke);
+        if (pivotClone) {
+          rotatePivotRef.current = { kind: 'stroke', stroke: pivotClone, x: pivotChoice.x, y: pivotChoice.y };
+        }
       }
     }
     const canvas = canvasRef.current;
@@ -1831,10 +1901,10 @@ export function DraftWhiteboard({
         .map((t) => [t.id, { x: t.x, y: t.y }] as const),
     );
     const hitTextId = hit && 'textId' in hit ? hit.textId : null;
-    // 中心候选点压在图形上：按下时先记下「可能是在点中心」，
+    // 中心候选点压在图形/贴图上：按下时先记下「可能是在点中心」，
     // 抬手时按有没有位移分流——点一下换中心，拖动照常移动（否则中点那 32px 会吃掉“抓住图形拖走”）
-    const only = singleSelectedStroke(selectedStrokesRef.current);
-    const candidates = only ? strokePivots(only.points)?.candidates ?? null : null;
+    const selP = selectionPivots();
+    const candidates = selP?.pivots.candidates ?? null;
     const picked = candidates ? nearestPivot(candidates, x, y, PIVOT_HIT) : null;
     const pivotPick = picked ? { x: picked.x, y: picked.y } : null;
     // blankInside：按在「选中包围盒内的空白」上。拖动照旧移动整块选区（抓取区），
@@ -1852,9 +1922,8 @@ export function DraftWhiteboard({
     if (!g) {
       // 悬停：落在中心候选点/选中包围盒/旋转手柄上给抓取提示（直接改 DOM 不走 React，避免逐帧重渲染）
       if (canvas) {
-        const b = selectedStrokesRef.current.size ? unionStrokeBounds(selectedStrokesRef.current) : null;
-        const only = singleSelectedStroke(selectedStrokesRef.current);
-        const candidates = only ? strokePivots(only.points)?.candidates ?? null : null;
+        const b = selectionBounds();
+        const candidates = selectionPivots()?.pivots.candidates ?? null;
         if (candidates && nearestPivot(candidates, x, y, PIVOT_HIT)) canvas.style.cursor = 'pointer';
         else canvas.style.cursor = (b && hitRotateHandle(b, x, y, boardSize())) || insideSelectionBounds(x, y) ? 'grab' : 'default';
       }
@@ -1886,6 +1955,13 @@ export function DraftWhiteboard({
           it.stroke.center.y = g.cy + dx * sin + dy * cos;
         }
       }
+      if (g.origImages.size) {
+        const orig = g.origImages;
+        updateImages((prev) => prev.map((im) => {
+          const o = orig.get(im.id);
+          return o ? rotateImageAround(o, g.cx, g.cy, total) : im;
+        }));
+      }
       redraw();
       return;
     }
@@ -1901,9 +1977,12 @@ export function DraftWhiteboard({
       for (const p of s.points) { p.x += dx; p.y += dy; }
       if (s.center) { s.center.x += dx; s.center.y += dy; }
     }
-    // 旋转中心是空间点，得跟着图形一起平移，否则移动后中心落在旧位置
+    // 旋转中心是空间点，得跟着图形/贴图一起平移，否则移动后中心落在旧位置
     const pivotChoice = rotatePivotRef.current;
-    if (pivotChoice && selectedStrokesRef.current.has(pivotChoice.stroke)) {
+    if (pivotChoice?.kind === 'stroke' && selectedStrokesRef.current.has(pivotChoice.stroke)) {
+      pivotChoice.x += dx;
+      pivotChoice.y += dy;
+    } else if (pivotChoice?.kind === 'image' && selectedImageIdsRef.current.has(pivotChoice.id)) {
       pivotChoice.x += dx;
       pivotChoice.y += dy;
     }
@@ -1943,7 +2022,8 @@ export function DraftWhiteboard({
     }
     const imageIds = new Set<string>();
     for (const im of imagesRef.current) {
-      if (im.x <= x1 && im.x + im.w >= x0 && im.y <= y1 && im.y + im.h >= y0) imageIds.add(im.id);
+      const b = imageBounds(im);
+      if (b.x0 <= x1 && b.x1 >= x0 && b.y0 <= y1 && b.y1 >= y0) imageIds.add(im.id);
     }
     const textIds = new Set<string>();
     for (const t of textsRef.current) {
@@ -1958,10 +2038,13 @@ export function DraftWhiteboard({
     if (!g) return;
     selectGestureRef.current = null;
     if (g.kind === 'rotate') {
-      // 微小角度（< 0.5°）是按下时的抖动，不算一次旋转：不落盘、不记历史（否则撤销栈被空步挤占）
+      // 微小角度（< 0.5°）是按下时的抖动，不算一次旋转：不落盘、不记历史（否则撤销栈被空步挤占）；
+      // 贴图逐帧落过盘，这里把起手快照写回
       if (Math.abs(g.total) >= MIN_ROTATE_ANGLE) {
         if (persist) setDraft(questionId, strokesRef.current);
         pushHistory();
+      } else if (g.origImages.size) {
+        updateImages((prev) => prev.map((im) => g.origImages.get(im.id) ?? im));
       }
       const canvas = canvasRef.current;
       if (canvas) canvas.style.cursor = 'default';
@@ -1982,8 +2065,12 @@ export function DraftWhiteboard({
       }
       // 没位移又按在中心候选点上：这次手势是「选旋转中心」，不落盘、不记历史
       if (!g.moved && g.pivotPick) {
-        const only = singleSelectedStroke(selectedStrokesRef.current);
-        if (only) rotatePivotRef.current = { stroke: only, x: g.pivotPick.x, y: g.pivotPick.y };
+        const selP = selectionPivots();
+        if (selP?.kind === 'stroke') {
+          rotatePivotRef.current = { kind: 'stroke', stroke: selP.stroke, x: g.pivotPick.x, y: g.pivotPick.y };
+        } else if (selP?.kind === 'image') {
+          rotatePivotRef.current = { kind: 'image', id: selP.id, x: g.pivotPick.x, y: g.pivotPick.y };
+        }
         redraw();
         const canvas = canvasRef.current;
         if (canvas) canvas.style.cursor = 'pointer';
@@ -2035,6 +2122,8 @@ export function DraftWhiteboard({
       if (Math.abs(g.total) >= MIN_ROTATE_ANGLE) {
         if (persist) setDraft(questionId, strokesRef.current);
         pushHistory();
+      } else if (g.origImages.size) {
+        updateImages((prev) => prev.map((im) => g.origImages.get(im.id) ?? im));
       }
       redraw();
       return;
@@ -2045,6 +2134,17 @@ export function DraftWhiteboard({
       // 同上：抬手（此处是最后一帧位置）净位移不足时是空步，不记历史
       if (Math.hypot(g.lastX - g.startX, g.lastY - g.startY) >= MIN_MOVE_PX) pushHistory();
     }
+    redraw();
+  };
+
+  /** 点按贴图角点控制点（未拖动）：把它选为该贴图的旋转中心（仅单张选中图可改中心） */
+  const pickImageCorner = (id: string, corner: ImageCorner) => {
+    const selP = selectionPivots();
+    if (selP?.kind !== 'image' || selP.id !== id) return;
+    const im = imagesRef.current.find((v) => v.id === id);
+    if (!im) return;
+    const p = imageCorner(im, corner);
+    rotatePivotRef.current = { kind: 'image', id, x: p.x, y: p.y };
     redraw();
   };
 
@@ -2133,7 +2233,7 @@ export function DraftWhiteboard({
         for (const s of strokesRef.current) {
           for (const pt of s.points) bottom = Math.max(bottom, pt.y + s.size / 2);
         }
-        for (const im of imagesRef.current) bottom = Math.max(bottom, im.y + im.h);
+        for (const im of imagesRef.current) bottom = Math.max(bottom, imageBounds(im).y1);
         for (const t of textsRef.current) {
           const el = textElsRef.current.get(t.id);
           bottom = Math.max(bottom, t.y + (el?.offsetHeight || DEFAULT_TEXT_HEIGHT));
@@ -2226,7 +2326,7 @@ export function DraftWhiteboard({
       for (const s of strokesRef.current) {
         for (const pt of s.points) bottom = Math.max(bottom, pt.y + s.size / 2);
       }
-      for (const im of imagesRef.current) bottom = Math.max(bottom, im.y + im.h);
+      for (const im of imagesRef.current) bottom = Math.max(bottom, imageBounds(im).y1);
       for (const t of textsRef.current) bottom = Math.max(bottom, t.y + DEFAULT_TEXT_HEIGHT);
       if (bottom > 0) ensurePaperExtent(bottom);
     }
@@ -2879,7 +2979,7 @@ export function DraftWhiteboard({
         {scrollMode === 'scroll-y' ? (
           <div ref={wrapRef} className="absolute inset-0 overflow-y-auto overflow-x-hidden">
             <div ref={boardRef} className="relative" style={{ width: '100%' }}>
-              <DraftImageLayer key={questionId} images={images} onImagesChange={updateImages} selectedIds={selectedImageIds} handlesEnabled={tool === 'select'} onCommit={pushHistory} onGestureChange={(active) => { imageResizeRef.current = active; }} />
+              <DraftImageLayer key={questionId} images={images} onImagesChange={updateImages} selectedIds={selectedImageIds} handlesEnabled={tool === 'select'} onCommit={pushHistory} onGestureChange={(active) => { imageResizeRef.current = active; }} onCornerPick={pickImageCorner} />
               <DraftTextLayer texts={texts} hiddenId={editing?.id ?? null} onEl={registerTextEl} />
               {canvasEl}
               {editing && (
@@ -2897,7 +2997,7 @@ export function DraftWhiteboard({
           </div>
         ) : (
           <div ref={wrapRef} className="absolute inset-0">
-            <DraftImageLayer key={questionId} images={images} onImagesChange={updateImages} selectedIds={selectedImageIds} handlesEnabled={tool === 'select'} onCommit={pushHistory} onGestureChange={(active) => { imageResizeRef.current = active; }} />
+            <DraftImageLayer key={questionId} images={images} onImagesChange={updateImages} selectedIds={selectedImageIds} handlesEnabled={tool === 'select'} onCommit={pushHistory} onGestureChange={(active) => { imageResizeRef.current = active; }} onCornerPick={pickImageCorner} />
             <DraftTextLayer texts={texts} hiddenId={editing?.id ?? null} onEl={registerTextEl} />
             {canvasEl}
             {editing && (

@@ -906,6 +906,46 @@ describe('草稿白板：旋转', () => {
     expect(b.y0).toBeCloseTo(100, 0);
     expect(b.y1).toBeCloseTo(200, 0);
   });
+
+  it('贴图默认绕中心转 90°：angle 变化，撤销复原', () => {
+    setDraftImages('q1', [{ id: 'i1', src: '/assets/x.png', x: 100, y: 100, w: 200, h: 100 }]);
+    const { container, canvas } = setup();
+    pickTool(container, '选中');
+    // 点选贴图：中心 (200,150)；包围盒 x100..300 / y100..200 → 旋转手柄 (200,74)
+    fireEvent.pointerDown(canvas, { pointerId: 31, pointerType: 'mouse', button: 0, clientX: 200, clientY: 150 });
+    fireEvent.pointerUp(canvas, { pointerId: 31, pointerType: 'mouse', clientX: 200, clientY: 150 });
+
+    dragHandleAround({ x: 200, y: 150 }, { x: 200, y: 74 }, canvas, 32);
+
+    const im = getDraftImages('q1')[0];
+    expect(im.angle).toBeCloseTo(Math.PI / 2, 3);
+    expect(im.x + im.w / 2).toBeCloseTo(200, 3);
+    expect(im.y + im.h / 2).toBeCloseTo(150, 3);
+
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraftImages('q1')[0].angle ?? 0).toBe(0);
+  });
+
+  it('贴图可点选左上角当旋转中心：绕该角转 90°，该角不动', () => {
+    setDraftImages('q1', [{ id: 'i1', src: '/assets/x.png', x: 100, y: 100, w: 200, h: 100 }]);
+    const { container, canvas } = setup();
+    pickTool(container, '选中');
+    fireEvent.pointerDown(canvas, { pointerId: 33, pointerType: 'mouse', button: 0, clientX: 200, clientY: 150 });
+    fireEvent.pointerUp(canvas, { pointerId: 33, pointerType: 'mouse', clientX: 200, clientY: 150 });
+
+    // 点按左上角缩放控制点（不拖动）→ 选它当旋转中心
+    const nw = container.querySelector('[data-corner="nw"]')!;
+    fireEvent.pointerDown(nw, { pointerId: 34, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(nw, { pointerId: 34, pointerType: 'mouse', clientX: 100, clientY: 100 });
+
+    dragHandleAround({ x: 100, y: 100 }, { x: 200, y: 74 }, canvas, 35);
+
+    const im = getDraftImages('q1')[0];
+    expect(im.angle).toBeCloseTo(Math.PI / 2, 3);
+    // 原中心 (200,150) 绕左上角 (100,100) 转 +90° → (50,200)
+    expect(im.x + im.w / 2).toBeCloseTo(50, 3);
+    expect(im.y + im.h / 2).toBeCloseTo(200, 3);
+  });
 });
 
 describe('草稿白板：复制粘贴选中图形', () => {
