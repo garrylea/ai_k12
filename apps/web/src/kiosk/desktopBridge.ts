@@ -1,11 +1,19 @@
 import { endStudentLearningSession } from '@/services/api';
 import { clearPersistedSession, readPersistedSession } from './learningLock';
 
+export type DesktopCaptureResult =
+  | { ok: true; dataUrl: string; width: number; height: number }
+  | { ok: false; code: 'permission-denied' | 'empty' | 'forbidden' | 'too-large' | 'error'; message?: string };
+
 /** preload 经 `contextBridge` 暴露的接口（见 `apps/desktop/preload.js`）。 */
 export interface K12DesktopBridge {
   /** 驱动主进程进/出 kiosk。渲染层是唯一发起方。**语义是「学生模式」，与锁定窗口无关**。 */
   setStudentMode: (on: boolean) => void;
   isDesktop: true;
+  /** 截图窄接口（2026-12-19）：主进程校验 sender+origin，取当前显示器 PNG。 */
+  captureScreen?: () => Promise<DesktopCaptureResult>;
+  /** 截图窄接口：只接受 PNG data URL，主进程校验后写入系统剪贴板。 */
+  writeClipboardImage?: (dataUrl: string) => Promise<{ ok: boolean }>;
 }
 
 declare global {
