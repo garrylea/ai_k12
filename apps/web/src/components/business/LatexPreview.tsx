@@ -8,7 +8,9 @@ import {
 } from '@/components/markdown';
 import type { PreviewScrollSync } from './preview-scroll-sync';
 
-/** CJK 字符（含全角标点 / 全角符号）——必须留在数学模式外，KaTeX 无法渲染中文 */
+/** CJK 字符（含全角标点 / 全角符号）——普通正文不能留在数学模式里（整句中文会被当公式）；
+ *  例外是紧跟在 `_` / `^` 后的汉字（`U_额`）：那是上下标本身，KaTeX 会用 cjk_fallback 正常渲染，
+ *  见 mathCjkIndices。 */
 const CJK_CHAR = /[一-鿿　-〿＀-￯]/;
 /** 连续 CJK 段（带捕获组，split 后保留分隔段） */
 const CJK_RUN = /([一-鿿　-〿＀-￯]+)/;
@@ -31,6 +33,60 @@ const HTML_TAG_START = /^<\/?[a-zA-Z!]/;
 const TEXT_MACRO_RE = /\\(?:text|mathrm|textbf|textit|operatorname)\s*\{[^{}]*\}/g;
 /** CJK 汉字（不含全角标点）：用来判断「公式段里混入了正文」 */
 const CJK_HAN = /[\u4e00-\u9fff]/;
+/** 上下标的底数：`U_额` 的 U、`x^额` 的 x、`\vec{F}_额` 的 }、`(x)_额` 的 ) */
+const MATH_BASE_CHAR = /[A-Za-z0-9})'\]]/;
+
+/**
+ * 找出「属于公式的汉字」的字符下标：`_` / `^` 后的单个汉字（TeX 只取一个 token）
+ * 或花括号分组内的汉字（`U_{额定}`）。这些汉字不能被 CJK 边界切开——否则 `U_额`
+ * 会被切成 `$U_$额`（不完整下标，KaTeX 报错），而且 `$U_额$` 也会被 dollarsMisaligned
+ * 误判成「公式里混入正文」。
+ * 无底数的 `_额` / `变量_额` 不算公式（避免把 Markdown 强调或普通文本误包成 $）。
+ */
+function mathCjkIndices(text: string): Set<number> {
+  const indices = new Set<number>();
+  for (let i = 0; i < text.length; i++) {
+    const op = text[i];
+    if (op !== '_' && op !== '^') continue;
+    // 奇数个反斜杠 = 已转义的 \_，不是下标
+    let bs = 0;
+    for (let k = i - 1; k >= 0 && text[k] === '\\'; k--) bs++;
+    if (bs % 2 === 1) continue;
+    if (i === 0 || !MATH_BASE_CHAR.test(text[i - 1])) continue;
+    let j = i + 1;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    if (j >= text.length) continue;
+    if (text[j] === '{') {
+      let depth = 0;
+      let k = j;
+      for (; k < text.length; k++) {
+        if (text[k] === '{') depth++;
+        else if (text[k] === '}') {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      if (depth !== 0) continue; // 花括号未闭合（正在输入），不认作公式
+      for (let m = j + 1; m < k; m++) {
+        if (CJK_HAN.test(text[m])) indices.add(m);
+      }
+    } else if (CJK_HAN.test(text[j])) {
+      indices.add(j);
+    }
+  }
+  return indices;
+}
+
+/** 去掉公式上下标里的汉字，供「公式段混入正文」判定（剩下的汉字才算正文）。 */
+function stripMathCjk(text: string): string {
+  const indices = mathCjkIndices(text);
+  if (indices.size === 0) return text;
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    if (!indices.has(i)) out += text[i];
+  }
+  return out;
+}
 /** 行内 LaTeX 命令（用于识别「正文段里漏了 $」） */
 const LATEX_CMD_RE = /\\[a-zA-Z]+/;
 /** 双 $ 显示公式块（`$$…$$`，可跨行） */
@@ -53,7 +109,8 @@ function shouldWrap(core: string): boolean {
   if (MD_INLINE.test(core) || MD_EMPHASIS.test(core)) return false;
   if (/\\[a-zA-Z]/.test(core)) return true; // LaTeX 命令优先（\frac 里的 frac 不算英文单词）
   if (WORD_RUN.test(core)) return false;
-  if (!/[A-Za-z0-9\\]/.test(core)) return false; // 纯符号段（单独的 * - / =）是标点不是公式
+  // 占位符（\text{…} / 上下标汉字）不是正文里的字母数字，不能用来证明「这是数学段」
+  if (!/[A-Za-z0-9\\]/.test(core.replace(/\uE000\d+\uE001/g, ''))) return false;
   return LATEX_TRIGGER.test(core);
 }
 
@@ -75,12 +132,23 @@ function wrapSegments(text: string): string {
 function wrapBareLine(line: string): string {
   // `\text{中文}` 先换成占位符：内部 CJK 不能让 wrapSegments 当成切段边界
   const macros: string[] = [];
-  const masked = line.replace(TEXT_MACRO_RE, (m) => {
+  const maskMacro = (m: string) => {
     macros.push(m);
     return `\uE000${macros.length - 1}\uE001`;
-  });
+  };
+  let masked = line.replace(TEXT_MACRO_RE, maskMacro);
   const restore = (s: string) =>
     s.replace(/\uE000(\d+)\uE001/g, (_m, i: string) => macros[Number(i)]);
+
+  // 上下标里的汉字（U_额 / U_{额定}）属于公式本身，同样不能当 CJK 切段边界
+  const mathCjk = mathCjkIndices(masked);
+  if (mathCjk.size > 0) {
+    let out = '';
+    for (let i = 0; i < masked.length; i++) {
+      out += mathCjk.has(i) ? maskMacro(masked[i]) : masked[i];
+    }
+    masked = out;
+  }
 
   // 表格行：按 | 拆成单元格分别判定，竖线原样保留
   //（整行一起判定会把 | 和单元格内容全包进一个公式，表格垮掉）
@@ -151,7 +219,7 @@ function dollarsMisaligned(text: string): boolean {
   if (parts.length < 3) return false;
   return parts.some((part, i) =>
     i % 2 === 1
-      ? CJK_HAN.test(part.replace(TEXT_MACRO_RE, ''))
+      ? CJK_HAN.test(stripMathCjk(part).replace(TEXT_MACRO_RE, ''))
       : LATEX_CMD_RE.test(part),
   );
 }

@@ -16,6 +16,7 @@ import {
   markdownRemarkPluginsWithBreaks,
   markdownRehypePlugins,
   markdownComponents,
+  preprocessMarkdown,
 } from '@/components/markdown';
 
 afterEach(() => cleanup());
@@ -38,6 +39,30 @@ const renderPreview = (s: string) =>
       components={markdownComponents}
     >
       {autoWrapMath(s)}
+    </ReactMarkdown>,
+  );
+
+/** 学生作答/编辑框预览的真实链路：autoWrapMath → preprocessMarkdown → ReactMarkdown。 */
+const renderAnswerBare = (s: string) =>
+  renderToStaticMarkup(
+    <ReactMarkdown
+      remarkPlugins={markdownRemarkPluginsWithBreaks}
+      rehypePlugins={markdownRehypePlugins}
+      components={markdownComponents}
+    >
+      {preprocessMarkdown(autoWrapMath(s))}
+    </ReactMarkdown>,
+  );
+
+/** 练习记录/考试结果页「正确答案 / 思路 / 解析」的真实链路：normalizeAnswerMath → preprocessMarkdown。 */
+const renderAnswerStored = (s: string) =>
+  renderToStaticMarkup(
+    <ReactMarkdown
+      remarkPlugins={markdownRemarkPluginsWithBreaks}
+      rehypePlugins={markdownRehypePlugins}
+      components={markdownComponents}
+    >
+      {preprocessMarkdown(normalizeAnswerMath(s))}
     </ReactMarkdown>,
   );
 
@@ -84,6 +109,26 @@ describe('autoWrapMath 补 $ 判定', () => {
     expect(normalizeAnswerMath('证明 $AB=AC 因为 \\angle B$ 相等')).toBe('证明 $AB=AC$ 因为 $\\angle B$ 相等');
     // 4) 一条 $ 都没有的裸 LaTeX
     expect(normalizeAnswerMath('OE=\\sqrt{41}')).toBe('$OE=\\sqrt{41}$');
+  });
+
+  it('normalizeAnswerMath：$…$ 里的上下标汉字不算「公式混入正文」，不改写', () => {
+    expect(normalizeAnswerMath('$U_额$')).toBe('$U_额$');
+    expect(normalizeAnswerMath('$U_{额定}$')).toBe('$U_{额定}$');
+    expect(normalizeAnswerMath('$I_额=U_额/R_额$')).toBe('$I_额=U_额/R_额$');
+    expect(normalizeAnswerMath('$U_额$和$I_额$')).toBe('$U_额$和$I_额$');
+    expect(normalizeAnswerMath('$U_{\\text{额}}$')).toBe('$U_{\\text{额}}$');
+  });
+
+  it('normalizeAnswerMath：公式段里仍有正文汉字（不是上下标）时照旧拆 $ 重补', () => {
+    expect(normalizeAnswerMath('$U_额 和 x=1$')).toBe('$U_额$ 和 $x=1$');
+    expect(normalizeAnswerMath('证明 $AB=AC 因为 \\angle B$ 相等')).toBe(
+      '证明 $AB=AC$ 因为 $\\angle B$ 相等',
+    );
+  });
+
+  it('normalizeAnswerMath：裸写的汉字上下标补 $ 后完整', () => {
+    expect(normalizeAnswerMath('U_额')).toBe('$U_额$');
+    expect(normalizeAnswerMath('U_{额定}=3')).toBe('$U_{额定}=3$');
   });
 
   it('标准 LaTeX 定界 \\[…\\] / \\(…\\) 原样保留（preprocessMarkdown 会统一转成 $ 系）', () => {
@@ -166,6 +211,53 @@ describe('autoWrapMath 补 $ 判定', () => {
     expect(autoWrapMath('*')).toBe('*');
     expect(autoWrapMath('/')).toBe('/');
   });
+
+  // ── 汉字上下标（U_额 是额定电压，物理题库常见）──
+  it('_ / ^ 后的汉字属于公式：整段包 $，不被 CJK 边界切开', () => {
+    expect(autoWrapMath('U_额')).toBe('$U_额$');
+    expect(autoWrapMath('I_额')).toBe('$I_额$');
+    expect(autoWrapMath('U^额')).toBe('$U^额$');
+    expect(autoWrapMath('U_额^2')).toBe('$U_额^2$');
+    expect(autoWrapMath('I_额=U_额/R_额')).toBe('$I_额=U_额/R_额$');
+    expect(autoWrapMath('\\vec{F}_额')).toBe('$\\vec{F}_额$');
+  });
+
+  it('上下标花括号分组里的汉字同样属于公式', () => {
+    expect(autoWrapMath('U_{额}')).toBe('$U_{额}$');
+    expect(autoWrapMath('U_{额定}')).toBe('$U_{额定}$');
+    expect(autoWrapMath('U_{额+1}')).toBe('$U_{额+1}$');
+  });
+
+  it('公式之外的 CJK 仍是切段边界（连词 / 逗号 / 句号 / 句首句尾）', () => {
+    expect(autoWrapMath('U_额和I_额')).toBe('$U_额$和$I_额$');
+    expect(autoWrapMath('当U_额>0时')).toBe('当$U_额>0$时');
+    expect(autoWrapMath('U_额，I_额')).toBe('$U_额$，$I_额$');
+    expect(autoWrapMath('U_额。')).toBe('$U_额$。');
+    expect(autoWrapMath('U_额 和 I_额')).toBe('$U_额$ 和 $I_额$');
+    expect(autoWrapMath('U_额+1 且 I_额>0')).toBe('$U_额+1$ 且 $I_额>0$');
+    expect(autoWrapMath('因为U_额=3所以')).toBe('因为$U_额=3$所以');
+  });
+
+  it('Markdown 结构行里的汉字上下标同样生效（表格 / 列表 / 标题）', () => {
+    expect(autoWrapMath('| U_额 | 3 |')).toBe('| $U_额$ | 3 |');
+    expect(autoWrapMath('- U_额')).toBe('- $U_额$');
+    expect(autoWrapMath('## U_额')).toBe('## $U_额$');
+  });
+
+  it('无底数的 _额 / 中文后的 变量_额 / 无 ASCII 底数的括号不被误包成公式', () => {
+    expect(autoWrapMath('_额')).toBe('_额');
+    expect(autoWrapMath('_额_')).toBe('_额_');
+    expect(autoWrapMath('变量_额')).toBe('变量_额');
+    expect(autoWrapMath('(甲)_额')).toBe('(甲)_额'); // 括号不是公式底数，占位符也不能冒充字母数字
+  });
+
+  it('与既有 CJK 切段 / \\text 保护 / 显式 $…$ 互不影响', () => {
+    expect(autoWrapMath('因为 x^2 所以')).toBe('因为 $x^2$ 所以');
+    expect(autoWrapMath('因为a+b=1所以')).toBe('因为$a+b=1$所以');
+    expect(autoWrapMath('x^2和y^2')).toBe('$x^2$和$y^2$');
+    expect(autoWrapMath('U_{\\text{额}}')).toBe('$U_{\\text{额}}$');
+    expect(autoWrapMath('$U_额$')).toBe('$U_额$');
+  });
 });
 
 describe('autoWrapMath 渲染结果', () => {
@@ -229,6 +321,109 @@ describe('autoWrapMath 渲染结果', () => {
     expect(table).toContain('<table');
     expect(table).toContain('<td');
     expect(katexCount(table)).toBe(0);
+  });
+});
+
+describe('CJK 上下标渲染结果（真实 preprocessMarkdown 链路）', () => {
+  it('U_额 与 $U_额$ / 入库裸写 U_额 渲染结果完全一致，无 katex-error', () => {
+    const bare = renderAnswerBare('U_额');
+    const explicit = renderAnswerBare('$U_额$');
+    const stored = renderAnswerStored('$U_额$');
+    const storedBare = renderAnswerStored('U_额');
+    expect(bare).toBe(explicit);
+    expect(bare).toBe(stored);
+    expect(bare).toBe(storedBare);
+    expect(bare).not.toContain('katex-error');
+    expect(katexCount(bare)).toBe(1);
+    expect(bare).toContain('额');
+  });
+
+  it('常见物理写法（多变量 / 上下标分组 / 上标 / 宏底数）都渲染为公式且无报错', () => {
+    for (const s of [
+      'I_额=U_额/R_额',
+      'U_{额定}',
+      'U_{额+1}',
+      'U_额^2',
+      'U^额',
+      '\\vec{F}_额',
+      '因为U_额=3所以',
+    ]) {
+      const html = renderAnswerBare(s);
+      expect(html, s).not.toContain('katex-error');
+      expect(katexCount(html), s).toBe(1);
+    }
+  });
+
+  it('公式外的中文仍按正文：U_额和I_额 渲染两个公式 + 汉字「和」', () => {
+    const html = renderAnswerBare('U_额和I_额');
+    expect(katexCount(html)).toBe(2);
+    expect(html).not.toContain('katex-error');
+    expect(html).toContain('和');
+  });
+
+  it('练习记录 / 结果页存储字段：$U_额$ 经 normalizeAnswerMath 后不被改坏', () => {
+    for (const s of ['$U_额$', '$U_{额定}$', '$I_额=U_额/R_额$', '$U_额$和$I_额$']) {
+      const html = renderAnswerStored(s);
+      expect(html, s).not.toContain('katex-error');
+    }
+    expect(katexCount(renderAnswerStored('$U_额$'))).toBe(1);
+    expect(katexCount(renderAnswerStored('$U_额$和$I_额$'))).toBe(2);
+  });
+
+  it('Markdown 结构不坏：表格 / 列表 / 标题里的 U_额 仍是结构 + KaTeX', () => {
+    const table = renderAnswerBare('| 物理量 | 值 |\n|---|---|\n| U_额 | 3 |');
+    expect(table).toContain('<table');
+    expect(table).toContain('<td');
+    expect(table).not.toContain('katex-error');
+    expect(katexCount(table)).toBe(1);
+
+    const list = renderAnswerBare('- U_额');
+    expect(list).toContain('<ul>');
+    expect(list).not.toContain('katex-error');
+    expect(katexCount(list)).toBe(1);
+
+    const heading = renderAnswerBare('## U_额');
+    expect(heading).toContain('<h2>');
+    expect(heading).not.toContain('katex-error');
+    expect(katexCount(heading)).toBe(1);
+  });
+
+  it('不误伤 Markdown 强调 / 中文后下划线：不进 KaTeX，也不报错', () => {
+    const italic = renderAnswerBare('_额_');
+    expect(italic).toContain('<em>额</em>');
+    expect(katexCount(italic)).toBe(0);
+
+    for (const s of ['变量_额', '(甲)_额', '_额']) {
+      const html = renderAnswerBare(s);
+      expect(html, s).not.toContain('katex-error');
+      expect(katexCount(html), s).toBe(0);
+    }
+  });
+
+  it('既有公式行为回归：中文句里的公式 / \\text{} / 相邻公式补空格', () => {
+    const prose = renderAnswerBare('因为 x^2 所以');
+    expect(prose).not.toContain('katex-error');
+    expect(katexCount(prose)).toBe(1);
+
+    const text = renderAnswerStored('$U_{\\text{额}}$');
+    expect(text).not.toContain('katex-error');
+    expect(katexCount(text)).toBe(1);
+
+    const adjacent = renderPreview('\\triangle$x=1$');
+    expect(adjacent).not.toContain('katex-error');
+    expect(katexCount(adjacent)).toBe(2);
+  });
+});
+
+describe('LatexPreview 组件：编辑框里的 U_额', () => {
+  it('输入 U_额 预览渲染为 KaTeX 下标且无 katex-error', async () => {
+    render(<LatexPreview value="U_额" />);
+    await waitFor(() => {
+      const el = screen.getByTestId('latex-preview-scroll');
+      expect(el.querySelectorAll('.katex').length).toBe(1);
+      expect(el.innerHTML).not.toContain('katex-error');
+      expect(el.textContent).toContain('额');
+    });
   });
 });
 
