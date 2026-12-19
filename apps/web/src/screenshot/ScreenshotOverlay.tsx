@@ -1,0 +1,433 @@
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type MutableRefObject, type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  effectiveFontSize, effectiveMosaicBlock, effectiveStroke, buildArrow, buildBrush, buildEllipse,
+  buildMosaic, buildRect, buildText, emptyHistory, pushAnnotation, redoHistory, undoHistory,
+  type HistoryState,
+} from './annotations';
+import {
+  containsPoint, dimensionLabel, fitStage, minSelectionSize, moveSelection, pointerToSource,
+  rectFromDrag, resizeSelection, sourceThreshold, sourceToCss, TAP_CSS_PX, SELECT_CLICK_CSS_PX,
+  type HandleId, HANDLE_IDS,
+} from './geometry';
+import { paintComposite, renderSelectionToCanvas } from './render';
+import {
+  ANNOTATION_COLORS, STROKE_WIDTHS, type Annotation, type CapturedScreen, type Point, type Rect,
+  type StrokeKey, type ToolId,
+} from './types';
+
+export interface ScreenshotKeyApi {
+  handleKey: (event: KeyboardEvent) => void;
+  commitText: () => void;
+  cancelText: () => void;
+  focusNext: (direction: 1 | -1, fromTextInput: boolean) => void;
+}
+
+export interface ScreenshotOverlayProps {
+  screen: CapturedScreen;
+  copying: boolean;
+  apiRef: MutableRefObject<ScreenshotKeyApi | null>;
+  onComplete: (canvas: HTMLCanvasElement) => void;
+  onCancel: () => void;
+}
+
+type Gesture =
+  | { kind: 'new'; start: Point; cleared: boolean }
+  | { kind: 'move'; start: Point; initial: Rect }
+  | { kind: 'resize'; handle: HandleId; initial: Rect }
+  | { kind: 'shape'; tool: 'rect' | 'ellipse' | 'arrow' | 'brush' | 'mosaic'; start: Point; points: Point[] };
+
+const TOOL_BUTTONS: Array<{ id: ToolId; label: string; path: string }> = [
+  { id: 'select', label: '选区/调整', path: 'M4 3l17 7-7 2-2 7L4 3z' },
+  { id: 'rect', label: '矩形', path: 'M4 5h16v14H4z' },
+  { id: 'ellipse', label: '椭圆', path: 'M12 5a8 7 0 1 0 0 14a8 7 0 1 0 0-14' },
+  { id: 'arrow', label: '箭头', path: 'M4 20L20 4M14 4h6v6' },
+  { id: 'brush', label: '画笔', path: 'M4 20c3-1 6-4 10-9l4-6-5 3-8 10z' },
+  { id: 'text', label: '文字', path: 'M5 5h14M12 5v14M9 19h6' },
+  { id: 'mosaic', label: '马赛克', path: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
+];
+
+const HANDLE_POS: Record<HandleId, { l: number; t: number; cursor: string }> = {
+  nw: { l: 0, t: 0, cursor: 'nwse-resize' },
+  n: { l: 0.5, t: 0, cursor: 'ns-resize' },
+  ne: { l: 1, t: 0, cursor: 'nesw-resize' },
+  e: { l: 1, t: 0.5, cursor: 'ew-resize' },
+  se: { l: 1, t: 1, cursor: 'nwse-resize' },
+  s: { l: 0.5, t: 1, cursor: 'ns-resize' },
+  sw: { l: 0, t: 1, cursor: 'nesw-resize' },
+  w: { l: 0, t: 0.5, cursor: 'ew-resize' },
+};
+
+export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCancel }: ScreenshotOverlayProps) {
+  const bounds = useMemo(() => ({ width: screen.width, height: screen.height }), [screen.width, screen.height]);
+  const [viewport, setViewport] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const fit = useMemo(() => fitStage(screen.width, screen.height, viewport.w, viewport.h), [screen.width, screen.height, viewport]);
+  const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(null);
+  const [history, setHistory] = useState<HistoryState>(() => emptyHistory());
+  const [selection, setSelection] = useState<Rect | null>(null);
+  const [tool, setTool] = useState<ToolId>('select');
+  const [color, setColor] = useState<string>(ANNOTATION_COLORS[0]);
+  const [strokeKey, setStrokeKey] = useState<StrokeKey>('medium');
+  const [draft, setDraft] = useState<Annotation | null>(null);
+  const [textEdit, setTextEdit] = useState<{ point: Point; value: string } | null>(null);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const gestureRef = useRef<Gesture | null>(null);
+  const draftRef = useRef<Annotation | null>(null);
+  const minSel = minSelectionSize(fit.scale);
+  const stroke = effectiveStroke(STROKE_WIDTHS[strokeKey], fit.scale);
+  const tapSource = sourceThreshold(TAP_CSS_PX, fit.scale);
+  const clickSource = sourceThreshold(SELECT_CLICK_CSS_PX, fit.scale);
+  const updateDraft = useCallback((next: Annotation | null) => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
+  // 最新状态供命令式 API 使用（apiRef 回调与指针事件不经过 React 合成事件）
+  const latest = useRef({ history, selection, tool, color, stroke, draft, textEdit, fit, baseImage, copying });
+  latest.current = { history, selection, tool, color, stroke, draft, textEdit, fit, baseImage, copying };
+
+  useEffect(() => {
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => { if (!cancelled) setBaseImage(img); };
+    img.src = screen.dataUrl;
+    return () => { cancelled = true; };
+  }, [screen.dataUrl]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !baseImage) return;
+    canvas.width = screen.width;
+    canvas.height = screen.height;
+    const annos = draft ? [...history.annotations, draft] : history.annotations;
+    paintComposite(canvas, { base: baseImage, width: screen.width, height: screen.height, annotations: annos, clip: selection });
+  }, [baseImage, screen.width, screen.height, history.annotations, draft, selection]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+      gestureRef.current = null;
+      draftRef.current = null;
+      setDraft(null);
+      setTextEdit(null);
+    };
+    window.addEventListener('resize', onResize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    ro?.observe(document.documentElement);
+    return () => { window.removeEventListener('resize', onResize); ro?.disconnect(); };
+  }, []);
+
+  useEffect(() => { rootRef.current?.focus(); }, []);
+
+  const toSource = (clientX: number, clientY: number): Point => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+    return pointerToSource(clientX, clientY, { left: rect.left, top: rect.top, width: rect.width, height: rect.height }, screen.width, screen.height);
+  };
+
+  const commitText = useCallback(() => {
+    const edit = latest.current.textEdit;
+    if (!edit) return;
+    const anno = buildText(edit.point, edit.value, latest.current.color, effectiveFontSize(latest.current.fit.scale));
+    setTextEdit(null);
+    if (anno) setHistory((prev) => pushAnnotation(prev, anno));
+  }, []);
+
+  const cancelText = useCallback(() => { setTextEdit(null); }, []);
+
+  const finish = useCallback(() => {
+    const cur = latest.current;
+    if (cur.copying || !cur.selection || !cur.baseImage) return;
+    if (cur.textEdit) return;
+    const canvas = renderSelectionToCanvas({
+      base: cur.baseImage,
+      width: screen.width,
+      height: screen.height,
+      annotations: cur.history.annotations,
+      selection: cur.selection,
+    });
+    onComplete(canvas);
+  }, [onComplete, screen.width, screen.height]);
+
+  const doUndo = () => setHistory((prev) => undoHistory(prev));
+  const doRedo = () => setHistory((prev) => redoHistory(prev));
+
+  const handleKey = useCallback((e: KeyboardEvent) => {
+    const cur = latest.current;
+    if (cur.copying) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+    if (e.key === 'Escape') { onCancel(); return; }
+    if (e.key === 'Enter') { finish(); return; }
+    if (mod && key === 'c') { finish(); return; }
+    if (mod && key === 'z') { if (e.shiftKey) setHistory((prev) => redoHistory(prev)); else setHistory((prev) => undoHistory(prev)); return; }
+    if (mod && key === 'y') { setHistory((prev) => redoHistory(prev)); }
+  }, [finish, onCancel]);
+
+  const focusNext = useCallback((direction: 1 | -1, fromTextInput: boolean) => {
+    if (fromTextInput) commitText();
+    const root = rootRef.current;
+    if (!root) return;
+    const list = Array.from(root.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+    if (list.length === 0) { root.focus(); return; }
+    const active = document.activeElement as HTMLElement | null;
+    const idx = active ? list.indexOf(active as HTMLButtonElement) : -1;
+    const next = idx === -1
+      ? (direction > 0 ? 0 : list.length - 1)
+      : (idx + direction + list.length) % list.length;
+    list[next].focus();
+  }, [commitText]);
+
+  useEffect(() => {
+    // 每次渲染更新 apiRef 指向最新闭包；cleanup 只清自己挂的那个。
+    const api: ScreenshotKeyApi = { handleKey, commitText, cancelText, focusNext };
+    apiRef.current = api;
+    return () => { if (apiRef.current === api) apiRef.current = null; };
+  }, [apiRef, handleKey, commitText, cancelText, focusNext]);
+
+  const onStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-screenshot-text-input]')) return;
+    if (textEdit) { commitText(); return; }
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    const p = toSource(e.clientX, e.clientY);
+    const handleAttr = target.closest<HTMLElement>('[data-handle]')?.dataset.handle as HandleId | undefined;
+    const cur = latest.current;
+    if (cur.selection && handleAttr) {
+      gestureRef.current = { kind: 'resize', handle: handleAttr, initial: cur.selection };
+      return;
+    }
+    if (cur.selection && cur.tool === 'select' && containsPoint(cur.selection, p)) {
+      gestureRef.current = { kind: 'move', start: p, initial: cur.selection };
+      return;
+    }
+    if (!cur.selection || cur.tool === 'select') {
+      gestureRef.current = { kind: 'new', start: p, cleared: false };
+      return;
+    }
+    if (!cur.selection || !containsPoint(cur.selection, p)) return;
+    if (cur.tool === 'text') {
+      setTextEdit({ point: p, value: '' });
+      return;
+    }
+    gestureRef.current = { kind: 'shape', tool: cur.tool, start: p, points: [p] };
+  };
+
+  const onStagePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (!g) return;
+    const p = toSource(e.clientX, e.clientY);
+    const cur = latest.current;
+    if (g.kind === 'new') {
+      if (Math.max(Math.abs(p.x - g.start.x), Math.abs(p.y - g.start.y)) < clickSource) return;
+      if (!g.cleared) { g.cleared = true; setHistory(emptyHistory()); }
+      setSelection(rectFromDrag(g.start, p, bounds, minSel));
+      return;
+    }
+    if (g.kind === 'move') {
+      setSelection(moveSelection(g.initial, p.x - g.start.x, p.y - g.start.y, bounds));
+      return;
+    }
+    if (g.kind === 'resize') {
+      setSelection(resizeSelection(g.initial, g.handle, p, bounds, minSel));
+      return;
+    }
+    const moved = Math.max(Math.abs(p.x - g.start.x), Math.abs(p.y - g.start.y));
+    if (g.tool === 'brush') {
+      const last = g.points[g.points.length - 1];
+      if (Math.hypot(p.x - last.x, p.y - last.y) >= sourceThreshold(1, cur.fit.scale)) g.points.push(p);
+      updateDraft(buildBrush(g.points, cur.color, cur.stroke));
+      return;
+    }
+    if (moved < tapSource) { updateDraft(null); return; }
+    if (g.tool === 'rect') updateDraft(buildRect(g.start, p, cur.color, cur.stroke));
+    else if (g.tool === 'ellipse') updateDraft(buildEllipse(g.start, p, cur.color, cur.stroke));
+    else if (g.tool === 'arrow') updateDraft(buildArrow(g.start, p, cur.color, cur.stroke));
+    else if (g.tool === 'mosaic') updateDraft(buildMosaic(g.start, p, effectiveMosaicBlock(cur.fit.scale)));
+  };
+
+  const onStagePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    if (!g) return;
+    if (g.kind === 'shape') {
+      const p = toSource(e.clientX, e.clientY);
+      const finalDraft = draftRef.current;
+      if (finalDraft) {
+        const moved = Math.max(Math.abs(p.x - g.start.x), Math.abs(p.y - g.start.y));
+        const valid = g.tool === 'brush' ? g.points.length >= 2 : moved >= tapSource;
+        if (valid) setHistory((prev) => pushAnnotation(prev, finalDraft));
+      }
+      updateDraft(null);
+    }
+  };
+
+  const onStagePointerCancel = () => { gestureRef.current = null; updateDraft(null); };
+
+  const selCss = selection ? {
+    left: sourceToCss({ x: selection.x, y: selection.y }, fit, screen.width, screen.height),
+    width: (selection.w / screen.width) * fit.cssWidth,
+    height: (selection.h / screen.height) * fit.cssHeight,
+  } : null;
+
+  const toolbarPos = selCss ? (() => {
+    const centerX = selCss.left.x + selCss.width / 2;
+    const left = Math.min(Math.max(centerX, 190), Math.max(190, viewport.w - 190));
+    const below = selCss.left.y + selCss.height + 8;
+    const top = below + 56 <= viewport.h ? below : Math.max(8, selCss.left.y - 56);
+    return { left, top };
+  })() : null;
+
+  const textCss = textEdit ? sourceToCss(textEdit.point, fit, screen.width, screen.height) : null;
+
+  return (
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      data-screenshot-overlay
+      className="fixed inset-0 z-[999] bg-black outline-none select-none"
+      style={{ touchAction: 'none' }}
+    >
+      <div
+        data-screenshot-stage
+        className="absolute inset-0 cursor-crosshair"
+        onPointerDown={onStagePointerDown}
+        onPointerMove={onStagePointerMove}
+        onPointerUp={onStagePointerUp}
+        onPointerCancel={onStagePointerCancel}
+        onDoubleClick={() => { if (!latest.current.textEdit && latest.current.selection) finish(); }}
+      >
+        <canvas
+          ref={canvasRef}
+          style={{
+            position: 'absolute',
+            left: fit.left,
+            top: fit.top,
+            width: fit.cssWidth,
+            height: fit.cssHeight,
+            cursor: !selection ? 'crosshair' : tool === 'select' ? 'default' : 'crosshair',
+          }}
+        />
+        {selCss && (
+          <>
+            <div
+              className="pointer-events-none absolute"
+              style={{
+                left: selCss.left.x, top: selCss.left.y, width: selCss.width, height: selCss.height,
+                boxShadow: '0 0 0 9999px rgba(0,0,0,0.55)', border: '1px solid #FF6B35',
+              }}
+            />
+            <div
+              data-testid="selection-size-label"
+              className="pointer-events-none absolute rounded bg-black/75 px-1.5 py-0.5 text-[11px] leading-4 text-white"
+              style={{ left: selCss.left.x, top: Math.max(0, selCss.left.y - 22) }}
+            >
+              {dimensionLabel(selection!)}
+            </div>
+            {HANDLE_IDS.map((id) => {
+              const pos = HANDLE_POS[id];
+              return (
+                <div
+                  key={id}
+                  data-handle={id}
+                  className="absolute h-2 w-2 rounded-sm border border-[#FF6B35] bg-white"
+                  style={{
+                    left: selCss.left.x + selCss.width * pos.l - 4,
+                    top: selCss.left.y + selCss.height * pos.t - 4,
+                    cursor: pos.cursor,
+                    touchAction: 'none',
+                  }}
+                />
+              );
+            })}
+          </>
+        )}
+        {textEdit && textCss && (
+          <textarea
+            data-screenshot-text-input="true"
+            autoFocus
+            value={textEdit.value}
+            onChange={(e) => setTextEdit((prev) => (prev ? { ...prev, value: e.target.value } : prev))}
+            style={{
+              position: 'absolute', left: textCss.x, top: textCss.y, fontSize: 18,
+              color, background: 'rgba(0,0,0,0.65)', border: '1px dashed #FF6B35', padding: '2px 4px',
+              minWidth: 120, outline: 'none', resize: 'none', lineHeight: 1.35,
+            }}
+            rows={2}
+          />
+        )}
+      </div>
+
+      {!selection && (
+        <div className="pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-xs text-white">
+          拖拽选择区域，Esc 取消
+        </div>
+      )}
+
+      {selection && toolbarPos && (
+        <div
+          data-screenshot-toolbar
+          className="absolute z-[1000] flex -translate-x-1/2 items-center gap-1 rounded-lg border border-white/10 bg-[#1F1F1F] px-2 py-1.5 text-white shadow-xl"
+          style={{ left: toolbarPos.left, top: toolbarPos.top }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {TOOL_BUTTONS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-label={t.label}
+              title={t.label}
+              aria-pressed={tool === t.id}
+              onClick={() => setTool(t.id)}
+              className={`flex h-8 w-8 items-center justify-center rounded ${tool === t.id ? 'bg-[#FF6B35] text-white' : 'text-white/85 hover:bg-white/10'}`}
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={t.path} />
+              </svg>
+            </button>
+          ))}
+          <span className="mx-1 h-5 w-px bg-white/15" />
+          {ANNOTATION_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`颜色 ${c}`}
+              onClick={() => setColor(c)}
+              className={`h-5 w-5 rounded-full border ${color === c ? 'border-white ring-2 ring-white/60' : 'border-white/30'}`}
+              style={{ background: c }}
+            />
+          ))}
+          <span className="mx-1 h-5 w-px bg-white/15" />
+          {(Object.keys(STROKE_WIDTHS) as StrokeKey[]).map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-label={`线宽 ${k}`}
+              aria-pressed={strokeKey === k}
+              onClick={() => setStrokeKey(k)}
+              className={`flex h-8 w-7 items-center justify-center rounded ${strokeKey === k ? 'bg-white/20' : 'hover:bg-white/10'}`}
+            >
+              <span className="rounded-full bg-white" style={{ width: STROKE_WIDTHS[k] + 2, height: STROKE_WIDTHS[k] + 2 }} />
+            </button>
+          ))}
+          <span className="mx-1 h-5 w-px bg-white/15" />
+          <button type="button" aria-label="撤销" title="撤销" disabled={history.undoStack.length === 0} onClick={doUndo} className="flex h-8 w-8 items-center justify-center rounded text-white/85 hover:bg-white/10 disabled:opacity-35">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3" /></svg>
+          </button>
+          <button type="button" aria-label="重做" title="重做" disabled={history.redoStack.length === 0} onClick={doRedo} className="flex h-8 w-8 items-center justify-center rounded text-white/85 hover:bg-white/10 disabled:opacity-35">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M15 14l5-5-5-5M20 9H9a5 5 0 000 10h3" /></svg>
+          </button>
+          <span className="mx-1 h-5 w-px bg-white/15" />
+          <button type="button" aria-label="取消截图" title="取消截图" onClick={onCancel} className="h-8 rounded px-3 text-sm text-white/85 hover:bg-white/10">取消</button>
+          <button type="button" aria-label="完成截图" title="完成截图" disabled={copying} onClick={finish} className="h-8 rounded bg-[#FF6B35] px-3 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50">
+            {copying ? '复制中…' : '完成'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
