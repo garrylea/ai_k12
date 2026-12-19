@@ -41,7 +41,7 @@ MIGRATION="tools/db/migrations/2026-11-24_english_knowledge_points.sql"
 echo "== 2/6 预检 =="
 for cmd in mysql python3 node npm; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo "缺少命令：$cmd。请先安装后重试。" >&2
+    echo "缺少命令：${cmd}。请先安装后重试。" >&2
     exit 1
   fi
 done
@@ -70,7 +70,7 @@ BACKFILL_RC=$?
 set -e
 printf '%s\n' "$BACKFILL_OUT"
 if [[ $BACKFILL_RC -ne 0 ]]; then
-  echo "回填失败（退出码 $BACKFILL_RC），已停止" >&2
+  echo "回填失败（退出码 ${BACKFILL_RC}），已停止" >&2
   exit 1
 fi
 FAILED="$(printf '%s\n' "$BACKFILL_OUT" | sed -n 's/.*failed=\([0-9][0-9]*\).*/\1/p' | tail -n1)"
