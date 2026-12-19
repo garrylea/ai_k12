@@ -1,7 +1,8 @@
 import { Injectable, Logger, HttpException, Optional } from '@nestjs/common';
-import { QuestionsRepository, MainErrorBooksRepository, QuestionSelfAssessmentsRepository } from '../../database/repositories/index.js';
+import { QuestionsRepository, MainErrorBooksRepository, QuestionSelfAssessmentsRepository, UploadedFilesRepository } from '../../database/repositories/index.js';
 import { QuestionStructuringCapability } from '../../ai-core/capabilities/question-structuring.capability.js';
 import { JudgmentCapability } from '../../ai-core/capabilities/judgment.capability.js';
+import { extractUploadedImageUrls, readUploadedImageDataUrl } from '../../common/utils/answer-image.util.js';
 import { ExplanationCacheService } from './explanation-cache.service.js';
 import { MaterialDocService } from './material-doc.service.js';
 import { MasteryService } from './mastery.service.js';
@@ -189,7 +190,40 @@ export class JudgeCoreService {
     @Optional() private readonly materialDoc?: MaterialDocService,
     // 训练/考试判题模式（本地/云端/自评）与会话级降级：可选注入，未提供时按自评。
     @Optional() private readonly judgeMode?: JudgeModeService,
+    // 学生作答内嵌图片（手绘图 / 手写过程截图）的归属查询与读取；可选注入（旧测试/判题不触达图时省略）。
+    @Optional() private readonly filesRepo?: UploadedFilesRepository,
   ) {}
+
+  /**
+   * 从学生作答 Markdown 中解析内嵌图片 → data URL，按出现顺序标 `作答图1..K`。
+   * 只收属于当前学生、真实可读的图片；缺失/无权/坏图跳过，绝不阻断判题主链路。
+   */
+  private async resolveAnswerImages(
+    studentId: number,
+    studentAnswer: string,
+  ): Promise<Array<{ label: string; dataUrl: string }>> {
+    if (!this.filesRepo) return [];
+    const urls = extractUploadedImageUrls(studentAnswer);
+    if (urls.length === 0) return [];
+    const images: Array<{ label: string; dataUrl: string }> = [];
+    for (const url of urls) {
+      let row: Awaited<ReturnType<UploadedFilesRepository['findByUrlAndOwner']>>;
+      try {
+        row = await this.filesRepo.findByUrlAndOwner(url, studentId);
+      } catch (err) {
+        this.logger.warn(`resolve answer image ownership failed (student=${studentId}): ${err}`);
+        continue;
+      }
+      if (!row) continue;
+      const dataUrl = readUploadedImageDataUrl(row);
+      if (!dataUrl) {
+        this.logger.warn(`resolve answer image skipped (student=${studentId}, url=${url})`);
+        continue;
+      }
+      images.push({ label: `作答图${images.length + 1}`, dataUrl });
+    }
+    return images;
+  }
 
   /**
    * 交给模型的材料：整篇素材（material_url 指向的文件）+ 题内材料拼在一起。
@@ -260,6 +294,7 @@ export class JudgeCoreService {
       subject: subjectCodeOf(q.subject_id),
       material: await this.resolveMaterial(q),
       questionType: (q.type === 'proof' ? 'proof' : 'calculation') as 'proof' | 'calculation',
+      images: await this.resolveAnswerImages(input.studentId, input.studentAnswer),
     };
     const call = (prefer: 'local' | 'cloud') =>
       this.judgment.judge(request, { prefer, allowFallback: false });
@@ -590,6 +625,7 @@ export class JudgeCoreService {
           // 2026-11-20：整篇文章改由 material_url 指向的素材文件提供（读不到就只有题内材料）。
           material: await this.resolveMaterial(q),
           questionType,
+          images: await this.resolveAnswerImages(input.studentId, input.studentAnswer),
         });
         isCorrect = result.isCorrect;
         errorType = result.errorType ?? null;

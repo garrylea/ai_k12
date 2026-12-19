@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { JudgeCoreService, compareAnswer, multiChoiceScore, subjectiveJudgeMode } from './judge-core.service';
 import type { QuestionsRepository } from '../../database/repositories/questions.repo.js';
 import type { MainErrorBooksRepository } from '../../database/repositories/main-error-books.repo.js';
@@ -14,8 +17,9 @@ const mk = (overrides: any = {}) => ({
   mainErrorRepo: {
     create: vi.fn().mockResolvedValue(42),
     findUnclearedByStudentQuestionId: vi.fn().mockResolvedValue(null),
-    // 清零返回值即 affectedRows，发布分判决的依据（0 = 没清到未清行）
+    findUnclearedByStudentQuestion: vi.fn().mockResolvedValue(null),
     clearUnclearedByStudentQuestionId: vi.fn().mockResolvedValue(0),
+    clearUnclearedByStudentQuestion: vi.fn().mockResolvedValue(0),
   },
   structuring: { structure: vi.fn() },
   judgment: { judge: vi.fn() },
@@ -33,6 +37,8 @@ const mk = (overrides: any = {}) => ({
   materialDoc: { getText: vi.fn().mockResolvedValue(null) },
   // Task 5 新增第 11 参：判题模式分流（默认未接线 = 自评）
   judgeMode: undefined as any,
+  // 第 12 参：作答图片归属查询（默认不传）
+  filesRepo: undefined as any,
   ...overrides,
 });
 
@@ -51,7 +57,7 @@ const mkSelfAssessMode = () => mkJudgeMode({
 });
 
 const mkSvc = (deps: ReturnType<typeof mk>) =>
-  new JudgeCoreService(deps.questionsRepo, deps.mainErrorRepo, deps.structuring, deps.judgment as any, deps.explanationCache as any, deps.selfAssessRepo as any, deps.pointsService as any, deps.masteryService as any, undefined, deps.materialDoc as any, (deps as any).judgeMode);
+  new JudgeCoreService(deps.questionsRepo, deps.mainErrorRepo, deps.structuring, deps.judgment as any, deps.explanationCache as any, deps.selfAssessRepo as any, deps.pointsService as any, deps.masteryService as any, undefined, deps.materialDoc as any, (deps as any).judgeMode, (deps as any).filesRepo);
 
 describe('JudgeCoreService.judgeQuestion', () => {
   it('choice 命中 -> exact 比对，答错入错题本（source 透传）', async () => {
@@ -395,6 +401,7 @@ function makeService(overrides: Partial<Record<'questions' | 'mainError' | 'self
     events as any, // EventsService（埋点 Phase 2 行为事件流）
     undefined, // MaterialDocService（Task 9 第 10 参）
     overrides.judgeMode, // JudgeModeService（Task 5 第 11 参）
+    (overrides as any).filesRepo, // UploadedFilesRepository（第 12 参）
   );
   return { svc, questions, mainError, selfAssess, pointsService, masteryService, events, explanationCache };
 }
@@ -1256,6 +1263,74 @@ describe('judge-core 埋点挂载（埋点 Phase 2 Task 4）', () => {
     const { svc, events } = makeService();
     await svc.awardErrorFixOnClear(1, 10, 0);
     expect(events.track).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'error_book_cleared' }));
+  });
+});
+
+
+describe('JudgeCoreService — 学生作答图片传给判题模型', () => {
+  let uploadDir: string;
+  let prevUploadDir: string | undefined;
+  const answerWithImage = '如图 ![图1](/uploads/auxiliary/a.png) 所示，求合力';
+  const imageRow = { id: 1, url: '/uploads/auxiliary/a.png', mime_type: 'image/png', size_bytes: 1 };
+  const expectDataUrl = `data:image/png;base64,${Buffer.from('x').toString('base64')}`;
+
+  beforeEach(() => {
+    prevUploadDir = process.env.UPLOAD_DIR;
+    uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-core-img-'));
+    fs.mkdirSync(path.join(uploadDir, 'auxiliary'));
+    fs.writeFileSync(path.join(uploadDir, 'auxiliary', 'a.png'), Buffer.from('x'));
+    process.env.UPLOAD_DIR = uploadDir;
+  });
+
+  afterEach(() => {
+    if (prevUploadDir === undefined) delete process.env.UPLOAD_DIR;
+    else process.env.UPLOAD_DIR = prevUploadDir;
+    fs.rmSync(uploadDir, { recursive: true, force: true });
+  });
+
+  it('judgeQuestion 模型判题：作答图片按归属解析成 data URL 传给 judgment', async () => {
+    const filesRepo = { findByUrlAndOwner: vi.fn(async (url: string, sid: number) => (url === imageRow.url && sid === 7 ? imageRow : null)) };
+    const deps = mk({
+      questionsRepo: { findById: vi.fn(async () => ({ id: 10, type: 'short_answer', answer: '3N', explanation: null, content: '题面', subject_id: 4 })) },
+      judgment: { judge: vi.fn(async () => ({ isCorrect: true, errorType: null })) },
+      judgeMode: mkJudgeMode(),
+      filesRepo,
+    });
+    const out = await mkSvc(deps).judgeQuestion({ studentId: 7, subjectId: 4, questionId: 10, studentAnswer: answerWithImage, source: 'targeted' });
+    expect(out.method).toBe('ai');
+    expect(filesRepo.findByUrlAndOwner).toHaveBeenCalledWith('/uploads/auxiliary/a.png', 7);
+    expect((deps.judgment.judge as any).mock.calls[0][0].images).toEqual([
+      { label: '作答图1', dataUrl: expectDataUrl },
+    ]);
+  });
+
+  it('judgeForPractice 模型判题：同样传入作答图片', async () => {
+    const filesRepo = { findByUrlAndOwner: vi.fn(async () => imageRow) };
+    const deps = mk({
+      questionsRepo: {
+        findByContentHash: vi.fn(async () => ({ id: 10, type: 'calculation', answer: '2', explanation: null, options: null, content: '题面', subject_id: 1 })),
+      },
+      judgment: { judge: vi.fn(async () => ({ isCorrect: false, errorType: 'logic' })) },
+      filesRepo,
+    });
+    await mkSvc(deps).judgeForPractice(
+      { studentId: 7, subjectId: 1, cardId: 5, lessonId: 9, questionN: '0-1', questionText: '题', studentAnswer: answerWithImage },
+      { id: 10, type: 'calculation', answer: '2', explanation: null, options: null, content: '题面', subject_id: 1 } as any,
+    );
+    expect((deps.judgment.judge as any).mock.calls[0][0].images).toEqual([
+      { label: '作答图1', dataUrl: expectDataUrl },
+    ]);
+  });
+
+  it('非本人上传的图片被跳过，不传给模型', async () => {
+    const deps = mk({
+      questionsRepo: { findById: vi.fn(async () => ({ id: 10, type: 'short_answer', answer: '3N', explanation: null, content: '题面', subject_id: 4 })) },
+      judgment: { judge: vi.fn(async () => ({ isCorrect: true, errorType: null })) },
+      judgeMode: mkJudgeMode(),
+      filesRepo: { findByUrlAndOwner: vi.fn(async () => null) },
+    });
+    await mkSvc(deps).judgeQuestion({ studentId: 7, subjectId: 4, questionId: 10, studentAnswer: answerWithImage, source: 'targeted' });
+    expect((deps.judgment.judge as any).mock.calls[0][0].images).toEqual([]);
   });
 });
 

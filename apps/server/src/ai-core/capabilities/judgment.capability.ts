@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { JudgmentRequest, JudgmentResult, RouteResult, RoutedModel, PromptBuildResult } from '../types.js';
+import type { ChatMessage, ContentPart, JudgmentRequest, JudgmentResult, RouteResult, RoutedModel, PromptBuildResult } from '../types.js';
 import { timeoutConfig } from '../config.js';
 import { ModelRouter } from '../infra/model-router.js';
 import { getModelConfigRegistry } from '../infra/model-config-registry.js';
@@ -80,14 +80,30 @@ export class JudgmentCapability {
       },
     });
 
+    const images = request.images ?? [];
+    const messages: ChatMessage[] = promptResult.messages.map((m) => ({ ...m }));
+    if (images.length > 0) {
+      const last = messages[messages.length - 1];
+      if (last) {
+        const parts: ContentPart[] = [];
+        if (typeof last.content === 'string' && last.content) parts.push({ type: 'text', text: last.content });
+        for (const img of images) {
+          parts.push({ type: 'text', text: `【${img.label}】` });
+          parts.push({ type: 'image_url', image_url: { url: img.dataUrl } });
+        }
+        last.content = parts;
+      }
+    }
+    const buildResult: PromptBuildResult = { ...promptResult, messages };
+
     // primary 任何失败 -> 回退 fallback 一次；allowFallback=false 时不回退
     // （训练/考试链路由 judge-core 编排）。
     try {
-      return await this.callModel(primary, promptResult);
+      return await this.callModel(primary, buildResult);
     } catch (primaryErr) {
       if (!fallback) throw primaryErr;
       try {
-        return await this.callModel(fallback, promptResult);
+        return await this.callModel(fallback, buildResult);
       } catch (fallbackErr) {
         throw new Error(
           `Judgment failed: primary(${primary.modelId})=${errorMessage(primaryErr)}; ` +

@@ -218,6 +218,44 @@ describe('JudgmentCapability', () => {
   });
 });
 
+describe('JudgmentCapability — 学生作答图片（2026-12-19）', () => {
+  it('images 按 label 追加到最后一条 user 消息（text + image_url 部件）', async () => {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel) });
+    await cap.judge({
+      ...judgeRequest,
+      images: [{ label: '作答图1', dataUrl: 'data:image/png;base64,AAA' }],
+    });
+    const messages = mockChat.mock.calls[0][0].messages as Array<{ role: string; content: any }>;
+    const last = messages[messages.length - 1];
+    expect(last.role).toBe('user');
+    expect(Array.isArray(last.content)).toBe(true);
+    expect(last.content[0]).toEqual({ type: 'text', text: expect.stringContaining('**学生作答**') });
+    expect(last.content.slice(1)).toEqual([
+      { type: 'text', text: '【作答图1】' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } },
+    ]);
+  });
+
+  it('无图片时保持字符串内容（不改消息形状）', async () => {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel) });
+    await cap.judge(judgeRequest);
+    const messages = mockChat.mock.calls[0][0].messages as Array<{ role: string; content: unknown }>;
+    expect(typeof messages[messages.length - 1].content).toBe('string');
+  });
+
+  it('提示词说明学生作答图片可能是手绘图或手写过程截图', async () => {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel) });
+    await cap.judge({ ...judgeRequest, subject: 'physics', questionType: 'calculation' });
+    const messages = mockChat.mock.calls[0][0].messages as Array<{ role: string; content: string }>;
+    const system = messages.find((m) => m.role === 'system')!.content;
+    expect(system).toContain('手绘图形');
+    expect(system).toContain('手写');
+  });
+});
+
 describe('JudgmentCapability — 材料随题进 prompt（2026-11-02）', () => {
   it('带 material 时 User Message 渲染阅读材料，且位于题目之前', async () => {
     mockChat.mockResolvedValueOnce({ id: 'r', model: 'm', content: '{"isCorrect":true}', finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1, cost: 0 }, latencyMs: 1 });

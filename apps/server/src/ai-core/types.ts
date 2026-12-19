@@ -551,6 +551,8 @@ export interface JudgmentRequest {
   questionType: 'proof' | 'calculation';
   /** 材料（语文/英语阅读材料、物化题内材料）。有值时拼进 prompt，无材料不传。 */
   material?: string | null;
+  /** 学生作答中内嵌的图片（手绘图 / 手写过程截图），按 label 追加为 image_url 部件。 */
+  images?: Array<{ label: string; dataUrl: string }>;
 }
 
 export interface JudgmentResult {

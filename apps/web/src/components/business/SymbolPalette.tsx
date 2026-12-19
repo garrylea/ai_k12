@@ -55,7 +55,7 @@ export function SymbolPalette({ onInsert, disabled = false }: {
           key={s.label}
           type="button"
           disabled={disabled}
-          onClick={() => onInsert(s.latex)}
+          onClick={() => onInsert(`${s.latex} `)}
           className={[
             'flex items-center justify-center w-full min-w-0 h-7 px-0 rounded-md text-xs leading-none',
             'bg-[var(--bg-subtle)] hover:bg-[var(--brand-500)] hover:text-white',

@@ -134,8 +134,21 @@ describe('LatexEditor 符号面板', () => {
     await clickSymbol(user, '½');
 
     const el = ta as HTMLTextAreaElement;
-    expect(el.value).toBe('\\frac{}{}');
+    expect(el.value).toBe('\\frac{}{} ');
     await waitFor(() => expect(el.selectionStart).toBe(6));
+  });
+
+  it('每个符号插入的 LaTeX 后自动补一个空格，光标落在空格之后', async () => {
+    const user = userEvent.setup();
+    const ta = renderEditor();
+
+    await clickSymbol(user, '÷');
+    const el = ta as HTMLTextAreaElement;
+    expect(el.value).toBe('\\div ');
+    await waitFor(() => expect(el.selectionStart).toBe('\\div '.length));
+
+    await clickSymbol(user, '×');
+    expect(el.value).toBe('\\div \\times ');
   });
 });
 
@@ -208,7 +221,7 @@ describe('LatexEditor 滚动跟随', () => {
     el.setSelectionRange(3, 3); // 光标放内容末尾（jsdom 默认在 0）
     await user.click(screen.getByRole('button', { name: '½' })); // \frac{}{} 插到末尾，光标在 {} 内
 
-    await waitFor(() => expect(el.value).toBe('abc\\frac{}{}'));
+    await waitFor(() => expect(el.value).toBe('abc\\frac{}{} '));
     // 钉底发生在 requestAnimationFrame 里，等它落地再断言（同上「光标落位」用例）
     await waitFor(() => expect(geo.scrollTop).toBe(800));
   });
@@ -227,7 +240,7 @@ describe('LatexEditor 滚动跟随', () => {
     el.setSelectionRange(0, 0); // 光标放开头
     await user.click(screen.getByRole('button', { name: '½' }));
 
-    await waitFor(() => expect(el.value).toBe('\\frac{}{}abcdef'));
+    await waitFor(() => expect(el.value).toBe('\\frac{}{} abcdef'));
     // rAF 已跑完（value 断言之后给一拍），插入点不在末尾，不强制滚动
     await new Promise(r => setTimeout(r, 50));
     expect(geo.scrollTop).toBe(100);
