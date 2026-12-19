@@ -706,6 +706,110 @@ describe('QuestionRunner 题面高度比例（非理科 2/3 / 理科 1/3）', ()
   });
 });
 
+describe('QuestionRunner 题干高度拖拽（文本作答题）', () => {
+  beforeEach(() => {
+    // jsdom 未实现指针捕获
+    Object.defineProperty(Element.prototype, 'setPointerCapture', { value: () => {}, configurable: true });
+    Object.defineProperty(Element.prototype, 'releasePointerCapture', { value: () => {}, configurable: true });
+  });
+
+  function renderQ(subjectId: number, q: RunnerQuestion) {
+    render(
+      <QuestionRunner
+        questions={[q]}
+        subjectId={subjectId}
+        draftKeyPrefix={`stem-drag-${subjectId}`}
+        variant="embedded"
+        draftDisabled
+        onSubmit={async (): Promise<RunnerJudgeOutcome> => ({ isCorrect: true, method: 'exact' })}
+        onFinish={async () => {}}
+      />,
+    );
+  }
+
+  function setRects(stem: HTMLElement, answer: HTMLElement, stemH: number, answerH: number) {
+    const rect = (height: number) => () => ({
+      width: 600, height, top: 0, left: 0, right: 600, bottom: height, x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    stem.getBoundingClientRect = rect(stemH);
+    answer.getBoundingClientRect = rect(answerH);
+  }
+
+  function dragY(separator: Element, fromY: number, toY: number) {
+    fireEvent.pointerDown(separator, { pointerId: 1, pointerType: 'mouse', button: 0, clientY: fromY });
+    fireEvent.pointerMove(separator, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientY: toY });
+    fireEvent.pointerUp(separator, { pointerId: 1, pointerType: 'mouse', clientY: toY });
+  }
+
+  it('所有文本作答题显示分隔条；选择题不显示', () => {
+    for (const type of ['short_answer', 'fill_blank', 'proof', 'calculation']) {
+      const { unmount } = render(
+        <QuestionRunner
+          questions={[{ n: '1', text: '题干', type }]}
+          subjectId={1}
+          draftKeyPrefix={`stem-drag-${type}`}
+          variant="embedded"
+          draftDisabled
+          onSubmit={async (): Promise<RunnerJudgeOutcome> => ({ isCorrect: true, method: 'exact' })}
+          onFinish={async () => {}}
+        />,
+      );
+      expect(screen.getByRole('separator', { name: /调整题干高度/ })).toBeTruthy();
+      unmount();
+    }
+    renderQ(1, { n: '1', text: '选择题题干', type: 'choice', options: [{ label: 'A', text: '选项A' }] });
+    expect(screen.queryByRole('separator')).toBeNull();
+  });
+
+  it('上下拖拽实时改题干高度，并夹紧在最小题干与作答区保底之间', () => {
+    renderQ(2, { n: '1', text: '长文段题干', type: 'short_answer' });
+    const stem = screen.getByTestId('question-stem');
+    const answer = screen.getByTestId('question-answer');
+    const separator = screen.getByRole('separator', { name: /调整题干高度/ });
+    setRects(stem, answer, 200, 400);
+
+    fireEvent.pointerDown(separator, { pointerId: 1, pointerType: 'mouse', button: 0, clientY: 300 });
+    fireEvent.pointerMove(separator, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientY: 400 });
+    expect(stem.style.height).toBe('300px');
+    expect(stem.className).not.toContain('max-h-[66.67%]');
+
+    // 非理科作答区保底 160：上限 = 200 + 400 - 160 = 440
+    fireEvent.pointerMove(separator, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientY: 1300 });
+    expect(stem.style.height).toBe('440px');
+
+    fireEvent.pointerMove(separator, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientY: -800 });
+    expect(stem.style.height).toBe('72px');
+    fireEvent.pointerUp(separator, { pointerId: 1, pointerType: 'mouse', clientY: -800 });
+  });
+
+  it('理科作答区 280px 保底同样限制题干最大高度', () => {
+    renderQ(1, { n: '1', text: '解答题题干', type: 'short_answer' });
+    const stem = screen.getByTestId('question-stem');
+    const answer = screen.getByTestId('question-answer');
+    const separator = screen.getByRole('separator', { name: /调整题干高度/ });
+    setRects(stem, answer, 200, 300);
+
+    // 上限 = 200 + 300 - 280 = 220
+    dragY(separator, 300, 900);
+    expect(stem.style.height).toBe('220px');
+  });
+
+  it('双击分隔条恢复学科默认比例', () => {
+    renderQ(2, { n: '1', text: '长文段题干', type: 'short_answer' });
+    const stem = screen.getByTestId('question-stem');
+    const answer = screen.getByTestId('question-answer');
+    const separator = screen.getByRole('separator', { name: /调整题干高度/ });
+    setRects(stem, answer, 200, 400);
+
+    dragY(separator, 300, 400);
+    expect(stem.style.height).toBe('300px');
+
+    fireEvent.doubleClick(separator);
+    expect(stem.style.height).toBe('');
+    expect(stem.className).toContain('max-h-[66.67%]');
+  });
+});
+
 describe('QuestionRunner 材料位置（materialPosition）', () => {
   it('before：材料渲染在题干上方；默认在题干下方', () => {
     const before: RunnerQuestion[] = [{

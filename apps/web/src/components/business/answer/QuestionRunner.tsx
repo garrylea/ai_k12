@@ -33,6 +33,10 @@ import { formatPaperQuestionNo, formatQuestionSource } from '@/utils/questionSou
 
 /** 数学 subject_id（tools/db/schema.sql subjects seed 首行）——仅数学启用内嵌草稿（PRD §7.12） */
 const MATH_SUBJECT_ID = 1;
+/** 题干拖拽调高的下限；作答区保底：理科与 min-h-[280px] 对齐，非理科保 160px */
+const STEM_MIN_PX = 72;
+const STEM_ANSWER_MIN_PX_NON_SCIENCE = 160;
+const STEM_ANSWER_MIN_PX_SCIENCE = 280;
 
 /**
  * 学生作答专用 components（作答大图）：手绘/拍照的图按题面小图会被压成细线。
@@ -181,6 +185,12 @@ export function QuestionRunner({
 }: QuestionRunnerProps) {
   const [idx, setIdx] = useState(startIndex ?? 0);
   const [answer, setAnswer] = useState('');
+  // 题干区高度：null = 沿用默认 max-h 上限；拖拽后为固定 px（仅文本作答题显示分隔条）
+  const [stemHeightPx, setStemHeightPx] = useState<number | null>(null);
+  const [stemDragging, setStemDragging] = useState(false);
+  const stemRef = useRef<HTMLDivElement>(null);
+  const answerRef = useRef<HTMLDivElement>(null);
+  const stemResizeRef = useRef<{ startY: number; startStemPx: number; maxStemPx: number } | null>(null);
   // 有作答图正在上传（LatexEditor 回传）。上传期间禁提交：此时文本里只有
   // ［图N 上传中…］占位，提上去会把占位标记当答案落库。
   const [answerUploading, setAnswerUploading] = useState(false);
@@ -557,6 +567,42 @@ export function QuestionRunner({
     updateAnswer([...picked].sort().join(''));
   };
 
+  // 文本作答题的题干区可拖拽调高：仅拖过才切显式高度；选择题沿用原 max-h 规则
+  const stemResized = !choiceOptions && stemHeightPx !== null;
+  const minAnswerPx = nonScienceSubject ? STEM_ANSWER_MIN_PX_NON_SCIENCE : STEM_ANSWER_MIN_PX_SCIENCE;
+
+  const handleStemResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const stemEl = stemRef.current;
+    const answerEl = answerRef.current;
+    if (!stemEl || !answerEl) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const startStemPx = stemEl.getBoundingClientRect().height;
+    const startAnswerPx = answerEl.getBoundingClientRect().height;
+    // 上限按起点「题干 + 作答」总高算：拖动只改二者分配，不给卡片新增溢出
+    const maxStemPx = Math.max(STEM_MIN_PX, startStemPx + startAnswerPx - minAnswerPx);
+    stemResizeRef.current = { startY: e.clientY, startStemPx, maxStemPx };
+    setStemDragging(true);
+  };
+
+  const handleStemResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = stemResizeRef.current;
+    if (!start) return;
+    const next = start.startStemPx + (e.clientY - start.startY);
+    setStemHeightPx(Math.round(Math.min(start.maxStemPx, Math.max(STEM_MIN_PX, next))));
+  };
+
+  const endStemResize = () => {
+    if (!stemResizeRef.current) return; // pointerup / lostpointercapture 幂等收尾
+    stemResizeRef.current = null;
+    setStemDragging(false);
+  };
+
+  const resetStemHeight = () => {
+    if (stemResizeRef.current) return; // 拖拽落定瞬间不误触发双击
+    setStemHeightPx(null);
+  };
+
   const handleHintClick = async () => {
     if (!requestHint) return;
     if (hintState.show) {
@@ -711,17 +757,27 @@ export function QuestionRunner({
       </div>
 
       <div
-        className="flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden border border-[var(--learn-card-border)] shadow-sm"
+        className={`flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden border border-[var(--learn-card-border)] shadow-sm ${
+          stemDragging ? 'select-none' : ''
+        }`}
         style={{ backgroundColor: 'var(--learn-card-bg)' }}
       >
         {/* 题面 + 提示按钮 + 提示抽屉：超出滚动。非理科（语文/英语）阅读量大 → 上限 2/3，
             够短则按内容完整显示、剩下的全给作答区；理科维持原比例（选择题 60% 靠选项区可压缩，
             其它题型 1/3，给演算作答留 2/3）。 */}
         <div
+          ref={stemRef}
           data-testid="question-stem"
           className={`shrink-0 overflow-y-auto p-4 border-b border-[var(--bg-subtle)] ${
-            nonScienceSubject ? 'max-h-[66.67%]' : choiceOptions ? 'max-h-[60%]' : 'max-h-[33%]'
+            stemResized
+              ? ''
+              : nonScienceSubject
+                ? 'max-h-[66.67%]'
+                : choiceOptions
+                  ? 'max-h-[60%]'
+                  : 'max-h-[33%]'
           }`}
+          style={stemResized ? { height: stemHeightPx } : undefined}
         >
           {/* 材料位置固定规则（用户 2026-11-21）：material_url 文章 → 题干上方；material_text 题中素材 → 题干下方。
               理科保留独立滚动区（题目短路，避免材料把题面推出可视区）；
@@ -812,11 +868,31 @@ export function QuestionRunner({
           )}
         </div>
 
+        {/* 题干/作答分隔条：仅文本作答题显示，上下拖拽调题干高度，双击恢复默认比例 */}
+        {!choiceOptions && (
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="调整题干高度（双击恢复默认）"
+            draggable={false}
+            className="shrink-0 h-[10px] cursor-row-resize touch-none select-none flex items-center justify-center group"
+            onPointerDown={handleStemResizePointerDown}
+            onPointerMove={handleStemResizePointerMove}
+            onPointerUp={endStemResize}
+            onPointerCancel={endStemResize}
+            onLostPointerCapture={endStemResize}
+            onDoubleClick={resetStemHeight}
+          >
+            <span className="w-10 h-[3px] rounded-full bg-[var(--text-tertiary)] opacity-30 group-hover:opacity-70 group-hover:bg-[var(--brand-500)] group-active:opacity-100 group-active:bg-[var(--brand-500)] transition-all" />
+          </div>
+        )}
+
         {/* 作答区：选择题点选（flex-1 吃剩余空间、无保底——题干可占 60%，选项靠内部滚动兜底，
             避免 280px 保底把底部提交按钮顶出可视区）/ 理科文本作答（左编辑右预览草稿，占卡片 2/3：
             flex-[2] + 保底高度，题面限高 1/3 时不被挤没）/ 非理科文本作答（单栏 textarea，题干可占
             2/3，故无保底：带保底会与 66.67% 的题干相加溢出卡片、把提交按钮裁掉） */}
         <div
+          ref={answerRef}
           data-testid="question-answer"
           className={choiceOptions || nonScienceSubject ? 'flex-1 min-h-0 flex' : 'flex-[2] min-h-[280px] flex'}
         >
