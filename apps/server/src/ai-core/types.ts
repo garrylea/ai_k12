@@ -447,6 +447,16 @@ export interface FallbackResponse {
 
 // ========== Tutoring Types (§4.1.4) ==========
 
+/**
+ * 训练轨「讲一讲」的当前题目上下文（由服务端按会话题面锚解析）：
+ * - text：完整题目（题干 + 选项 + 材料），图片引用已按出现顺序替换为【图1】…【图N】；
+ * - images：与占位符一一对应的图片 data URL，作为多模态 image_url 部件追加到本轮用户消息。
+ */
+export interface TutoringQuestionContext {
+  text: string;
+  images: Array<{ label: string; dataUrl: string }>;
+}
+
 export interface TutoringRequest {
   studentId: string;
   mode: Track;
@@ -472,6 +482,8 @@ export interface TutoringRequest {
     learnedContent?: string;
     stuckPoint?: string;
   };
+  /** 训练轨讲一讲：本题完整题面 + 题干/选项图片（仅注入本轮模型输入，不落库）。 */
+  questionContext?: TutoringQuestionContext;
 }
 
 export interface Attachment {

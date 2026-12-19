@@ -434,6 +434,133 @@ describe('AIService freeform 学习档案与学科（全部从 DB 推导）', ()
   });
 });
 
+describe('AIService · 训练讲一讲题面上下文（题干 + 选项 + 多图）', () => {
+  it('aux_training：把题面锚里的题干图与选项图加载为 questionContext 传给辅导能力', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-ctx-'));
+    const stem = path.join(assetsDir, 'questions/math/q/1/stem_01.png');
+    const optA = path.join(assetsDir, 'questions/math/q/1/opt_a.png');
+    fs.mkdirSync(path.dirname(stem), { recursive: true });
+    fs.writeFileSync(stem, Buffer.from('S'));
+    fs.writeFileSync(optA, Buffer.from('A'));
+    const prevAssets = process.env.ASSETS_DIR;
+    process.env.ASSETS_DIR = assetsDir;
+
+    let captured: any = null;
+    try {
+      const d = mkDeps({
+        dialoguesRepo: {
+          findById: vi.fn().mockResolvedValue({ id: 7, scene: 'aux_training', question_id: 42 }),
+          updateQuestionId: vi.fn(),
+        },
+        conversationsService: {
+          get: vi.fn().mockResolvedValue({ id: 7, student_id: 7, scene: 'aux_training' }),
+          getMessages: vi.fn().mockResolvedValue([
+            {
+              id: 1,
+              role: 'assistant',
+              type: 'transcription',
+              content: '如图\n![](questions/math/q/1/stem_01.png)\n\nA. ![](questions/math/q/1/opt_a.png)\nB. 文字选项',
+            },
+          ]),
+        },
+        // 题干与题库原文不同（如变式题）：以题面锚为准，不套题库选项
+        questionsRepo: {
+          findById: vi.fn().mockResolvedValue({ id: 42, content: '另一道题', options: null, material_text: null }),
+          findByContentHash: vi.fn(),
+          findByContentPrefix: vi.fn(),
+          findOrCreate: vi.fn(),
+        },
+        tutoring: {
+          tutor: vi.fn(),
+          tutorStream: vi.fn().mockImplementation(async function* (req: any) {
+            captured = req;
+            yield { type: 'done', fallback: false };
+          }),
+          generateTitle: vi.fn().mockResolvedValue(null),
+        },
+      });
+      await collect(mkService(d).tutorStream(
+        { mode: 'auxiliary', message: '这题怎么做', dialogueId: DIALOGUE_ID } as any, 7,
+      ));
+      expect(captured?.questionContext?.images).toHaveLength(2);
+      expect(captured.questionContext.images.map((i: any) => i.label)).toEqual(['图1', '图2']);
+      expect(captured.questionContext.text).toContain('【图1】');
+      expect(captured.questionContext.text).toContain('A. 【图2】');
+      expect(captured.questionContext.text).toContain('B. 文字选项');
+      expect(captured.questionContext.images[0].dataUrl).toBe('data:image/png;base64,Uw==');
+    } finally {
+      if (prevAssets === undefined) delete process.env.ASSETS_DIR;
+      else process.env.ASSETS_DIR = prevAssets;
+      fs.rmSync(assetsDir, { recursive: true, force: true });
+    }
+  });
+
+  it('aux_training：存量题面锚只有题干且与题库原文一致时，用题库选项补齐', async () => {
+    let captured: any = null;
+    const d = mkDeps({
+      dialoguesRepo: {
+        findById: vi.fn().mockResolvedValue({ id: 7, scene: 'aux_training', question_id: 42 }),
+        updateQuestionId: vi.fn(),
+      },
+      conversationsService: {
+        get: vi.fn().mockResolvedValue({ id: 7, student_id: 7, scene: 'aux_training' }),
+        getMessages: vi.fn().mockResolvedValue([
+          { id: 1, role: 'assistant', type: 'transcription', content: '题干内容' },
+        ]),
+      },
+      questionsRepo: {
+        findById: vi.fn().mockResolvedValue({
+          id: 42,
+          content: '题干内容',
+          options: JSON.stringify([
+            { label: 'A', text: '选项甲' },
+            { label: 'B', text: '选项乙' },
+          ]),
+          material_text: null,
+        }),
+        findByContentHash: vi.fn(),
+        findByContentPrefix: vi.fn(),
+        findOrCreate: vi.fn(),
+      },
+      tutoring: {
+        tutor: vi.fn(),
+        tutorStream: vi.fn().mockImplementation(async function* (req: any) {
+          captured = req;
+          yield { type: 'done', fallback: false };
+        }),
+        generateTitle: vi.fn().mockResolvedValue(null),
+      },
+    });
+    await collect(mkService(d).tutorStream(
+      { mode: 'auxiliary', message: '这题怎么做', dialogueId: DIALOGUE_ID } as any, 7,
+    ));
+    expect(captured?.questionContext?.text).toContain('题干内容');
+    expect(captured.questionContext.text).toContain('A. 选项甲');
+    expect(captured.questionContext.text).toContain('B. 选项乙');
+  });
+
+  it('非训练场景不构建 questionContext', async () => {
+    let captured: any = null;
+    const d = mkDeps({
+      tutoring: {
+        tutor: vi.fn(),
+        tutorStream: vi.fn().mockImplementation(async function* (req: any) {
+          captured = req;
+          yield { type: 'done', fallback: false };
+        }),
+        generateTitle: vi.fn().mockResolvedValue(null),
+      },
+    });
+    await collect(mkService(d).tutorStream(
+      { mode: 'auxiliary', message: '这题怎么做', dialogueId: DIALOGUE_ID } as any, 7,
+    ));
+    expect(captured?.questionContext).toBeUndefined();
+  });
+});
+
 describe('AIService modelMode 与本地模型探测', () => {
   it('modelMode 透传给 TutoringCapability；非法值 400/1001', async () => {
     const d = mkDeps();

@@ -23,6 +23,11 @@ import { useParentUnlocked } from '@/kiosk/parentUnlockContext';
 /** 列表页开考时写入的会话键（读后即删，防止刷新后重复消费旧会话）。 */
 const SESSION_KEY = 'exam:session';
 
+/** 续考/刷新时恢复当时题位用的键（按考试会话隔离，存题目标识 q.n）。 */
+function currentQuestionKey(sessionId: number): string {
+  return `exam:current-question:${sessionId}`;
+}
+
 /** 剩余时间低于该秒数时倒计时变红（--error）。 */
 const LOW_TIME_SECONDS = 5 * 60;
 
@@ -90,6 +95,8 @@ export default function ExamRunPage() {
   // StrictMode 下 effect 会跑两次：ref 守卫保证 sessionStorage「读 + 删」只执行一次，
   // 否则第二次读到空会误判为无会话（走服务端拉取虽然也能恢复，但语义上应消费新开卷数据）。
   const bootstrappedRef = useRef(false);
+  // 刷新/续考恢复的题位（QuestionRunner 只认初始 startIndex，须在 setSession 前同步写好）
+  const startIndexRef = useRef(0);
 
   // mount：优先 sessionStorage（列表页刚开的卷），无则 getExamSession（刷新/续考恢复）
   useEffect(() => {
@@ -129,9 +136,27 @@ export default function ExamRunPage() {
 
       // 已交卷（如别处已自动收卷）：直接去结果页
       if (info.status === 'submitted') {
+        try {
+          sessionStorage.removeItem(currentQuestionKey(sid));
+        } catch {
+          // ignore
+        }
         navigate(`/student/training/exam/result/${sid}?subjectId=${subjectId}`, { replace: true });
         return;
       }
+      const savedN = (() => {
+        try {
+          return sessionStorage.getItem(currentQuestionKey(sid));
+        } catch {
+          return null;
+        }
+      })();
+      const restoredIdx = savedN
+        ? info.questions.findIndex(
+            (q) => paperQuestionKey(q.questionNo, q.subNo) === savedN,
+          )
+        : -1;
+      startIndexRef.current = restoredIdx >= 0 ? restoredIdx : 0;
       setSession(info);
       const deadlineAtMs = Date.parse(info.deadlineAt);
       const serverNowEstimateMs = Number.isFinite(deadlineAtMs)
@@ -187,6 +212,11 @@ export default function ExamRunPage() {
     setSubmitError(null);
     try {
       const summary = await submitExamSession(sid);
+      try {
+        sessionStorage.removeItem(currentQuestionKey(sid));
+      } catch {
+        // ignore
+      }
       guardRef.current = false;
       // 交卷发分结果经导航 state 交给结果页：`getExamResults` 是 GET、不补发分，
       // 不在这里接住就永远拿不到。积分为可选（幂等/早退分支响应里没有这个键）——
@@ -259,6 +289,11 @@ export default function ExamRunPage() {
         return { questionId: 0, isCorrect: true, method: 'exact', analysis: null, pointsAwarded: 0 } as JudgeResult;
       } catch (err) {
         if (err instanceof ApiError && (err.code === 4101 || err.code === 4102)) {
+          try {
+            sessionStorage.removeItem(currentQuestionKey(sid));
+          } catch {
+            // ignore
+          }
           guardRef.current = false;
           navigate(`/student/training/exam/result/${sid}?subjectId=${subjectId}`, { replace: true });
         }
@@ -267,6 +302,15 @@ export default function ExamRunPage() {
     },
     [sid, questionIdMap, navigate, subjectId],
   );
+
+  const handleQuestionChange = useCallback((q: RunnerQuestion) => {
+    setCurrentQ(q);
+    try {
+      sessionStorage.setItem(currentQuestionKey(sid), q.n);
+    } catch {
+      // 存储不可用只影响刷新恢复题位，不阻断考试
+    }
+  }, [sid]);
 
   const handleFinish = useCallback(() => {
     void handleSubmitExam();
@@ -313,6 +357,7 @@ export default function ExamRunPage() {
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
             <QuestionRunner
               questions={questions}
+              startIndex={startIndexRef.current}
               subjectId={subjectId}
               draftKeyPrefix={`exam-${sid}`}
               variant="embedded"
@@ -324,7 +369,7 @@ export default function ExamRunPage() {
               // 「第8题」实际是题9（2026-11-03 汇文事故）。用题号后，隐藏题
               // 只会让题号跳号（学生知道该题没进本次考试），不会张冠李戴。
               title={(idx) => `第 ${questions[idx]?.n ?? idx + 1} 题`}
-              onQuestionChange={setCurrentQ}
+              onQuestionChange={handleQuestionChange}
               onJudgingChange={setJudging}
               initialAnswers={initialAnswers}
               // 家长解锁后的出口：贴标题行最左侧（左上角），图标右侧带「退出」二字。

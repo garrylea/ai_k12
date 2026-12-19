@@ -35,7 +35,10 @@ type CardProps = {
 // questionId 用于按题锚定会话（scene=aux_training find-or-create），实现同题跨刷新续接。
 type TrainingProps = {
   mode: 'training';
+  // 展示用题面（抽屉顶部「当前题目」与历史消息旧前缀剥离用）
   questionText: string;
+  // 传给服务端的完整题面（题干 + 选项 + 材料，图片保留 Markdown 引用，由服务端加载）
+  questionContextText?: string;
   // 按题锚定会话用（scene=aux_training find-or-create）；孤儿题等缺省时退化为每次新建。
   questionId?: number;
   onClose: () => void;
@@ -53,7 +56,12 @@ export function DiscussDrawer(props: Props) {
     ...(props.mode === 'question'
       ? { mode: 'question' as const, cardId: props.cardId, questionText: props.questionText, subjectId: props.subjectId, lessonId: props.lessonId }
       : props.mode === 'training'
-        ? { mode: 'training' as const, questionText: props.questionText, questionId: props.questionId }
+        ? {
+            mode: 'training' as const,
+            questionText: props.questionText,
+            questionContextText: props.questionContextText,
+            questionId: props.questionId,
+          }
         : { mode: 'card' as const, cardId: props.cardId, subjectId: props.subjectId, lessonId: props.lessonId }),
     modelMode: modelChoice ?? 'cloud',
   });

@@ -614,6 +614,59 @@ describe('TutoringCapability', () => {
     expect(imageParts[0].image_url.url).toBe('data:image/png;base64,xyz');
   });
 
+  it('questionContext：题干图与选项图一起以【图N】标签送入模型，学生消息仍保持原话', async () => {
+    let capturedMessages: any[] = [];
+    const mockModelClient = {
+      chat: async (req: any): Promise<ChatResponse> => {
+        capturedMessages = req.messages;
+        return {
+          id: 'resp_qctx', model: 'qwen3.8-max',
+          content: '我们先看图1里的三角形。',
+          finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 5, cost: 0 }, latencyMs: 5,
+        };
+      },
+    } as unknown as ModelClient;
+
+    const capability = new TutoringCapability(convService, { modelClient: mockModelClient });
+    await capability.tutor({
+      studentId: 'student_1',
+      mode: 'auxiliary',
+      message: '这题应该从哪里想',
+      dialogueId: String(dialogueId),
+      questionContext: {
+        text: '如图\n【图1】\n\nA. 【图2】\nB. 【图3】',
+        images: [
+          { label: '图1', dataUrl: 'data:image/png;base64,STEM' },
+          { label: '图2', dataUrl: 'data:image/png;base64,OPTA' },
+          { label: '图3', dataUrl: 'data:image/png;base64,OPTB' },
+        ],
+      },
+    });
+
+    const lastUserMsg = [...capturedMessages].reverse().find((m: any) => m.role === 'user');
+    expect(Array.isArray(lastUserMsg.content)).toBe(true);
+    expect(lastUserMsg.content[0].type).toBe('text');
+    expect(lastUserMsg.content[0].text).toContain('【当前题目完整内容】');
+    expect(lastUserMsg.content[0].text).toContain('A. 【图2】');
+    expect(lastUserMsg.content[0].text).toContain('这题应该从哪里想');
+    const imageParts = lastUserMsg.content.filter((p: any) => p.type === 'image_url');
+    expect(imageParts.map((p: any) => p.image_url.url)).toEqual([
+      'data:image/png;base64,STEM',
+      'data:image/png;base64,OPTA',
+      'data:image/png;base64,OPTB',
+    ]);
+    const labelParts = lastUserMsg.content
+      .filter((p: any) => p.type === 'text')
+      .map((p: any) => p.text);
+    expect(labelParts).toContain('【图1】');
+    expect(labelParts).toContain('【图2】');
+    expect(labelParts).toContain('【图3】');
+
+    // 学生消息落库内容仍是原话（题面上下文只注入模型输入）
+    const persisted = await convService.loadContext(String(dialogueId), 4000);
+    expect(persisted!.messages.some(m => m.role === 'user' && contentToText(m.content) === '这题应该从哪里想')).toBe(true);
+  });
+
   it('extracts structuredQuestion from model reply and strips JSON from content', async () => {
     const structuredJson = JSON.stringify({
       type: 'short_answer',

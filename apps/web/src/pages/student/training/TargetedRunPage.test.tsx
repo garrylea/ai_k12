@@ -1052,6 +1052,135 @@ describe('按题型分组作答', () => {
   });
 });
 
+/** 刷新续答：作答期间交接体不删，进度与当前题位存 sessionStorage（读后恢复）。 */
+describe('专项作答页刷新续答', () => {
+  beforeEach(() => {
+    judgeMock.mockReset();
+    completeMock.mockReset();
+    completeSpecialMock.mockReset();
+    explanationsMock.mockReset();
+    recommendMock.mockReset();
+    selfAssessMock.mockReset();
+    judgeMock.mockResolvedValue(JUDGED);
+    explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    completeMock.mockResolvedValue({ pointsAwarded: 0, balance: 600, totalEarned: 600, levelUp: null });
+    completeSpecialMock.mockResolvedValue({ completed: true });
+    recommendMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
+    selfAssessMock.mockResolvedValue({});
+  });
+
+  const threeQuestions = () => [1, 2, 3].map((id) => ({
+    ...QUESTION, questionId: id, text: `题目 ${id}`,
+  }));
+
+  it('刷新前未作答：仍停留在作答页，不踢回配置页', async () => {
+    seedQuestions(threeQuestions());
+    const first = renderPage('/student/training/targeted/run?subjectId=1');
+    expect(await screen.findByText('题目 1')).toBeInTheDocument();
+
+    first.unmount();
+    renderPage('/student/training/targeted/run?subjectId=1');
+
+    expect(await screen.findByText('题目 1')).toBeInTheDocument();
+    expect(screen.queryByText('已回到配置页')).toBeNull();
+  });
+
+  it('刷新后回到当前题（不是第一题），已答结果与 sessionUid 保留', async () => {
+    seedQuestions(threeQuestions());
+    const first = renderPage('/student/training/targeted/run?subjectId=1');
+    await screen.findByText('题目 1');
+    await answerCurrentChoice();
+    await screen.findByText('题目 2');
+    const firstUid = (judgeMock.mock.calls[0][0] as { sessionUid: string }).sessionUid;
+    expect(firstUid).toBeTruthy();
+
+    first.unmount();
+    renderPage('/student/training/targeted/run?subjectId=1');
+
+    // 当前题是刷新前的第二题，不是第一题
+    expect(await screen.findByText('题目 2')).toBeInTheDocument();
+    expect(screen.queryByText('题目 1')).toBeNull();
+    // 交接体仍在（供后续刷新），且刷新后 uid 不变
+    expect(sessionStorage.getItem(KEY)).not.toBeNull();
+
+    // 回看第一题：作答与已提交状态都恢复
+    fireEvent.click(screen.getByRole('button', { name: '上一题' }));
+    expect(await screen.findByText('题目 1')).toBeInTheDocument();
+    expect(screen.getAllByRole('radio')[1]).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('button', { name: '下一题' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }));
+    await screen.findByText('题目 2');
+    await answerCurrentChoice();
+    expect(judgeMock).toHaveBeenCalledTimes(2);
+    expect((judgeMock.mock.calls[1][0] as { sessionUid: string }).sessionUid).toBe(firstUid);
+  });
+
+  it('刷新后完成剩余题：结果页包含刷新前已答的题', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({
+      sessionId: 77, questions: threeQuestions(),
+    }));
+    const first = renderPage('/student/training/targeted/run?subjectId=1');
+    await screen.findByText('题目 1');
+    await answerCurrentChoice();
+    await screen.findByText('题目 2');
+    first.unmount();
+
+    renderPage('/student/training/targeted/run?subjectId=1');
+    await screen.findByText('题目 2');
+    await answerCurrentChoice();
+    await screen.findByText('题目 3');
+    await answerCurrentChoice();
+    await screen.findByText('答题结果');
+
+    // 三题都有结果（第一题来自刷新前）
+    expect(screen.getByTestId('result-qno-1')).toBeInTheDocument();
+    expect(screen.getByTestId('result-qno-2')).toBeInTheDocument();
+    expect(screen.getByTestId('result-qno-3')).toBeInTheDocument();
+    expect(judgeMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('按题型分组：刷新后回到本组当前题并保留组进度', async () => {
+    seedGrouped();
+    const first = renderPage('/student/training/targeted/run?subjectId=1');
+    await screen.findByText('题目 1');
+    await answerCurrentChoice();
+    await screen.findByText('题目 2');
+    first.unmount();
+
+    renderPage('/student/training/targeted/run?subjectId=1');
+    expect(await screen.findByText('题目 2')).toBeInTheDocument();
+    expect(screen.getByText(/本组第 1–3 题/)).toBeInTheDocument();
+
+    await answerCurrentChoice();
+    await screen.findByText('题目 3');
+    await answerCurrentChoice();
+    expect(await screen.findByRole('button', { name: '继续下一组' })).toBeInTheDocument();
+    expect(completeMock).not.toHaveBeenCalled();
+  });
+
+  it('完成后清空续答存储，刷新结果页不会重新进入作答', async () => {
+    seed(77);
+    await answerOnlyQuestion();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(sessionStorage.getItem('training:targeted:progress')).toBeNull();
+  });
+
+  it('未答完点 X 确认退出：清空交接体与进度', async () => {
+    seedQuestions(threeQuestions());
+    renderPage('/student/training/targeted/run?subjectId=1');
+    await screen.findByText('题目 1');
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    await screen.findByText('退出练习');
+    fireEvent.click(screen.getByRole('button', { name: '确认退出' }));
+
+    expect(await screen.findByText('已回到配置页')).toBeInTheDocument();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(sessionStorage.getItem('training:targeted:progress')).toBeNull();
+  });
+});
+
 describe('专项作答页：等待 AI 判题时不显示草稿', () => {
   beforeEach(() => {
     judgeMock.mockReset();

@@ -55,6 +55,7 @@ describe('ModelSpecialPanel', () => {
     const p = props();
     render(<ModelSpecialPanel {...p} />);
     expect(screen.getByLabelText('模型')).toHaveValue('geometry_synthesis::median_doubling');
+    expect(screen.getByText('（总数：2）')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^2 题/ }));
     expect(p.onSelectTier).toHaveBeenCalledWith('2');
     fireEvent.click(screen.getByRole('button', { name: '开始练习' }));

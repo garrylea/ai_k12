@@ -117,7 +117,12 @@ export function ModelSpecialPanel({
         <p className="text-sm text-[var(--learn-text-secondary)]">{noTier}</p>
       ) : (
         <section aria-label="题量选择">
-          <span className="text-xs font-medium text-[var(--learn-text-secondary)]">题量</span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-xs font-medium text-[var(--learn-text-secondary)]">题量</span>
+            <span className="text-xs text-[var(--learn-text-tertiary)]">
+              （总数：{special.questionCount}）
+            </span>
+          </div>
           <div className="mt-2 flex flex-wrap gap-2">
             {eligibleTiers.map((tier) => {
               const { text, capped } = tierStatus(tier);

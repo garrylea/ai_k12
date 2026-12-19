@@ -1932,24 +1932,31 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
 辅线答疑历史列表（`GET /api/conversations?track=auxiliary&scene=aux_qna`）只返回辅线自由问答；
 `GET /api/conversations` 可选 `scene` 过滤，缺省返回该 track 全部。
 
-**训练「讲一讲」数据流（复用辅线链路 + 题目锚，气泡不再前缀题面）**：
+**训练「讲一讲」数据流（复用辅线链路 + 题目锚，气泡不再前缀题面；2026-12-19 起传完整题目与多图）**：
 
 ```text
 专项/错题 run 点「让 AI 讲一讲」（DiscussDrawer mode=training）
   ▼
 前端（useDiscussChat）首次打开或刷新后重开：
   POST /api/conversations
-  { track:'auxiliary', scene:'aux_training', questionId, questionText }
+  { track:'auxiliary', scene:'aux_training', questionId,
+    questionText: 完整题面（材料 + 题干 + 选项，选项保留图片 Markdown 引用） }
   ▼
 ConversationsService.create（scene=aux_training + questionId）
   ├─ 命中该生该题既有 aux_training 会话（(student, track, scene, question_id) 索引）
-  │    └─ 直接返回（跨刷新/跨设备续接同一讨论线），不重复写题面锚
+  │    ├─ 直接返回（跨刷新/跨设备续接同一讨论线），不新增题面锚
+  │    └─ 若传入的完整题面与既有题面锚不同，同步更新该锚（旧会话补上选项/材料）
   └─ 未命中 -> 新建会话 scene=aux_training + question_id
-      并写一条 assistant 题面锚消息（type='transcription'，content=题面）进历史
+      并写一条 assistant 题面锚消息（type='transcription'，content=完整题面）进历史
   ▼
 学生逐条追问 -> POST /api/ai/tutor/stream（mode=auxiliary, dialogueId, message=学生原话）
-  │  TutoringCapability 每轮把整段对话历史（含题面锚）带进 prompt -> AI 始终知道题目
-  └─ 学生消息/气泡/持久化都只存原话，不再前缀「这道题目是：…」
+  │  AIService 按会话题面锚构建 questionContext：
+  │    题干/选项/材料里的所有 Markdown/HTML 图片按出现顺序读成 data URL
+  │    （/uploads 走 UPLOAD_DIR，其余走 ASSETS_DIR；外链/越界/缺失跳过），
+  │    引用替换为【图1】…【图N】，最多 12 张
+  │  TutoringCapability 把完整题面注入本轮 user 文本，并把【图N】标签 + image_url
+  │    部件（可同时含题干图 + 4 个选项图等多张图）追加到本轮消息送多模态辅导模型
+  └─ 学生消息/气泡/持久化都只存原话，不再前缀「这道题目是：…」；图片上下文只进模型输入
 ```
 
 - **模型选择（2026-12-17）**：抽屉打开先探测本地模型（`GET /api/ai/tutor/model-options`，复用 `LocalModelProbe` 的 `/v1/models`）；本地可用展示「本地模型」「云端模型」两个按钮，不可用只展示「云端模型」。选定后消息请求带 `modelMode` 到 `POST /api/ai/tutor/stream`；本地模型中途失败且尚未输出时，聊天区展示具体模型不可用文案并弹窗确认「本地模型不可用，是否使用云端模型？」，确认后带 `retry:true`、`modelMode:'cloud'` 重试同一轮；`cloud` 模式主模型失败且无输出时自动切 `tutoring` 路由备选，主备都失败时错误文案列出具体模型名。
@@ -2901,6 +2908,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.60 | 2026-12-19 | **训练「讲一讲」传完整题目与多图**（端点与响应字段无变更）：训练轨训练页（专项/错题/相似题/变式）的 `questionText` 改为完整题面（材料 + 题干 + 选项，保留图片 Markdown 引用），复用 `aux_training` 会话时同步更新旧题面锚；`POST /api/ai/tutor/stream` 对 `aux_training` 自动解析题面锚里的题干/选项/材料图片（`/uploads` 走上传目录、其余走资产目录，跳过外链/越界/缺失；最多 12 张），替换为【图1】…【图N】并以带标签 `image_url` 部件随本轮消息送多模态模型；存量仅题干锚且与题库原文一致时用题库 options/material 补齐。仅注入模型输入，学生消息与持久化保持原话。openapi.yaml 同步描述。 |
 | v4.59 | 2026-12-18 | **打标模型套餐补充默认模型与可用性持久化**：新增 `POST /api/admin/llm-plans/{planKey}/models/{id}/label-default`（显式 200，设 `is_label_default` 全局唯一 = `label_model_tags.py` 不传 `--model` 的默认模型）；`POST .../models/{id}/validate` 结果落库 `last_test_at/last_test_ok/last_test_message`，GET 列表返回 `isLabelDefault/lastTestAt/lastTestOk/lastTestMessage`（后台套餐列表直接显示模型名/状态/默认标记）。迁移 `2026-12-18_llm_plan_model_health.sql`；openapi 同步（1 新 path + 1 新 operation + schema 字段）。 |
 | v4.58 | 2026-12-18 | **管理端打标模型套餐维护（llm_plans）**：§4.17 新增 10 端点——`GET/POST /api/admin/llm-plans`、`PATCH/DELETE /api/admin/llm-plans/{planKey}`、`PATCH .../status`、`POST/PATCH/DELETE .../models`、`PATCH/DELETE .../models/{id}`、`POST .../models/{id}/default`（200）、`POST .../models/{id}/validate`（200）。仅维护 `llm_plans`/`llm_plan_models`（**只服务 label_model_tags.py**；旧 `llm_models`/场景路由不动）；apiKey 加密落库/只回打码；`llm_plan_models` 新增 `is_default`（迁移 `2026-12-18_llm_plan_defaults.sql`），同名模型全局至多一个默认渠道，解析优先级 `is_default > OpenAI 协议 > priority DESC`。openapi.yaml 同步（7 path key / 10 operation 与 schema）。 |
 | v4.57 | 2026-12-17 | **教研手动修正题目标签（知识点 + 中考模型）**：新增 `GET /api/research/questions/tag-options?subjectId=`（本学科知识点 + 数学模型大类/模型）；`GET /api/research/papers/{id}` 题目下发 `knowledgePoints` / `modelTags`；`PATCH /api/research/questions/{id}` body 新增可选 `knowledgePointIds`（1–3 个本学科知识点，整体替换 primary 关联）与 `modelTags`（仅数学，枚举/模型驱动类校验、最多 2 大类 3 标签，整体写入 `source='manual'`、`confidence=1.00` 并置 `model_tagged_at` + `model_tag_source='manual'`，`[]` = 人工清空并锁定；自动打标增量与 `--all` 均跳过人工改过的题）。两者的 before/after 写入 `question.update` 审计；不回改历史掌握度/作答。openapi.yaml 同步。 |

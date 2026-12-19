@@ -62,6 +62,10 @@ class FakeMessagesRepo {
   async findByDialogue(dialogueId: number) {
     return this.rows.filter((r) => r.dialogue_id === dialogueId);
   }
+  async updateContent(id: number, content: string) {
+    const row = this.rows.find((r) => r.id === id);
+    if (row) row.content = content;
+  }
   async softDelete() {}
 }
 
@@ -122,6 +126,25 @@ describe('ConversationsService (scene 分型 + 训练讲一讲按题锚定)', ()
     });
     expect(second!.id).toBe(first!.id);  // 复用，不新建
     expect(messages.rows.filter((m) => m.dialogue_id === first!.id)).toHaveLength(1);  // 未重复写锚
+  });
+
+  it('aux_training：复用会话时若完整题面变化，同步更新题面锚（不新增行）', async () => {
+    const first = await svc.create(1, {
+      track: 'auxiliary',
+      scene: 'aux_training',
+      questionId: 8,
+      questionText: '旧题干',
+    });
+    const second = await svc.create(1, {
+      track: 'auxiliary',
+      scene: 'aux_training',
+      questionId: 8,
+      questionText: '旧题干\n\nA. 选项一\nB. 选项二',
+    });
+    expect(second!.id).toBe(first!.id);
+    const rows = messages.rows.filter((m) => m.dialogue_id === first!.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].content).toBe('旧题干\n\nA. 选项一\nB. 选项二');
   });
 
   it('aux_training：不同题新建会话并各自写题面锚', async () => {

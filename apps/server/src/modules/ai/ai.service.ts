@@ -13,7 +13,7 @@ import { LocalModelProbe } from '../../ai-core/infra/local-model-probe.js';
 import { normalizeFreeFormSubjectId } from '../../ai-core/freeform.js';
 import { StudentScopeService, type StudentLearningScope } from './student-scope.service.js';
 import { FreeformChatIngestService } from '../freeform/freeform-chat-ingest.service.js';
-import type { TutoringRequest, Attachment, StreamEvent, StructuredQuestionOutput } from '../../ai-core/types.js';
+import type { TutoringRequest, Attachment, StreamEvent, StructuredQuestionOutput, TutoringQuestionContext } from '../../ai-core/types.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { ConversationService } from '../../services/conversation/index.js';
 import { AiDialoguesRepository, ExtractTasksRepository, MainErrorBooksRepository, QuestionsRepository } from '../../database/repositories/index.js';
@@ -21,6 +21,8 @@ import { UploadedFilesRepository } from '../../database/repositories/uploaded-fi
 import type { QuestionRow } from '../../database/repositories/types.js';
 import { SubjectsRepository } from '../../database/repositories/subjects.repo.js';
 import { computeContentHash } from '../../common/utils/content-hash.util.js';
+import { parseOptions } from '../../common/utils/parse-options.util.js';
+import { buildTrainingQuestionContext, composeTrainingQuestionText } from './training-question-context.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { TutorDto } from './dto/tutor.dto.js';
@@ -98,6 +100,7 @@ export class AIService {
     // avoid creating duplicate rows in ai_messages.
 
     const attachments = await this.resolveAttachments(dto, userId);
+    const questionContext = await this.resolveTrainingQuestionContext(dialogueId, userId, meta);
     const freeformSubjectId = isFreeform
       ? normalizeFreeFormSubjectId(dto.subjectId) ?? meta.subjectId
       : undefined;
@@ -110,6 +113,7 @@ export class AIService {
       isFreeform ? 'freeform_tutor' : 'tutoring',
       freeformSubjectId,
       scope,
+      questionContext,
     );
 
     try {
@@ -162,6 +166,7 @@ export class AIService {
     }
 
     const attachments = await this.resolveAttachments(dto, userId);
+    const questionContext = await this.resolveTrainingQuestionContext(dialogueId, userId, meta);
     const freeformSubjectId = isFreeform
       ? normalizeFreeFormSubjectId(dto.subjectId) ?? meta.subjectId
       : undefined;
@@ -174,6 +179,7 @@ export class AIService {
       isFreeform ? 'freeform_tutor' : 'tutoring',
       freeformSubjectId,
       scope,
+      questionContext,
     );
 
     try {
@@ -213,12 +219,58 @@ export class AIService {
   // ---------- shared helpers ----------
 
   /** 做题入口的会话（scene='aux_freeform'）：答疑/追问只答疑，不入题库、不入错题本。 */
-  private async loadDialogueMeta(dialogueId: string): Promise<{ isFreeform: boolean; subjectId?: number }> {
+  private async loadDialogueMeta(dialogueId: string): Promise<{
+    isFreeform: boolean;
+    subjectId?: number;
+    scene?: string;
+    questionId?: number | null;
+  }> {
     const dialogue = await this.dialoguesRepo.findById(Number(dialogueId));
     return {
       isFreeform: dialogue?.scene === 'aux_freeform',
       subjectId: normalizeFreeFormSubjectId(dialogue?.subject_id),
+      scene: dialogue?.scene,
+      questionId: dialogue?.question_id ?? null,
     };
+  }
+
+  /**
+   * 训练轨讲一讲：从会话的题面锚（aux_training 的 transcription 消息）取完整题面
+   * （题干 + 选项 + 材料 Markdown），把其中所有图片引用读成 data URL，作为
+   * questionContext 注入本轮模型输入。仅影响模型输入，不落库、不改写学生消息。
+   *
+   * 存量会话的题面锚可能只有题干：当锚文本与题库该题原文一致时，用题库的
+   * 选项/材料补齐；变式题题干与题库原文不同，不会误套原题选项。
+   */
+  private async resolveTrainingQuestionContext(
+    dialogueId: string,
+    userId: number,
+    meta: { scene?: string; questionId?: number | null },
+  ): Promise<TutoringQuestionContext | undefined> {
+    if (meta.scene !== 'aux_training') return undefined;
+    try {
+      const rows = await this.conversationsService.getMessages(Number(dialogueId), userId);
+      const seed = Array.isArray(rows)
+        ? rows.find((r: any) => r.role === 'assistant' && r.type === 'transcription')
+        : undefined;
+      let rawText = typeof seed?.content === 'string' ? seed.content : '';
+      if (meta.questionId != null) {
+        const q = await this.questionsRepo.findById(meta.questionId).catch(() => null);
+        if (q) {
+          const trimmedSeed = rawText.trim();
+          if (!trimmedSeed || trimmedSeed === q.content.trim()) {
+            rawText = composeTrainingQuestionText(q.content, parseOptions(q.options), q.material_text);
+          }
+        }
+      }
+      if (!rawText.trim()) return undefined;
+      return buildTrainingQuestionContext(rawText);
+    } catch (err) {
+      this.logger.warn(
+        `resolveTrainingQuestionContext failed (dialogueId=${dialogueId}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return undefined;
+    }
   }
 
   private validateDto(dto: TutorDto) {
@@ -385,6 +437,7 @@ export class AIService {
     routeScene: 'tutoring' | 'freeform_tutor' = 'tutoring',
     subjectId?: number,
     scope?: StudentLearningScope,
+    questionContext?: TutoringQuestionContext,
   ): TutoringRequest {
     const freeform = routeScene === 'freeform_tutor';
     // 学习档案全部来自 DB（学生档案 + 学习配置 + 进度），前端不再上报
@@ -411,6 +464,7 @@ export class AIService {
       ...(forceFallback ? { forceFallback: true } : {}),
       ...(freeform && subjectId ? { subjectId } : {}),
       ...(learningProfile ? { learningProfile } : {}),
+      ...(questionContext ? { questionContext } : {}),
     };
   }
 

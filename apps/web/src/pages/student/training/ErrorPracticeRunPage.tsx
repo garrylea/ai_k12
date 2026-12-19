@@ -22,6 +22,7 @@ import {
   type TrainingVariationItem,
 } from '@/services/api';
 import { normalizeOptions } from './normalizeOptions';
+import { composeDiscussQuestionText } from './discussQuestionText';
 import { newSessionUid } from '@/utils/sessionUid';
 import { usePointsFeedback } from './points-feedback';
 import { parseSubjectId, subjectName } from '@/constants';
@@ -403,6 +404,7 @@ export default function ErrorPracticeRunPage() {
               <DiscussDrawer
                 mode="training"
                 questionText={discussQ.text}
+                questionContextText={composeDiscussQuestionText(discussQ)}
                 // n = errorBookId，需经题单条目反查真实 questionId（孤儿题在列表页已禁选）
                 questionId={entryByN.get(discussQ.n)?.questionId ?? undefined}
                 onClose={() => setDiscussQ(null)}

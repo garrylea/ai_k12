@@ -136,6 +136,14 @@ export interface QuestionRunnerProps {
   /** 初始作答映射（key = q.n）：续考/恢复场景传入后端已存的作答文本，首次 mount 时写入本地
    *  作答映射（answerByNRef），回看已答题目即恢复。仅在挂载时生效一次。 */
   initialAnswers?: Record<string, string>;
+  /** 初始判题结果映射（key = q.n）：专项练习刷新续答恢复已答进度用（结果页与提交去重）。
+   *  仅在挂载时生效一次。 */
+  initialResults?: Record<string, RunnerAnswerRecord>;
+  /** 作答文本 / 判题结果变化时的快照回调（专项练习刷新续答持久化用）。 */
+  onProgressChange?: (progress: {
+    answers: Record<string, string>;
+    results: Record<string, RunnerAnswerRecord>;
+  }) => void;
 }
 
 export function QuestionRunner({
@@ -168,6 +176,8 @@ export function QuestionRunner({
   onQuestionChange,
   onJudgingChange,
   initialAnswers,
+  initialResults,
+  onProgressChange,
 }: QuestionRunnerProps) {
   const [idx, setIdx] = useState(startIndex ?? 0);
   const [answer, setAnswer] = useState('');
@@ -203,10 +213,12 @@ export function QuestionRunner({
     error: false,
   });
   // 本地追踪判题结果（避免父层闭包过期问题），onFinish 时快照交给父层
-  const resultsRef = useRef<Record<string, RunnerAnswerRecord>>({});
+  const resultsRef = useRef<Record<string, RunnerAnswerRecord>>(
+    initialResults ? { ...initialResults } : {},
+  );
   // 已提交题集合（同步写入，不等异步判题返回）：回看历史题时用它放出独立的「下一题」，
   // 不能靠 resultsRef —— fire-and-forget 判题还没返回时 resultsRef 仍是空的。
-  const submittedRef = useRef<Set<string>>(new Set());
+  const submittedRef = useRef<Set<string>>(new Set(Object.keys(initialResults ?? {})));
   const pendingRef = useRef<Map<number, Promise<unknown>>>(new Map());
   // 重交竞态防护：每次提交递增该题的序号，慢的旧 promise resolve 时序号不匹配即丢弃，
   // 防止首次提交的慢 AI 判题结果覆盖学生重交后的新结果。
@@ -257,6 +269,14 @@ export function QuestionRunner({
   // 初始作答（续考恢复）在挂载时并入映射：首次 mount 的 initialAnswers 即为最终数据
   // （父层都是数据就绪后才挂载本组件），之后切题回填即可取到已答内容。
   const answerByNRef = useRef<Record<string, string>>(initialAnswers ?? {});
+  const onProgressChangeRef = useRef(onProgressChange);
+  onProgressChangeRef.current = onProgressChange;
+  const notifyProgress = useCallback(() => {
+    onProgressChangeRef.current?.({
+      answers: { ...answerByNRef.current },
+      results: { ...resultsRef.current },
+    });
+  }, []);
   // 写哪一题由「发起时」的题号决定，而不是写入时的 currentNRef：作答图的上传是异步的，
   // 结果回来时学生可能已经切题（切到选择题时编辑器甚至已卸载、valueRef 冻结在旧题文本）。
   // 按 currentNRef 落笔会让旧题的整段文本/URL 写进新题 —— 新选择题会凭空变成「有答案、可提交」。
@@ -266,7 +286,8 @@ export function QuestionRunner({
     if (!n) return;
     answerByNRef.current[n] = next;
     if (currentNRef.current === n) setAnswer(next);
-  }, []);
+    notifyProgress();
+  }, [notifyProgress]);
   const updateAnswer = useCallback((next: string) => updateAnswerFor(currentNRef.current, next), [updateAnswerFor]);
 
   /** 迟到上传结果按「题号 + 占位串」精确补丁写回：
@@ -279,7 +300,8 @@ export function QuestionRunner({
     const next = cur.slice(0, idx) + replacement + cur.slice(idx + token.length);
     answerByNRef.current[n] = next;
     if (currentNRef.current === n) setAnswer(next);
-  }, []);
+    notifyProgress();
+  }, [notifyProgress]);
 
   // 切题时重置提示面板展示态（提示文本本身存于 props.hints，跨题保留），
   // 并回填当前题已记录的作答（answerByNRef）——「上一题」回退时恢复之前
@@ -400,6 +422,7 @@ export function QuestionRunner({
           // 客观题也带标准答案：结果页要直接显示「正确答案：C」（2026-12-01）
           referenceAnswer: res.referenceAnswer ?? null,
         };
+        notifyProgress();
         advance(thisIdx);
       } catch (e: unknown) {
         if (seqRef.current[question.n] !== seq) return;
@@ -414,6 +437,7 @@ export function QuestionRunner({
           isCorrect: false, method: 'ai', errorType: null, studentAnswer: submittedAnswer, failed: true,
         };
         submittedRef.current.add(question.n);
+        notifyProgress();
         advance(thisIdx);
       }
       return;
@@ -435,6 +459,7 @@ export function QuestionRunner({
           referenceAnswer: res.referenceAnswer ?? null,
         };
         submittedRef.current.add(question.n);
+        notifyProgress();
         advance(thisIdx);
       } catch (e: unknown) {
         if (seqRef.current[question.n] !== seq) return;
@@ -458,6 +483,7 @@ export function QuestionRunner({
           referenceAnswer: res.referenceAnswer ?? null,
           needsSelfAssess: res.needsSelfAssessment === true,
         };
+        notifyProgress();
         return res;
       })
       .catch(() => {
@@ -469,13 +495,14 @@ export function QuestionRunner({
           studentAnswer: submittedAnswer,
           failed: true,
         };
+        notifyProgress();
       });
 
     pendingRef.current.set(thisIdx, p);
     submittedRef.current.add(question.n);
 
     advance(thisIdx);
-  }, [answer, phase, saving, q, idx, draftKeyPrefix, showResultFeedback, deferSelfAssess, blockingSubmit, subjectId, onSubmit, advance]);
+  }, [answer, phase, saving, q, idx, draftKeyPrefix, showResultFeedback, deferSelfAssess, blockingSubmit, subjectId, onSubmit, advance, notifyProgress]);
 
   // 自评提交：学生点「我做对了/我做错了」——先经父层落库（onSelfAssess 可缺省），
   // 成功后本地记录布尔结果并放行；落库失败留在自评视图可重试。
@@ -499,10 +526,11 @@ export function QuestionRunner({
       studentAnswer: submittedAnswer,
     };
     submittedRef.current.add(question.n);
+    notifyProgress();
     const idxOf = questions.findIndex((x) => x.n === question.n);
     setSelfAssess(null);
     advance(idxOf < 0 ? idx : idxOf);
-  }, [selfAssess, onSelfAssess, questions, advance, idx]);
+  }, [selfAssess, onSelfAssess, questions, advance, idx, notifyProgress]);
 
   if (!q) return null;
 

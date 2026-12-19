@@ -18,6 +18,8 @@ interface RunExitGuardProps {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** 用户确认离开时回调（清理续答存储用）；刷新/浏览器退回取消不触发 */
+  onLeave?: () => void;
 }
 
 export function RunExitGuard({
@@ -27,6 +29,7 @@ export function RunExitGuard({
   message,
   confirmLabel = '确认离开',
   cancelLabel = '继续答题',
+  onLeave,
 }: RunExitGuardProps) {
   const blocker = useBlocker(() => guardRef.current);
 
@@ -56,7 +59,10 @@ export function RunExitGuard({
           {cancelLabel}
         </button>
         <button
-          onClick={() => blocker.proceed()}
+          onClick={() => {
+            onLeave?.();
+            blocker.proceed();
+          }}
           className="h-10 px-4 rounded-[var(--radius-button)] bg-[var(--brand-500)] text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-600)]"
         >
           {confirmLabel}

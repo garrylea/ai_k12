@@ -20,6 +20,7 @@ import {
 } from '@/services/api';
 import type { RemediationAnswerResult, RemediationQuestionsResult } from '@/services/api';
 import { useJudgeConsentStore } from '@/store/judgeConsentStore';
+import { composeDiscussQuestionText } from './discussQuestionText';
 
 /** 数学 subject_id（tools/db/schema.sql subjects seed 首行）——训练轨 MVP 仅数学。 */
 const MATH_SUBJECT_ID = 1;
@@ -331,6 +332,7 @@ export default function RemediationRunPage() {
           <DiscussDrawer
             mode="training"
             questionText={discussQ.text}
+            questionContextText={composeDiscussQuestionText(discussQ)}
             questionId={Number(discussQ.n)}
             onClose={() => setDiscussQ(null)}
           />

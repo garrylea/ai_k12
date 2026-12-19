@@ -357,6 +357,75 @@ describe('ExamRunPage 续考恢复的同题号小问', () => {
   });
 });
 
+describe('ExamRunPage 刷新恢复当前题位', () => {
+  beforeEach(() => {
+    sessionMock.mockReset();
+    answerMock.mockReset();
+    submitMock.mockReset();
+    answerMock.mockResolvedValue({ saved: true });
+    submitMock.mockResolvedValue({ correctCount: 1, totalCount: 2, accuracy: 50 });
+  });
+
+  const twoQuestions: ExamSessionInfo = {
+    ...SESSION,
+    questions: [
+      { questionId: 101, questionNo: 1, text: '第一题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+      { questionId: 102, questionNo: 2, text: '第二题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+    ],
+  };
+
+  it('答完第一题到第二题后刷新：仍在考试页并回到第二题，不跳回第一题', async () => {
+    sessionMock.mockResolvedValue(twoQuestions);
+    sessionStorage.setItem('exam:session', JSON.stringify(twoQuestions));
+
+    renderPage();
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+    await waitFor(() => expect(screen.getByText('第二题题干')).toBeInTheDocument());
+    expect(sessionStorage.getItem('exam:current-question:77')).toBe('2');
+
+    cleanup();
+    // 模拟刷新：exam:session 已在首次挂载消费掉，走服务端续考恢复
+    sessionMock.mockResolvedValue({
+      ...twoQuestions,
+      answered: { 101: { answerText: 'B' } },
+    });
+    renderPage();
+
+    expect(await screen.findByText('第二题题干')).toBeInTheDocument();
+    expect(screen.queryByText('第一题题干')).toBeNull();
+    expect(screen.getByText('已答 1/2')).toBeInTheDocument();
+  });
+
+  it('交卷成功后清空当前题位记录', async () => {
+    sessionMock.mockResolvedValue(twoQuestions);
+    sessionStorage.setItem('exam:session', JSON.stringify(twoQuestions));
+    const router = renderPage();
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    expect(sessionStorage.getItem('exam:current-question:77')).toBe('1');
+
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+    // 第二题是末题：提交后自动交卷并跳结果页
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/student/training/exam/run/77');
+    });
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/student/training/exam/result/77');
+    });
+    expect(sessionStorage.getItem('exam:current-question:77')).toBeNull();
+  });
+});
+
 describe('ExamRunPage 交卷等待态不显示草稿', () => {
   beforeEach(() => {
     sessionMock.mockReset();

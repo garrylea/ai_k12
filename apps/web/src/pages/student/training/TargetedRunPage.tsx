@@ -25,6 +25,7 @@ import {
 } from '@/services/api';
 import { toast } from '@/components/base/Toast';
 import { normalizeOptions } from './normalizeOptions';
+import { composeDiscussQuestionText } from './discussQuestionText';
 import { parseRunHandoff, parseGroupSize, type RunGroupSize } from './run-handoff';
 import { useSessionPointsCompletion } from './session-completion';
 import { newSessionUid } from '@/utils/sessionUid';
@@ -32,10 +33,109 @@ import { SessionPointsRetryNotice } from './SessionPointsRetryNotice';
 import { getTrainingSubject, parseSubjectId, subjectName } from '@/constants';
 import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
-/** 配置页写入的题单键（读后即删，防止刷新后重复进入旧题单）。 */
+/** 配置页写入的题单键：本轮作答期间保留（刷新续答），完成/退出/离开时清空。 */
 const SESSION_KEY = 'training:targeted';
+/** 本轮作答进度（当前题/作答/判题结果/分组进度/hints）：随题单键一起清理。 */
+const PROGRESS_KEY = 'training:targeted:progress';
 
 type Phase = 'answering' | 'group_result' | 'result';
+
+interface TargetedRunProgress {
+  /** 与 handoff.sessionUid 绑定，防止旧题单的进度串到新一轮 */
+  uid: string;
+  /** 当前题在整条题单里的 0-based 下标（分组模式下 = groupStart + 组内下标） */
+  currentIndex: number;
+  answers: Record<string, string>;
+  results: Record<string, RunnerAnswerRecord>;
+  groupStart: number;
+  chunkSize: number;
+  nextChunkSize: RunGroupSize;
+  groupAccum: Record<string, RunnerAnswerRecord>;
+  phase: 'answering' | 'group_result';
+  groupResult: { start: number; end: number; answers: Record<string, RunnerAnswerRecord> } | null;
+  hints: Record<string, string>;
+}
+
+interface ParsedRunProgress extends Omit<TargetedRunProgress, 'nextChunkSize'> {
+  nextChunkSize: RunGroupSize | null;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseStringMap(value: unknown): Record<string, string> {
+  if (!isPlainObject(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (typeof val === 'string') out[key] = val;
+  }
+  return out;
+}
+
+function parseAnswerMap(value: unknown): Record<string, RunnerAnswerRecord> {
+  if (!isPlainObject(value)) return {};
+  const out: Record<string, RunnerAnswerRecord> = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (
+      isPlainObject(val)
+      && typeof val.isCorrect === 'boolean'
+      && typeof val.method === 'string'
+      && typeof val.studentAnswer === 'string'
+    ) {
+      out[key] = val as unknown as RunnerAnswerRecord;
+    }
+  }
+  return out;
+}
+
+function parseProgress(raw: string | null, uid: string): ParsedRunProgress | null {
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!isPlainObject(value) || value.uid !== uid) return null;
+    if (
+      typeof value.currentIndex !== 'number'
+      || !Number.isInteger(value.currentIndex)
+      || value.currentIndex < 0
+    ) return null;
+    let groupResult: TargetedRunProgress['groupResult'] = null;
+    const rawResult = value.groupResult;
+    if (
+      isPlainObject(rawResult)
+      && typeof rawResult.start === 'number' && Number.isInteger(rawResult.start)
+      && typeof rawResult.end === 'number' && Number.isInteger(rawResult.end)
+      && rawResult.start >= 0 && rawResult.end > rawResult.start
+    ) {
+      groupResult = {
+        start: rawResult.start,
+        end: rawResult.end,
+        answers: parseAnswerMap(rawResult.answers),
+      };
+    }
+    const groupStart = typeof value.groupStart === 'number'
+      && Number.isInteger(value.groupStart) && value.groupStart >= 0
+      ? value.groupStart : 0;
+    const chunkSize = typeof value.chunkSize === 'number'
+      && Number.isInteger(value.chunkSize) && value.chunkSize > 0
+      ? value.chunkSize : 0;
+    return {
+      uid,
+      currentIndex: value.currentIndex,
+      answers: parseStringMap(value.answers),
+      results: parseAnswerMap(value.results),
+      groupStart,
+      chunkSize,
+      nextChunkSize: parseGroupSize(value.nextChunkSize),
+      groupAccum: parseAnswerMap(value.groupAccum),
+      phase: value.phase === 'group_result' ? 'group_result' : 'answering',
+      groupResult,
+      hints: parseStringMap(value.hints),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export default function TargetedRunPage() {
   const navigate = useNavigate();
@@ -115,45 +215,161 @@ export default function TargetedRunPage() {
       runTitle ?? `${subjectName(subjectId)}专项 · ${entries?.length ?? 0} 题`,
     );
 
-  // StrictMode 下 effect 会跑两次：ref 守卫保证「读 + 删」只执行一次，
-  // 否则第二次读到空会误判为无题单而踢回配置页。
+  // StrictMode 下 effect 会跑两次：ref 守卫保证交接体只解析一次。
   const bootstrappedRef = useRef(false);
+  // 刷新续答：QuestionRunner 挂载时的起始题位（组内 0-based）与已答快照（仅首挂生效）
+  const [initialLocalIndex, setInitialLocalIndex] = useState(0);
+  const [runnerRestore, setRunnerRestore] = useState<{
+    answers: Record<string, string>;
+    results: Record<string, RunnerAnswerRecord>;
+  } | null>(null);
+  // 续答进度对象（与 sessionUid 绑定）与写开关：离开/完成后置 null 并停写
+  const progressRef = useRef<TargetedRunProgress | null>(null);
+  const persistEnabledRef = useRef(false);
+  // 组结果页解析预取去重键（刷新恢复组结果页时补拉一次）
+  const groupExplanationKeyRef = useRef<string | null>(null);
+
+  const writeProgress = useCallback(() => {
+    if (!persistEnabledRef.current) return;
+    const p = progressRef.current;
+    if (!p) return;
+    try {
+      sessionStorage.setItem(PROGRESS_KEY, JSON.stringify(p));
+    } catch {
+      // 存储不可用只影响刷新续答，不阻断作答
+    }
+  }, []);
+
+  const clearRunStorage = useCallback(() => {
+    persistEnabledRef.current = false;
+    progressRef.current = null;
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+      sessionStorage.removeItem(PROGRESS_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
 
-    // 交接体是 { sessionId, questions, title?, mode? }；形状不对/解析失败一律视为空题单
+    // 交接体是 { sessionId, questions, title?, mode?, sessionUid? }；形状不对/解析失败一律视为空题单
     const handoff = parseRunHandoff<TargetedPracticeQuestion>(sessionStorage.getItem(SESSION_KEY));
-    // 读后即删：无论内容是否有效都清掉，避免刷新/回退后带着旧题单重复进入
-    sessionStorage.removeItem(SESSION_KEY);
-    setEntries(handoff?.questions ?? []);
+    if (!handoff) {
+      try {
+        sessionStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem(PROGRESS_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    const qs = handoff?.questions ?? [];
+    setEntries(qs);
     setSessionId(handoff?.sessionId ?? null);
     setMode(handoff?.mode ?? 'similar');
     setRunTitle(handoff?.title ?? null);
     // 按题型分组：只有 similar 模式认 groupSize；旧入口不写它 → 整条一次做完（无分组 UI）。
-    const qs = handoff?.questions ?? [];
     const gs = parseGroupSize(handoff?.groupSize);
     const isGrouped = (handoff?.mode ?? 'similar') === 'similar' && gs != null;
     setGrouped(isGrouped);
-    setNextChunkSize(gs ?? 'all');
-    setCurrentChunkSize(
-      isGrouped ? (gs === 'all' ? qs.length : Math.min(gs, qs.length)) : qs.length,
-    );
+    const defaultNext: RunGroupSize = gs ?? 'all';
+    const defaultChunk = isGrouped
+      ? (typeof gs === 'number' ? Math.min(gs, qs.length) : qs.length)
+      : qs.length;
+    setNextChunkSize(defaultNext);
+    setCurrentChunkSize(defaultChunk);
+
     // featured 的 uid 来自服务端（openFeaturedSet），原样沿用；普通/重做入口不带这个字段，
-    // 继续用 mount 时生成的 uid。交接体解析失败时也不会走到这里（entries 空 → 踢回来源页）。
-    if (handoff?.sessionUid) setSessionUid(handoff.sessionUid);
+    // 生成后写回交接体——刷新后同一轮判题/自评/收尾仍归同一个会话 uid。
+    const uid = handoff?.sessionUid ?? newSessionUid();
+    if (handoff) {
+      setSessionUid(uid);
+      if (!handoff.sessionUid) {
+        try {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ...handoff, sessionUid: uid }));
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const restored = handoff && qs.length > 0
+      ? parseProgress(sessionStorage.getItem(PROGRESS_KEY), uid)
+      : null;
+    if (handoff && qs.length > 0) {
+      let groupStartVal = 0;
+      let chunkVal = defaultChunk;
+      let nextVal: RunGroupSize = defaultNext;
+      let currentIdx = restored ? Math.min(restored.currentIndex, qs.length - 1) : 0;
+      let phaseVal: 'answering' | 'group_result' = 'answering';
+      let groupResultVal: TargetedRunProgress['groupResult'] = null;
+
+      if (isGrouped && restored && restored.groupStart < qs.length) {
+        groupStartVal = restored.groupStart;
+        const remaining = qs.length - groupStartVal;
+        const savedChunk = restored.chunkSize > 0 ? restored.chunkSize : defaultChunk;
+        chunkVal = Math.min(savedChunk, remaining);
+        if (restored.nextChunkSize != null) nextVal = restored.nextChunkSize;
+        if (
+          restored.phase === 'group_result'
+          && restored.groupResult
+          && restored.groupResult.start === groupStartVal
+          && restored.groupResult.end > groupStartVal
+          && restored.groupResult.end <= qs.length
+        ) {
+          groupResultVal = restored.groupResult;
+          phaseVal = 'group_result';
+        }
+      }
+      if (currentIdx < groupStartVal || currentIdx >= groupStartVal + chunkVal) {
+        currentIdx = groupStartVal;
+      }
+
+      setGroupStart(groupStartVal);
+      setCurrentChunkSize(chunkVal);
+      setNextChunkSize(nextVal);
+      if (restored) {
+        setGroupAccum(restored.groupAccum);
+        setHints(restored.hints);
+        setRunnerRestore({ answers: restored.answers, results: restored.results });
+      }
+      if (groupResultVal) {
+        setGroupResult(groupResultVal);
+        setPhase('group_result');
+        setInitialLocalIndex(0);
+      } else {
+        setInitialLocalIndex(isGrouped ? currentIdx - groupStartVal : currentIdx);
+      }
+      progressRef.current = {
+        uid,
+        currentIndex: groupResultVal ? groupResultVal.end : currentIdx,
+        answers: restored?.answers ?? {},
+        results: restored?.results ?? {},
+        groupStart: groupStartVal,
+        chunkSize: chunkVal,
+        nextChunkSize: nextVal,
+        groupAccum: restored?.groupAccum ?? {},
+        phase: phaseVal,
+        groupResult: groupResultVal,
+        hints: restored?.hints ?? {},
+      };
+      persistEnabledRef.current = true;
+      writeProgress();
+    }
 
     // 作答页挂载不 reset：起始页刚做出的选择应沿用；刷新后 store 为空则重新询问。
     void useJudgeConsentStore.getState().ensure(subjectId);
-  }, [subjectId]);
+  }, [subjectId, writeProgress]);
 
   // 空题单（直接访问 / 解析失败 / 刷新后读不到）：回来源页（练习记录详情 / 配置页）
   useEffect(() => {
     if (entries !== null && entries.length === 0) {
+      clearRunStorage();
       navigate(exitTarget, { replace: true });
     }
-  }, [entries, navigate, exitTarget]);
+  }, [entries, navigate, exitTarget, clearRunStorage]);
 
   // n（= String(questionId)）-> 题单条目映射
   const entryByN = useMemo(() => {
@@ -290,9 +506,36 @@ export default function TargetedRunPage() {
       // 后端可能 503（AI 不可用）：直接 rethrow，QuestionRunner 内部 catch 置 hintState.error
       const res = await getTrainingHint(entry.questionId);
       setHints((prev) => ({ ...prev, [q.n]: res.hint }));
+      if (progressRef.current) {
+        progressRef.current.hints = { ...progressRef.current.hints, [q.n]: res.hint };
+        writeProgress();
+      }
       return res.hint;
     },
-    [entryByN],
+    [entryByN, writeProgress],
+  );
+
+  const handleQuestionChange = useCallback(
+    (q: RunnerQuestion, idx: number) => {
+      setCurrentQ(q);
+      if (!progressRef.current) return;
+      const globalIdx = grouped ? groupStart + idx : idx;
+      if (progressRef.current.currentIndex !== globalIdx) {
+        progressRef.current.currentIndex = globalIdx;
+        writeProgress();
+      }
+    },
+    [grouped, groupStart, writeProgress],
+  );
+
+  const handleRunnerProgress = useCallback(
+    (progress: { answers: Record<string, string>; results: Record<string, RunnerAnswerRecord> }) => {
+      if (!progressRef.current) return;
+      progressRef.current.answers = progress.answers;
+      progressRef.current.results = progress.results;
+      writeProgress();
+    },
+    [writeProgress],
   );
 
   // 结果页自评的参考答案映射（key = q.n）：判题时已随记录带出，缺省 null。
@@ -329,7 +572,17 @@ export default function TargetedRunPage() {
     setFinalResults((prev) => (prev ? patch(prev) : prev));
     setGroupResult((prev) => (prev ? { ...prev, answers: patch(prev.answers) } : prev));
     setGroupAccum((prev) => (prev[n] ? patch(prev) : prev));
-  }, [entryByN, subjectId, mode, sessionUid]);
+    if (progressRef.current) {
+      progressRef.current.groupAccum = patch(progressRef.current.groupAccum);
+      if (progressRef.current.groupResult) {
+        progressRef.current.groupResult = {
+          ...progressRef.current.groupResult,
+          answers: patch(progressRef.current.groupResult.answers),
+        };
+      }
+      writeProgress();
+    }
+  }, [entryByN, subjectId, mode, sessionUid, writeProgress]);
 
   // 参考答案映射只在渲染期读取；memoize 避免每次渲染新建对象。
   const groupReferenceAnswers = useMemo(
@@ -369,7 +622,18 @@ export default function TargetedRunPage() {
     }
   }, [entryByN]);
 
+  // 组结果页（含刷新恢复）：进入时预取本组解析一次
+  useEffect(() => {
+    if (phase !== 'group_result' || !groupResult) return;
+    const key = `${groupResult.start}-${groupResult.end}`;
+    if (groupExplanationKeyRef.current === key) return;
+    groupExplanationKeyRef.current = key;
+    void applyExplanations(questions.slice(groupResult.start, groupResult.end));
+  }, [phase, groupResult, questions, applyExplanations]);
+
   const handleFinish = useCallback(async (results: Record<string, RunnerAnswerRecord>) => {
+    // 本轮结束：清掉续答存储，避免刷新结果页/回到旧 URL 又进入作答
+    clearRunStorage();
     setFinalResults(results);
 
     // 末题已答完 = 会话结束：立刻解除导航守卫，否则结果页「确认」的 navigate 会被
@@ -393,7 +657,7 @@ export default function TargetedRunPage() {
     // 加上后端当时会等在途生成，末题会停在「判题中」满 60 秒（2026-11-28 用户实测）。
     setPhase('result');
     void applyExplanations(questions);
-  }, [questions, completeSession, sessionUid, applyExplanations]);
+  }, [questions, completeSession, sessionUid, applyExplanations, clearRunStorage]);
 
   // 一组题答完：非最后一组进组结果页（不发分），最后一组/未分组走整单收尾。
   const handleGroupFinish = useCallback((results: Record<string, RunnerAnswerRecord>) => {
@@ -406,10 +670,18 @@ export default function TargetedRunPage() {
     setGroupAccum(merged);
     setGroupResult({ start: groupStart, end, answers: results });
     setPhase('group_result');
+    if (progressRef.current) {
+      progressRef.current.groupAccum = merged;
+      progressRef.current.groupResult = { start: groupStart, end, answers: results };
+      progressRef.current.phase = 'group_result';
+      progressRef.current.currentIndex = end;
+      writeProgress();
+    }
+    groupExplanationKeyRef.current = `${groupStart}-${end}`;
     void applyExplanations(visibleQuestions);
   }, [
     groupAccum, groupStart, visibleQuestions, questions,
-    grouped, handleFinish, applyExplanations,
+    grouped, handleFinish, applyExplanations, writeProgress,
   ]);
 
   const confirmMarkHidden = useCallback(async () => {
@@ -451,7 +723,12 @@ export default function TargetedRunPage() {
                     value={String(nextChunkSize)}
                     onChange={(e) => {
                       const v = e.target.value;
-                      setNextChunkSize(v === 'all' ? 'all' : Number(v) as 1 | 3 | 5);
+                      const next: RunGroupSize = v === 'all' ? 'all' : Number(v) as 1 | 3 | 5;
+                      setNextChunkSize(next);
+                      if (progressRef.current) {
+                        progressRef.current.nextChunkSize = next;
+                        writeProgress();
+                      }
                     }}
                     className="h-8 px-2 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] text-[var(--learn-text-primary)]"
                   >
@@ -470,6 +747,7 @@ export default function TargetedRunPage() {
                 title="今天到这里"
                 onClick={() => {
                   guardRef.current = false;
+                  clearRunStorage();
                   navigate(exitTarget, { replace: true });
                 }}
                 className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)] hover:text-[var(--text-primary)]"
@@ -483,12 +761,22 @@ export default function TargetedRunPage() {
               if (remaining <= 0) return;
               // 新的一组：首次判题时重新发送截至本组末尾的 plannedQuestionIds 前缀
               plannedSentRef.current = false;
+              const nextChunk = nextChunkSize === 'all'
+                ? remaining
+                : Math.min(nextChunkSize, remaining);
               setGroupStart(end);
-              setCurrentChunkSize(
-                nextChunkSize === 'all' ? remaining : Math.min(nextChunkSize, remaining),
-              );
+              setCurrentChunkSize(nextChunk);
               setGroupResult(null);
               setPhase('answering');
+              setInitialLocalIndex(0);
+              if (progressRef.current) {
+                progressRef.current.groupStart = end;
+                progressRef.current.chunkSize = nextChunk;
+                progressRef.current.groupResult = null;
+                progressRef.current.phase = 'answering';
+                progressRef.current.currentIndex = end;
+                writeProgress();
+              }
             }}
             primaryLabel="继续下一组"
             primaryIcon={<NextGroupIcon />}
@@ -541,7 +829,10 @@ export default function TargetedRunPage() {
                 </div>
               ) : undefined
             }
-            onClose={() => navigate(exitTarget)}
+            onClose={() => {
+              clearRunStorage();
+              navigate(exitTarget);
+            }}
             onExport={() => setPrintOpen(true)}
           />
         ) : (
@@ -552,6 +843,10 @@ export default function TargetedRunPage() {
                 <QuestionRunner
                   key={`group-${groupStart}`}
                   questions={visibleQuestions}
+                  startIndex={initialLocalIndex}
+                  initialAnswers={runnerRestore?.answers}
+                  initialResults={runnerRestore?.results}
+                  onProgressChange={handleRunnerProgress}
                   headerExtra={grouped ? (
                     <span className="text-sm text-[var(--text-secondary)]">
                       本组第 {groupStart + 1}–{Math.min(groupStart + visibleQuestions.length, questions.length)} 题
@@ -606,7 +901,7 @@ export default function TargetedRunPage() {
                     });
                   }}
                   onFinish={grouped ? handleGroupFinish : handleFinish}
-                  onQuestionChange={setCurrentQ}
+                  onQuestionChange={handleQuestionChange}
                   onJudgingChange={setJudging}
                   onClose={(answered) => setExitConfirm({ open: true, answered })}
                 />
@@ -629,6 +924,7 @@ export default function TargetedRunPage() {
               <DiscussDrawer
                 mode="training"
                 questionText={discussQ.text}
+                questionContextText={composeDiscussQuestionText(discussQ)}
                 questionId={Number(discussQ.n)}
                 onClose={() => setDiscussQ(null)}
               />
@@ -652,6 +948,7 @@ export default function TargetedRunPage() {
               <button
                 onClick={() => {
                   guardRef.current = false;
+                  clearRunStorage();
                   navigate(exitTarget, { replace: true });
                 }}
                 className="h-10 px-4 rounded-[var(--radius-button)] bg-[var(--brand-500)] text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-600)]"
@@ -705,6 +1002,7 @@ export default function TargetedRunPage() {
           title="离开练习"
           message="退出后未作答的题目将不再保留，确定要离开吗？"
           confirmLabel="确认离开"
+          onLeave={clearRunStorage}
         />
       </div>
     </div>

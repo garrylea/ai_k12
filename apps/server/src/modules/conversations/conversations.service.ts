@@ -59,12 +59,18 @@ export class ConversationsService {
         dto.questionId,
       );
       if (existing) {
-        // 兼容存量空锚会话（曾因题面锚写入失败只建了会话、无任何消息）：
-        // 复用时若会话还没有任何消息，则补写一次题面锚，避免 AI 首问缺上下文。
+        // 复用既有会话时同步题面锚：旧锚只有题干，前端现已传完整题面（题干+选项+材料），
+        // 不复用旧锚会导致选项与选项图在「讲一讲」里缺失。空锚继续补写一次。
         if (dto.questionText && dto.questionText.trim().length > 0) {
+          const nextText = dto.questionText.trim();
           const msgs = await this.messagesRepo.findByDialogue(existing.id);
           if (msgs.length === 0) {
-            await this.writeQuestionSeed(existing.id, dto.questionText.trim());
+            await this.writeQuestionSeed(existing.id, nextText);
+          } else {
+            const seed = msgs.find((m) => m.role === 'assistant' && m.type === 'transcription');
+            if (seed && seed.content !== nextText) {
+              await this.messagesRepo.updateContent(seed.id, nextText);
+            }
           }
         }
         return existing;

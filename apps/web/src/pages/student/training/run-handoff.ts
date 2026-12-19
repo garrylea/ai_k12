@@ -25,7 +25,8 @@ export interface TargetedRunHandoff {
   /** `redo` = 单题重做（不计时不发分）；`similar` = 同类型练习（等同普通专项）；
    *  `featured` = 精选题单（不发分，sessionUid 由服务端 open 端点生成）。缺省按 similar。 */
   mode?: 'similar' | 'redo' | 'featured';
-  /** featured 必填：服务端生成的专项会话 uid，运行器原样使用，不得自行生成。 */
+  /** 本轮专项会话 uid：featured 必填且用服务端 open 生成的（不得自行生成）；
+   *  其它模式由运行页生成后写回交接体，刷新续答沿用同一 uid。 */
   sessionUid?: string;
   /** 按题型专项的分组大小；缺省 = 旧行为（整条一次做完）。 */
   groupSize?: RunGroupSize;

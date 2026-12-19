@@ -11900,7 +11900,12 @@ components:
           description: scene=aux_training 时按题 find-or-create；缺省退化为每次新建
         questionText:
           type: string
-          description: 仅新建时把题面写成一条 assistant 题面锚消息进历史（AI 靠历史带题面，学生消息保持干净）
+          description: >-
+            题面锚消息内容（AI 靠历史带题面，学生消息保持干净）：新建时写入一条
+            assistant transcription 消息；scene=aux_training 复用既有会话时若文本变化
+            则同步更新该锚。训练讲一讲传完整题面（材料 + 题干 + 选项，保留图片 Markdown
+            引用），服务端在后续 /ai/tutor/stream 中把其中题干/选项图片按【图N】顺序以
+            多模态 image_url 一并送给模型。
         knowledgeId:
           type: string
 

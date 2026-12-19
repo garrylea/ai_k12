@@ -529,7 +529,8 @@ export default function TargetedConfigPage() {
         setEmptyHint(true);
         return;
       }
-      // 题单 + 会话 id 交给 run 页（读后即删）：sessionId 是收尾发分的唯一凭据，
+      // 题单 + 会话 id 交给 run 页（作答期间保留以支持刷新续答，完成/退出时清空）：
+      // sessionId 是收尾发分的唯一凭据，
       // 丢掉它 run 页就没法调 completeTrainingSession（可能是 null = 降级不发分）
       const handoff: TargetedRunHandoff = { sessionId: res.sessionId, questions: res.questions };
       sessionStorage.setItem('training:targeted', JSON.stringify(handoff));

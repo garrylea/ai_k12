@@ -2,6 +2,32 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-19 · 专项练习刷新续答 / 真题考试刷新恢复当前题
+
+**问题**：专项练习（`TargetedRunPage`）挂载时读后即删 `training:targeted` 交接体，刷新后空题单被踢回配置页；真题考试（`ExamRunPage`）刷新虽能续考，但 `QuestionRunner` 总是从第 1 题开始。
+
+**根因**：专项题单与进度只存在内存/一次性 sessionStorage 交接体中，`sessionUid` 也未持久化；两个 run 页均未把当前题位落盘（`QuestionRunner` 只接初始 `startIndex`）。
+
+**改动**：
+- `QuestionRunner` 新增可选 `initialResults`（恢复 `resultsRef`/已提交集合）与 `onProgressChange`（作答文本/判题结果快照回调），`initialAnswers` 已有；专项页挂载时把保存的作答/结果喂回 runner。
+- `TargetedRunPage`：交接体作答期间不再删除；`sessionUid`（非 featured 由前端生成）写回交接体；以 `training:targeted:progress` 存当前题下标、作答/结果、分组进度与 hints（与 uid 绑定，旧轮不串）； hydrated 后恢复当前题/组结果页；正常完成、X 确认、结果关闭、今天到这里、`RunExitGuard` 确认离开均清空（`RunExitGuard` 加 `onLeave` 回调）。按题型/板块分组刷新后回到本组当前题并保留组进度。
+- `ExamRunPage`：按会话存 `exam:current-question:<sid>`（值 `q.n`），刷新/续考恢复 `startIndex`；交卷成功、已提交跳转、4101/4102 自动收卷时清空。
+- 文档：`docs/constraints/专项子系统.md`「按题型专项」刷新续答口径替换原「不做断点续做；刷新回配置页」；同步 `2026-12-08` 专项设计 spec 的刷新/范围说明与 `run-handoff.ts` 注释。
+
+**测试**：web `TargetedRunPage.test.tsx` 新增 6 例（未答刷新、刷新回当前题+uid/结果保留、刷新后完成含旧题、分组刷新、完成清存储、X 退出清存储）；`ExamRunPage.test.tsx` 新增 2 例（刷新回到第二题不跳第一题、交卷清题位）。
+
+## 2026-12-19 · 训练「讲一讲」传完整题目与多图（题干图 + 选项图）
+
+**问题**：数学专项/训练轨「让 AI 讲一讲」只把题干文本写进题面锚，选项文字与题干/选项里的图片都没送模型 —— 图题、选项是图片的选择题模型看不到图也无法综合分析。
+
+**改动**：
+- 前端训练页（Targeted/ErrorPractice/Remediation/Variation）新增 `composeDiscussQuestionText`（材料 + 题干 + 选项，保留图片 Markdown 引用），经 `DiscussDrawer` 的 `questionContextText` 传 `useDiscussChat`；`createConversation.questionText` 写完整题面（抽屉顶部仍只展示题干）。
+- `ConversationsService.create` 复用 `aux_training` 会话时同步更新既有题面锚（新增 `AiMessagesRepository.updateContent`），存量旧会话也能补上选项/材料。
+- 后端新增 `training-question-context.ts`：`AIService.resolveTrainingQuestionContext` 从题面锚提取所有 Markdown/HTML 图片引用（题干、选项、材料），按出现顺序读盘转 data URL（`/uploads/` → UPLOAD_DIR，其余 → ASSETS_DIR；跳过外链/`data:`/越界/缺失/超 5MB，最多 12 张，永不抛），替换为【图1】…【图N】；存量锚只有题干且与题库原文一致时用题库 options/material 补齐。
+- `TutoringRequest.questionContext` + `TutoringCapability.augmentWithImages`：完整题面注入本轮 user 文本，图片以「【图N】文本标签 + image_url」部件追加（可同时传 3 张题干图 + 4 张选项图），复用多模态 tutoring 路由；只进模型输入，学生消息/持久化仍保持原话、题目图不写进学生附件。
+
+**测试**：新增 `training-question-context.test.ts`（7 图顺序/标签/替换、/uploads 与 HTML img、越界与外链跳过、选项字符串与 image_url 兜底）；`tutoring.capability.test.ts` 加 questionContext 多图标签与落库原话用例；`ai.service.test.ts` 加 aux_training 题面锚/存量补齐/非训练不注入用例；`conversations.service.test.ts` 加复用同步锚用例；web 新增 `discussQuestionText.test.ts`。文档：API §5.18 + openapi 描述 + constraints/ai-core.md。
+
 ## 2026-12-18 · label_model_tags.py 支持按试卷关键词模糊选择（--file） / --paper-id
 
 **需求**：针对某套卷子打标此前只能先查 `question_id` 再传 `--question-id`；用户希望直接输入文字模糊匹配试卷，由脚本列出候选后人工选择。并澄清 `--question-id` 是题目主键 `questions.id`（不是试卷 id），`--question-no` 是卷面印刷题号（不是题 id）。

@@ -1,4 +1,4 @@
-import type { TutoringRequest, TutoringResponse, StructuredQuestionOutput, ContentPart, ChatMessage, RouteResult, RoutedModel, StreamEvent, ChatResponse, TextPart, Attachment, Subject } from '../types.js';
+import type { TutoringRequest, TutoringResponse, StructuredQuestionOutput, ContentPart, ChatMessage, RouteResult, RoutedModel, StreamEvent, ChatResponse, TextPart, Attachment, Subject, TutoringQuestionContext } from '../types.js';
 import { timeoutConfig, fallbackConfig } from '../config.js';
 import { ModelRouter } from '../infra/model-router.js';
 import { getModelConfigRegistry } from '../infra/model-config-registry.js';
@@ -336,16 +336,22 @@ export class TutoringCapability {
     yield { type: 'done', fallback: false, structuredQuestion };
   }
 
-  /** Replace the last user message's content with a multimodal array (text +
-   *  image_url parts) so the tutoring model receives images directly. */
-  private augmentWithImages(messages: ChatMessage[], attachments: Attachment[]): void {
+  /** Append multimodal parts (text + image_url) to the last user message.
+   *  Attachments come from the student's own uploads; questionImages are the
+   *  current question's stem/option images resolved by the server (training
+   *  「讲一讲」), labelled 图1..图N to match the 【图N】 placeholders in the text. */
+  private augmentWithImages(
+    messages: ChatMessage[],
+    attachments: Attachment[] | undefined,
+    questionImages: TutoringQuestionContext['images'] = [],
+  ): void {
     const lastUserMsg = [...messages].reverse().find(m => m.role === 'user');
     if (!lastUserMsg) return;
     const textContent = typeof lastUserMsg.content === 'string'
       ? lastUserMsg.content
       : lastUserMsg.content.filter(p => p.type === 'text').map(p => (p as TextPart).text).join('\n');
     const parts: ContentPart[] = [{ type: 'text', text: textContent }];
-    for (const att of attachments) {
+    for (const att of attachments ?? []) {
       if (att.type === 'image' && att.imageUrl) {
         parts.push({ type: 'image_url', image_url: { url: att.imageUrl } });
       }
@@ -354,6 +360,10 @@ export class TutoringCapability {
           parts.push({ type: 'image_url', image_url: { url: img } });
         }
       }
+    }
+    for (const img of questionImages) {
+      parts.push({ type: 'text', text: `【${img.label}】` });
+      parts.push({ type: 'image_url', image_url: { url: img.dataUrl } });
     }
     lastUserMsg.content = parts;
   }
@@ -393,9 +403,11 @@ export class TutoringCapability {
       ?.filter((a) => a.type === 'image' && !!a.url)
       .map((a) => ({ type: 'image' as const, url: a.url }));
 
-    // True when an image attachment (with a resolved base64 data URL) is present.
-    // Used for multimodal routing and to relax the off-topic safety check.
-    const hasImage = !!(request.attachments && request.attachments.some(a =>
+    // True when an image attachment (with a resolved base64 data URL) or a
+    // training question image is present. Used for multimodal routing and to
+    // relax the off-topic safety check.
+    const questionImages = request.questionContext?.images ?? [];
+    const hasImage = !!(questionImages.length > 0) || !!(request.attachments && request.attachments.some(a =>
       (a.type === 'image' && a.imageUrl) ||
       (a.type === 'file' && a.extractedImages && a.extractedImages.length > 0)
     ));
@@ -549,6 +561,13 @@ export class TutoringCapability {
         ? `\n\n---\n附件内容（${fa.fileName}）：\n${fa.extractedText}`
         : `\n\n---\n附件内容：\n${fa.extractedText}`;
     }
+    if (request.questionContext) {
+      const qc = request.questionContext;
+      const hint = qc.images.length > 0
+        ? `（题面中的${qc.images.map(i => `【${i.label}】`).join('')}按顺序对应随后附上的图片；若对话历史中还有旧题面，以本段完整题面与图片为准）`
+        : '（若对话历史中还有旧题面，以本段完整题面为准）';
+      userMessage = `【当前题目完整内容】${hint}\n${qc.text}\n\n【学生的提问】\n${userMessage}`;
+    }
     const freeformVars =
       freeformSubject !== undefined
         ? buildFreeformPromptVars({
@@ -573,10 +592,11 @@ export class TutoringCapability {
 
     // Task 14a: When image attachments are present, replace the last user
     // message's content with a multimodal array (text + image_url parts) so the
-    // OpenAI-compatible API receives the image and the multimodal tutoring model
-    // (qwen3.8-max) handles it directly.
-    if (hasImage && request.attachments) {
-      this.augmentWithImages(promptResult.messages, request.attachments);
+    // OpenAI-compatible API receives the images and the multimodal tutoring
+    // model (qwen3.8-max) handles them directly. Training question images
+    // (stem + options) go through the same parts with 【图N】 labels.
+    if (hasImage) {
+      this.augmentWithImages(promptResult.messages, request.attachments, questionImages);
     }
 
     return { kind: 'stream', promptResult, routeResult, context, userAttachments };

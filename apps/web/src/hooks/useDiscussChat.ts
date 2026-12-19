@@ -47,6 +47,8 @@ type CardOpts = {
 type TrainingOpts = {
   mode: 'training';
   questionText: string;
+  /** 完整题面（含选项/材料 Markdown），服务端据此加载题干图与选项图。缺省回退 questionText。 */
+  questionContextText?: string;
   questionId?: number;
 };
 
@@ -117,12 +119,13 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
   // ② 剥离修复前旧会话里嵌在用户消息前的整段题面（`这道题目是：…我的问题：`），气泡只显示学生原话。
   const discussMode = opts.mode;
   const discussQuestionText = opts.mode === 'training' ? opts.questionText : '';
+  const discussSeedText = opts.mode === 'training' ? (opts.questionContextText ?? opts.questionText) : '';
   const mapHistoryToDisplay = useCallback((items: MessageItem[]): DiscussMessage[] => {
     const stripped = items
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .filter((m) => {
         if (discussMode !== 'training') return true;
-        if (m.role === 'assistant' && m.type === 'transcription' && m.content === discussQuestionText) return false;
+        if (m.role === 'assistant' && m.type === 'transcription' && m.content === discussSeedText) return false;
         return true;
       })
       .map((m: MessageItem) => {
@@ -139,7 +142,7 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
         };
       });
     return stripped;
-  }, [discussMode, discussQuestionText]);
+  }, [discussMode, discussQuestionText, discussSeedText]);
 
   // training 模式挂的是 auxiliary 对话，流式请求的 mode 必须与其 track 一致
   const tutorMode = opts.mode === 'training' ? 'auxiliary' : 'mainline';
@@ -306,7 +309,7 @@ export function useDiscussChat(opts: UseDiscussChatOpts) {
           const conv = await createConversation({
             track: 'auxiliary',
             scene: 'aux_training',
-            questionText: opts.questionText,
+            questionText: opts.questionContextText ?? opts.questionText,
             ...(opts.questionId != null ? { questionId: opts.questionId } : {}),
           });
           dialogueId = String(conv.id);
