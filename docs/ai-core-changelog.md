@@ -2,6 +2,13 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-19 系统截图工具（Ctrl/Cmd+Shift+X）
+
+- Web + Electron 新增整屏截图：冻结屏幕、选区调整、矩形/椭圆/箭头/画笔/文字/马赛克、撤销/重做，完成后按原始分辨率导出 PNG 复制到系统剪贴板（spec `docs/superpowers/specs/2026-12-19-screenshot-tool-design.md`，PRD §8）。
+- 键盘由 `apps/web/src/screenshot/keyGuard.ts` 在渲染前以 window 捕获监听独占，打开期间 DOM/React 层收不到 keydown，文字输入框 Enter/Esc 与 Tab 焦点循环均走回调分发；`ToastContainer` 提升到 `z-[1000]` 保证失败提示可见。
+- Electron 主进程 `lib/screenshot.js` 新增截屏/写剪贴板服务，两个 IPC handler 均做 sender + `senderFrame.parent === null` + origin 与生效 `WEB_URL` 比较；`preload.js` 仅新增 `captureScreen` / `writeClipboardImage` 两个窄接口；`verify-asar.js` REQUIRED 增加 `lib/screenshot.js`。
+- Web 剪贴板在用户手势同步链构造 Promise 版 `ClipboardItem`（Safari 要求）；非 localhost/HTTPS 明确提示改用 PC App。
+
 ## 2026-12-19 · 草稿白板 scroll-y 画到底边不再自动向下滚动
 
 **问题（用户反馈）**：画直线/涂鸦拖到可视区域底边时会自动向下滚、线一直向下延伸；用户要求画到底边就停住，除非手动滚动露出下面的白板才能继续向下画（2026-12-17 改固定视口时保留的 tldraw 式边缘跟随所致）。
