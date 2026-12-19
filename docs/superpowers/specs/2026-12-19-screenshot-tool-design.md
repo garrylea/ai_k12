@@ -1,7 +1,7 @@
 # 系统截图工具（Ctrl/Cmd+Shift+X）— 设计文档
 
 日期：2026-12-19
-状态：已修订（v2，按用户评审意见修订 #1–#9，待复审）
+状态：已确认（v3，已闭环两轮评审意见，用户确认可进入实施）
 关联：
 
 - `docs/K12智学系统-产品需求文档.md` §8「输入与交互」（截图工具已补录）
@@ -99,13 +99,20 @@
 - 因此键盘接管由一个**独立于 React 渲染、尽早安装的 window 捕获监听**（`screenshot/keyGuard.ts`）负责：
   - 在 `main.tsx` 入口、`createRoot().render()` **之前**同步安装（模块加载即 `window.addEventListener('keydown', fn, true)`），保证它注册早于任何页面交互期间后注册的捕获监听（同目标同阶段监听按注册顺序触发，随后 `stopImmediatePropagation()` 可阻断）。
   - 安装后区分两种状态：
-    1. **未打开截图层**：只检查 Ctrl/Cmd+Shift+X 热键；命中则 `preventDefault()` + `stopImmediatePropagation()` 并调用 `ScreenshotHost` 的启动函数；其余事件原样放行，不得干扰页面。
-    2. **截图层打开期间**：对**所有** `keydown` 先调用 `stopImmediatePropagation()`，阻止同一 window 上的后续捕获监听、document/window 冒泡监听和页面快捷键；然后：
-       - 若事件目标在截图层自己的文字输入框内：**不** `preventDefault()`，按原生输入框行为处理（输入、输入法组合、原生编辑键）；文字输入框的 `Enter` / `Esc` 由输入框自己处理，屏蔽输入法组合态（`isComposing` / `keyCode === 229`）。
-       - 其余情况：由 overlay 键盘处理器统一处理下表中的键；可识别键 `preventDefault()`，未绑定键也拦截掉，避免穿透触发下层页面行为（如浏览器/页面快捷键）。
-  - overlay 根节点仍保留冒泡阶段的 `stopPropagation()` 作为第二道兜底（防止其他挂在元素上的监听）。
-  - 该监听器常驻、单例；`ScreenshotHost` 通过模块内回调注册启动/键盘处理函数，组件卸载时清理回调但不移除 window 监听（应用根组件不会卸载）。
-- 自动化测试必须覆盖：截图层打开后，一个注册在 `window` 捕获阶段的页面监听器（模拟 `draft-image-drag`）收不到 keydown；页面挂在 document/window 冒泡阶段的监听也收不到。
+    1. **未打开截图层**：只检查 Ctrl/Cmd+Shift+X 热键；命中且 Host 已注册启动回调时 `preventDefault()` + `stopImmediatePropagation()` 并调用启动回调；其余事件原样放行，不得干扰页面。**回调尚未注册（Host 未 mount）时热键静默忽略，不 preventDefault、不动作。**
+    2. **截图层打开期间**：对**所有** `keydown` 先调用 `stopImmediatePropagation()`，阻止同一 window 上的后续捕获监听、document/window 冒泡监听、页面快捷键，以及事件继续走到目标节点和 React 19 的 root 容器（**因此 overlay 内的任何 DOM / React `onKeyDown` 都不会触发，不得依赖它们实现键盘语义；全部键语义由 keyGuard 通过注册回调分发**）。
+       - **文字输入框内**（keyGuard 通过事件目标的 `data-screenshot-text-input` 标记识别，而不是靠 React 事件）：仍做 `stopImmediatePropagation()`，但**不** `preventDefault()` 普通输入键——字符输入、中文输入法组合（composition 事件独立于 keydown）、光标移动等原生编辑行为通过浏览器默认动作照常发生；`Enter`（非组合态、无 Shift）与 `Esc` 由 keyGuard **直接调用文字输入的 commit/cancel 回调**并 `preventDefault()`；`Shift+Enter` 不拦截（保留原生换行）；输入法组合态（`isComposing` / `keyCode === 229`）下所有键都只放行默认动作、不触发提交/取消；`Tab` 的 `preventDefault()` 与焦点循环按下方 §5.2.1 处理（先提交文字再移动焦点）。
+       - **其余目标**：由 keyGuard 统一调用 overlay 键盘回调分发下表中的键；非文字态一律 `preventDefault()` + `stopImmediatePropagation()`（包括未绑定的键与 `Tab`），避免穿透触发下层页面行为或把焦点送出截图层。
+  - overlay 根节点仍保留冒泡阶段的 `stopPropagation()` 作为第二道兜底（防止其他挂在元素上的监听）；但它不承担键盘语义。
+  - 该监听器常驻、单例：`installScreenshotKeyGuard()` 幂等（重复调用不重复 addEventListener），在 `main.tsx` 模块渲染前调用一次。`ScreenshotHost` 通过模块内回调注册启动/键盘处理/文字提交与取消回调；**React 18/19 StrictMode 开发态会 mount → unmount → mount**，回调注册/清理必须幂等：卸载时仅当 `current === handler` 时才置空，避免第一次 unmount 清掉第二次 mount 注册的回调；window 监听不随组件卸载移除（应用根组件不会卸载）。Host 未注册回调时 keyGuard 对打开态按键只拦截不崩溃（但正常情况下打开截图层即意味着 Host 已注册）。
+- 自动化测试必须覆盖：截图层打开后，一个注册在 `window` 捕获阶段的页面监听器（模拟 `draft-image-drag`）收不到 keydown；页面挂在 document/window 冒泡阶段的监听也收不到；overlay 内元素上挂的原生/DOM 监听也收不到 keydown（但输入框可正常打字）；textarea 的 Enter/Esc 通过 keyGuard 回调提交/取消文字；回调未注册时热键不动作；StrictMode 式双重注册/清理后回调仍有效。
+
+#### 5.2.1 焦点限制（Tab 不离开截图层）
+
+- 截图层打开期间，**焦点只能留在截图层内**：`Tab` / `Shift+Tab` 由 keyGuard `preventDefault()` 并在截图层内可聚焦元素（工具栏按钮、文字输入框）间循环；到达末尾回到第一个，反向到达开头回到最后一个。若当前焦点不在此层（例如打开时焦点还在下层），首次 Tab 先聚焦层内第一个元素。
+- 文字输入框内按 `Tab`：先提交当前文字输入（与点击外部一致），再按层内焦点循环移动。
+- 不依赖下层 `inert`（`ScreenshotHost` 与 `ToastContainer` 同在应用根内，`inert` 会连带影响 toast 的可访问性）；靠 pointer 遮罩阻断鼠标 + keyGuard 的 Tab 循环阻断键盘焦点逃逸，程序化焦点由打开时强制聚焦截图层根容器兜底。
+- 自动化测试：反复按 Tab/Shift+Tab 循环后 `document.activeElement` 始终在截图层容器内，绝不到达下层页面按钮/输入框。
 
 | 按键（非文字编辑态） | 行为 |
 |---|---|
@@ -114,8 +121,9 @@
 | `Ctrl/Cmd+C` | 复制并关闭 |
 | 双击选区内（无文字输入中） | 完成并复制 |
 | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` | 撤销 / 重做标注 |
+| `Tab` / `Shift+Tab` | 在截图层内可聚焦元素间循环（见 §5.2.1），不移出截图层 |
 
-文字输入框打开时，`Enter`（非输入法组合态）只提交文字、`Esc` 只取消本次文字、`Ctrl/Cmd+C/V/X/A/Z` 等编辑快捷键交给输入框自身原生处理，不触发截图完成/撤销/复制。
+文字输入框打开时，`Enter`（非输入法组合态、无 Shift）只提交文字、`Esc` 只取消本次文字、`Shift+Enter` 换行、`Ctrl/Cmd+C/V/X/A/Z` 等编辑快捷键交给输入框原生默认动作（**所有这类语义均在 keyGuard 回调中判定并调用 React 状态回调，不依赖输入框上的 React/DOM onKeyDown**），不触发截图完成/撤销/复制。
 
 ## 6. 取图适配层
 
@@ -179,7 +187,7 @@ createScreenshotService({
 
 `preload.js` 原有约束是「不暴露有返回数据的 invoke 口子」，本功能新增的两个 invoke 打破了这一点：`captureScreen` 把整屏像素交回渲染层，`writeClipboardImage` 可覆盖系统剪贴板。**只校验 `event.sender === win.webContents` 不够**——它只证明事件来自主窗口，不证明窗口里加载的是可信页面。必须在两个 handler 入口统一执行 `isTrustedSender(event)`：
 
-1. `event.sender === win.webContents`（当前主窗口）；且来源 frame 必须是主 frame（`event.senderFrame === win.webContents.mainFrame`）。
+1. `event.sender === win.webContents`（当前主窗口）；且 `event.senderFrame` 非空、`event.senderFrame.parent === null`（主 frame 无父 frame 即为顶层主 frame）。**不要用 `event.senderFrame === win.webContents.mainFrame` 的引用相等做判定**——`WebFrameMain` 包装对象跨调用是否同一引用取决于 Electron 内部缓存，不依赖该行为。
 2. `event.senderFrame.url` 能解析为 URL，且其 **origin** 与当前生效服务器地址的 origin 完全相等：
    - 生效服务器地址 = `main.js` 启动时 `resolveServerUrl(env, config.json, server-url.js)` 得出的 `WEB_URL`；
    - 期望 origin = `new URL(WEB_URL).origin`（如 `http://192.168.1.5:5173`）；
@@ -241,7 +249,7 @@ copying
 - `capturing` 期间不渲染悬浮层（Web 此时浏览器共享选择器在最上层；Electron 截屏通常 < 100ms）；但状态已置为 `capturing`，重复快捷键被忽略。
 - `editing` 进入时：无选区、无标注，默认工具为「选区/调整」；鼠标在图上为十字光标。
 - `copying` 期间禁止再次触发复制/编辑操作（按钮 loading 态或忽略），防止重复写剪贴板；失败回 `editing` 时保留全部状态。
-- 关闭（任何路径回 idle）时释放视频流/临时 canvas、移除所有全局监听；切题/路由跳转不影响（悬浮层在根节点，覆盖全页，关闭前页面仍可见但被遮罩挡住不可操作）。
+- 关闭（任何路径回 idle）时释放视频流/临时 canvas、移除 **overlay 自己注册的** pointer / resize / ResizeObserver 等监听；**keyGuard 的 window 捕获监听常驻不注销**，仅清理 Host 注册的回调（见 §5.2）。切题/路由跳转不影响（悬浮层在根节点，覆盖全页，关闭前页面仍可见但被遮罩挡住不可操作）。
 
 ### 7.2 舞台与坐标系
 
@@ -386,7 +394,7 @@ type Annotation =
 - 截图层是中性深色工具界面，**不跟随学生日/夜主题与家长主题**（截图遮罩需要压暗画面、工具栏需与任何页面都有对比度）；独立于 `data-theme` 作用域，挂载在根节点下。
 - 无 emoji、无装饰元素；全部图标为线性 SVG（`stroke="currentColor"`）。
 - 工具栏按钮均 `type="button"`，带 `aria-label`（如「矩形」「撤销」「取消截图」「完成截图」）与 `title` 提示；选中工具 `aria-pressed="true"`。
-- 打开时焦点移到截图层根容器（`tabIndex={-1}`）；关闭后不主动抢回下层焦点（用户可继续点击页面）。
+- 打开时焦点移到截图层根容器（`tabIndex={-1}`）；打开期间 `Tab` / `Shift+Tab` 必须在截图层内循环焦点（见 §5.2.1），不得落到下层页面；关闭后不主动抢回下层焦点（用户可继续点击页面）。
 - 禁止选中页面文字、禁止触摸滚动穿透（`touch-action: none`）；悬浮层打开时 body 可不再滚动（不影响页面恢复）。
 - 无障碍下无颜色单一信息：选中的工具/色块除颜色外有边框/对比指示；尺寸用文字标签。
 
@@ -402,7 +410,7 @@ type Annotation =
 | `render.ts` | 合成绘制：`drawAnnotations(ctx, annotations, opts)`、`renderSelectionToBlob(...)`；马赛克像素化；可注入 canvas factory 便于测试 |
 | `capture.ts` | `captureScreen()`：桌面桥 / Web `getDisplayMedia`、错误映射、轨道清理 |
 | `clipboard.ts` | `writePngToClipboard(blobOrCanvas)`：桌面桥 / Web Clipboard API；**Web 分支同步构造 `ClipboardItem({'image/png': blobPromise})` 并立即 `write`**，支持传入已在手势内构造好的 blobPromise；错误映射 |
-| `keyGuard.ts` | 常驻 window 捕获阶段键盘接管（`installScreenshotKeyGuard`，在 `main.tsx` 渲染前调用）：热键匹配、截图层打开期间阻断页面捕获/冒泡监听、文字输入态放行输入框 |
+| `keyGuard.ts` | 常驻 window 捕获阶段键盘接管（`installScreenshotKeyGuard`，在 `main.tsx` 渲染前调用，幂等）：热键匹配、截图层打开期间阻断页面捕获/冒泡监听与 DOM/React 事件、经注册回调分发全部键语义（含文字输入框的 Enter/Esc 提交取消与 Tab 焦点循环）、文字输入态不阻止原生默认编辑动作；监听器常驻，仅回调可注册/清理（StrictMode 幂等） |
 | `ScreenshotOverlay.tsx` | 编辑界面组件（舞台、选区、8 控制点、工具栏、文字输入框、resize 重算、键盘与 pointer 手柄） |
 | `ScreenshotHost.tsx` | 根级宿主：快捷键回调、状态机（idle/capturing/editing/copying）、调用取图/复制适配、toast 与关闭 |
 | `ScreenshotOverlay.test.tsx` / `geometry.test.ts` / `annotations.test.ts` / `render.test.ts` / `capture.test.ts` / `clipboard.test.ts` / `keyGuard.test.ts` / `ScreenshotHost.test.tsx` | 测试 |
@@ -439,7 +447,8 @@ type Annotation =
 
 ### 10.1 Web 单测（vitest）
 
-- **快捷键与捕获阶段接管**：Ctrl+Shift+X 与 Meta+Shift+X 触发；忽略 repeat、alt 组合、输入法组合态；触发时 `preventDefault` 且不冒泡；生命周期非 idle 时忽略；卸载后监听移除；**截图层打开期间，注册在 `window` 捕获阶段的页面 keydown 监听器（模拟 `draft-image-drag`）以及 document/window 冒泡监听均收不到事件**；文字输入框内输入正常、`Enter` 提交文字、`Esc` 取消文字（截图层仍在）。
+- **快捷键与捕获阶段接管**：Ctrl+Shift+X 与 Meta+Shift+X 触发；忽略 repeat、alt 组合、输入法组合态；触发时 `preventDefault` 且不冒泡；生命周期非 idle 时忽略；回调未注册时热键静默忽略；StrictMode 式双重注册/清理后回调仍有效；**截图层打开期间，注册在 `window` 捕获阶段的页面 keydown 监听器（模拟 `draft-image-drag`）、document/window 冒泡监听、以及 overlay 内部元素上的 DOM/React 监听均收不到 keydown**；但输入框原生默认输入仍生效（stopImmediatePropagation 不阻止 default action）；textarea 的 `Enter`（非组合态、无 Shift）经 keyGuard 回调提交文字、`Shift+Enter` 保留原生换行、`Esc` 经回调取消本次文字（截图层仍在）、输入法组合态不提交。
+- **焦点环路**：Tab / Shift+Tab 在截图层内可聚焦元素间循环，`document.activeElement` 始终在截图层内；文字输入框内 Tab 先提交文字再移动焦点；下层页面按钮/输入框不可到达。
 - **坐标换算与 resize**：不同视口/图片比例（1:1、缩小、黑边偏移）下 CSS↔源坐标往返误差；Retina 0.5 stageScale 情况；视口 resize 后 `stageScale`/图像 rect 重算、指针映射使用新值，而选区/标注源坐标不变、已提交标注保留、进行中草稿取消。
 - **选区几何**：拖选正向/反向归一化、clamp 到边界、最小尺寸补齐、小于 4px 不产生；8 向 resize 各固定对边、最小尺寸限制；move clamp；尺寸标签四舍五入。
 - **标注与历史**：新增/撤销/重做/重做栈清空/上限；重新框选清空；空文字丢弃；短点击不产生形状；箭头端点/三角尺寸；画笔采样；文字分行。
@@ -466,10 +475,10 @@ type Annotation =
   - macOS 空图归 `permission-denied`，其他平台归 `empty`；
   - 异常返回 `{ ok:false, code:'error' }` 不抛；
   - 尺寸上限（`MAX_DATA_URL_CHARS = 64 * 1024 * 1024` 字符）：`toDataURL()` 超长返回 `{ ok:false, code:'too-large' }` 且不进入编辑；`writePngToClipboard`：超长 / nativeImage 空 → 拒绝且不调用 `clipboard.writeImage`；
-  - **来源校验 `isTrustedSender`**：sender 不是当前窗口 webContents → 拒绝；senderFrame 不是主 frame → 拒绝；frame URL 为 `file:` / `about:blank` / 解析失败 / 与 `WEB_URL` origin 不同的 http(s) 地址（含其他端口/协议/主机、内嵌第三方 iframe origin）→ 拒绝；与 `WEB_URL` origin 完全一致才通过。IPC handler 层测试断言校验失败时 `desktopCapturer.getSources` 与 `clipboard.writeImage` 均未被调用，capture 返回 `forbidden`、clipboard 返回 `{ ok:false }`。
+  - **来源校验 `isTrustedSender`**：sender 不是当前窗口 webContents → 拒绝；`senderFrame` 为 null → 拒绝；`senderFrame.parent !== null`（不是顶层主 frame / 子 frame）→ 拒绝；frame URL 为 `file:` / `about:blank` / 解析失败 / 与 `WEB_URL` origin 不同的 http(s) 地址（含其他端口/协议/主机、内嵌第三方 iframe origin）→ 拒绝；`senderFrame.parent === null` 且与 `WEB_URL` origin 完全一致才通过。**测试按 `parent === null` 口径，不构造引用相等断言。** IPC handler 层测试断言校验失败时 `desktopCapturer.getSources` 与 `clipboard.writeImage` 均未被调用，capture 返回 `forbidden`、clipboard 返回 `{ ok:false }`。
 - 护栏测试（`*.guard.test.js`）：
   - preload 暴露 `captureScreen` / `writeClipboardImage` 且仍只通过 `contextBridge`；
-  - main 注册 `screenshot:capture` / `screenshot:write-clipboard` 且两个 handler 都调用 `isTrustedSender`（origin 匹配 `WEB_URL` origin），不是只做 `event.sender` 比较；
+  - main 注册 `screenshot:capture` / `screenshot:write-clipboard` 且两个 handler 都调用 `isTrustedSender`（sender + `senderFrame.parent === null` + origin 匹配 `WEB_URL` origin），不是只做 `event.sender` 比较；
   - `verify-asar.js` 的 `REQUIRED` 含 `lib/screenshot.js`（参与现有 asar 校验用例）。
 
 ### 10.3 手动验收（必须真环境）
