@@ -566,13 +566,19 @@ app.whenReady().then(() => {
   // 截图 IPC：sender + 顶层主 frame（parent===null）+ origin 必须匹配当前生效 WEB_URL。
   // 失败直接拒绝、不采集屏幕、不读写剪贴板（spec §6.3.1）。
   ipcMain.handle('screenshot:capture', async (event) => {
-    if (!isTrustedSender(event, win, WEB_URL)) return { ok: false, code: 'forbidden' };
+    if (!isTrustedSender(event, win, WEB_URL)) {
+      appendKioskLog('[screenshot] rejected untrusted capture sender');
+      return { ok: false, code: 'forbidden' };
+    }
     if (!screenshotService) return { ok: false, code: 'error' };
     return screenshotService.captureForWindow(win);
   });
 
   ipcMain.handle('screenshot:write-clipboard', (event, dataUrl) => {
-    if (!isTrustedSender(event, win, WEB_URL)) return { ok: false };
+    if (!isTrustedSender(event, win, WEB_URL)) {
+      appendKioskLog('[screenshot] rejected untrusted clipboard sender');
+      return { ok: false };
+    }
     if (!screenshotService) return { ok: false };
     return screenshotService.writePngToClipboard(dataUrl);
   });

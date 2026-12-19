@@ -86,6 +86,7 @@ export function drawAnnotation(
   }
   // mosaic
   const box = clampBox(anno.x, anno.y, anno.w, anno.h);
+  if (box.w <= 0 || box.h <= 0) return;
   const bw = Math.max(1, Math.ceil(box.w / anno.block));
   const bh = Math.max(1, Math.ceil(box.h / anno.block));
   const temp = createCanvas(bw, bh);

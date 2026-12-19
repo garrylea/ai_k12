@@ -28,6 +28,11 @@ describe('screenshot wiring guard', () => {
     expect(mainSrc).toMatch(/systemPreferences/);
   });
 
+  it('两个 handler 拒绝不可信 sender 时用 appendKioskLog 记日志并直接返回 forbidden/false', () => {
+    expect(mainSrc).toMatch(/ipcMain\.handle\(\s*'screenshot:capture'\s*,\s*async\s*\(event\)\s*=>\s*\{\s*if\s*\(!isTrustedSender\(\s*event,\s*win,\s*WEB_URL\s*\)\)\s*\{[\s\S]*?appendKioskLog\([^)]*rejected[^)]*\)[\s\S]*?return\s*\{\s*ok:\s*false,\s*code:\s*'forbidden'\s*\};/);
+    expect(mainSrc).toMatch(/ipcMain\.handle\(\s*'screenshot:write-clipboard'\s*,\s*\(event,\s*dataUrl\)\s*=>\s*\{\s*if\s*\(!isTrustedSender\(\s*event,\s*win,\s*WEB_URL\s*\)\)\s*\{[\s\S]*?appendKioskLog\([^)]*rejected[^)]*\)[\s\S]*?return\s*\{\s*ok:\s*false\s*\};/);
+  });
+
   it('出包必需清单包含 lib/screenshot.js', () => {
     expect(REQUIRED).toContain('lib/screenshot.js');
   });

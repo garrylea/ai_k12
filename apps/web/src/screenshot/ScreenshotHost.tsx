@@ -29,18 +29,26 @@ export function ScreenshotHost() {
   const start = useCallback(async () => {
     if (lifecycleRef.current !== 'idle') return;
     lifecycleRef.current = 'capturing';
-    const outcome = await captureScreen();
-    if (!mountedRef.current) return;
-    if (outcome.ok) {
-      setScreen(outcome.screen);
-      setCopying(false);
-      setOpen(true);
-      lifecycleRef.current = 'editing';
-      return;
+    try {
+      const outcome = await captureScreen();
+      if (!mountedRef.current) {
+        lifecycleRef.current = 'idle';
+        return;
+      }
+      if (outcome.ok) {
+        setScreen(outcome.screen);
+        setCopying(false);
+        setOpen(true);
+        lifecycleRef.current = 'editing';
+        return;
+      }
+      lifecycleRef.current = 'idle';
+      if (outcome.code === 'cancelled') return;
+      toast('error', captureErrorMessage(outcome.code));
+    } catch {
+      lifecycleRef.current = 'idle';
+      if (mountedRef.current) toast('error', captureErrorMessage('failed'));
     }
-    lifecycleRef.current = 'idle';
-    if (outcome.code === 'cancelled') return;
-    toast('error', captureErrorMessage(outcome.code));
   }, []);
 
   const close = useCallback(() => {

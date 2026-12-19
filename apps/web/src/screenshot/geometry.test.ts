@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cropRect, dimensionLabel, fitStage, minSelectionSize, moveSelection,
-  pointerToSource, rectFromDrag, resizeSelection, sourceToCss,
+  containsPoint, cropRect, dimensionLabel, fitStage, minSelectionSize, moveSelection,
+  pointerToSource, rectFromDrag, resizeSelection, sourceThreshold, sourceToCss,
 } from './geometry';
 
 describe('geometry', () => {
@@ -52,6 +52,23 @@ describe('geometry', () => {
       .toEqual({ x: 15, y: 5, w: 20, h: 20 });
     expect(moveSelection({ x: 10, y: 10, w: 20, h: 20 }, 100, 100, { width: 50, height: 50 }))
       .toEqual({ x: 30, y: 30, w: 20, h: 20 });
+  });
+
+  it('containsPoint 含边界，边界外一点即 false', () => {
+    const rect = { x: 10, y: 20, w: 30, h: 40 };
+    expect(containsPoint(rect, { x: 10, y: 20 })).toBe(true);
+    expect(containsPoint(rect, { x: 40, y: 60 })).toBe(true);
+    expect(containsPoint(rect, { x: 25, y: 40 })).toBe(true);
+    expect(containsPoint(rect, { x: 9.99, y: 20 })).toBe(false);
+    expect(containsPoint(rect, { x: 40.01, y: 20 })).toBe(false);
+    expect(containsPoint(rect, { x: 10, y: 60.01 })).toBe(false);
+  });
+
+  it('sourceThreshold 按缩放比换算并防御 0/负缩放', () => {
+    expect(sourceThreshold(3, 0.5)).toBe(6);
+    expect(sourceThreshold(3, 2)).toBe(1.5);
+    expect(sourceThreshold(3, 0)).toBe(3);
+    expect(sourceThreshold(3, -1)).toBe(3);
   });
 
   it('dimensionLabel 四舍五入；cropRect 取整并 clamp', () => {

@@ -38,13 +38,13 @@ function handleKeydown(e: KeyboardEvent): void {
   // 打开态：先阻断同目标后续监听、document/window 冒泡、目标节点和 React root；DOM/React 层收不到本次 keydown。
   e.stopImmediatePropagation();
   if (isInTextInput(e.target)) {
+    const composing = e.isComposing || e.keyCode === 229;
+    if (composing) return;
     if (e.key === 'Tab') {
       e.preventDefault();
       handlers.onTab(e.shiftKey ? -1 : 1, true);
       return;
     }
-    const composing = e.isComposing || e.keyCode === 229;
-    if (composing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handlers.onTextCommit();

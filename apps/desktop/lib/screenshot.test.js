@@ -40,6 +40,23 @@ describe('screenshot service', () => {
     expect(result).toEqual({ ok: true, dataUrl: 'data:image/png;base64,AAAA', width: 2880, height: 1800 });
   });
 
+  it('非整数 scaleFactor 1.25：缩略图尺寸取整并透传返回尺寸', async () => {
+    const display = { id: 7, scaleFactor: 1.25, size: { width: 1440, height: 900 } };
+    const { deps, win } = makeDeps({
+      screen: { getDisplayMatching: vi.fn().mockReturnValue(display) },
+      desktopCapturer: {
+        getSources: vi.fn().mockResolvedValue([
+          { display_id: '7', thumbnail: makeImage({ width: 1800, height: 1125 }) },
+        ]),
+      },
+    });
+    const result = await createScreenshotService(deps).captureForWindow(win);
+    expect(deps.desktopCapturer.getSources).toHaveBeenCalledWith({
+      types: ['screen'], thumbnailSize: { width: 1800, height: 1125 }, fetchWindowIcons: false,
+    });
+    expect(result).toEqual({ ok: true, dataUrl: 'data:image/png;base64,AAAA', width: 1800, height: 1125 });
+  });
+
   it('无 display_id 匹配但只有一个源时兜底；多源无匹配返回 empty', async () => {
     const one = makeDeps({ desktopCapturer: { getSources: vi.fn().mockResolvedValue([{ display_id: '', thumbnail: makeImage({ width: 100, height: 50 }) }]) } });
     await expect(createScreenshotService(one.deps).captureForWindow(one.win)).resolves.toMatchObject({ ok: true, width: 100 });

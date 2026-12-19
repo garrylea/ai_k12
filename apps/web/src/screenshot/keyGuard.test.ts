@@ -43,6 +43,22 @@ describe('keyGuard', () => {
     window.removeEventListener('keydown', latePage, true);
   });
 
+  it('热键负例：alt / 组合态 isComposing / keyCode 229 / 缺 shift / 缺 mod 均不触发', () => {
+    const cases: KeyboardEvent[] = [
+      keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true, shiftKey: true, altKey: true }),
+      new KeyboardEvent('keydown', { key: 'x', code: 'KeyX', ctrlKey: true, shiftKey: true, isComposing: true, bubbles: true, cancelable: true }),
+      keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true, shiftKey: true }),
+      keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true }),
+      keyEvent({ key: 'x', code: 'KeyX', shiftKey: true }),
+    ];
+    Object.defineProperty(cases[2], 'keyCode', { value: 229 });
+    for (const e of cases) {
+      window.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(false);
+    }
+    expect(handlers.onStart).not.toHaveBeenCalled();
+  });
+
   it('未注册回调时热键静默忽略（不 preventDefault）', () => {
     unregister();
     const e = keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true, shiftKey: true });
@@ -112,6 +128,29 @@ describe('keyGuard', () => {
     const shiftTab = keyEvent({ key: 'Tab', shiftKey: true });
     textarea.dispatchEvent(shiftTab);
     expect(handlers.onTab).toHaveBeenLastCalledWith(-1, true);
+  });
+
+  it('文字输入框组合态下 Tab 不拦截、不提交文字也不触发焦点移动', () => {
+    handlers.isOpen = () => true;
+    const wrap = document.createElement('div');
+    wrap.setAttribute('data-screenshot-text-input', 'true');
+    const textarea = document.createElement('textarea');
+    wrap.appendChild(textarea);
+    document.body.appendChild(wrap);
+
+    const tabComposing = keyEvent({ key: 'Tab' });
+    Object.defineProperty(tabComposing, 'isComposing', { value: true });
+    textarea.dispatchEvent(tabComposing);
+    expect(tabComposing.defaultPrevented).toBe(false);
+    expect(handlers.onTab).not.toHaveBeenCalled();
+    expect(handlers.onTextCommit).not.toHaveBeenCalled();
+
+    const tab229 = keyEvent({ key: 'Tab' });
+    Object.defineProperty(tab229, 'keyCode', { value: 229 });
+    textarea.dispatchEvent(tab229);
+    expect(tab229.defaultPrevented).toBe(false);
+    expect(handlers.onTab).not.toHaveBeenCalled();
+    expect(handlers.onTextCommit).not.toHaveBeenCalled();
   });
 
   it('StrictMode 式双注册/清理幂等；Tab 非文字目标 prevented 并交 onTab', () => {

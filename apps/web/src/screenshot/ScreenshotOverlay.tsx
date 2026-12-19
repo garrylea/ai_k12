@@ -127,6 +127,33 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
 
   useEffect(() => { rootRef.current?.focus(); }, []);
 
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const preventScroll = (e: Event) => e.preventDefault();
+    root.addEventListener('wheel', preventScroll, { passive: false });
+    root.addEventListener('touchmove', preventScroll, { passive: false });
+    const body = document.body;
+    const prevOverflow = body.style.overflow;
+    const prevPaddingRight = body.style.paddingRight;
+    const clientWidth = document.documentElement.clientWidth;
+    const scrollbarWidth = clientWidth > 0 ? Math.max(0, window.innerWidth - clientWidth) : 0;
+    body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      const computed = typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(body).paddingRight
+        : '';
+      const base = parseFloat(computed) || 0;
+      body.style.paddingRight = `${base + scrollbarWidth}px`;
+    }
+    return () => {
+      root.removeEventListener('wheel', preventScroll);
+      root.removeEventListener('touchmove', preventScroll);
+      body.style.overflow = prevOverflow;
+      body.style.paddingRight = prevPaddingRight;
+    };
+  }, []);
+
   const hasSelection = selection !== null;
   useLayoutEffect(() => {
     if (!hasSelection) return;
@@ -164,12 +191,14 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
       latest.current = { ...cur, textEdit: null };
     }
     setTextEdit(null);
+    rootRef.current?.focus();
   }, []);
 
   const cancelText = useCallback(() => {
     if (latest.current.copying) return;
     latest.current = { ...latest.current, textEdit: null };
     setTextEdit(null);
+    rootRef.current?.focus();
   }, []);
 
   const finish = useCallback(() => {
@@ -186,22 +215,23 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
     onComplete(canvas);
   }, [onComplete, screen.width, screen.height]);
 
-  const doUndo = () => {
+  const applyHistory = useCallback((next: HistoryState) => {
     const cur = latest.current;
     if (cur.copying) return;
-    const next = undoHistory(cur.history);
     if (next === cur.history) return;
     latest.current = { ...cur, history: next };
     setHistory(next);
-  };
-  const doRedo = () => {
+  }, []);
+  const doUndo = useCallback(() => {
     const cur = latest.current;
     if (cur.copying) return;
-    const next = redoHistory(cur.history);
-    if (next === cur.history) return;
-    latest.current = { ...cur, history: next };
-    setHistory(next);
-  };
+    applyHistory(undoHistory(cur.history));
+  }, [applyHistory]);
+  const doRedo = useCallback(() => {
+    const cur = latest.current;
+    if (cur.copying) return;
+    applyHistory(redoHistory(cur.history));
+  }, [applyHistory]);
 
   const runToolbarAction = useCallback((action: () => void) => {
     const cur = latest.current;
@@ -218,9 +248,9 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
     if (e.key === 'Escape') { onCancel(); return; }
     if (e.key === 'Enter') { finish(); return; }
     if (mod && key === 'c') { finish(); return; }
-    if (mod && key === 'z') { if (e.shiftKey) setHistory((prev) => redoHistory(prev)); else setHistory((prev) => undoHistory(prev)); return; }
-    if (mod && key === 'y') { setHistory((prev) => redoHistory(prev)); }
-  }, [finish, onCancel]);
+    if (mod && key === 'z') { if (e.shiftKey) doRedo(); else doUndo(); return; }
+    if (mod && key === 'y') { doRedo(); }
+  }, [doRedo, doUndo, finish, onCancel]);
 
   const focusNext = useCallback((direction: 1 | -1, fromTextInput: boolean) => {
     if (fromTextInput) commitText();
@@ -245,7 +275,7 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
 
   const onStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const cur = latest.current;
-    if (cur.copying) return;
+    if (cur.copying || e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest('[data-screenshot-text-input]')) return;
     if (cur.textEdit) { commitText(); return; }
@@ -332,7 +362,11 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
           else if (g.tool === 'ellipse') finalAnno = buildEllipse(g.start, p, cur.color, cur.stroke);
           else if (g.tool === 'arrow') finalAnno = buildArrow(g.start, p, cur.color, cur.stroke);
           else if (g.tool === 'mosaic') finalAnno = buildMosaic(g.start, p, effectiveMosaicBlock(cur.fit.scale));
-          if (finalAnno) setHistory((prev) => pushAnnotation(prev, finalAnno));
+          if (finalAnno) {
+            const committed = finalAnno;
+            const isZeroAreaMosaic = committed.type === 'mosaic' && (committed.w <= 0 || committed.h <= 0);
+            if (!isZeroAreaMosaic) setHistory((prev) => pushAnnotation(prev, committed));
+          }
         }
       }
       updateDraft(null);
@@ -388,6 +422,7 @@ export function ScreenshotOverlay({ screen, copying, apiRef, onComplete, onCance
       className="fixed inset-0 z-[999] bg-black outline-none select-none"
       style={{ touchAction: 'none' }}
       onKeyDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
     >
       <div
         data-screenshot-stage

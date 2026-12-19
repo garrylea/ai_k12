@@ -408,6 +408,129 @@ describe('ScreenshotOverlay', () => {
     expect(docListener).not.toHaveBeenCalled();
   });
 
+  it('零宽/零高马赛克拖拽被忽略（不提交、不抛错），有面积马赛克正常提交', async () => {
+    const { container, getByLabelText } = setup();
+    await waitReady(container);
+    dragSelect(container);
+    fireEvent.click(getByLabelText('马赛克'));
+    const stage = container.querySelector('[data-screenshot-stage]')!;
+    const undoBtn = getByLabelText('撤销') as HTMLButtonElement;
+
+    // 水平拖拽 → h=0
+    fireEvent.pointerDown(stage, { clientX: 150, clientY: 100, pointerId: 20 });
+    fireEvent.pointerMove(stage, { clientX: 250, clientY: 100, pointerId: 20 });
+    fireEvent.pointerUp(stage, { clientX: 250, clientY: 100, pointerId: 20 });
+    expect(undoBtn.disabled).toBe(true);
+
+    // 垂直拖拽 → w=0
+    fireEvent.pointerDown(stage, { clientX: 150, clientY: 100, pointerId: 21 });
+    fireEvent.pointerMove(stage, { clientX: 150, clientY: 180, pointerId: 21 });
+    fireEvent.pointerUp(stage, { clientX: 150, clientY: 180, pointerId: 21 });
+    expect(undoBtn.disabled).toBe(true);
+
+    // 有面积拖拽正常提交
+    fireEvent.pointerDown(stage, { clientX: 150, clientY: 100, pointerId: 22 });
+    fireEvent.pointerMove(stage, { clientX: 250, clientY: 180, pointerId: 22 });
+    fireEvent.pointerUp(stage, { clientX: 250, clientY: 180, pointerId: 22 });
+    expect(undoBtn.disabled).toBe(false);
+  });
+
+  it('非主键不开始拖拽/标注，contextmenu 被阻止', async () => {
+    const { container, getByLabelText } = setup();
+    await waitReady(container);
+    dragSelect(container);
+    fireEvent.click(getByLabelText('矩形'));
+    const stage = container.querySelector('[data-screenshot-stage]')!;
+    const undoBtn = getByLabelText('撤销') as HTMLButtonElement;
+
+    fireEvent.pointerDown(stage, { clientX: 150, clientY: 100, pointerId: 30, button: 2 });
+    fireEvent.pointerMove(stage, { clientX: 250, clientY: 180, pointerId: 30, button: 2 });
+    fireEvent.pointerUp(stage, { clientX: 250, clientY: 180, pointerId: 30, button: 2 });
+    expect(undoBtn.disabled).toBe(true);
+
+    const ctx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    stage.dispatchEvent(ctx);
+    expect(ctx.defaultPrevented).toBe(true);
+  });
+
+  it('挂载锁定 body 滚动并阻止 overlay wheel 默认滚动，卸载恢复原样式', async () => {
+    document.body.style.overflow = 'auto';
+    document.body.style.paddingRight = '5px';
+    try {
+      const { container, unmount } = setup();
+      await waitReady(container);
+      expect(document.body.style.overflow).toBe('hidden');
+      const root = container.querySelector('[data-screenshot-overlay]') as HTMLElement;
+      const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 });
+      root.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(true);
+      const touchMove = new Event('touchmove', { bubbles: true, cancelable: true });
+      root.dispatchEvent(touchMove);
+      expect(touchMove.defaultPrevented).toBe(true);
+      unmount();
+      expect(document.body.style.overflow).toBe('auto');
+      expect(document.body.style.paddingRight).toBe('5px');
+    } finally {
+      document.body.style.overflow = '';
+      document.body.style.paddingRight = '';
+    }
+  });
+
+  it('文字输入提交/取消后焦点回到截图层根容器', async () => {
+    const { container, getByLabelText, apiRef } = setup();
+    await waitReady(container);
+    dragSelect(container);
+    fireEvent.click(getByLabelText('文字'));
+    const stage = container.querySelector('[data-screenshot-stage]')!;
+    const root = container.querySelector('[data-screenshot-overlay]') as HTMLElement;
+
+    const openText = (pointerId: number) => {
+      fireEvent.pointerDown(stage, { clientX: 180, clientY: 120, pointerId });
+      fireEvent.pointerUp(stage, { clientX: 180, clientY: 120, pointerId });
+      const textarea = container.querySelector('[data-screenshot-text-input]') as HTMLTextAreaElement;
+      expect(textarea).toBeTruthy();
+      textarea.focus();
+      expect(document.activeElement).toBe(textarea);
+      return textarea;
+    };
+
+    const first = openText(40);
+    fireEvent.change(first, { target: { value: '注意' } });
+    apiRef.current!.commitText();
+    await waitFor(() => expect(container.querySelector('[data-screenshot-text-input]')).toBeNull());
+    expect(document.activeElement).toBe(root);
+
+    const second = openText(41);
+    fireEvent.change(second, { target: { value: '取消' } });
+    apiRef.current!.cancelText();
+    await waitFor(() => expect(container.querySelector('[data-screenshot-text-input]')).toBeNull());
+    expect(document.activeElement).toBe(root);
+  });
+
+  it('快捷键撤销/重做同步更新最新历史（同 tick 内 Enter 使用最新标注）', async () => {
+    const { container, getByLabelText, apiRef, onComplete } = setup();
+    await waitReady(container);
+    dragSelect(container);
+    fireEvent.click(getByLabelText('矩形'));
+    const stage = container.querySelector('[data-screenshot-stage]')!;
+
+    fireEvent.pointerDown(stage, { clientX: 150, clientY: 100, pointerId: 50 });
+    fireEvent.pointerMove(stage, { clientX: 250, clientY: 160, pointerId: 50 });
+    fireEvent.pointerUp(stage, { clientX: 250, clientY: 160, pointerId: 50 });
+    expect((getByLabelText('撤销') as HTMLButtonElement).disabled).toBe(false);
+
+    fakeCtx.strokeRect.mockClear();
+    apiRef.current!.handleKey(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }));
+    apiRef.current!.handleKey(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(fakeCtx.strokeRect).not.toHaveBeenCalled();
+
+    apiRef.current!.handleKey(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true }));
+    apiRef.current!.handleKey(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(onComplete).toHaveBeenCalledTimes(2);
+    expect(fakeCtx.strokeRect).toHaveBeenCalled();
+  });
+
   it('选区贴近顶部时尺寸标签改放选区下方', async () => {
     const { container } = setup();
     await waitReady(container);

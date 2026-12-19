@@ -64,6 +64,36 @@ describe('render', () => {
     expect(ctx.imageSmoothingEnabled).toBe(false);
   });
 
+  it('零面积马赛克不调用 drawImage（真实 canvas 会抛 IndexSizeError），合法马赛克照常绘制', () => {
+    const ctx = makeCtx();
+    const { createCanvas } = makeCanvasFactory(ctx);
+    const strictDrawImage = vi.fn((...args: unknown[]) => {
+      const dims = args.length === 9 ? [args[3], args[4], args[7], args[8]]
+        : args.length === 5 ? [args[3], args[4]]
+          : [];
+      if (dims.some((d) => typeof d === 'number' && d <= 0)) throw new Error('IndexSizeError');
+    });
+    ctx.drawImage = strictDrawImage;
+    const canvas = { width: 200, height: 100, getContext: () => ctx } as unknown as HTMLCanvasElement;
+    const zeroArea = [
+      buildMosaic({ x: 10, y: 10 }, { x: 60, y: 10 }, 10), // 水平拖拽 → h=0
+      buildMosaic({ x: 10, y: 10 }, { x: 10, y: 60 }, 10), // 垂直拖拽 → w=0
+      buildMosaic({ x: 10, y: 10 }, { x: 10, y: 10 }, 10), // 点 → 0×0
+    ];
+    for (const a of zeroArea) {
+      expect(() => drawAnnotation(ctx as unknown as CanvasRenderingContext2D, canvas, a, createCanvas)).not.toThrow();
+    }
+    expect(strictDrawImage).not.toHaveBeenCalled();
+
+    expect(() => drawAnnotation(
+      ctx as unknown as CanvasRenderingContext2D,
+      canvas,
+      buildMosaic({ x: 0, y: 0 }, { x: 40, y: 20 }, 10),
+      createCanvas,
+    )).not.toThrow();
+    expect(strictDrawImage).toHaveBeenCalledTimes(2);
+  });
+
   it('renderSelectionToCanvas 在完整合成后按取整选区裁剪输出', () => {
     const ctx = makeCtx();
     const { createCanvas, canvases } = makeCanvasFactory(ctx);
