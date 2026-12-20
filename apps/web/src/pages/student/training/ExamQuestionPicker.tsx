@@ -24,16 +24,7 @@ export interface QuestionGroup {
   questionNo: number;
   rows: ExamQuestion[];
   allUnscored: boolean;
-  preview: string;
-}
-
-function plainPreview(text: string): string {
-  return text
-    .replace(/!\[[^\]]*]\([^)]*\)/g, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/[#>*_`~\\$]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  previewMarkdown: string;
 }
 
 export function groupExamQuestions(questions: ExamQuestion[]): QuestionGroup[] {
@@ -47,12 +38,11 @@ export function groupExamQuestions(questions: ExamQuestion[]): QuestionGroup[] {
     .sort(([a], [b]) => a - b)
     .map(([questionNo, rows]) => {
       const sorted = [...rows].sort((a, b) => (a.subNo ?? 0) - (b.subNo ?? 0) || a.questionId - b.questionId);
-      const joined = sorted.map((q) => q.text).join(' ');
       return {
         questionNo,
         rows: sorted,
         allUnscored: sorted.every((q) => q.hasAnswer === false),
-        preview: plainPreview(joined).slice(0, 80),
+        previewMarkdown: sorted.map((q) => q.text).join('\n\n'),
       };
     });
 }
@@ -93,6 +83,23 @@ function splitGroupMaterials(rows: ExamQuestion[]): { before: MaterialEntry[]; a
     }
   }
   return { before, after };
+}
+
+function QuestionGroupPreview({ markdown }: { markdown: string }) {
+  return (
+    <div
+      className="md-prose max-h-[6.5rem] overflow-hidden text-left text-sm leading-6 text-[var(--learn-text-secondary)]"
+      data-testid="question-preview-markdown"
+    >
+      <ReactMarkdown
+        remarkPlugins={markdownRemarkPluginsWithBreaks}
+        rehypePlugins={markdownRehypePlugins}
+        components={markdownComponents}
+      >
+        {preprocessMarkdown(markdown)}
+      </ReactMarkdown>
+    </div>
+  );
 }
 
 function QuestionGroupBody({ group }: { group: QuestionGroup }) {
@@ -152,6 +159,7 @@ export function ExamQuestionPicker({
   const triggerRefs = useRef(new Map<number, HTMLButtonElement>());
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeTimer = useRef<number | null>(null);
+  const previewPointerType = useRef<string | null>(null);
 
   const clearTimer = () => {
     if (closeTimer.current != null) {
@@ -265,10 +273,10 @@ export function ExamQuestionPicker({
               key={g.questionNo}
               data-testid={`question-group-${g.questionNo}`}
               className={
-                'flex items-stretch gap-2 rounded-[var(--radius-button)] border transition-colors '
+                'relative rounded-[var(--radius-button)] border transition-colors '
                 + (active
                   ? 'border-[var(--brand-500)] bg-[var(--brand-100)]'
-                  : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)]')
+                  : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] hover:border-[var(--brand-500)]')
               }
             >
               <button
@@ -276,12 +284,13 @@ export function ExamQuestionPicker({
                 aria-pressed={active}
                 aria-label={`第${g.questionNo}题`}
                 onClick={() => onToggle(g.questionNo)}
-                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-2.5 rounded-l-[var(--radius-button)] px-3 py-3 text-left"
-              >
+                className="absolute inset-0 z-0 cursor-pointer rounded-[var(--radius-button)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-500)]"
+              />
+              <div className="pointer-events-none relative z-10 flex items-start gap-2.5 px-3 py-3">
                 <span
                   aria-hidden="true"
                   className={
-                    'flex h-5 w-5 items-center justify-center rounded-[5px] border transition-colors '
+                    'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border transition-colors '
                     + (active
                       ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
                       : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)]')
@@ -293,31 +302,50 @@ export function ExamQuestionPicker({
                     </svg>
                   )}
                 </span>
-                <span className="whitespace-nowrap text-sm font-semibold text-[var(--learn-text-primary)]">
+                <span className="mt-0.5 whitespace-nowrap text-sm font-semibold text-[var(--learn-text-primary)]">
                   第 {g.questionNo} 题
                 </span>
                 {g.allUnscored && (
-                  <span className="whitespace-nowrap rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--learn-text-tertiary)]">
+                  <span className="mt-0.5 whitespace-nowrap rounded-[var(--radius-pill)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--learn-text-tertiary)]">
                     不计分
                   </span>
                 )}
-              </button>
-              <button
-                type="button"
-                data-question-preview-trigger="true"
-                aria-expanded={expanded}
-                aria-label={`查看第${g.questionNo}题完整题干`}
-                ref={(el) => {
-                  if (el) triggerRefs.current.set(g.questionNo, el);
-                  else triggerRefs.current.delete(g.questionNo);
-                }}
-                onClick={() => togglePinned(g.questionNo)}
-                onMouseEnter={() => openHover(g.questionNo)}
-                onMouseLeave={scheduleClose}
-                className="min-h-[44px] min-w-0 flex-1 rounded-r-[var(--radius-button)] px-3 py-3 text-left text-sm leading-6 text-[var(--learn-text-secondary)]"
-              >
-                <span className="line-clamp-2 break-words">{g.preview || '（无题干文字）'}</span>
-              </button>
+                <button
+                  type="button"
+                  data-question-preview-trigger="true"
+                  aria-expanded={expanded}
+                  aria-label={`查看第${g.questionNo}题完整题干`}
+                  ref={(el) => {
+                    if (el) triggerRefs.current.set(g.questionNo, el);
+                    else triggerRefs.current.delete(g.questionNo);
+                  }}
+                  onPointerDown={(e) => {
+                    previewPointerType.current = e.pointerType || 'mouse';
+                  }}
+                  onClick={(e) => {
+                    const pointerType = previewPointerType.current;
+                    previewPointerType.current = null;
+                    if (pointerType === 'mouse') {
+                      onToggle(g.questionNo);
+                      return;
+                    }
+                    if (pointerType && pointerType !== 'mouse') {
+                      togglePinned(g.questionNo);
+                      return;
+                    }
+                    if (e.detail === 0) {
+                      togglePinned(g.questionNo);
+                      return;
+                    }
+                    onToggle(g.questionNo);
+                  }}
+                  onMouseEnter={() => openHover(g.questionNo)}
+                  onMouseLeave={scheduleClose}
+                  className="pointer-events-auto min-h-[44px] min-w-0 flex-1 cursor-pointer rounded-[var(--radius-button)] text-left"
+                >
+                  <QuestionGroupPreview markdown={g.previewMarkdown} />
+                </button>
+              </div>
             </li>
           );
         })}
