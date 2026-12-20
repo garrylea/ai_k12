@@ -2,6 +2,16 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-20 · 题干/材料内嵌 `<svg>` 可拖进草稿（先栅格化成 PNG）
+
+**需求**：题干里的几何 SVG 也要能拖到草稿上缩放/旋转/涂鸦；草稿只放位图，避免 SVG 作为 `<img>` 在 Safari 渲染差异、自然尺寸缺失、页面 CSS/字体依赖与判题快照上的不确定性。
+
+**实现**：
+- 新增 `apps/web/src/components/business/draft-svg-raster.ts`：`isSvgSrc`（`.svg` 后缀/data URL）、`svgToDataUrl`（序列化副本补 xmlns 与显式宽高；尺寸取 width/height 属性 → viewBox → 渲染框 → 300×150）、`rasterizeSvgElement`（内嵌 SVG → 离屏 canvas → PNG）、`rasterizeSvgImageElement`（已加载 `<img>` 直接画 canvas → PNG）；统一 2x、最大边 1600 封顶（与 `draft-image-utils.MAX_EDGE` 同口径）。跨域画布被污染（toDataURL 抛错）时调用方降级。
+- `markdown.tsx`：`MarkdownImg` 的拖拽状态机抽成 `useDraftDragSource`（普通图片同步起拖行为不变；SVG 先栅格化时挂 pending，期间跟踪最新指针位置，就绪后在该位置起拖，抬手/取消则丢弃结果）；`<img src="...svg">` 拖拽前栅格化，失败退回原地址。新增 `MarkdownSvg`（仅 `draggableQuestionMarkdownComponents` 覆盖 `svg`，默认 `markdownComponents` 仍不覆盖以保护 KaTeX）：内嵌 `<svg>` 拖拽前栅格化，失败退回序列化 SVG data URL；`closest('.katex')` 跳过公式内部 SVG，嵌套 `<svg>` 只由最内层起拖。
+- 草稿侧（`DraftWhiteboard` / `draft-render` / `draft-store`）零改动：落点后就是普通 `DraftImage{ src: pngDataUrl }`。PRD §7.12 题干图片拖入条目已同步。
+- 测试：新增 `draft-svg-raster.test.ts` 6 条；`markdown-drag.test.tsx` 新增 SVG 栅格化/降级/异步最新落点/未完成抬手/KaTeX 跳过/嵌套 SVG 7 条。
+
 ## 2026-12-20 · 教研试卷题目增删与跨卷引用
 
 **需求**：教研（research）试卷详情页除改题外，支持「新增题目」（在本卷实打实建新题）、「引用其它试卷题目」（关键词搜同学科试卷 → 选卷 → 勾选题目加入本卷）与行内「删除」。

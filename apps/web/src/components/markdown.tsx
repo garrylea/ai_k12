@@ -41,8 +41,9 @@ import type { Content, Root } from 'mdast';
 // 和数学公式渲染错位（根号横线缺失）。
 import 'katex/dist/katex.min.css';
 import '@/styles/katex-fonts.css';
-// 题干图 → 草稿的指针拖拽（draggableQuestionMarkdownComponents 的 img 起拖时调用）
+// 题干图 → 草稿的指针拖拽（draggableQuestionMarkdownComponents 的 img/svg 起拖时调用）
 import { beginImageDrag, wasJustDragged } from './business/draft-image-drag';
+import { isSvgSrc, rasterizeSvgElement, rasterizeSvgImageElement, svgToDataUrl } from './business/draft-svg-raster';
 import { rehypeSanitizeDraftText } from './business/draft-text-sanitize';
 
 // 静态资产前缀。优先取 env（生产部署可能改到 CDN），缺省 /assets/ 走 Vite proxy。
@@ -560,6 +561,76 @@ export interface MarkdownImgProps {
 const DRAFT_DRAG_THRESHOLD = 10;
 
 /**
+ * 拖进草稿的通用指针状态机（MarkdownImg 与内嵌 <svg> 共用）：
+ * 按下记原点（pointerId 过滤副指针/手掌）→ 位移 >10px 起拖。
+ * resolveSrc 返回 string 时同步起拖（普通图片行为不变）；返回 Promise 时（SVG 先栅格化 PNG）
+ * 挂 pending 并跟踪期间的最新指针位置，就绪后在该位置起拖；期间抬手/取消则丢弃结果。
+ */
+function useDraftDragSource(
+  resolveSrc: (el: Element, e: React.PointerEvent<Element>) => string | Promise<string>,
+) {
+  const stateRef = useRef<{
+    origin: { x: number; y: number; pointerId: number } | null;
+    pending: { pointerId: number; x: number; y: number; token: number } | null;
+    token: number;
+  }>({ origin: null, pending: null, token: 0 });
+
+  const onPointerDown = (e: React.PointerEvent<Element>) => {
+    if (!e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    stateRef.current.origin = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<Element>) => {
+    const st = stateRef.current;
+    if (st.pending) {
+      if (st.pending.pointerId === e.pointerId) {
+        st.pending.x = e.clientX;
+        st.pending.y = e.clientY;
+      }
+      return;
+    }
+    const origin = st.origin;
+    if (!origin || origin.pointerId !== e.pointerId) return;
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) <= DRAFT_DRAG_THRESHOLD) return;
+    st.origin = null; // 一次按下只起一次拖
+    const pointerId = e.pointerId;
+    const result = resolveSrc(e.currentTarget, e);
+    if (typeof result === 'string') {
+      beginImageDrag({ src: result, pointerId, clientX: e.clientX, clientY: e.clientY });
+      return;
+    }
+    const token = ++st.token;
+    st.pending = { pointerId, x: e.clientX, y: e.clientY, token };
+    result.then((src) => {
+      const cur = stateRef.current;
+      if (cur.pending?.token !== token) return; // 等栅格化期间已抬手/取消
+      const p = cur.pending;
+      cur.pending = null;
+      beginImageDrag({ src, pointerId, clientX: p.x, clientY: p.y });
+    }).catch(() => {
+      const cur = stateRef.current;
+      if (cur.pending?.token === token) cur.pending = null;
+    });
+  };
+
+  const endDrag = (e: React.PointerEvent<Element>) => {
+    const st = stateRef.current;
+    if (st.pending && st.pending.pointerId === e.pointerId) {
+      st.pending = null;
+      st.token += 1;
+    }
+    const origin = st.origin;
+    if (origin && origin.pointerId !== e.pointerId) return; // 副指针抬手不结束主指针的按下
+    st.origin = null;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+
+  return { onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag };
+}
+
+/**
  * 默认 img：补 /assets/ 前缀（resolveAsset）+ 破图隐藏（onError）。
  * 默认 className 偏 inline 小尺寸（题面/题块/列表项常用）；卡片正文等需要大图的
  * 场景通过 className 覆盖（如 CourseDetailPage 用 max-h-[60vh]）。
@@ -570,10 +641,6 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
   // 必须无条件调 useState（hooks 规则）——bucketHeight 在调用点是常量，不会切换。
   const [bucketClass, setBucketClass] = useState<string | null>(bucketHeight ? 'h-[120px]' : null);
   const [zoom, setZoom] = useState(false);
-  // 按下点（仅在 dragToDraft 时使用）：起拖后置 null，同一次按下只起一次拖
-  // pointerId 一并记下：iPad 上第二根手指/手掌落到同一张图时，move/up 必须按 id 过滤，
-  // 否则副指针能凭空起拖，且它抬手就清掉主指针正在进行的按下
-  const dragOriginRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const finalClass = (bucketHeight
     ? `${className ?? ''} ${bucketClass ?? ''}`.trim()
     : (className ?? 'block mx-auto my-2 max-w-full h-[50px] object-contain rounded-lg'))
@@ -587,28 +654,12 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
 
   // 拖进草稿（指针事件，鼠标/触屏/手写笔同一套；iPad Safari 不支持 HTML5 拖拽）：
   // 位移超过阈值才开始拖，否则保持「点图放大」。touch-action:pan-y 保留纵向滚动。
-  const onImgPointerDown = (e: React.PointerEvent<HTMLImageElement>) => {
-    if (!dragToDraft || !e.isPrimary) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    dragOriginRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
-
-  const onImgPointerMove = (e: React.PointerEvent<HTMLImageElement>) => {
-    const origin = dragOriginRef.current;
-    if (!origin || origin.pointerId !== e.pointerId) return;
-    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) <= DRAFT_DRAG_THRESHOLD) return;
-    dragOriginRef.current = null; // 一次按下只起一次拖
-    beginImageDrag({ src: resolveAsset(src ?? ''), pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY });
-  };
-
-  const endImgDrag = (e: React.PointerEvent<HTMLImageElement>) => {
-    const origin = dragOriginRef.current;
-    if (origin && origin.pointerId !== e.pointerId) return; // 副指针抬手不结束主指针的按下
-    dragOriginRef.current = null;
-    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-  };
-
+  // src 是 SVG 图时先栅格化成 PNG（草稿只放位图）；跨域污染等失败退回原地址。
+  const drag = useDraftDragSource((el) => {
+    const resolved = resolveAsset(src ?? '');
+    if (!isSvgSrc(resolved)) return resolved;
+    return rasterizeSvgImageElement(el as HTMLImageElement).catch(() => resolved);
+  });
   const zoomOverlay = zoom && createPortal(
     <div
       role="dialog"
@@ -646,10 +697,10 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
       }
       onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
       // 拖源（仅题干/材料图）：按下记原点，位移过阈值交给拖拽模块；draggable=false 关掉浏览器原生图片拖拽
-      onPointerDown={dragToDraft ? onImgPointerDown : undefined}
-      onPointerMove={dragToDraft ? onImgPointerMove : undefined}
-      onPointerUp={dragToDraft ? endImgDrag : undefined}
-      onPointerCancel={dragToDraft ? endImgDrag : undefined}
+      onPointerDown={dragToDraft ? drag.onPointerDown : undefined}
+      onPointerMove={dragToDraft ? drag.onPointerMove : undefined}
+      onPointerUp={dragToDraft ? drag.onPointerUp : undefined}
+      onPointerCancel={dragToDraft ? drag.onPointerCancel : undefined}
       draggable={dragToDraft ? false : undefined}
       style={dragToDraft ? { touchAction: 'pan-y', WebkitTouchCallout: 'none', userSelect: 'none' } : undefined}
       // 点图放大：stopPropagation 避免在「选项按钮」里点图被当成选中选项。
@@ -659,6 +710,51 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
     />
     {zoomOverlay}
     </>
+  );
+}
+
+/**
+ * 内嵌 `<svg>` 拖进草稿：起拖时栅格化成 PNG（与图片共用同一套草稿贴图链路）。
+ * 栅格化失败（极少见的 canvas 不可用）退回序列化 SVG data URL 兜底。
+ */
+function rasterizeSvgForDraft(svg: SVGSVGElement): Promise<string> {
+  const fallback = svgToDataUrl(svg)?.dataUrl ?? null;
+  return rasterizeSvgElement(svg).catch(() => {
+    if (fallback) return fallback;
+    throw new Error('svg rasterize failed');
+  });
+}
+
+export interface MarkdownSvgProps extends ComponentPropsWithoutRef<'svg'> {
+  /** react-markdown 注入的 HAST 节点，不能透传到 DOM */
+  node?: unknown;
+}
+
+/**
+ * 题干/材料里内嵌的 `<svg>`（rehype-raw 解析出的真实元素）：可拖进草稿，落草稿时统一是 PNG 位图。
+ * 仅 `draggableQuestionMarkdownComponents` 覆盖 svg；默认 `markdownComponents` 不覆盖（KaTeX 保护）。
+ * KaTeX 公式内部也用 `<svg>` 画根号等：事件里用 closest('.katex') 跳过，不参与拖拽。
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function MarkdownSvg({ node: _node, children, style, ...rest }: MarkdownSvgProps) {
+  const drag = useDraftDragSource((el) => rasterizeSvgForDraft(el as SVGSVGElement));
+  const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if ((e.currentTarget as Element).closest('.katex')) return;
+    // 嵌套 <svg> 只让最内层处理，避免外层冒泡再起一次拖
+    if ((e.target as Element | null)?.closest?.('svg') !== e.currentTarget) return;
+    drag.onPointerDown(e);
+  };
+  return (
+    <svg
+      {...rest}
+      style={{ ...style, touchAction: style?.touchAction ?? 'pan-y' }}
+      onPointerDown={onPointerDown}
+      onPointerMove={drag.onPointerMove}
+      onPointerUp={drag.onPointerUp}
+      onPointerCancel={drag.onPointerCancel}
+    >
+      {children}
+    </svg>
   );
 }
 
@@ -913,12 +1009,14 @@ export const markdownComponents = {
 /**
  * 作答页材料/题面图的 components：与 QuestionRunner 同口径——img 走 MarkdownImg 的
  * 分桶高度，并启用 dragToDraft 允许图片拖进草稿。MaterialBlock 的 draggable 用它。
+ * 内嵌 <svg> 也启用拖拽（MarkdownSvg：先栅格化成 PNG 再进草稿）。
  */
 export const draggableQuestionMarkdownComponents = {
   ...markdownComponents,
   img: (props: { src?: string; alt?: string }) => (
     <MarkdownImg {...props} bucketHeight dragToDraft className="block mx-auto my-4 max-w-full object-contain rounded-lg" />
   ),
+  svg: MarkdownSvg,
 };
 
 /**
