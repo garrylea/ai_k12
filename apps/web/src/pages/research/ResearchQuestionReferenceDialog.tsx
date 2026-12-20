@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import {
   markdownComponents,
@@ -22,17 +25,123 @@ function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : '操作失败';
 }
 
-function QuestionPreview({ text }: { text: string }) {
+function MarkdownBody({ text }: { text: string }) {
   return (
-    <div className="max-h-24 overflow-hidden text-xs leading-relaxed" style={{ color: 'var(--text-primary)' }}>
-      <ReactMarkdown
-        remarkPlugins={markdownRemarkPluginsWithBreaks}
-        rehypePlugins={markdownRehypePlugins}
-        components={markdownComponents}
-      >
-        {preprocessMarkdown(text)}
-      </ReactMarkdown>
+    <ReactMarkdown
+      remarkPlugins={markdownRemarkPluginsWithBreaks}
+      rehypePlugins={markdownRehypePlugins}
+      components={markdownComponents}
+    >
+      {preprocessMarkdown(text)}
+    </ReactMarkdown>
+  );
+}
+
+/**
+ * 列表里的题干预览：限高裁切；只有真的被裁掉时鼠标悬停才弹出完整题面浮层
+ * （放在 body 的 fixed div，避免被右侧滚动容器裁切；图片/KaTeX/SVG 走同一套富文本管线）。
+ */
+function QuestionPreview({
+  questionId,
+  text,
+  onClippedChange,
+}: {
+  questionId: number;
+  text: string;
+  onClippedChange: (id: number, clipped: boolean) => void;
+}) {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [clipped, setClipped] = useState(false);
+
+  const measure = useCallback(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    // jsdom 里两者都是 0，判定为未截断（不影响现有渲染断言）
+    setClipped(el.scrollHeight > el.clientHeight + 1);
+  }, []);
+
+  useLayoutEffect(measure, [measure, text]);
+
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measure, text]);
+
+  useEffect(() => {
+    onClippedChange(questionId, clipped);
+  }, [questionId, clipped, onClippedChange]);
+
+  return (
+    <div
+      ref={bodyRef}
+      data-testid={`reference-question-body-${questionId}`}
+      className="max-h-24 overflow-hidden text-xs leading-relaxed"
+      style={{ color: 'var(--text-primary)' }}
+    >
+      <div ref={contentRef}>
+        <MarkdownBody text={text} />
+      </div>
     </div>
+  );
+}
+
+interface HoverAnchor {
+  left: number;
+  top: number;
+  bottom: number;
+}
+
+/** 完整题面浮层：夹在视口内，下方空间够就放下方，否则放上方；内容可滚动。 */
+function QuestionHoverPanel({
+  questionId,
+  content,
+  anchor,
+  panelRef,
+  onMouseEnter,
+  onMouseLeave,
+}: {
+  questionId: number;
+  content: string;
+  anchor: HoverAnchor;
+  panelRef: React.MutableRefObject<HTMLDivElement | null>;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+}) {
+  const width = Math.min(560, window.innerWidth - 24);
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+  const below = window.innerHeight - anchor.bottom - 14;
+  const above = anchor.top - 14;
+  const placeBelow = below >= 240 || below >= above;
+  const maxHeight = Math.max(180, Math.min(window.innerHeight * 0.7, placeBelow ? below : above));
+  return createPortal(
+    <div
+      ref={panelRef}
+      role="tooltip"
+      data-testid="reference-question-hover-panel"
+      data-question-id={questionId}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      className="overflow-auto rounded-xl border border-gray-200 bg-white p-3 text-xs shadow-xl"
+      style={{
+        position: 'fixed',
+        left,
+        width,
+        maxHeight,
+        zIndex: 70,
+        ...(placeBelow
+          ? { top: anchor.bottom + 6 }
+          : { bottom: window.innerHeight - anchor.top + 6 }),
+      }}
+    >
+      <div style={{ color: 'var(--text-primary)' }}>
+        <MarkdownBody text={content} />
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -73,6 +182,59 @@ export default function ResearchQuestionReferenceDialog({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const [clippedIds, setClippedIds] = useState<Set<number>>(() => new Set());
+  const handleClippedChange = useCallback((id: number, clipped: boolean) => {
+    setClippedIds((prev) => {
+      if (prev.has(id) === clipped) return prev;
+      const next = new Set(prev);
+      if (clipped) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  // 完整题面悬停浮层：120ms 延迟收起，鼠标从题干移到浮层时不闪。
+  const [hoverPreview, setHoverPreview] = useState<{
+    questionId: number;
+    anchor: HoverAnchor;
+  } | null>(null);
+  const hoverPanelRef = useRef<HTMLDivElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const cancelHoverHide = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }, []);
+  const scheduleHoverHide = useCallback(() => {
+    cancelHoverHide();
+    hoverTimerRef.current = window.setTimeout(() => {
+      setHoverPreview(null);
+      hoverTimerRef.current = null;
+    }, 120);
+  }, [cancelHoverHide]);
+  const openHoverPreview = useCallback((questionId: number, el: HTMLElement) => {
+    cancelHoverHide();
+    const rect = el.getBoundingClientRect();
+    setHoverPreview({
+      questionId,
+      anchor: { left: rect.left, top: rect.top, bottom: rect.bottom },
+    });
+  }, [cancelHoverHide]);
+  useEffect(() => cancelHoverHide, [cancelHoverHide]);
+  useEffect(() => {
+    if (!hoverPreview) return;
+    const hide = (event: Event) => {
+      if (hoverPanelRef.current?.contains(event.target as Node)) return;
+      setHoverPreview(null);
+    };
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [hoverPreview]);
 
   const existingSet = new Set(existingQuestionIds);
 
@@ -115,6 +277,8 @@ export default function ResearchQuestionReferenceDialog({
 
   const selectPaper = (paper: ResearchPaperItem) => {
     setSelectedPaper(paper);
+    setHoverPreview(null);
+    setClippedIds(new Set());
     setCandidates(null);
     setQuestionsError('');
     const requestId = ++questionsRequestRef.current;
@@ -320,6 +484,11 @@ export default function ResearchQuestionReferenceDialog({
                   return (
                     <label
                       key={q.id}
+                      data-testid={`reference-question-${q.id}`}
+                      onMouseEnter={(e) => {
+                        if (clippedIds.has(q.id)) openHoverPreview(q.id, e.currentTarget);
+                      }}
+                      onMouseLeave={scheduleHoverHide}
                       className={`flex items-start gap-2 rounded-lg border border-gray-200 p-3 ${
                         disabled ? 'opacity-60' : 'cursor-pointer hover:bg-gray-50'
                       }`}
@@ -349,7 +518,11 @@ export default function ResearchQuestionReferenceDialog({
                             </span>
                           )}
                         </div>
-                        <QuestionPreview text={q.content} />
+                        <QuestionPreview
+                          questionId={q.id}
+                          text={q.content}
+                          onClippedChange={handleClippedChange}
+                        />
                       </div>
                     </label>
                   );
@@ -383,6 +556,20 @@ export default function ResearchQuestionReferenceDialog({
           </div>
         </footer>
       </div>
+      {hoverPreview && (() => {
+        const hovered = candidates?.find((q) => q.id === hoverPreview.questionId);
+        if (!hovered) return null;
+        return (
+          <QuestionHoverPanel
+            questionId={hovered.id}
+            content={hovered.content}
+            anchor={hoverPreview.anchor}
+            panelRef={hoverPanelRef}
+            onMouseEnter={cancelHoverHide}
+            onMouseLeave={scheduleHoverHide}
+          />
+        );
+      })()}
     </div>
   );
 }

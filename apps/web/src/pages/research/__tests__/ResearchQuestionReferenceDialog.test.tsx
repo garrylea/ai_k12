@@ -157,3 +157,49 @@ describe('ResearchQuestionReferenceDialog', () => {
     expect(await screen.findByText('没有找到试卷')).toBeInTheDocument();
   });
 });
+
+describe('ResearchQuestionReferenceDialog 完整题面悬停div', () => {
+  it('题干被裁切时，鼠标放到某题上弹出该题完整内容（含图片与 SVG），换题即换内容', async () => {
+    const rich11 = '第一题完整题干\n\n![示意图](/uploads/research/a.png)\n\n<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg>';
+    detailMock.mockResolvedValueOnce({
+      ...DETAIL,
+      questions: [
+        q({ id: 11, questionNo: 1, content: rich11 }),
+        q({ id: 12, questionNo: 2, content: '第二题完整题干' }),
+      ],
+    });
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(300);
+    const clientSpy = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(96);
+    try {
+      renderDialog();
+      fireEvent.click(await screen.findByTestId('reference-paper-2'));
+      const card11 = await screen.findByTestId('reference-question-11');
+      const card12 = screen.getByTestId('reference-question-12');
+
+      fireEvent.mouseEnter(card11);
+      const panel = await screen.findByTestId('reference-question-hover-panel');
+      expect(panel).toHaveAttribute('data-question-id', '11');
+      expect(panel).toHaveTextContent('第一题完整题干');
+      expect(panel.querySelector('img')).not.toBeNull();
+      expect(panel.querySelector('svg')).not.toBeNull();
+
+      fireEvent.mouseEnter(card12);
+      await waitFor(() => {
+        const next = screen.getByTestId('reference-question-hover-panel');
+        expect(next).toHaveAttribute('data-question-id', '12');
+        expect(next).toHaveTextContent('第二题完整题干');
+      });
+    } finally {
+      scrollSpy.mockRestore();
+      clientSpy.mockRestore();
+    }
+  });
+
+  it('题干未被裁切时悬停不弹浮层（信息已完整可见）', async () => {
+    renderDialog();
+    fireEvent.click(await screen.findByTestId('reference-paper-2'));
+    const card11 = await screen.findByTestId('reference-question-11');
+    fireEvent.mouseEnter(card11);
+    expect(screen.queryByTestId('reference-question-hover-panel')).not.toBeInTheDocument();
+  });
+});
