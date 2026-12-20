@@ -707,6 +707,39 @@ describe('PracticeHistoryService.getDetail', () => {
   });
 });
 
+describe('PracticeHistoryService — 选题测试标识', () => {
+  it('列表：选题会话标题为「选题测试：卷名 · 题号」且 examScope=selected；整卷不变', async () => {
+    const h = make();
+    h.examSessionsRepo.listSubmittedByStudent.mockResolvedValue([
+      mkExamSession({ id: 21, scope_key: 'selected:12,26', title: '2025 海淀一模', started_at: new Date('2026-12-20T10:00:00Z') }),
+      mkExamSession({ id: 20, scope_key: 'full', title: '2024 西城期末', started_at: new Date('2026-12-19T10:00:00Z') }),
+    ]);
+    h.examSessionsRepo.countAnswerBreakdownBySession.mockResolvedValue({
+      total: 2, correct: 1, unscored: 0, objectiveCount: 2, objectiveCorrectCount: 1,
+      selfAssessCount: 0, selfAssessedCount: 0, selfAssessCorrectCount: 0,
+    });
+    h.examSessionsRepo.countSubmittedByStudent.mockResolvedValue(2);
+
+    const r = await h.service.list({ studentId: 7 });
+    expect(r.items[0]).toMatchObject({
+      title: '选题测试：2025 海淀一模 · 第 12、26 题', examScope: 'selected', source: 'exam',
+    });
+    expect(r.items[1]).toMatchObject({ title: '2024 西城期末', examScope: 'full' });
+    expect(r.total).toBe(2);
+  });
+
+  it('详情：考试会话标题同样走选题 helper', async () => {
+    const h = make();
+    h.examSessionsRepo.findByIdOwned.mockResolvedValue(
+      mkExamSession({ id: 21, scope_key: 'selected:12', title: '2025 海淀一模' }),
+    );
+    h.examSessionsRepo.findAnswersWithQuestions.mockResolvedValue([]);
+    h.examSessionsRepo.countAnswersBySession.mockResolvedValue({ total: 0, correct: 0, unscored: 0 });
+    const r = await h.service.getDetail({ studentId: 7, source: 'exam', sessionId: 21 });
+    expect(r?.session).toMatchObject({ title: '选题测试：2025 海淀一模 · 第 12 题', examScope: 'selected' });
+  });
+});
+
 describe('PracticeHistoryService.redo', () => {
   let h: ReturnType<typeof make>;
   beforeEach(() => { h = make(); });

@@ -11,6 +11,7 @@ import {
 import { QuestionsRepository } from '../../database/repositories/questions.repo.js';
 import { SUBJECT_CHINESE, SUBJECT_MATH, SUBJECT_PHYSICS, materialPositionFor } from '../../common/subject-config.js';
 import { chineseSimilarKpId } from '../../common/chinese-similar.util.js';
+import { examPracticeTitle, examScopeOf } from '../../common/exam-scope.util.js';
 import type { HistoryRunQuestion, SimilarPracticeResult } from '../training/history-practice.service.js';
 import { HistoryPracticeService } from '../training/history-practice.service.js';
 import type {
@@ -109,11 +110,13 @@ export class PracticeHistoryService {
         this.examSessionsRepo.countAnswerBreakdownBySession(e.id, e.student_id),
         this.examSessionsRepo.findQuestionIdsBySession(e.id),
       ]);
+      const scopeKey = e.scope_key ?? 'full';
       return {
         source: 'exam',
         sessionId: e.id,
         subjectId: e.subject_id,
-        title: e.title,
+        title: examPracticeTitle(e.title, scopeKey),
+        examScope: examScopeOf(scopeKey),
         module: null,
         startedAt: e.started_at,
         completedAt: e.submitted_at,
@@ -216,10 +219,13 @@ export class PracticeHistoryService {
       const kpRefs = isChinese
         ? await this.questionsRepo.findKpRefsByQuestionIds(questionIds)
         : null;
+      const scopeKey = session.scope_key ?? 'full';
       return {
         session: {
           source: 'exam', sessionId: session.id, subjectId: session.subject_id,
-          title: session.title, module: null, startedAt: session.started_at,
+          title: examPracticeTitle(session.title ?? '', scopeKey),
+          examScope: examScopeOf(scopeKey),
+          module: null, startedAt: session.started_at,
           completedAt: session.submitted_at, totalCount: count.total, correctCount: count.correct,
           unscoredCount: count.unscored, questionIds,
         },

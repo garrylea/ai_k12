@@ -17,6 +17,8 @@ export interface PracticeHistoryItem {
   sessionId: number;
   subjectId: number;
   title: string | null;
+  /** source='exam' 时区分整卷与选题测试。 */
+  examScope?: 'full' | 'selected';
   module: string | null;
   startedAt: Date;
   completedAt: Date | null;

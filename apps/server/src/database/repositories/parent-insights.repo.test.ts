@@ -195,6 +195,28 @@ describe('ParentInsightsRepository：自评与考试场次', () => {
   });
 });
 
+describe('ParentInsightsRepository：考试聚合只统计整卷', () => {
+  it.each([
+    ['getExamCounts', (repo: ParentInsightsRepository) => repo.getExamCounts(9)],
+    ['getAccuracyBySubject', (repo: ParentInsightsRepository) => repo.getAccuracyBySubject(9)],
+    ['getAccuracyTrend', (repo: ParentInsightsRepository) => repo.getAccuracyTrend(9, new Date(2026, 8, 12), new Date(2026, 8, 19))],
+    ['listSubmittedExams', (repo: ParentInsightsRepository) => repo.listSubmittedExams(9, 20)],
+  ])('%s 的 exam_sessions 分支限定 scope_key = full', async (_name, call) => {
+    const pool = mockPool([]);
+    await call(new ParentInsightsRepository(pool as any));
+    const sqls = [
+      ...pool.execute.mock.calls.map((c: any[]) => String(c[0])),
+      ...pool.query.mock.calls.map((c: any[]) => String(c[0])),
+    ].filter((s: string) => s.includes('exam_sessions'));
+    expect(sqls.length).toBeGreaterThan(0);
+    for (const sql of sqls) {
+      if (sql.includes('FROM exam_sessions') && !sql.includes('UNION ALL SELECT submitted_at')) {
+        expect(sql).toMatch(/scope_key\s*=\s*'full'/);
+      }
+    }
+  });
+});
+
 describe('ParentInsightsRepository：错题统计', () => {
   it('按学科出「未清零 / 总数」两个数（累计，不按时间窗）', async () => {
     const pool = mockPool([{ subject_id: 1, uncleared: 12, total: 20 }]);

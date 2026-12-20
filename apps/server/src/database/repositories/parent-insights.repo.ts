@@ -348,7 +348,7 @@ ${windowed.sql}
          UNION ALL
          SELECT es.subject_id, SUM(ea.is_correct = 1) AS correct, COUNT(*) AS total
          FROM exam_sessions es JOIN exam_answers ea ON ea.session_id = es.id
-         WHERE es.student_id = ? AND es.status = 'submitted' AND ea.is_correct IS NOT NULL${examWindow}
+         WHERE es.student_id = ? AND es.status = 'submitted' AND es.scope_key = 'full' AND ea.is_correct IS NOT NULL${examWindow}
          GROUP BY es.subject_id
        ) t
        GROUP BY subject_id
@@ -399,7 +399,7 @@ ${windowed.sql}
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT subject_id, COUNT(*) AS count
        FROM exam_sessions
-       WHERE student_id = ? AND status = 'submitted'${window}
+       WHERE student_id = ? AND status = 'submitted' AND scope_key = 'full'${window}
        GROUP BY subject_id
        ORDER BY subject_id`,
       params,
@@ -514,7 +514,7 @@ ${windowed.sql}
          UNION ALL
          SELECT DATE(ea.judged_at) AS date, SUM(ea.is_correct = 1) AS correct, COUNT(*) AS total
          FROM exam_sessions es JOIN exam_answers ea ON ea.session_id = es.id
-         WHERE es.student_id = ? AND es.status = 'submitted' AND ea.is_correct IS NOT NULL
+         WHERE es.student_id = ? AND es.status = 'submitted' AND es.scope_key = 'full' AND ea.is_correct IS NOT NULL
            AND ea.judged_at >= ? AND ea.judged_at < ?
          GROUP BY DATE(ea.judged_at)
        ) t
@@ -543,7 +543,7 @@ ${windowed.sql}
        FROM exam_sessions es
        JOIN exam_papers ep ON ep.id = es.paper_id
        LEFT JOIN exam_answers ea ON ea.session_id = es.id
-       WHERE es.student_id = ? AND es.status = 'submitted'
+       WHERE es.student_id = ? AND es.status = 'submitted' AND es.scope_key = 'full'
        GROUP BY es.id, ep.title, es.subject_id, es.submitted_at
        ORDER BY es.submitted_at DESC, es.id DESC
        LIMIT ?`,
