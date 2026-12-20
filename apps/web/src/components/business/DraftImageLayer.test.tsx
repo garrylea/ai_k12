@@ -117,6 +117,53 @@ describe('DraftImageLayer', () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
   });
 
+  it('点按角点带 1–2px 手指抖动仍判为点选旋转中心，不触发微缩放', () => {
+    const onChange = vi.fn();
+    const onPick = vi.fn();
+    const { container } = render(
+      <DraftImageLayer
+        images={[IMG]}
+        onImagesChange={onChange}
+        selectedIds={new Set(['i1'])}
+        handlesEnabled
+        onCornerPick={onPick}
+      />,
+    );
+    const handle = container.querySelector('[data-corner="se"]')!;
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 110, clientY: 80 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 111, clientY: 81 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 111, clientY: 81 });
+    expect(onPick).toHaveBeenCalledWith('i1', 'se');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('四角缩放光标：左上/右下 nwse-resize，右上/左下 nesw-resize', () => {
+    const { container } = render(
+      <DraftImageLayer images={[IMG]} onImagesChange={() => {}} selectedIds={new Set(['i1'])} handlesEnabled />,
+    );
+    const cursorOf = (c: string) => (container.querySelector(`[data-corner="${c}"]`) as HTMLElement).style.cursor;
+    expect(cursorOf('nw')).toBe('nwse-resize');
+    expect(cursorOf('ne')).toBe('nesw-resize');
+    expect(cursorOf('sw')).toBe('nesw-resize');
+    expect(cursorOf('se')).toBe('nwse-resize');
+  });
+
+  it('旋转后光标随屏幕对角线方向换算（90° 后本地 sw 在屏幕左上，光标应为 nwse-resize）', () => {
+    const { container } = render(
+      <DraftImageLayer
+        images={[{ ...IMG, angle: Math.PI / 2 }]}
+        onImagesChange={() => {}}
+        selectedIds={new Set(['i1'])}
+        handlesEnabled
+      />,
+    );
+    const cursorOf = (c: string) => (container.querySelector(`[data-corner="${c}"]`) as HTMLElement).style.cursor;
+    expect(cursorOf('sw')).toBe('nwse-resize');
+    expect(cursorOf('nw')).toBe('nesw-resize');
+    expect(cursorOf('se')).toBe('nesw-resize');
+    expect(cursorOf('ne')).toBe('nwse-resize');
+  });
+
   it('旋转后的四角控制点与图片本体分层，控制层 z-10 不嵌在带 transform 的图片容器内', () => {
     const { container } = render(
       <DraftImageLayer

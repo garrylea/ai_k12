@@ -10,6 +10,10 @@ import type { ImageCorner } from './draft-image-geometry';
 /** 四角拖拽宽度下限（px） */
 const MIN_SIZE = 40;
 
+/** 点按与拖拽的分界（px）：手指/鼠标点一下常带 1–2px 抖动，
+ *  不设迟滞会把「点角点选旋转中心」误判成微缩放，旋转中心就选不上 */
+const TAP_SLOP = 3;
+
 type Corner = ImageCorner;
 
 interface Props {
@@ -53,7 +57,7 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
     if (!r) return;
     const rawDx = e.clientX - r.startX;
     const rawDy = e.clientY - r.startY;
-    if (rawDx === 0 && rawDy === 0) return;
+    if (!r.moved && Math.hypot(rawDx, rawDy) <= TAP_SLOP) return;
     r.moved = true;
     // 缩放只响应贴图自身水平轴的位移（旋转后按角度投影），垂直拖拽忽略——等比高度已由宽度决定
     const cos = Math.cos(r.origAngle);
@@ -123,14 +127,34 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
     gestureCbRef.current?.(false);
   }, []);
 
-  const handleStyle = (corner: Corner): React.CSSProperties => {
+  /** 缩放光标随贴图旋转：按「该角相对固定对角的对角线」在屏幕上的方向取 nwse/nesw。
+   *  只看本地角名在旋转后会反（90° 后本地 sw 在屏幕左上，却还是 nesw 光标）。 */
+  const resizeCursor = (corner: Corner, img: DraftImage): string => {
+    const sx = corner === 'ne' || corner === 'se' ? 1 : -1;
+    const sy = corner === 'sw' || corner === 'se' ? 1 : -1;
+    const a = img.angle ?? 0;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const vx = sx * img.w * cos - sy * img.h * sin;
+    const vy = sx * img.w * sin + sy * img.h * cos;
+    return vx * vy >= 0 ? 'nwse-resize' : 'nesw-resize';
+  };
+
+  const handleStyle = (corner: Corner, img: DraftImage): React.CSSProperties => {
     const pos: Record<Corner, React.CSSProperties> = {
-      nw: { left: -5, top: -5, cursor: 'nwse-resize' },
-      ne: { right: -5, top: -5, cursor: 'nesw-resize' },
-      sw: { left: -5, bottom: -5, cursor: 'nesw-resize' },
-      se: { right: -5, bottom: -5, cursor: 'nwse-resize' },
+      nw: { left: -5, top: -5 },
+      ne: { right: -5, top: -5 },
+      sw: { left: -5, bottom: -5 },
+      se: { right: -5, bottom: -5 },
     };
-    return { position: 'absolute', width: 10, height: 10, borderRadius: 2, background: 'var(--brand-500)', ...pos[corner] };
+    // 空心方块：不盖住 canvas 上同位置的旋转中心候选点（中心+四角），
+    // 选中某个角作旋转中心时能直接看到点变实心的反馈（实心方块会把候选点整个遮住）
+    return {
+      position: 'absolute', width: 10, height: 10, borderRadius: 2,
+      boxSizing: 'border-box', border: '2px solid var(--brand-500)', background: 'transparent',
+      cursor: resizeCursor(corner, img),
+      ...pos[corner],
+    };
   };
 
   return (
@@ -175,7 +199,7 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
                   <div
                     key={c}
                     data-corner={c}
-                    style={{ ...handleStyle(c), touchAction: 'none', pointerEvents: 'auto' }}
+                    style={{ ...handleStyle(c, img), touchAction: 'none', pointerEvents: 'auto' }}
                     onPointerDown={(e) => startResize(e, img, c)}
                     onPointerMove={onResizeMove}
                     onPointerUp={endResize}
@@ -192,8 +216,10 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
                     onImagesChange((prev) => prev.filter((im) => im.id !== img.id));
                     onCommit?.();
                   }}
-                  className="absolute -top-3 -right-3 w-6 h-6 rounded-full bg-[var(--learn-card-bg)] border border-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--brand-500)] transition-colors"
-                  style={{ touchAction: 'none', pointerEvents: 'auto' }}
+                  className="absolute w-6 h-6 rounded-full bg-[var(--learn-card-bg)] border border-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--brand-500)] transition-colors"
+                  // 收在右上角外侧（中心距角落对角 20px）：原位会整个盖住 ne 缩放控制点，
+                  // 真机上点右上角/旋转后转到该位置的角会误触删除
+                  style={{ top: -32, right: -32, touchAction: 'none', pointerEvents: 'auto' }}
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                     <line x1="18" y1="6" x2="6" y2="18" />
