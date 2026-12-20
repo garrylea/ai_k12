@@ -9,7 +9,7 @@ description: "做题题目的结构化标注：答案、解析、题型、难度
 
 要求：
 1. 解题并给出标准答案 `answer` 与解析 `explanation`；答案必须可判（选择题给选项 label，填空给最终值，解答题给完整结论）。
-2. `type` 只能是 choice / multi_choice / fill_blank / true_false / short_answer / proof / calculation。
+2. `type` 只能是 choice / multi_choice / fill_blank / true_false / short_answer / proof / calculation / geometry_synthesis（几综）/ algebra_synthesis（代综）/ new_definition（新定义）/ circle_synthesis（圆综）。
 3. `difficulty` 只能是 1（易）/ 2（中）/ 3（难）。
 4. `knowledgePointIds` **只能**从清单里选，1～3 个，按主次排序；清单里没有合适的就返回空数组，不要编造 id。
 5. 选择题必须给 `options`（label/text/isCorrect）；其它题型 `options` 为 null。

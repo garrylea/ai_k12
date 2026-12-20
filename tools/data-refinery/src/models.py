@@ -11,7 +11,10 @@ class ExamQuestion(BaseModel):
     group_order: int | None = None
     original_no: int | None = None     # 汇编/题集重编号前的原题号（仅元数据）
     sub_no: int = 0                    # 小问序号（0=非小问）
-    type: Literal["choice", "multi_choice", "fill_blank", "true_false", "short_answer", "proof", "calculation"]
+    type: Literal[
+        "choice", "multi_choice", "fill_blank", "true_false", "short_answer", "proof", "calculation",
+        "geometry_synthesis", "algebra_synthesis", "new_definition", "circle_synthesis",
+    ]
     difficulty: int = Field(..., ge=1, le=5)  # 难度 1-5
     full_score: int | None = None          # 每题满分（试卷分组标题解析）
     content: str

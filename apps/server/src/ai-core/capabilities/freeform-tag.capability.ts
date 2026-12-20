@@ -10,7 +10,10 @@ import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const TYPES = ['choice', 'multi_choice', 'fill_blank', 'true_false', 'short_answer', 'proof', 'calculation'] as const;
+const TYPES = [
+  'choice', 'multi_choice', 'fill_blank', 'true_false', 'short_answer', 'proof', 'calculation',
+  'geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis',
+] as const;
 
 const TagSchema = z.object({
   type: z.enum(TYPES),

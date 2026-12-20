@@ -61,7 +61,7 @@ description: "K12 辅线苏格拉底辅导 - 开放范围（全学科）"
 ### 结构化题目输出
 在辅导回复之后，另起一行输出结构化题目，用 json 代码块包裹：
 ```json
-{ "type": "choice|fill_blank|true_false|short_answer|proof", "difficulty": 1, "content": "题干", "options": [{"label":"A","text":"选项A","isCorrect":false}], "answer": "答案", "approach": "解题思路", "explanation": "解析", "knowledgePoints": ["知识点1"], "quality": "good" }
+{ "type": "choice|fill_blank|true_false|short_answer|proof|geometry_synthesis|algebra_synthesis|new_definition|circle_synthesis", "difficulty": 1, "content": "题干", "options": [{"label":"A","text":"选项A","isCorrect":false}], "answer": "答案", "approach": "解题思路", "explanation": "解析", "knowledgePoints": ["知识点1"], "quality": "good" }
 ```
 - 仅当**开始辅导某一道具体题目**时输出；多题澄清阶段、纯概念讨论都不输出。
 - 同一道题只在**首条辅导回复**中输出一次，后续追问轮次不再重复输出。

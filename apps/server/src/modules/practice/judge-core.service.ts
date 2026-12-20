@@ -11,6 +11,7 @@ import { EventsService } from '../analytics/events.service.js';
 import { computeContentHash } from '../../common/utils/content-hash.util.js';
 import { evaluateDictation, type DictationDiffOp } from '../../common/utils/normalize-chinese.util.js';
 import { subjectCodeOf } from '../../common/subject-config.js';
+import { SUBJECTIVE_QUESTION_TYPES } from '../../common/question-types.js';
 import { JudgeModeService, type JudgeMode } from './judge-mode.service.js';
 import type { JudgeConsent } from '../../common/utils/judge-consent.util.js';
 import type { QuestionRow } from '../../database/repositories/types.js';
@@ -19,8 +20,8 @@ import type { QuestionRow } from '../../database/repositories/types.js';
  *  fill_blank 答案形式多样（如 2/3 vs \frac{2}{3}），命中时单独处理：归一化相等走 exact，不等走 AI 复核。 */
 const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 
-/** 主观题（解答/证明）：self_assess 模式下不判对错，学生对照参考答案自评。 */
-export const SUBJECTIVE_TYPES = new Set(['short_answer', 'proof']);
+/** 主观题（解答/证明/数学四类综合题）：self_assess 模式下不判对错，学生对照参考答案自评。 */
+export const SUBJECTIVE_TYPES = new Set<string>(SUBJECTIVE_QUESTION_TYPES);
 
 /** 主观题判题模式：self_assess（默认，学生自评）| ai（现有 JudgmentCapability 判对错，
  *  预留国产模型能力提升后切回——只改环境变量，代码路径全保留）。 */

@@ -1360,9 +1360,12 @@ describe('ExamsService.getResults', () => {
 // ============================================================
 
 describe('ExamsService.selfAssessByMode', () => {
-  it('self_assess 模式：只有 short_answer/proof 直接自评；填空/计算交由 judgeQuestion 判等', () => {
+  it('self_assess 模式：只有 short_answer/proof 及数学综合题四类直接自评；填空/计算交由 judgeQuestion 判等', () => {
     expect(selfAssessByMode('self_assess', 'short_answer')).toBe(true);
     expect(selfAssessByMode('self_assess', 'proof')).toBe(true);
+    for (const t of ['geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis']) {
+      expect(selfAssessByMode('self_assess', t)).toBe(true);
+    }
     // fill_blank/calculation 必须先归一化判等（相等 exact、不等才自评）
     expect(selfAssessByMode('self_assess', 'fill_blank')).toBe(false);
     expect(selfAssessByMode('self_assess', 'calculation')).toBe(false);

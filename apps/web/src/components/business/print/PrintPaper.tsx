@@ -65,7 +65,11 @@ function answerSpaceClass(type?: string): string | null {
   if (!type) return 'print-answer-blank--medium';
   if (CHOICE_TYPES.has(type)) return null;
   if (type === 'fill_blank') return 'print-answer-blank--short';
-  if (type === 'short_answer' || type === 'proof' || type === 'calculation') {
+  if (
+    type === 'short_answer' || type === 'proof' || type === 'calculation'
+    || type === 'geometry_synthesis' || type === 'algebra_synthesis'
+    || type === 'new_definition' || type === 'circle_synthesis'
+  ) {
     return 'print-answer-blank--long';
   }
   return 'print-answer-blank--medium';

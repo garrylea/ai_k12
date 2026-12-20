@@ -73,7 +73,8 @@ const FIELD_LABEL: Record<FieldKey, string> = {
   approach: '思路',
 };
 
-/** 可纠正的题型全集（题库白名单）：管线把 short_answer 误识别成 true_false 时在这里改回。 */
+/** 可纠正的题型全集（题库白名单）：管线把 short_answer 误识别成 true_false 时在这里改回。
+ *  数学另含几综/代综/新定义/圆综四类解答综合题。 */
 const TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'choice', label: '单选' },
   { value: 'multi_choice', label: '多选' },
@@ -82,6 +83,10 @@ const TYPE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'short_answer', label: '简答' },
   { value: 'proof', label: '证明' },
   { value: 'calculation', label: '计算' },
+  { value: 'geometry_synthesis', label: '几综' },
+  { value: 'algebra_synthesis', label: '代综' },
+  { value: 'new_definition', label: '新定义' },
+  { value: 'circle_synthesis', label: '圆综' },
 ];
 const TYPE_VALUES: ReadonlySet<string> = new Set(TYPE_OPTIONS.map((o) => o.value));
 /** 既是 Markdown 预览域，也是唯一允许贴图的域：选项（JSON 文本域）不在其中，

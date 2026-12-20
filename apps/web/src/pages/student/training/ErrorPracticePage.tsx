@@ -29,6 +29,10 @@ const TYPE_OPTIONS = [
   { value: 'short_answer', label: '解答' },
   { value: 'proof', label: '证明' },
   { value: 'calculation', label: '计算' },
+  { value: 'geometry_synthesis', label: '几综' },
+  { value: 'algebra_synthesis', label: '代综' },
+  { value: 'new_definition', label: '新定义' },
+  { value: 'circle_synthesis', label: '圆综' },
 ] as const;
 
 const typeLabelMap: Record<string, string> = {
@@ -38,6 +42,10 @@ const typeLabelMap: Record<string, string> = {
   short_answer: '解答',
   proof: '证明',
   calculation: '计算',
+  geometry_synthesis: '几综',
+  algebra_synthesis: '代综',
+  new_definition: '新定义',
+  circle_synthesis: '圆综',
 };
 
 /** level 圆点配色：L1–L5 绿 → 深红。 */

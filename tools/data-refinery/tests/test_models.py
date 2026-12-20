@@ -67,6 +67,13 @@ def test_exam_question_accepts_calculation_type():
     assert q.type == "calculation"
 
 
+def test_exam_question_accepts_math_synthesis_types():
+    """数学新增四类综合题：labeler 允许，publish 的 Literal 也必须收，否则整卷发布失败。"""
+    for t in ["geometry_synthesis", "algebra_synthesis", "new_definition", "circle_synthesis"]:
+        q = ExamQuestion(subject_id="math", type=t, difficulty=4, content="综合题", answer="见解析")
+        assert q.type == t
+
+
 def test_exam_question_accepts_multi_choice_type():
     """section_analyzer 把「多项选择」标成 multi_choice，前后端/DB 都已支持，
     publish 的 Literal 也必须收，否则会整卷发布失败（2026-11-03 汇文物理卷事故）。"""

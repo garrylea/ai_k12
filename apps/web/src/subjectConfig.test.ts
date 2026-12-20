@@ -31,6 +31,16 @@ describe('TRAINING_SUBJECTS', () => {
     ]);
   });
 
+  it('数学题型含四类综合题（几综/代综/新定义/圆综）', () => {
+    const values = (getTrainingSubject(SUBJECT_MATH)?.typeOptions ?? []).map((o) => o.value);
+    expect(values).toEqual([
+      '', 'choice', 'fill_blank', 'true_false', 'short_answer', 'proof', 'calculation',
+      'geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis',
+    ]);
+    const labels = (getTrainingSubject(SUBJECT_MATH)?.typeOptions ?? []).map((o) => o.label);
+    expect(labels).toEqual(expect.arrayContaining(['几综', '代综', '新定义', '圆综']));
+  });
+
   it('物理多选 / 化学道法判断进入题型配置', () => {
     const values = (id: number) => (getTrainingSubject(id)?.typeOptions ?? []).map((o) => o.value);
     expect(values(SUBJECT_PHYSICS)).toEqual([
@@ -70,8 +80,12 @@ describe('学科辅助函数', () => {
 });
 
 describe('selfAssessEligible（闸门③）', () => {
-  it('数学只放 short_answer/proof（与今天一致）', () => {
+  it('数学只放 short_answer/proof 与四类综合题', () => {
     expect(selfAssessEligible(SUBJECT_MATH, 'short_answer')).toBe(true);
+    expect(selfAssessEligible(SUBJECT_MATH, 'proof')).toBe(true);
+    for (const t of ['geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis']) {
+      expect(selfAssessEligible(SUBJECT_MATH, t)).toBe(true);
+    }
     expect(selfAssessEligible(SUBJECT_MATH, 'fill_blank')).toBe(false);
     expect(selfAssessEligible(SUBJECT_MATH, 'calculation')).toBe(false);
   });

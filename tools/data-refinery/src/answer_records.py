@@ -19,7 +19,10 @@ import json
 import re
 from dataclasses import dataclass
 
-VALID_TYPES = {"choice", "fill_blank", "true_false", "short_answer", "proof", "calculation"}
+VALID_TYPES = {
+    "choice", "fill_blank", "true_false", "short_answer", "proof", "calculation",
+    "geometry_synthesis", "algebra_synthesis", "new_definition", "circle_synthesis",
+}
 CONTENT_FIELDS = ("answer", "approach", "explanation", "type")
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 

@@ -728,6 +728,10 @@ export function QuestionRunner({
     short_answer: '简答',
     proof: '证明',
     calculation: '计算',
+    geometry_synthesis: '几综',
+    algebra_synthesis: '代综',
+    new_definition: '新定义',
+    circle_synthesis: '圆综',
   };
   const typeLabel = QUESTION_TYPE_LABEL[q.type ?? ''] ?? '';
   const isMultiType = q.type === 'multi_choice';

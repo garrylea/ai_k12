@@ -135,6 +135,17 @@ def test_validate_rejects_missing_type():
     assert llm.called == 2  # 重试了一次
 
 
+def test_validate_accepts_math_synthesis_types():
+    """数学四类综合题（几综/代综/新定义/圆综）是合法题型，不触发重试/兜底。"""
+    for t in ["geometry_synthesis", "algebra_synthesis", "new_definition", "circle_synthesis"]:
+        llm = _seq_llm(_good_item(t))
+        labeler = QuestionLabeler(llm=llm, prompt="{{content}}", knowledge_points=KPS)
+        q = RawQuestion(group_order=28, group_id="三", content="综合题")
+        res = labeler.label([q], batch_size=1)
+        assert res[0].type == t
+        assert llm.called == 1
+
+
 def test_validate_rejects_bad_difficulty():
     """difficulty 缺失/越界 → 校验失败 → 重试后成功。"""
     bad = '{"type":"choice","difficulty":9,"knowledge_points":[],"suggested_new_kps":[],"completeness":{"is_complete":true,"issues":[]}}'

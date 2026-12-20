@@ -488,9 +488,12 @@ describe('normalizeManualModelTags', () => {
 });
 
 describe('UpdateQuestionSchema (parseBody)', () => {
-  it('type 只收题库白名单', () => {
+  it('type 只收题库白名单（含数学四类综合题）', () => {
     expect(parseBody(UpdateQuestionSchema, { type: 'short_answer', confirmedSource: true }).type)
       .toBe('short_answer');
+    for (const t of ['geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis']) {
+      expect(parseBody(UpdateQuestionSchema, { type: t, confirmedSource: true }).type).toBe(t);
+    }
     expect(() => parseBody(UpdateQuestionSchema, { type: 'essay', confirmedSource: true }))
       .toThrow(BadRequestException);
   });

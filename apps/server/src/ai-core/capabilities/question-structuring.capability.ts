@@ -11,8 +11,13 @@ import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+const STRUCTURED_TYPES = [
+  'choice', 'fill_blank', 'true_false', 'short_answer', 'proof',
+  'geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis',
+] as const;
+
 const StructuredQuestionSchema = z.object({
-  type: z.enum(['choice', 'fill_blank', 'true_false', 'short_answer', 'proof']),
+  type: z.enum(STRUCTURED_TYPES),
   difficulty: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   content: z.string(),
   options: z.array(z.object({

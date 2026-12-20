@@ -89,7 +89,8 @@ export interface StructuredOption {
  * are resolved by the consuming ErrorBookService (Task 8), NOT by the LLM.
  */
 export interface StructuredQuestion {
-  type: 'choice' | 'fill_blank' | 'true_false' | 'short_answer' | 'proof';
+  type: 'choice' | 'fill_blank' | 'true_false' | 'short_answer' | 'proof'
+    | 'geometry_synthesis' | 'algebra_synthesis' | 'new_definition' | 'circle_synthesis';
   difficulty: 1 | 2 | 3;
   content: string;
   options?: StructuredOption[];
@@ -502,7 +503,8 @@ export interface Attachment {
  *  Uses the same StructuredOption type as StructuredQuestion for choice questions.
  */
 export interface StructuredQuestionOutput {
-  type: 'choice' | 'fill_blank' | 'true_false' | 'short_answer' | 'proof';
+  type: 'choice' | 'fill_blank' | 'true_false' | 'short_answer' | 'proof'
+    | 'geometry_synthesis' | 'algebra_synthesis' | 'new_definition' | 'circle_synthesis';
   difficulty: 1 | 2 | 3;
   content: string;
   options?: StructuredOption[];

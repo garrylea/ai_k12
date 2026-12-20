@@ -997,6 +997,22 @@ describe('题号后面的题型标签', () => {
     render(<QuestionRunner {...base} questions={[{ n: '22', text: '题干', type: 'short_answer' }]} />);
     expect(screen.getByTestId('question-type')).toHaveTextContent('（简答）');
   });
+
+  it('数学四类综合题标对应中文名', () => {
+    const cases: Array<[string, string]> = [
+      ['geometry_synthesis', '（几综）'],
+      ['algebra_synthesis', '（代综）'],
+      ['new_definition', '（新定义）'],
+      ['circle_synthesis', '（圆综）'],
+    ];
+    for (const [type, expected] of cases) {
+      const { unmount } = render(
+        <QuestionRunner {...base} questions={[{ n: '27', text: '题干', type }]} />,
+      );
+      expect(screen.getByTestId('question-type')).toHaveTextContent(expected);
+      unmount();
+    }
+  });
 });
 
 // 往作答框里贴一张 png：jsdom 无剪贴板，只能手工挂 clipboardData

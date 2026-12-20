@@ -6,7 +6,8 @@ export interface RunnerQuestion {
   n: string;
   /** 题面（Markdown+LaTeX） */
   text: string;
-  /** 'choice' | 'multi_choice'（多选，可同时选多项）| 'true_false' | 'fill_blank' | 'short_answer' | 'proof' | 'calculation' */
+  /** 'choice' | 'multi_choice'（多选，可同时选多项）| 'true_false' | 'fill_blank' | 'short_answer' | 'proof' | 'calculation'
+   *  | 'geometry_synthesis'（几综）| 'algebra_synthesis'（代综）| 'new_definition'（新定义）| 'circle_synthesis'（圆综） */
   type?: string;
   /** 选择题选项；true_false 可缺省，缺省时组件渲染 对/错 两个选项 */
   options?: Array<{ label: string; text: string }>;

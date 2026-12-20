@@ -16,6 +16,7 @@ import type { EventsService } from '../analytics/events.service.js';
 import { parseOptions } from '../../common/utils/parse-options.util.js';
 import { asJudgeConsent, parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 import { paperTaskCode, materialPositionFor } from '../../common/subject-config.js';
+import { SUBJECTIVE_QUESTION_TYPES } from '../../common/question-types.js';
 import type { ExamSessionRow, ExamAnswerRow } from '../../database/repositories/exam-sessions.repo.js';
 import type { ExamPaperDto, PaperDetailDto, PaperQueryDto } from './dto/paper-query.dto.js';
 import type {
@@ -31,9 +32,9 @@ const MAX_DURATION = 300;
 const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 
 /** 真正主观的题型：自评模式下直接不判对错，交结果页对照参考答案自评。
- *  fill_blank/calculation 不在此列——它们必须先进 judgeQuestion 做归一化判等，
- *  只有不等且模式为 self_assess 时才降级自评。 */
-const SUBJECTIVE_TYPES = new Set(['short_answer', 'proof']);
+ *  含数学四类综合题（几综/代综/新定义/圆综）；fill_blank/calculation 不在此列——它们必须
+ *  先进 judgeQuestion 做归一化判等，只有不等且模式为 self_assess 时才降级自评。 */
+const SUBJECTIVE_TYPES = new Set<string>(SUBJECTIVE_QUESTION_TYPES);
 
 /** 自评模式 + 真正主观题型 -> 不判对错，交结果页对照参考答案自评。 */
 export function selfAssessByMode(mode: 'local' | 'cloud' | 'self_assess', type: string): boolean {
@@ -365,7 +366,7 @@ export class ExamsService {
       // 分母来自 questions（只含 active+in_exam），统计同样限定在这批题内——
       // 题被停用后 answers 仍有历史行，不限定会算出 unscored > total。
       const subjectiveIds = new Set(
-        questions.filter((q) => q.type === 'short_answer' || q.type === 'proof').map((q) => q.questionId),
+        questions.filter((q) => SUBJECTIVE_TYPES.has(q.type)).map((q) => q.questionId),
       );
       return this.summarize(
         questions.length,
@@ -417,7 +418,7 @@ export class ExamsService {
       };
     });
     const subjectiveIds = new Set(
-      rows.filter((row) => row.type === 'short_answer' || row.type === 'proof')
+      rows.filter((row) => SUBJECTIVE_TYPES.has(row.type))
         .map((row) => row.question_id),
     );
     const summary = this.summarize(
@@ -626,7 +627,7 @@ export class ExamsService {
       props: { paperId: session.paper_id },
     });
     const subjectiveIds = new Set(
-      questions.filter((q) => q.type === 'short_answer' || q.type === 'proof').map((q) => q.questionId),
+      questions.filter((q) => SUBJECTIVE_TYPES.has(q.type)).map((q) => q.questionId),
     );
     return {
       ...this.summarize(

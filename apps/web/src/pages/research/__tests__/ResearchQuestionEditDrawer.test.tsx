@@ -823,6 +823,24 @@ describe('ResearchQuestionEditDrawer 题型可改', () => {
     }));
   });
 
+  it('题型下拉包含数学四类综合题（几综/代综/新定义/圆综）且可保存', async () => {
+    renderDrawer(q({ type: 'short_answer', options: null }));
+    const select = screen.getByLabelText('题型') as HTMLSelectElement;
+    const options = Array.from(select.options).map((o) => [o.value, o.textContent]);
+    expect(options).toEqual(expect.arrayContaining([
+      ['geometry_synthesis', '几综'],
+      ['algebra_synthesis', '代综'],
+      ['new_definition', '新定义'],
+      ['circle_synthesis', '圆综'],
+    ]));
+
+    fireEvent.change(select, { target: { value: 'geometry_synthesis' } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+      type: 'geometry_synthesis', confirmedSource: true,
+    }));
+  });
+
   it('改题型即时切换选项卡片（判断/选择/多选 ↔ 简答）', () => {
     renderDrawer(q({ type: 'true_false' }));
     expect(screen.getByTestId('choice-options')).toBeInTheDocument();

@@ -81,6 +81,10 @@ export const MATH_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
   { value: 'short_answer', label: '解答' },
   { value: 'proof', label: '证明' },
   { value: 'calculation', label: '计算' },
+  { value: 'geometry_synthesis', label: '几综' },
+  { value: 'algebra_synthesis', label: '代综' },
+  { value: 'new_definition', label: '新定义' },
+  { value: 'circle_synthesis', label: '圆综' },
 ];
 
 const CN_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
@@ -200,6 +204,11 @@ export function isMathLikeSubject(subjectId: number): boolean {
 }
 
 const OBJECTIVE_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
+/** 数学主观题型：解答/证明 + 四类综合解答题（几综/代综/新定义/圆综）。 */
+const MATH_SUBJECTIVE_TYPES = new Set([
+  'short_answer', 'proof',
+  'geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis',
+]);
 
 /**
  * 闸门③：前端是否要「同步等判题 + 弹自评视图」。
@@ -210,7 +219,7 @@ const OBJECTIVE_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
  */
 export function selfAssessEligible(subjectId: number, type: string): boolean {
   if (OBJECTIVE_TYPES.has(type)) return false;
-  if (Number(subjectId) === SUBJECT_MATH) return type === 'short_answer' || type === 'proof';
+  if (Number(subjectId) === SUBJECT_MATH) return MATH_SUBJECTIVE_TYPES.has(type);
   return true;
 }
 

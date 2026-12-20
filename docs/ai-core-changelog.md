@@ -2,6 +2,18 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-20 · 数学新增题型：几综 / 代综 / 新定义 / 圆综
+
+**需求**：数学学科增加四类题型，导入题库 LLM 分类提示词、教研编辑抽屉题型下拉同步，全链路一致。
+
+**口径**：四类均为解答综合题，code 与中考模型大类一致（`geometry_synthesis` 几综 / `algebra_synthesis` 代综 / `new_definition` 新定义 / `circle_synthesis` 圆综）；均按主观题处理（自评模式下 `self_assess`，不计入客观正确率与交卷 `objectiveCount`）。`questions.type` 为 VARCHAR(20)，最长 code 18 字符，无需迁移。
+
+**改动**：
+- 后端：`common/question-types.ts` 扩充白名单并新增 `SUBJECTIVE_QUESTION_TYPES` / `isSubjectiveQuestionType`；`judge-core`、`exams` 主观题集合/统计同步；freeform tag/judge、structuring、tutoring 的枚举与提示词同步。
+- 导入管线：`prompts/question_labeler/math.txt` 补四类定义与判定优先级（新定义优先，圆综优先于几综；选择/填空/单一计算/简单证明不标综合题），`_common.txt` / `exam_questions.txt` 同步；`models.py`、`question_labeler.py`、`answer_records.py` 枚举同步。
+- 前端：`subjectConfig.ts` MATH_TYPE_OPTIONS 与数学 `selfAssessEligible` 同步；research 编辑抽屉题型下拉、作答标题题型标签、错题/不再展示题型筛选与标签、打印长留白同步；research 详情题型列加宽以容纳 18 字符 code。
+- 文档：API 设计文档与 `openapi.yaml` 题型枚举/主观题口径同步。
+
 ## 2026-12-19 系统截图工具（Ctrl/Cmd+Shift+X）
 
 - Web + Electron 新增整屏截图：冻结屏幕、选区调整、矩形/椭圆/箭头/画笔/文字/马赛克、撤销/重做，完成后按原始分辨率导出 PNG 复制到系统剪贴板（spec `docs/superpowers/specs/2026-12-19-screenshot-tool-design.md`，PRD §8）。

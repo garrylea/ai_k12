@@ -98,15 +98,17 @@ describe('PrintPaper', () => {
           }),
           q({ n: '2', type: 'fill_blank' }),
           q({ n: '3', type: 'short_answer' }),
+          q({ n: '4', type: 'geometry_synthesis' }),
         ]}
       />,
     );
     expect(screen.getByText('选项甲')).toBeTruthy();
     expect(screen.getByText('选项乙')).toBeTruthy();
     const blanks = screen.getAllByTestId('answer-space');
-    expect(blanks).toHaveLength(2);
+    expect(blanks).toHaveLength(3);
     expect(blanks[0].className).toContain('print-answer-blank--short');
     expect(blanks[1].className).toContain('print-answer-blank--long');
+    expect(blanks[2].className).toContain('print-answer-blank--long');
   });
 
   it('true_false 不带选项时补「对 / 错」', () => {

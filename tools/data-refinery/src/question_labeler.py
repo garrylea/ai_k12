@@ -11,8 +11,11 @@ from extract import _parse_json_object  # 复用 JSON 解析逻辑
 from question_splitter import RawQuestion, split_options
 from dataclasses import dataclass
 
-# 合法题型枚举（prompt 与 ExamQuestion 契约）
-_VALID_TYPES = {"choice", "multi_choice", "fill_blank", "true_false", "short_answer", "proof", "calculation"}
+# 合法题型枚举（prompt 与 ExamQuestion 契约）；后四类为数学综合题（几综/代综/新定义/圆综）
+_VALID_TYPES = {
+    "choice", "multi_choice", "fill_blank", "true_false", "short_answer", "proof", "calculation",
+    "geometry_synthesis", "algebra_synthesis", "new_definition", "circle_synthesis",
+}
 
 # 判断题被截断的结尾：停在逗号/分号/左括号上，说明后面还有话被切走了
 _CUT_TAIL = ("，", ",", "、", "；", ";", "：", ":", "（", "(", "“", "「")

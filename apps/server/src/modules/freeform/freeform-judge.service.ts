@@ -35,7 +35,10 @@ export type FreeformJudgeEvent =
   | { type: 'done' };
 
 const VERDICT = ['correct', 'partial', 'incorrect'] as const;
-const QUESTION_TYPES = ['choice', 'multi_choice', 'fill_blank', 'true_false', 'short_answer', 'proof', 'calculation'] as const;
+const QUESTION_TYPES = [
+  'choice', 'multi_choice', 'fill_blank', 'true_false', 'short_answer', 'proof', 'calculation',
+  'geometry_synthesis', 'algebra_synthesis', 'new_definition', 'circle_synthesis',
+] as const;
 
 /**
  * 模型尾部 JSON 块的结构。`answer` 必须非空（AI 给不出标准答案就不入库），

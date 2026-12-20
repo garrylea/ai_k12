@@ -45,7 +45,7 @@ description: "做题入口判题：分步得分 + 尾部结构化 JSON"
   "steps": [{"stepNumber":1,"description":"…","score":0,"maxScore":0,"isCorrect":false,"comment":"…","errorType":"logic|calculation|format|missing|null"}],
   "suggestions": ["…"],
   "question": {
-    "type": "choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation",
+    "type": "choice|multi_choice|fill_blank|true_false|short_answer|proof|calculation|geometry_synthesis|algebra_synthesis|new_definition|circle_synthesis",
     "difficulty": 1,
     "options": null,
     "answer": "标准答案",

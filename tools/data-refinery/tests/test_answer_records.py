@@ -57,6 +57,11 @@ class TestParseErrors:
         with pytest.raises(AnswerRecordError, match="题型非法"):
             parse_answer_records('{"question_id": 1, "type": "single_choice"}')
 
+    def test_accepts_math_synthesis_types(self):
+        for t in ["geometry_synthesis", "algebra_synthesis", "new_definition", "circle_synthesis"]:
+            recs = parse_answer_records(json.dumps({"question_id": 1, "type": t}))
+            assert recs[0].type == t
+
     def test_bad_json(self):
         with pytest.raises(AnswerRecordError, match="JSON"):
             parse_answer_records("{not json}")

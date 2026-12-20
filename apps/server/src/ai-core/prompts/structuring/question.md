@@ -14,7 +14,7 @@ description: "将学生输入或图片 OCR 结果结构化为题库题目"
 4. 数学公式使用 LaTeX：行内 `$...$`，独立 `$$...$$`。
 5. 输出必须是合法 JSON，不要包含 Markdown 代码块标记。
 
-题型枚举：choice（单选）、fill_blank（填空）、true_false（判断）、short_answer（解答）、proof（证明）。
+题型枚举：choice（单选）、fill_blank（填空）、true_false（判断）、short_answer（解答）、proof（证明）、geometry_synthesis（几综）、algebra_synthesis（代综）、new_definition（新定义）、circle_synthesis（圆综）。
 难度枚举：1（易）、2（中）、3（难）。
 
 输出 JSON 结构：
