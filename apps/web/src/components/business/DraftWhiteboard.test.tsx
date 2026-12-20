@@ -1067,6 +1067,24 @@ describe('草稿白板：旋转', () => {
   });
 });
 
+describe('草稿白板：贴图缩放时选中层实时重绘', () => {
+  it('拖动贴图角点缩放过程中 canvas 选中框按新尺寸重画（旧框不留残影）', () => {
+    setDraftImages('q1', [{ id: 'i1', src: '/assets/x.png', x: 10, y: 20, w: 100, h: 60 }]);
+    const { container, canvas } = setup();
+    pickTool(container, '选中');
+    fireEvent.pointerDown(canvas, { pointerId: 71, pointerType: 'mouse', button: 0, clientX: 60, clientY: 50 });
+    fireEvent.pointerUp(canvas, { pointerId: 71, pointerType: 'mouse', clientX: 60, clientY: 50 });
+
+    const corner = container.querySelector('[data-corner="se"]')!;
+    fireEvent.pointerDown(corner, { pointerId: 72, clientX: 110, clientY: 80 });
+    rects = [];
+    fireEvent.pointerMove(corner, { pointerId: 72, clientX: 140, clientY: 80 });
+    // 宽 100→130、高 60→78；选中虚线框外扩 2px → x=8 y=18 w=134 h=82
+    expect(rects).toContainEqual({ x: 8, y: 18, w: 134, h: 82, dashed: true });
+    fireEvent.pointerUp(corner, { pointerId: 72, clientX: 140, clientY: 80 });
+  });
+});
+
 describe('草稿白板：复制粘贴选中图形', () => {
   /** 模拟系统剪贴板：copy 写、paste 读；外部复制就是改 clipboardText */
   let clipboardText = '';

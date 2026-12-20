@@ -1151,9 +1151,11 @@ export function DraftWhiteboard({
       if (alive.size !== sel.size) {
         selectedImageIdsRef.current = alive;
         setSelectedImageIds(alive);
-        redraw();
       }
     }
+    // 贴图几何变了（缩放/旋转/移动）必须重绘：canvas 上的选中虚线框、旋转中心候选点、
+    // 旋转手柄都是按 imagesRef 现算画上去的，不重绘会停在旧位置形成「残影」
+    redraw();
   }, [persist, questionId, redraw]);
 
   /** 文本全量更新：ref 镜像 + state + 落 store；文本被删除后同步从选区清掉 */

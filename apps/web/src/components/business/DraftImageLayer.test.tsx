@@ -117,6 +117,26 @@ describe('DraftImageLayer', () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
   });
 
+  it('旋转后的四角控制点与图片本体分层，控制层 z-10 不嵌在带 transform 的图片容器内', () => {
+    const { container } = render(
+      <DraftImageLayer
+        images={[{ ...IMG, angle: Math.PI / 2 }]}
+        onImagesChange={() => {}}
+        selectedIds={new Set(['i1'])}
+        handlesEnabled
+      />,
+    );
+    const content = container.querySelector('img')!.parentElement!;
+    const handle = container.querySelector('[data-corner="se"]')!;
+    const controls = handle.closest('.z-10') as HTMLElement;
+    // 图片本体的 transform 会创建层叠上下文：控件层必须在它外面且带 z-10，才能压过 canvas
+    expect(controls).toBeTruthy();
+    expect(content.contains(controls)).toBe(false);
+    expect(controls.style.transform).toBe(content.style.transform);
+    expect(controls.style.left).toBe(content.style.left);
+    expect(controls.style.width).toBe(content.style.width);
+  });
+
   it('旋转后拖角点缩放：沿贴图自身水平轴，固定对角锚点', () => {
     const onChange = vi.fn();
     const img = { ...IMG, angle: Math.PI / 2 };

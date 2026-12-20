@@ -3,7 +3,7 @@
 // 图片本体 pointer-events:none —— 命中/选中/拖动由父级选中工具在 canvas 层统一处理；
 // 选中图的四角等比缩放控制点与删除钮装在 z-10 覆盖层里压过 canvas（可点击），
 // 选中态由父级 selectedIds 驱动（与笔画选区同一套）。
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import type { DraftImage } from './draft-store';
 import type { ImageCorner } from './draft-image-geometry';
 
@@ -139,26 +139,38 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
         const selected = handlesEnabled && selectedIds.has(img.id);
         const angle = img.angle ?? 0;
         return (
-          <div
-            key={img.id}
-            style={{
-              position: 'absolute', left: img.x, top: img.y, width: img.w, height: img.h,
-              transform: angle ? `rotate(${angle}rad)` : undefined,
-              transformOrigin: 'center center',
-              pointerEvents: 'none',
-            }}
-            className={`rounded-lg ${selected ? 'border-2 border-[var(--brand-500)]' : 'border border-[var(--bg-subtle)]'}`}
-          >
-            <img
-              src={img.src}
-              alt="草稿贴图"
-              draggable={false}
-              className="w-full h-full object-fill rounded-[inherit] pointer-events-none select-none"
-            />
+          <Fragment key={img.id}>
+            {/* 图片本体：transform 会创建独立层叠上下文，必须与控件层分开；
+                留在 canvas 之下（DOM 序）笔迹才能恒覆盖图片可标注 */}
+            <div
+              style={{
+                position: 'absolute', left: img.x, top: img.y, width: img.w, height: img.h,
+                transform: angle ? `rotate(${angle}rad)` : undefined,
+                transformOrigin: 'center center',
+                pointerEvents: 'none',
+              }}
+              className={`rounded-lg ${selected ? 'border-2 border-[var(--brand-500)]' : 'border border-[var(--bg-subtle)]'}`}
+            >
+              <img
+                src={img.src}
+                alt="草稿贴图"
+                draggable={false}
+                className="w-full h-full object-fill rounded-[inherit] pointer-events-none select-none"
+              />
+            </div>
             {selected && (
-              /* 控制点覆盖层：z-10 压过 canvas（本层 DOM 序在 canvas 前，无 z 会被盖住吃掉指针）；
+              /* 控制点覆盖层：z-10 压过 canvas（必须与旋转后的图片本体平级——若嵌在带 transform
+                 的图片容器里，z-index 会被层叠上下文锁在 canvas 之下，旋转一次后四角缩放全部失效）。
                  覆盖层本体穿透，仅控制点/删除钮接事件 */
-              <div className="absolute inset-0 z-10" style={{ pointerEvents: 'none' }}>
+              <div
+                className="absolute z-10"
+                style={{
+                  left: img.x, top: img.y, width: img.w, height: img.h,
+                  transform: angle ? `rotate(${angle}rad)` : undefined,
+                  transformOrigin: 'center center',
+                  pointerEvents: 'none',
+                }}
+              >
                 {(['nw', 'ne', 'sw', 'se'] as Corner[]).map((c) => (
                   <div
                     key={c}
@@ -190,7 +202,7 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
                 </button>
               </div>
             )}
-          </div>
+          </Fragment>
         );
       })}
     </div>

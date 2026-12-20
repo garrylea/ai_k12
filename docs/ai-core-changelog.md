@@ -2,6 +2,17 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-20 · 草稿贴图缩放残影 + 旋转后四角无法缩放（已修）
+
+**现象**：① 缩放贴图时 canvas 上的虚线选中框、旋转中心候选点、旋转手柄停在旧尺寸/旧位置，拖完仍留着旧框（残影）；② 贴图旋转过一次后，四角缩放控制点失效，按在角上只命中画布层的旋转中心候选点。
+
+**根因**：① `DraftWhiteboard.updateImages` 只更新贴图数组、不调 `redraw()`，贴图缩放逐帧走 `updateImages`，canvas 选中层不重画；② 图片外层容器加了 `transform: rotate(...)` 后创建独立层叠上下文，把内部控制点的 `z-10` 锁在容器内；容器本身无 z-index 且 DOM 序在 canvas 之前 → canvas 盖在控制点之上吃掉指针（未旋转时无 transform，`z-10` 能直接压过 canvas，所以此前正常）。
+
+**改动**：
+- `DraftImageLayer`：图片本体与控件覆盖层拆成平级兄弟（`Fragment`），控件层带 `z-10` 和同样的 `left/top/width/height/rotate`——既随图片旋转对齐，又始终压在 canvas 之上；图片本体仍在 canvas 之下（笔迹可覆盖图片标注）。
+- `DraftWhiteboard.updateImages`：更新后统一 `redraw()`，缩放/旋转/移动时选中虚线框、候选点、旋转手柄实时跟随。
+- 测试：`DraftImageLayer.test.tsx` 新增旋转后控件层与带 transform 本体分层的结构断言；`DraftWhiteboard.test.tsx` 新增缩放手势中 canvas 选中框按新尺寸重画的断言。
+
 ## 2026-12-20 · 教研抽屉：所有 Markdown 预览字段的图/SVG 都可拖进草稿
 
 **现象**：试卷 1877 第 3 题的图在解析里（内嵌 `<svg>`），教研在编辑抽屉里想把解析图拖进右侧草稿，拖不动。上次（同日早些时候）只给教研抽屉的 `svg` 补了 `MarkdownSvg`，但 `dragToDraft` 仍只在题干预览开启。
