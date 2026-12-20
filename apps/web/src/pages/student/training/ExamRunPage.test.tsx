@@ -426,6 +426,33 @@ describe('ExamRunPage 刷新恢复当前题位', () => {
   });
 });
 
+describe('ExamRunPage 选题测试展示', () => {
+  beforeEach(() => {
+    sessionMock.mockReset();
+    answerMock.mockReset();
+    submitMock.mockReset();
+    answerMock.mockResolvedValue({ saved: true });
+    const selected: ExamSessionInfo = { ...SESSION, scope: 'selected', questionNos: [1] };
+    sessionMock.mockResolvedValue(selected);
+    sessionStorage.setItem('exam:session', JSON.stringify(selected));
+  });
+
+  it('选题测试：页眉显示数学选题测试，离开提示引导回准备页', async () => {
+    renderPage(true);
+    await waitFor(() => expect(screen.getByText('第 1 题')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText('导出 PDF'));
+    expect(await screen.findByRole('dialog', { name: '打印预览' })).toBeInTheDocument();
+    const sheet = await screen.findByTestId('print-sheet');
+    expect(sheet).toHaveTextContent('数学选题测试 · 2025 年期末卷（1 题）');
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '退出考试' }));
+    expect(await screen.findByText('离开考试')).toBeInTheDocument();
+    expect(screen.getByText(/回到准备页重选相同题号继续/)).toBeInTheDocument();
+  });
+});
+
 describe('ExamRunPage 交卷等待态不显示草稿', () => {
   beforeEach(() => {
     sessionMock.mockReset();

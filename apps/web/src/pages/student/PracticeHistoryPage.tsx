@@ -40,7 +40,7 @@ function historySummary(item: PracticeHistoryItem): string {
 }
 
 function sourceLabelOf(item: PracticeHistoryItem): string {
-  if (item.source === 'exam') return '考试';
+  if (item.source === 'exam') return item.examScope === 'selected' ? '选题测试' : '考试';
   if (item.source === 'paper_practice') return '分段';
   if (item.module === 'freeform') return '做题';
   return '专项';

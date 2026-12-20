@@ -210,6 +210,20 @@ describe('PracticeHistoryPage', () => {
     await waitFor(() => expect(screen.getByText(/暂时加载失败/)).toBeInTheDocument());
   });
 
+  it('选题测试记录显示「选题测试」来源标签', async () => {
+    getPracticeHistoryMock.mockResolvedValue({
+      items: [{
+        ...EXAM_ITEM,
+        examScope: 'selected',
+        title: '选题测试：北师大物理实验卷 · 第 12、26 题',
+      }],
+      total: 1, page: 1, pageSize: 20,
+    });
+    render(<MemoryRouter><PracticeHistoryPage /></MemoryRouter>);
+    expect(await screen.findByText('选题测试')).toBeInTheDocument();
+    expect(screen.getByText('选题测试：北师大物理实验卷 · 第 12、26 题')).toBeInTheDocument();
+  });
+
   it('进入详情时把来源 state 透传（详情页「退出本页」才能回最初来源）', async () => {
     getPracticeHistoryMock.mockResolvedValue({ items: [EXAM_ITEM], total: 1, page: 1, pageSize: 20 });
 

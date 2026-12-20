@@ -78,6 +78,11 @@ export default function ExamResultPage() {
   const celebratedRef = useRef(false);
 
   const [summary, setSummary] = useState<ExamSummary | null>(null);
+  const isSelectedExam = summary?.scope === 'selected';
+  const backPath = isSelectedExam && summary?.paperId
+    ? `/student/training/exam/setup/${summary.paperId}?subjectId=${subjectId}`
+    : `/student/training/exam?subjectId=${subjectId}`;
+  const backLabel = isSelectedExam ? '返回试卷准备页' : '返回考试列表';
   const [items, setItems] = useState<ExamResultItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // 错题解析：初始为 getExamResults 的 explanation（存量历史 analysis 兜底）；
@@ -163,7 +168,7 @@ export default function ExamResultPage() {
       levelUp: examPoints.levelUp,
       title: `${subjectName(subjectId)}测验`,
       celebrate: {
-        title: '本套试卷已交卷！',
+        title: summary.scope === 'selected' ? '选题测试已交卷！' : '本套试卷已交卷！',
         subtitle: summary.totalCount === 0
           ? `本次无可计分题${(summary.unscoredCount ?? 0) > 0 ? ` · 无参考答案 ${summary.unscoredCount} 题` : ''}`
           : objectiveTotal(summary) === 0
@@ -421,7 +426,8 @@ export default function ExamResultPage() {
               </div>
             )
           }
-          onClose={() => navigate(`/student/training/exam?subjectId=${subjectId}`)}
+          primaryLabel={backLabel}
+          onClose={() => navigate(backPath)}
         />
       </div>
       {/* 段位晋升 / 交卷全屏庆祝（决策表在 points-feedback，本页不自己判断何时弹） */}

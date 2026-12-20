@@ -488,6 +488,52 @@ describe('ExamResultPage 交卷发分庆祝', () => {
 });
 
 
+describe('ExamResultPage 选题测试展示', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    sessionMock.mockReset();
+    resultsMock.mockReset();
+    explanationsMock.mockReset();
+    selfAssessMock.mockReset();
+    getMyPointsMock.mockReset();
+    sessionMock.mockResolvedValue({ ...SESSION, scope: 'selected', paperId: 12, questionNos: [12, 26] });
+    resultsMock.mockResolvedValue({
+      ...SUMMARY, scope: 'selected', paperId: 12, questionNos: [12, 26], items: [ITEM],
+    });
+    explanationsMock.mockResolvedValue({ explanations: {}, approaches: {} });
+    getMyPointsMock.mockResolvedValue(myPoints('铸铁'));
+  });
+
+  it('选题测试结果：返回按钮回本卷准备页', async () => {
+    const router = createMemoryRouter([
+      { path: '/student/training/exam/result/:sessionId', element: <ExamResultPage /> },
+      { path: '/student/training/exam/setup/:paperId', element: <div>准备页占位</div> },
+      { path: '/student/training/exam', element: <div>真题列表占位</div> },
+    ], { initialEntries: ['/student/training/exam/result/77?subjectId=1'] });
+    render(<RouterProvider router={router} />);
+    const back = await screen.findByRole('button', { name: '返回试卷准备页' });
+    fireEvent.click(back);
+    expect(await screen.findByText('准备页占位')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/student/training/exam/setup/12');
+    expect(router.state.location.search).toBe('?subjectId=1');
+  });
+
+  it('选题测试结果：庆祝标题为「选题测试已交卷！」', async () => {
+    renderResult({ points: { awarded: 12, balance: 612, levelUp: null } });
+    expect(await screen.findByRole('dialog', { name: '选题测试已交卷！' })).toBeTruthy();
+  });
+});
+
+
 describe('ExamResultPage 同题号小问不串数据', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', (query: string) => ({

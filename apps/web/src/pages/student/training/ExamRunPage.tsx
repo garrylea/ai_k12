@@ -343,11 +343,13 @@ export default function ExamRunPage() {
   }
 
   const remaining = remainingSeconds ?? 0;
+  const isSelectedExam = session.scope === 'selected';
+  const examKindLabel = isSelectedExam ? '选题测试' : '考试';
   // 页眉带上试卷来源（exam_papers.title）；老会话没有该字段时退回只印学科与题数
   const paperSource = session.paperTitle?.trim();
   const printTitle = paperSource
-    ? `${subjectName(subjectId)}考试 · ${paperSource}（${questions.length} 题）`
-    : `${subjectName(subjectId)}考试 · ${questions.length} 题`;
+    ? `${subjectName(subjectId)}${examKindLabel} · ${paperSource}（${questions.length} 题）`
+    : `${subjectName(subjectId)}${examKindLabel} · ${questions.length} 题`;
 
   return (
     <div className="student-theme-container" data-theme="student-day" data-school="junior">
@@ -434,7 +436,9 @@ export default function ExamRunPage() {
           guardRef={guardRef}
           blockBeforeUnload
           title="离开考试"
-          message="离开后计时不会暂停，可从考试列表续考返回。确认离开吗？"
+          message={isSelectedExam
+            ? '离开后计时不会暂停，可回到准备页重选相同题号继续。确认离开吗？'
+            : '离开后计时不会暂停，可从考试列表续考返回。确认离开吗？'}
           confirmLabel="确认离开"
           cancelLabel="继续考试"
         />
