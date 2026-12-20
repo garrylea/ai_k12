@@ -16,6 +16,7 @@ import { DraftWhiteboard } from '@/components/business/DraftWhiteboard';
 import { ensureJpeg } from '@/utils/image-convert';
 import { compressImageFile, MAX_IMAGE_BYTES } from '@/utils/image-compress';
 import {
+  createResearchQuestion,
   deleteResearchImages,
   getResearchTagOptions,
   updateResearchMaterial,
@@ -37,7 +38,10 @@ const DRAFT_W_MIN_PCT = 40;
 const DRAFT_W_MAX_PCT = 80;
 
 export interface ResearchQuestionEditDrawerProps {
-  question: ResearchQuestionDetail; // 五字段原值，勿剥离
+  /** 五字段原值，勿剥离；传 null 进入新增模式 */
+  question: ResearchQuestionDetail | null;
+  /** 新增模式默认题号（默认最大题号+1，可手改） */
+  createQuestionNo?: number;
   onClose: () => void;
   onSaved: () => void;
   /** 所属试卷 id：共享材料保存时随请求下发（管线按卷同步兄弟题、审计锚到卷） */
@@ -136,7 +140,10 @@ const draggableMarkdownComponents = {
   img: (props: { src?: string; alt?: string }) => <MarkdownImg {...props} dragToDraft />,
 };
 
-function initialDrafts(q: ResearchQuestionDetail): Drafts {
+function initialDrafts(q: ResearchQuestionDetail | null): Drafts {
+  if (q === null) {
+    return { content: '', options: '', materialText: '', answer: '', explanation: '', approach: '' };
+  }
   return {
     content: q.content,
     // 无选项题（填空/简答/证明）后端 parse 出 null：留空而不是写出 "null" 字面量。
@@ -400,6 +407,7 @@ function EditField({
 
 export default function ResearchQuestionEditDrawer({
   question,
+  createQuestionNo,
   onClose,
   onSaved,
   paperId,
@@ -408,26 +416,30 @@ export default function ResearchQuestionEditDrawer({
   sharedWith,
   onMaterialSaved,
 }: ResearchQuestionEditDrawerProps) {
+  const isCreate = question === null;
+  const questionKey = question === null ? 'new' : String(question.id);
+  const materialUrl = question?.materialUrl ?? null;
+  const [questionNoDraft, setQuestionNoDraft] = useState(() => String(createQuestionNo ?? 1));
   const [drafts, setDrafts] = useState<Drafts>(() => initialDrafts(question));
   // 题型单独成 state：可纠正管线误判（如 short_answer 被识别成 true_false）。
-  const [typeDraft, setTypeDraft] = useState(question.type);
+  const [typeDraft, setTypeDraft] = useState(question?.type ?? 'choice');
   // 知识点 / 中考模型：标签与选项，人工改后随保存一起提交。
   const [tagOptions, setTagOptions] = useState<ResearchTagOptions | null>(null);
   const [tagOptionsError, setTagOptionsError] = useState('');
   const [kpDraft, setKpDraft] = useState<number[]>(
-    () => question.knowledgePoints.map((p) => p.id).sort((a, b) => a - b),
+    () => (question?.knowledgePoints ?? []).map((p) => p.id).sort((a, b) => a - b),
   );
   const [modelDraft, setModelDraft] = useState<Array<{ category: string; model: string }>>(
-    () => question.modelTags.map((t) => ({ category: t.category, model: t.model })),
+    () => (question?.modelTags ?? []).map((t) => ({ category: t.category, model: t.model })),
   );
   const initialKpRef = useRef<number[]>(
-    question.knowledgePoints.map((p) => p.id).sort((a, b) => a - b),
+    (question?.knowledgePoints ?? []).map((p) => p.id).sort((a, b) => a - b),
   );
   const initialModelRef = useRef(modelTagSignature(
-    question.modelTags.map((t) => ({ category: t.category, model: t.model })),
+    (question?.modelTags ?? []).map((t) => ({ category: t.category, model: t.model })),
   ));
   // 共享材料：双击预览进编辑；点区块外触发「确认修改」；保存走管线 CLI 真实落盘。
-  const materialDoc = useMaterialDoc(question.materialUrl);
+  const materialDoc = useMaterialDoc(materialUrl);
   const [materialEditing, setMaterialEditing] = useState(false);
   const [materialDraft, setMaterialDraft] = useState<string | null>(null);
   const [materialConfirm, setMaterialConfirm] = useState(false);
@@ -438,12 +450,12 @@ export default function ResearchQuestionEditDrawer({
   //  outside-click 监听不随每次击键重挂：草稿最新值走 ref 镜像
   const materialDraftRef = useRef<string | null>(null);
   const materialOriginalRef = useRef('');
-  const initialTypeRef = useRef(question.type);
+  const initialTypeRef = useRef(question?.type ?? 'choice');
   // 与 LatexEditor 的 valueRef 同口径：异步上传 await 期间也能拿到最新文本，
   // 避免旧快照覆盖老师在占位之后继续敲的内容。
   const draftsRef = useRef(drafts);
   const initialRef = useRef<Drafts>(initialDrafts(question));
-  const questionIdRef = useRef(question.id);
+  const questionIdRef = useRef(questionKey);
   // 各字段 textarea：插入图片后回填光标、异步替换占位时平移光标。
   const textareaRefs = useRef<Map<FieldKey, HTMLTextAreaElement>>(new Map());
   // 插入后待落的光标位：上传完成会替换占位串（长度变化），rAF 落光标前先按替换长度修正。
@@ -600,8 +612,8 @@ export default function ResearchQuestionEditDrawer({
 
   // 父组件可能在抽屉开着时换成另一题：重置全部草稿并让旧上传按归属失效。
   useEffect(() => {
-    if (question.id === questionIdRef.current) return;
-    questionIdRef.current = question.id;
+    if (questionKey === questionIdRef.current) return;
+    questionIdRef.current = questionKey;
     abortAllUploads();
     const fresh = initialDrafts(question);
     initialRef.current = fresh;
@@ -611,11 +623,13 @@ export default function ResearchQuestionEditDrawer({
     setNote('');
     setUploadCount(0);
     setStatus('editing');
-    setTypeDraft(question.type);
-    const freshKps = question.knowledgePoints.map((p) => p.id).sort((a, b) => a - b);
+    const nextType = question?.type ?? 'choice';
+    setTypeDraft(nextType);
+    setQuestionNoDraft(String(createQuestionNo ?? 1));
+    const freshKps = (question?.knowledgePoints ?? []).map((p) => p.id).sort((a, b) => a - b);
     initialKpRef.current = freshKps;
     setKpDraft(freshKps);
-    const freshTags = question.modelTags.map((t) => ({ category: t.category, model: t.model }));
+    const freshTags = (question?.modelTags ?? []).map((t) => ({ category: t.category, model: t.model }));
     initialModelRef.current = modelTagSignature(freshTags);
     setModelDraft(freshTags);
     setMaterialEditing(false);
@@ -624,10 +638,10 @@ export default function ResearchQuestionEditDrawer({
     setMaterialSaving(false);
     setMaterialHelpOpen(false);
     materialDraftRef.current = null;
-    initialTypeRef.current = question.type;
+    initialTypeRef.current = nextType;
     pendingCaretsRef.current.clear();
     sessionUrlsRef.current.clear();
-  }, [question, abortAllUploads]);
+  }, [question, questionKey, createQuestionNo, abortAllUploads]);
 
   const loadTagOptions = useCallback(() => {
     if (!subjectId) return;
@@ -655,7 +669,7 @@ export default function ResearchQuestionEditDrawer({
   /** 保存共享材料：走管线 CLI（doc_key 重算 + 同卷共享题同步 + override 防冲掉）。 */
   const saveMaterial = useCallback(async () => {
     const content = materialDraftRef.current;
-    if (!question.materialUrl || content == null || materialSaving) return;
+    if (!materialUrl || content == null || materialSaving) return;
     if (!confirmedSource) {
       toast('error', '请先勾选「已对照原卷」再保存共享资料');
       setMaterialConfirm(false);
@@ -664,7 +678,7 @@ export default function ResearchQuestionEditDrawer({
     setMaterialSaving(true);
     try {
       const res = await updateResearchMaterial({
-        url: question.materialUrl,
+        url: materialUrl,
         content,
         paperId,
         confirmedSource: true,
@@ -687,7 +701,7 @@ export default function ResearchQuestionEditDrawer({
     } finally {
       setMaterialSaving(false);
     }
-  }, [question.materialUrl, paperId, confirmedSource, note, onMaterialSaved, materialSaving, materialDoc]);
+  }, [materialUrl, paperId, confirmedSource, note, onMaterialSaved, materialSaving, materialDoc]);
 
   /** 点区块外：内容没变静默退出；变了弹「确认修改」。确认弹窗/保存中不重复触发。 */
   const requestMaterialExit = useCallback(() => {
@@ -820,20 +834,26 @@ export default function ResearchQuestionEditDrawer({
       return [...base, { category, model }];
     });
   };
+  const parsedQuestionNo = Number(questionNoDraft);
+  const questionNoValid = Number.isInteger(parsedQuestionNo)
+    && parsedQuestionNo >= 1 && parsedQuestionNo <= 9999;
   const dirty =
     typeDraft !== initialTypeRef.current ||
+    (isCreate && questionNoDraft !== String(createQuestionNo ?? 1)) ||
     kpChanged || modelChanged ||
     FIELD_KEYS.some((key) => drafts[key] !== initialRef.current[key]);
   const busy = status === 'validating' || status === 'saving' || status === 'saved';
   // 四个禁用条件（任一即禁）：无字段变更 / 未对照原卷 / 上传在 flight / saving 中。
+  const createReady = questionNoValid
+    && drafts.content.trim() !== '' && drafts.answer.trim() !== '';
   const saveDisabled =
-    !dirty || !confirmedSource || uploadCount > 0 ||
+    (isCreate ? !createReady : (!dirty || !confirmedSource)) || uploadCount > 0 ||
     busy || status === 'closing';
 
   /** 六字段共用同一套编辑/预览/传图接线；渲染顺序在 JSX 里显式排列。 */
   const fieldNode = (key: FieldKey) => (
     <EditField
-      key={`${question.id}-${key}`}
+      key={`${questionKey}-${key}`}
       fieldKey={key}
       value={drafts[key]}
       markdown={MARKDOWN_FIELDS.has(key)}
@@ -877,9 +897,49 @@ export default function ResearchQuestionEditDrawer({
       setStatus('editing');
       return;
     }
-    if (kpChanged && kpDraft.length === 0) {
+    if (isCreate && !questionNoValid) {
+      toast('error', '题号须为 1–9999 的整数');
+      setStatus('editing');
+      return;
+    }
+    if (!isCreate && kpChanged && kpDraft.length === 0) {
       toast('error', '知识点至少保留 1 个');
       setStatus('editing');
+      return;
+    }
+
+    const trimmedNote = note.trim();
+
+    if (isCreate) {
+      const createBody: Parameters<typeof createResearchQuestion>[1] = {
+        questionNo: parsedQuestionNo,
+        type: typeDraft,
+        content: drafts.content,
+        options,
+        answer: drafts.answer,
+        explanation: drafts.explanation,
+        approach: drafts.approach,
+        materialText: drafts.materialText.trim() ? drafts.materialText : null,
+        confirmedSource: true,
+      };
+      if (kpDraft.length > 0) {
+        createBody.knowledgePointIds = kpDraft.slice().sort((a, b) => a - b);
+      }
+      if (modelDraft.length > 0) {
+        createBody.modelTags = modelDraft.map((t) => ({ category: t.category, model: t.model }));
+      }
+      if (trimmedNote) createBody.note = trimmedNote;
+
+      setStatus('saving');
+      try {
+        await createResearchQuestion(paperId, createBody);
+        sessionUrlsRef.current.clear();
+        setStatus('saved');
+        onSaved();
+      } catch (err) {
+        toast('error', err instanceof Error ? err.message : '操作失败');
+        setStatus('error');
+      }
       return;
     }
 
@@ -900,12 +960,11 @@ export default function ResearchQuestionEditDrawer({
     if (drafts.answer !== initial.answer) body.answer = drafts.answer;
     if (drafts.explanation !== initial.explanation) body.explanation = drafts.explanation;
     if (drafts.approach !== initial.approach) body.approach = drafts.approach;
-    const trimmedNote = note.trim();
     if (trimmedNote) body.note = trimmedNote;
 
     setStatus('saving');
     try {
-      await updateResearchQuestion(question.id, body);
+      await updateResearchQuestion(question!.id, body);
       // 已入库的图被服务端引用，取消清理不再负责它们
       sessionUrlsRef.current.clear();
       setStatus('saved');
@@ -938,11 +997,15 @@ export default function ResearchQuestionEditDrawer({
     onClose();
   };
 
+  const questionLabel = isCreate
+    ? `新增题目${questionNoValid ? ` #${parsedQuestionNo}` : ''}`
+    : `编辑题目 #${question?.questionNo ?? ''}${question?.subNo ? `(${question.subNo})` : ''}`;
+
   return (
     <aside
       ref={drawerRef}
       role="dialog"
-      aria-label={`编辑题目 #${question.questionNo}${question.subNo ? `(${question.subNo})` : ''}`}
+      aria-label={questionLabel}
       data-status={status}
       style={{
         width: !draftOpen && widthPx !== null ? `${widthPx}px` : undefined,
@@ -972,7 +1035,7 @@ export default function ResearchQuestionEditDrawer({
       <div className="flex h-full flex-col">
         <header className="flex shrink-0 items-center justify-between px-6 pt-6">
         <h2 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-          {`编辑题目 #${question.questionNo}${question.subNo ? `(${question.subNo})` : ''}`}
+          {questionLabel}
         </h2>
         <div className="flex items-center gap-1">
         <button
@@ -1027,9 +1090,36 @@ export default function ResearchQuestionEditDrawer({
         {/* 左栏：原编辑内容（独立滚动）+ 底部常驻操作栏 */}
         <div className={`flex min-w-0 min-h-0 flex-1 flex-col ${draftDragging ? 'select-none' : ''}`}>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-          <p className="static-notice mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            {NOTICE}
-          </p>
+          {!isCreate && (
+            <p className="static-notice mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
+              {NOTICE}
+            </p>
+          )}
+
+          {isCreate && (
+            <div data-field="questionNo" className="mt-4">
+              <label
+                htmlFor="research-field-questionNo"
+                className="mb-1 block text-sm font-semibold"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                题号
+              </label>
+              <input
+                id="research-field-questionNo"
+                aria-label="题号"
+                type="number"
+                min={1}
+                max={9999}
+                step={1}
+                value={questionNoDraft}
+                disabled={busy}
+                onChange={(e) => setQuestionNoDraft(e.target.value)}
+                className="w-40 px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm"
+                style={{ color: 'var(--text-primary)' }}
+              />
+            </div>
+          )}
 
           {/* 题型可纠正：管线误判（如 short_answer → true_false）只能在这里改回，改后随保存一起提交 */}
           <div data-field="type" className="mt-4">
@@ -1207,7 +1297,7 @@ export default function ResearchQuestionEditDrawer({
           {/* 共享材料：外置文章按 materialUrl 拉取。双击预览进编辑（源码态），
               点区块外触发「确认修改」；保存走管线 CLI——doc_key 重算、同卷共享题
               material_url/content_hash 同步、override 防下次 publish 冲掉。 */}
-          {question.materialUrl && (
+          {materialUrl && (
             <div data-field="shared-material" ref={materialSectionRef} className="mt-4">
               <div className="mb-1 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1292,16 +1382,18 @@ export default function ResearchQuestionEditDrawer({
           {fieldNode('explanation')}
           {fieldNode('approach')}
 
-      <div className="mt-4">
-        <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-primary)' }}>
-          <input
-            type="checkbox"
-            checked={confirmedSource}
-            onChange={(e) => setConfirmedSource(e.target.checked)}
-          />
-          已对照原卷
-        </label>
-      </div>
+      {!isCreate && (
+        <div className="mt-4">
+          <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-primary)' }}>
+            <input
+              type="checkbox"
+              checked={confirmedSource}
+              onChange={(e) => setConfirmedSource(e.target.checked)}
+            />
+            已对照原卷
+          </label>
+        </div>
+      )}
 
       <div className="mt-4">
         <label htmlFor="research-note" className="mb-1 block text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
@@ -1334,7 +1426,7 @@ export default function ResearchQuestionEditDrawer({
               onClick={() => void handleSave()}
               className="px-5 py-2 rounded-lg text-sm font-semibold bg-[var(--brand-500)] text-white disabled:opacity-50"
             >
-              保存
+              {isCreate ? '创建' : '保存'}
             </button>
           </footer>
         </div>{/* 左栏结束 */}
@@ -1364,7 +1456,7 @@ export default function ResearchQuestionEditDrawer({
               className="shrink-0 min-w-0 flex flex-col border-l border-gray-200"
               style={{ width: `${draftWidthPct}%` }}
             >
-              <DraftWhiteboard questionId={`research-${question.id}`} persist={false} />
+              <DraftWhiteboard questionId={`research-${question?.id ?? 'new'}`} persist={false} />
             </div>
           </>
         )}

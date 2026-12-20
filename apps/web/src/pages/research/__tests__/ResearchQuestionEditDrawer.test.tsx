@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import ResearchQuestionEditDrawer from '../ResearchQuestionEditDrawer';
 import { beginImageDrag } from '@/components/business/draft-image-drag';
 import {
+  createResearchQuestion,
   deleteResearchImages,
   getResearchTagOptions,
   updateResearchMaterial,
@@ -22,6 +23,7 @@ vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
   return {
     ...actual,
+    createResearchQuestion: vi.fn(),
     updateResearchQuestion: vi.fn(),
     updateResearchMaterial: vi.fn(),
     uploadResearchImage: vi.fn(),
@@ -46,6 +48,7 @@ vi.mock('@/components/business/DraftWhiteboard', () => ({
   ),
 }));
 
+const createMock = vi.mocked(createResearchQuestion);
 const updateMock = vi.mocked(updateResearchQuestion);
 const materialMock = vi.mocked(updateResearchMaterial);
 const uploadMock = vi.mocked(uploadResearchImage);
@@ -157,6 +160,7 @@ beforeEach(() => {
     newUrl: NEW_MATERIAL_URL,
     note: 'doc_key old→new',
   });
+  createMock.mockReset().mockResolvedValue({ questionId: 101, questionNo: 5 });
   updateMock.mockReset().mockResolvedValue({
     question: { id: 42, answerVerified: true },
     changedFields: ['answer'],

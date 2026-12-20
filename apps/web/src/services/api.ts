@@ -1394,6 +1394,63 @@ export function updateResearchQuestion(id: number, body: {
   return fetchApi(`/research/questions/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 }
 
+export interface ResearchQuestionCreateResult {
+  questionId: number;
+  questionNo: number;
+}
+
+export interface ResearchQuestionsReferenceResult {
+  added: Array<{ questionId: number; questionNo: number }>;
+  skipped: Array<{ questionId: number; reason: string }>;
+}
+
+export interface ResearchQuestionDeleteResult {
+  paperId: number;
+  questionId: number;
+  deletedQuestion: boolean;
+  retainedReason: 'shared' | 'referenced' | null;
+  deletedImages: number;
+}
+
+/** 在试卷中新建一道题并挂入本卷。 */
+export function createResearchQuestion(paperId: number, body: {
+  questionNo: number;
+  type: string;
+  content: string;
+  options?: Array<{ label: string; text: string }> | null;
+  answer: string;
+  explanation?: string;
+  approach?: string;
+  materialText?: string | null;
+  knowledgePointIds?: number[];
+  modelTags?: Array<{ category: string; model: string }>;
+  confirmedSource: true;
+  note?: string;
+}): Promise<ResearchQuestionCreateResult> {
+  return fetchApi(`/research/papers/${paperId}/questions`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+/** 引用其它试卷的题目加入本卷（不复制题目，只建本卷关联）。 */
+export function referenceResearchQuestions(paperId: number, body: {
+  questionIds: number[];
+}): Promise<ResearchQuestionsReferenceResult> {
+  return fetchApi(`/research/papers/${paperId}/questions/reference`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+/** 从本卷删除一道题；独占且无引用时后端会物理删除题目。 */
+export function deleteResearchPaperQuestion(
+  paperId: number,
+  questionId: number,
+): Promise<ResearchQuestionDeleteResult> {
+  return fetchApi(`/research/papers/${paperId}/questions/${questionId}`, { method: 'DELETE' });
+}
+
 export interface ResearchMaterialUpdateResult {
   oldUrl: string;
   newUrl: string;
@@ -1441,7 +1498,15 @@ export function gcResearchImages(olderThanHours = 24): Promise<ResearchImageGcRe
 
 export function listResearchAudit(params: {
   actorId?: number;
-  action?: 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete' | 'material.update';
+  action?:
+    | 'paper.delete'
+    | 'paper.update'
+    | 'paper.question_add'
+    | 'question.create'
+    | 'question.delete'
+    | 'question.update'
+    | 'image.delete'
+    | 'material.update';
   targetType?: 'paper' | 'question' | 'image' | 'material';
   targetId?: number;
   from?: string;

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ResearchPaperDetailPage from '../ResearchPaperDetailPage';
 import {
   ApiError,
+  deleteResearchPaperQuestion,
   getResearchPaper,
   renameResearchPaper,
   type ResearchPaperDetailResult,
@@ -12,7 +13,12 @@ import {
 
 vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
-  return { ...actual, getResearchPaper: vi.fn(), renameResearchPaper: vi.fn() };
+  return {
+    ...actual,
+    getResearchPaper: vi.fn(),
+    renameResearchPaper: vi.fn(),
+    deleteResearchPaperQuestion: vi.fn(),
+  };
 });
 
 /**
@@ -22,6 +28,7 @@ vi.mock('@/services/api', async (importOriginal) => {
 vi.mock('@/pages/research/ResearchQuestionEditDrawer', () => ({
   default: ({
     question,
+    createQuestionNo,
     onClose,
     onSaved,
     paperId,
@@ -29,35 +36,70 @@ vi.mock('@/pages/research/ResearchQuestionEditDrawer', () => ({
     sharedWith,
     onMaterialSaved,
   }: {
-    question: ResearchQuestionDetail;
+    question: ResearchQuestionDetail | null;
+    createQuestionNo?: number;
     onClose: () => void;
     onSaved: () => void;
     paperId: number;
     subjectName: string;
     sharedWith?: number[];
     onMaterialSaved?: (newUrl: string) => void;
+  }) => {
+    if (question === null) {
+      return (
+        <div role="dialog" data-testid="drawer-create-stub">
+          <span data-testid="drawer-create-paper-id">{paperId}</span>
+          <span data-testid="drawer-create-no">{createQuestionNo}</span>
+          <span data-testid="drawer-create-subject">{subjectName}</span>
+          <button onClick={onClose}>关闭新增抽屉</button>
+          <button onClick={onSaved}>创建完成</button>
+        </div>
+      );
+    }
+    return (
+      <div role="dialog" data-testid="drawer-stub">
+        <span data-testid="drawer-paper-id">{paperId}</span>
+        <span data-testid="drawer-subject">{subjectName}</span>
+        <span data-testid="drawer-shared-with">{JSON.stringify(sharedWith ?? null)}</span>
+        <span data-testid="drawer-material-url">{question.materialUrl ?? ''}</span>
+        <button onClick={() => onMaterialSaved?.('materials/chinese/newkey123456/content.md')}>
+          材料已保存
+        </button>
+        <span data-testid="drawer-content">{question.content}</span>
+        <span data-testid="drawer-options">{JSON.stringify(question.options)}</span>
+        <span data-testid="drawer-answer">{question.answer}</span>
+        <span data-testid="drawer-explanation">{question.explanation ?? ''}</span>
+        <span data-testid="drawer-approach">{question.approach ?? ''}</span>
+        <button onClick={onClose}>关闭抽屉</button>
+        <button onClick={onSaved}>保存完成</button>
+      </div>
+    );
+  },
+}));
+
+vi.mock('@/pages/research/ResearchQuestionReferenceDialog', () => ({
+  default: ({
+    paperId, subjectId, existingQuestionIds, onClose, onAdded,
+  }: {
+    paperId: number;
+    subjectId: number;
+    existingQuestionIds: number[];
+    onClose: () => void;
+    onAdded: () => void;
   }) => (
-    <div role="dialog" data-testid="drawer-stub">
-      <span data-testid="drawer-paper-id">{paperId}</span>
-      <span data-testid="drawer-subject">{subjectName}</span>
-      <span data-testid="drawer-shared-with">{JSON.stringify(sharedWith ?? null)}</span>
-      <span data-testid="drawer-material-url">{question.materialUrl ?? ''}</span>
-      <button onClick={() => onMaterialSaved?.('materials/chinese/newkey123456/content.md')}>
-        材料已保存
-      </button>
-      <span data-testid="drawer-content">{question.content}</span>
-      <span data-testid="drawer-options">{JSON.stringify(question.options)}</span>
-      <span data-testid="drawer-answer">{question.answer}</span>
-      <span data-testid="drawer-explanation">{question.explanation ?? ''}</span>
-      <span data-testid="drawer-approach">{question.approach ?? ''}</span>
-      <button onClick={onClose}>关闭抽屉</button>
-      <button onClick={onSaved}>保存完成</button>
+    <div role="dialog" data-testid="reference-stub">
+      <span data-testid="reference-paper-id">{paperId}</span>
+      <span data-testid="reference-subject-id">{subjectId}</span>
+      <span data-testid="reference-existing">{JSON.stringify(existingQuestionIds)}</span>
+      <button onClick={onClose}>关闭引用</button>
+      <button onClick={onAdded}>引用完成</button>
     </div>
   ),
 }));
 
 const detailMock = vi.mocked(getResearchPaper);
 const renameMock = vi.mocked(renameResearchPaper);
+const deleteQuestionMock = vi.mocked(deleteResearchPaperQuestion);
 
 function question(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionDetail {
   return {
@@ -117,6 +159,9 @@ function renderDetail(path = '/research/papers/7') {
 beforeEach(() => {
   detailMock.mockReset().mockResolvedValue(detail());
   renameMock.mockReset().mockResolvedValue({ id: 7, title: '新卷名' });
+  deleteQuestionMock.mockReset().mockResolvedValue({
+    paperId: 7, questionId: 9, deletedQuestion: true, retainedReason: null, deletedImages: 0,
+  });
 });
 
 afterEach(() => {
@@ -485,5 +530,84 @@ describe('ResearchPaperDetailPage 修改试卷名称', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(screen.queryByLabelText('试卷名称')).not.toBeInTheDocument();
     expect(renameMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('ResearchPaperDetailPage 新增 / 引用 / 删除题目', () => {
+  it('顶部有新增题目与引用其它试卷题目按钮', async () => {
+    renderDetail();
+    await screen.findByTestId('detail-table');
+    expect(screen.getByTestId('paper-add-question')).toHaveTextContent('新增题目');
+    expect(screen.getByTestId('paper-reference-questions')).toHaveTextContent('引用其它试卷题目');
+  });
+
+  it('点新增题目 → 打开抽屉新增模式，默认题号=当前最大题号+1；创建完成重拉详情', async () => {
+    detailMock.mockResolvedValueOnce(detail({
+      questions: [
+        question({ id: 1, questionNo: 2 }),
+        question({ id: 2, questionNo: 7 }),
+      ],
+    }));
+    renderDetail();
+    await screen.findByTestId('detail-table');
+    fireEvent.click(screen.getByTestId('paper-add-question'));
+
+    const stub = await screen.findByTestId('drawer-create-stub');
+    expect(within(stub).getByTestId('drawer-create-paper-id')).toHaveTextContent('7');
+    expect(within(stub).getByTestId('drawer-create-no')).toHaveTextContent('8');
+    expect(within(stub).getByTestId('drawer-create-subject')).toHaveTextContent('数学');
+    expect(detailMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(stub).getByRole('button', { name: '创建完成' }));
+    await waitFor(() => expect(detailMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('drawer-create-stub')).not.toBeInTheDocument();
+  });
+
+  it('空卷新增题目默认题号为 1', async () => {
+    detailMock.mockResolvedValueOnce(detail({ questions: [] }));
+    renderDetail();
+    await screen.findByTestId('detail-empty');
+    fireEvent.click(screen.getByTestId('paper-add-question'));
+    expect(await screen.findByTestId('drawer-create-no')).toHaveTextContent('1');
+  });
+
+  it('点删除 → 确认框说明后果；确认后调 API、toast 并重拉详情', async () => {
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    fireEvent.click(within(table).getByTestId('question-delete-9'));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('确定从本卷删除第 1 题？');
+    expect(dialog).toHaveTextContent('仅属于本卷且无学生作答记录');
+
+    fireEvent.click(within(dialog).getByLabelText('确认'));
+    await waitFor(() => expect(deleteQuestionMock).toHaveBeenCalledWith(7, 9));
+    await waitFor(() => expect(detailMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('删除确认点取消 → 不调 API，关闭确认框', async () => {
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    fireEvent.click(within(table).getByTestId('question-delete-9'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByLabelText('取消'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(deleteQuestionMock).not.toHaveBeenCalled();
+  });
+
+  it('点引用其它试卷题目 → 打开引用弹窗并传本卷已有题 id；加入后重拉详情', async () => {
+    renderDetail();
+    await screen.findByTestId('detail-table');
+    fireEvent.click(screen.getByTestId('paper-reference-questions'));
+
+    const stub = await screen.findByTestId('reference-stub');
+    expect(within(stub).getByTestId('reference-paper-id')).toHaveTextContent('7');
+    expect(within(stub).getByTestId('reference-subject-id')).toHaveTextContent('1');
+    expect(within(stub).getByTestId('reference-existing')).toHaveTextContent('[9]');
+    expect(detailMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(stub).getByRole('button', { name: '引用完成' }));
+    await waitFor(() => expect(detailMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('reference-stub')).not.toBeInTheDocument();
   });
 });

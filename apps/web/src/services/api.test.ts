@@ -5,6 +5,8 @@ import {
   completeSpecialSession,
   confirmBillingOrderPaid,
   createBillingOrder,
+  createResearchQuestion,
+  deleteResearchPaperQuestion,
   endStudySession,
   getAiUsage,
   getBillingOrder,
@@ -29,6 +31,7 @@ import {
   listResearchPapers,
   listBillingOrders,
   redeemParentPoints,
+  referenceResearchQuestions,
   saveParentPointRules,
   setRedemptionStatus,
   startStudySession,
@@ -468,6 +471,29 @@ describe('教研 API：路径、方法与请求体', () => {
     await gcResearchImages();
 
     expect(requestBody(f)).toEqual({ olderThanHours: 24 });
+  });
+
+  it('createResearchQuestion / referenceResearchQuestions / deleteResearchPaperQuestion：路径、方法与请求体', async () => {
+    const f = stubData({});
+
+    await createResearchQuestion(7, {
+      questionNo: 5, type: 'choice', content: '题干', answer: 'A', confirmedSource: true,
+    });
+    await referenceResearchQuestions(7, { questionIds: [11, 12] });
+    await deleteResearchPaperQuestion(7, 9);
+
+    expect(f.mock.calls.map((c) => c[0])).toEqual([
+      '/api/research/papers/7/questions',
+      '/api/research/papers/7/questions/reference',
+      '/api/research/papers/7/questions/9',
+    ]);
+    expect(requestInit(f, 0).method).toBe('POST');
+    expect(requestBody(f, 0)).toEqual({
+      questionNo: 5, type: 'choice', content: '题干', answer: 'A', confirmedSource: true,
+    });
+    expect(requestInit(f, 1).method).toBe('POST');
+    expect(requestBody(f, 1)).toEqual({ questionIds: [11, 12] });
+    expect(requestInit(f, 2).method).toBe('DELETE');
   });
 
   it('listResearchAudit：筛选条件与分页按固定顺序拼接', async () => {

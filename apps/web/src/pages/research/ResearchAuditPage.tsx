@@ -8,13 +8,24 @@ import { Pagination, Skeleton } from '@/components/base';
 
 const PAGE_SIZE = 20;
 
-type ActionValue = 'paper.delete' | 'paper.update' | 'question.update' | 'image.delete' | 'material.update';
+type ActionValue =
+  | 'paper.delete'
+  | 'paper.update'
+  | 'paper.question_add'
+  | 'question.create'
+  | 'question.delete'
+  | 'question.update'
+  | 'image.delete'
+  | 'material.update';
 type TargetTypeValue = 'paper' | 'question' | 'image' | 'material';
 
 const ACTION_OPTIONS: Array<{ value: ActionValue | ''; label: string }> = [
   { value: '', label: '全部动作' },
   { value: 'paper.delete', label: '删除试卷' },
   { value: 'paper.update', label: '修改试卷名' },
+  { value: 'paper.question_add', label: '引用题目' },
+  { value: 'question.create', label: '新增题目' },
+  { value: 'question.delete', label: '删除题目' },
   { value: 'question.update', label: '更正题目' },
   { value: 'image.delete', label: '删除图片' },
   { value: 'material.update', label: '修改共享资料' },

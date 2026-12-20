@@ -9454,6 +9454,99 @@ paths:
         '400': { description: id 非正整数（code=1001） }
         '404': { description: 试卷不存在 }
         '403': { description: 非 researcher（code=1005） }
+  /research/papers/{paperId}/questions:
+    post:
+      tags: [Research]
+      summary: 在试卷中新建题目并挂入本卷（教研）
+      operationId: createResearchQuestion
+      description: >-
+        新建 questions 行并写 paper_questions（question_no 由请求指定），事务内写知识点/模型标签、
+        同步 exam_papers.question_count 并写 question.create 审计。
+        默认 difficulty=2、sub_no=0、answer_verified=1、is_active=1、content_hash=NULL、source=试卷标题；
+        in_exam 按语文作文规则（subjectId=2 且题干含「写一篇文章」→0，否则 1）。
+      parameters:
+        - { name: paperId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateQuestionBody'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CreateQuestionResult'
+        '400': { description: 入参 / 知识点 / 模型标签 / 选项校验失败（code=1001） }
+        '404': { description: 试卷不存在 }
+        '403': { description: 非 researcher（code=1005） }
+  /research/papers/{paperId}/questions/reference:
+    post:
+      tags: [Research]
+      summary: 引用其它试卷题目加入本卷（教研）
+      operationId: referenceResearchQuestions
+      description: >-
+        只建 paper_questions 关联，不复制题目。校验题目存在、属于本卷同学科且 is_active=1，
+        否则整单 400/1001；已在本卷的题跳过（skipped[reason=already_linked]）；其余按请求顺序
+        从当前最大题号后依次追加；逐题写 paper.question_add 审计并同步 exam_papers.question_count。
+      parameters:
+        - { name: paperId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReferenceQuestionsBody'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ReferenceQuestionsResult'
+        '400': { description: 入参 / 题目不存在、跨学科或已停用（code=1001） }
+        '404': { description: 试卷不存在 }
+        '403': { description: 非 researcher（code=1005） }
+  /research/papers/{paperId}/questions/{questionId}:
+    delete:
+      tags: [Research]
+      summary: 从本卷删除题目（教研）
+      operationId: deleteResearchPaperQuestion
+      description: >-
+        解除本卷关联；若该题仍被其它试卷引用则保留（retainedReason=shared）；
+        若独占但被 8 张 RESTRICT 表引用则保留（retainedReason=referenced）；
+        否则物理删除 questions 行并在 commit 后清理 research 图片。同步 question_count 并写 question.delete 审计。
+        其余题号不重排。
+      parameters:
+        - { name: paperId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: questionId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ResearchPaperQuestionDeleteResult'
+        '400': { description: id 非正整数（code=1001） }
+        '404': { description: 试卷不存在或题目不在本卷 }
+        '403': { description: 非 researcher（code=1005） }
   /research/questions/tag-options:
     get:
       tags: [Research]
@@ -9551,7 +9644,7 @@ paths:
       operationId: listResearchAudit
       parameters:
         - { name: actorId, in: query, schema: { type: integer, minimum: 1 } }
-        - { name: action, in: query, schema: { type: string, enum: [paper.delete, paper.update, question.update, image.delete, material.update] } }
+        - { name: action, in: query, schema: { type: string, enum: [paper.delete, paper.update, paper.question_add, question.create, question.delete, question.update, image.delete, material.update] } }
         - { name: targetType, in: query, schema: { type: string, enum: [paper, question, image, material] } }
         - { name: targetId, in: query, schema: { type: integer, minimum: 1 } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
@@ -10698,6 +10791,90 @@ components:
       properties:
         id: { type: integer }
         title: { type: string }
+    CreateQuestionBody:
+      type: object
+      required: [questionNo, type, content, answer, confirmedSource]
+      properties:
+        questionNo: { type: integer, minimum: 1, maximum: 9999 }
+        type:
+          type: string
+          enum: [choice, multi_choice, fill_blank, true_false, short_answer, proof, calculation, geometry_synthesis, algebra_synthesis, new_definition, circle_synthesis]
+        content: { type: string, minLength: 1, maxLength: 20000 }
+        options:
+          type: array
+          nullable: true
+          minItems: 1
+          maxItems: 10
+          items: { $ref: '#/components/schemas/ResearchQuestionOption' }
+        answer: { type: string, minLength: 1, maxLength: 20000 }
+        explanation: { type: string, maxLength: 20000 }
+        approach:
+          type: string
+          maxLength: 20000
+          description: "禁止相对路径图片（须 /uploads/、http(s)://、data: 开头）"
+        materialText: { type: string, nullable: true, maxLength: 20000 }
+        knowledgePointIds:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items: { type: integer, minimum: 1 }
+        modelTags:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            required: [category]
+            properties:
+              category: { type: string, maxLength: 32 }
+              model: { type: string, maxLength: 64 }
+        confirmedSource: { type: boolean, enum: [true] }
+        note: { type: string, maxLength: 255 }
+    CreateQuestionResult:
+      type: object
+      required: [questionId, questionNo]
+      properties:
+        questionId: { type: integer }
+        questionNo: { type: integer }
+    ReferenceQuestionsBody:
+      type: object
+      required: [questionIds]
+      properties:
+        questionIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items: { type: integer, minimum: 1 }
+    ReferenceQuestionsResult:
+      type: object
+      required: [added, skipped]
+      properties:
+        added:
+          type: array
+          items:
+            type: object
+            required: [questionId, questionNo]
+            properties:
+              questionId: { type: integer }
+              questionNo: { type: integer }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [questionId, reason]
+            properties:
+              questionId: { type: integer }
+              reason: { type: string }
+    ResearchPaperQuestionDeleteResult:
+      type: object
+      required: [paperId, questionId, deletedQuestion, retainedReason, deletedImages]
+      properties:
+        paperId: { type: integer }
+        questionId: { type: integer }
+        deletedQuestion: { type: boolean }
+        retainedReason: { type: string, nullable: true, enum: [shared, referenced] }
+        deletedImages: { type: integer }
     UpdateQuestionBody:
       type: object
       required: [confirmedSource]

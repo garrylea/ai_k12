@@ -9,13 +9,15 @@ import {
   preprocessMarkdown,
 } from '@/components/markdown';
 import {
+  deleteResearchPaperQuestion,
   getResearchPaper,
   renameResearchPaper,
   type ResearchPaperDetailResult,
   type ResearchQuestionDetail,
 } from '@/services/api';
-import { Skeleton, toast } from '@/components/base';
+import { ConfirmDialog, Skeleton, toast } from '@/components/base';
 import ResearchQuestionEditDrawer from './ResearchQuestionEditDrawer';
+import ResearchQuestionReferenceDialog from './ResearchQuestionReferenceDialog';
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : '操作失败';
@@ -272,6 +274,11 @@ export default function ResearchPaperDetailPage() {
   const [data, setData] = useState<ResearchPaperDetailResult | null>(null);
   const [error, setError] = useState('');
   const [editingQuestion, setEditingQuestion] = useState<ResearchQuestionDetail | null>(null);
+  const [creatingQuestion, setCreatingQuestion] = useState(false);
+  const [referenceOpen, setReferenceOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ResearchQuestionDetail | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
   // 卷名可纠正（管线按文件/目录合成标题，常有错字）：内联编辑，保存后重拉详情。
   const [titleDraft, setTitleDraft] = useState('');
   const [editingTitle, setEditingTitle] = useState(false);
@@ -319,6 +326,31 @@ export default function ResearchPaperDetailPage() {
     }
   };
 
+  const nextQuestionNo = Math.max(0, ...(data?.questions ?? []).map((q) => q.questionNo)) + 1;
+
+  const confirmDeleteQuestion = async () => {
+    if (!deleteTarget || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    const label = `${deleteTarget.questionNo}${deleteTarget.subNo ? `(${deleteTarget.subNo})` : ''}`;
+    try {
+      const res = await deleteResearchPaperQuestion(paperId, deleteTarget.id);
+      toast(
+        'success',
+        res.deletedQuestion
+          ? `已删除第 ${label} 题`
+          : `已从本卷移除第 ${label} 题（题目保留在题库）`,
+      );
+      setDeleteTarget(null);
+      load();
+    } catch (err) {
+      toast('error', errMessage(err));
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
@@ -335,6 +367,27 @@ export default function ResearchPaperDetailPage() {
           >
             编辑名称
           </button>
+        )}
+        {data && (
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="paper-add-question"
+              onClick={() => setCreatingQuestion(true)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-500)] text-white hover:opacity-90"
+            >
+              新增题目
+            </button>
+            <button
+              type="button"
+              data-testid="paper-reference-questions"
+              onClick={() => setReferenceOpen(true)}
+              className="px-3 py-1.5 rounded-lg border border-gray-200 text-xs hover:bg-gray-50"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              引用其它试卷题目
+            </button>
+          </div>
         )}
       </div>
 
@@ -388,7 +441,7 @@ export default function ResearchPaperDetailPage() {
         </div>
       ) : (
         <div data-testid="detail-table" className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
-          <table className="w-full min-w-[1340px] table-fixed text-sm">
+          <table className="w-full min-w-[1380px] table-fixed text-sm">
             <colgroup>
               <col className="w-16" />
               {/* 题型列要放得下 geometry_synthesis 这类英文枚举（18 字符），
@@ -399,7 +452,7 @@ export default function ResearchPaperDetailPage() {
               <col className="w-56" />
               <col className="w-48" />
               <col className="w-28" />
-              <col className="w-[6.5rem]" />
+              <col className="w-[9.5rem]" />
             </colgroup>
             <thead className="bg-gray-50" style={{ color: 'var(--text-secondary)' }}>
               <tr>
@@ -437,16 +490,27 @@ export default function ResearchPaperDetailPage() {
                       text={q.source ? `${q.source}${q.sourceYear ? ` ${q.sourceYear}` : ''}` : ''}
                     />
                   </td>
-                  {/* whitespace-nowrap + 最小宽度：列被挤压时「编辑」不再竖排折行，也留得下 4 个字的按钮 */}
-                  <td className="px-4 py-3 text-right whitespace-nowrap min-w-[6.5rem]">
-                    <button
-                      type="button"
-                      data-testid={`question-edit-${q.id}`}
-                      onClick={() => setEditingQuestion(q)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap bg-[var(--brand-500)] text-white hover:opacity-90"
-                    >
-                      编辑
-                    </button>
+                  {/* whitespace-nowrap + 最小宽度：列被挤压时按钮不再竖排折行，编辑与删除并排 */}
+                  <td className="px-4 py-3 text-right whitespace-nowrap min-w-[9rem]">
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid={`question-edit-${q.id}`}
+                        onClick={() => setEditingQuestion(q)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap bg-[var(--brand-500)] text-white hover:opacity-90"
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`question-delete-${q.id}`}
+                        disabled={deleting}
+                        onClick={() => setDeleteTarget(q)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        删除
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -480,6 +544,46 @@ export default function ResearchPaperDetailPage() {
           }}
         />
       )}
+
+      {creatingQuestion && (
+        <ResearchQuestionEditDrawer
+          question={null}
+          createQuestionNo={nextQuestionNo}
+          paperId={paperId}
+          subjectId={data?.paper.subjectId ?? 0}
+          subjectName={data?.paper.subjectName ?? ''}
+          onClose={() => setCreatingQuestion(false)}
+          onSaved={() => {
+            setCreatingQuestion(false);
+            load();
+          }}
+        />
+      )}
+
+      {referenceOpen && data && (
+        <ResearchQuestionReferenceDialog
+          paperId={paperId}
+          subjectId={data.paper.subjectId}
+          existingQuestionIds={data.questions.map((q) => q.id)}
+          onClose={() => setReferenceOpen(false)}
+          onAdded={() => {
+            setReferenceOpen(false);
+            load();
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除题目："
+        message={deleteTarget
+          ? `确定从本卷删除第 ${deleteTarget.questionNo}${deleteTarget.subNo ? `(${deleteTarget.subNo})` : ''} 题？若该题仅属于本卷且无学生作答记录，将同时从题库删除；否则只从本卷移除。`
+          : ''}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        onConfirm={() => void confirmDeleteQuestion()}
+      />
     </div>
   );
 }

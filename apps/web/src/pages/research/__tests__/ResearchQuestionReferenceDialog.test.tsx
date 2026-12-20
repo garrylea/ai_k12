@@ -1,0 +1,159 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import ResearchQuestionReferenceDialog from '../ResearchQuestionReferenceDialog';
+import {
+  getResearchPaper,
+  listResearchPapers,
+  referenceResearchQuestions,
+  type ResearchPaperDetailResult,
+  type ResearchPaperListResult,
+  type ResearchQuestionDetail,
+} from '@/services/api';
+
+vi.mock('@/services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/api')>();
+  return {
+    ...actual,
+    listResearchPapers: vi.fn(),
+    getResearchPaper: vi.fn(),
+    referenceResearchQuestions: vi.fn(),
+  };
+});
+vi.mock('@/components/base/Toast', () => ({ toast: vi.fn() }));
+
+const listMock = vi.mocked(listResearchPapers);
+const detailMock = vi.mocked(getResearchPaper);
+const referenceMock = vi.mocked(referenceResearchQuestions);
+
+function q(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionDetail {
+  return {
+    id: 11,
+    questionNo: 1,
+    type: 'choice',
+    content: '题目内容',
+    options: null,
+    answer: 'A',
+    explanation: null,
+    approach: null,
+    source: null,
+    sourceYear: null,
+    materialUrl: null,
+    materialText: null,
+    answerVerified: true,
+    isActive: true,
+    knowledgePoints: [],
+    modelTags: [],
+    ...over,
+  };
+}
+
+const PAPERS: ResearchPaperListResult = {
+  items: [{
+    id: 2,
+    subjectId: 1,
+    subjectName: '数学',
+    title: '海淀期末卷',
+    grade: '初二',
+    gradeBand: 'junior',
+    semester: 'first',
+    year: 2026,
+    district: '海淀',
+    examType: '期末',
+    sourceKey: '/p2',
+    questionCount: 3,
+    sessionCount: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  }],
+  total: 1,
+  page: 1,
+  pageSize: 10,
+};
+
+const DETAIL: ResearchPaperDetailResult = {
+  paper: PAPERS.items[0],
+  questions: [
+    q({ id: 11, questionNo: 1, content: '第一题' }),
+    q({ id: 12, questionNo: 2, content: '第二题' }),
+    q({ id: 13, questionNo: 3, content: '已停用题', isActive: false }),
+  ],
+};
+
+beforeEach(() => {
+  listMock.mockReset().mockResolvedValue(PAPERS);
+  detailMock.mockReset().mockResolvedValue(DETAIL);
+  referenceMock.mockReset().mockResolvedValue({
+    added: [{ questionId: 11, questionNo: 4 }, { questionId: 12, questionNo: 5 }],
+    skipped: [],
+  });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+function renderDialog() {
+  const onClose = vi.fn();
+  const onAdded = vi.fn();
+  render(
+    <ResearchQuestionReferenceDialog
+      paperId={7}
+      subjectId={1}
+      existingQuestionIds={[12]}
+      onClose={onClose}
+      onAdded={onAdded}
+    />,
+  );
+  return { onClose, onAdded };
+}
+
+describe('ResearchQuestionReferenceDialog', () => {
+  it('关键词搜索带 subjectId + keyword，并展示试卷列表', async () => {
+    renderDialog();
+    await screen.findByTestId('reference-paper-2');
+    expect(listMock).toHaveBeenCalledWith({ subjectId: 1, keyword: undefined, page: 1, pageSize: 10 });
+
+    fireEvent.change(screen.getByTestId('reference-keyword-input'), { target: { value: '  海淀 ' } });
+    fireEvent.click(screen.getByTestId('reference-search-submit'));
+    await waitFor(() => expect(listMock).toHaveBeenLastCalledWith(
+      { subjectId: 1, keyword: '海淀', page: 1, pageSize: 10 },
+    ));
+  });
+
+  it('选卷加载题目；已在本卷与已停用的题禁用', async () => {
+    renderDialog();
+    fireEvent.click(await screen.findByTestId('reference-paper-2'));
+
+    expect(detailMock).toHaveBeenCalledWith(2);
+    const q1 = await screen.findByLabelText('选择第 1 题') as HTMLInputElement;
+    const q2 = screen.getByLabelText('选择第 2 题') as HTMLInputElement;
+    const q3 = screen.getByLabelText('选择第 3 题') as HTMLInputElement;
+    expect(q1.disabled).toBe(false);
+    expect(q2.disabled).toBe(true); // 已在本卷
+    expect(q3.disabled).toBe(true); // 已停用
+    expect(screen.getByText('已在本卷')).toBeInTheDocument();
+    expect(screen.getByText('已停用')).toBeInTheDocument();
+  });
+
+  it('勾选多题按勾选顺序提交 questionIds，成功后 toast 并 onAdded', async () => {
+    const { onAdded } = renderDialog();
+    fireEvent.click(await screen.findByTestId('reference-paper-2'));
+    const q1 = await screen.findByLabelText('选择第 1 题');
+    const q2 = screen.getByLabelText('选择第 2 题');
+    expect(screen.getByTestId('reference-submit')).toBeDisabled();
+
+    fireEvent.click(q2);
+    fireEvent.click(q1);
+    const submit = screen.getByTestId('reference-submit');
+    expect(submit).toHaveTextContent('加入本卷（2）');
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(referenceMock).toHaveBeenCalledWith(7, { questionIds: [12, 11] }));
+    expect(onAdded).toHaveBeenCalledTimes(1);
+  });
+
+  it('没有试卷时显示空态', async () => {
+    listMock.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 10 });
+    renderDialog();
+    expect(await screen.findByText('没有找到试卷')).toBeInTheDocument();
+  });
+});

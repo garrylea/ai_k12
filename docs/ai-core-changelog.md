@@ -2,6 +2,15 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-20 · 教研试卷题目增删与跨卷引用
+
+**需求**：教研（research）试卷详情页除改题外，支持「新增题目」（在本卷实打实建新题）、「引用其它试卷题目」（关键词搜同学科试卷 → 选卷 → 勾选题目加入本卷）与行内「删除」。
+
+**实现**：
+- 后端新增 `ResearchPaperQuestionsController/Service`（`/api/research/papers/:paperId/questions`）：`POST /` 新建题目 + `paper_questions` + 知识点/模型标签 + `question_count` + `question.create` 审计；`POST /reference` 引用同学科且启用题目（跳过已在本卷，按最大题号顺序追加，写 `paper.question_add` 审计）；`DELETE /:questionId` 解除本卷关联，独占且不被 8 张 RESTRICT 表引用时物理删题并在 commit 后清理 research 图片，否则只解绑，写 `question.delete` 审计。新增题目默认 `difficulty=2/sub_no=0/answer_verified=1/is_active=1/content_hash=NULL/source=试卷标题`，`in_exam` 按语文作文规则与管线一致；事务内锁 `exam_papers` 行并同步 `exam_papers.question_count`；无表结构变更。
+- 前端：`ResearchPaperDetailPage` 顶部加「新增题目」「引用其它试卷题目」，行内加「删除」+ 后果确认框；`ResearchQuestionEditDrawer` 支持 `question=null` 新增模式（题号默认最大+1 可改、隐藏已对照原卷/共享材料/纠错提示、提交调 `createResearchQuestion`）；新增 `ResearchQuestionReferenceDialog`（复用 `listResearchPapers`/`getResearchPaper`，多选按勾选顺序提交）；审计页动作筛选补 `question.create`/`paper.question_add`/`question.delete`。
+- 测试：server 新增 service/controller/repo 用例（184 research 相关通过）；web 新增抽屉新增模式、引用弹窗、详情页增删引、审计筛选用例；`api.test` 补三个接口路径/方法/请求体。API 文档与 openapi.yaml 已同步。
+
 ## 2026-12-20 · 草稿直线快捷键改为 `X`
 
 `TOOL_SHORTCUTS` 的 `l` → `x`（直线），直线按钮 title 改「直线（X）…」；PRD §7.12 与快捷键测试同步。

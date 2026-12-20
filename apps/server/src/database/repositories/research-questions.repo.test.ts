@@ -170,3 +170,238 @@ describe('ResearchQuestionsRepository.updateWithAudit', () => {
     expect(conn.release).toHaveBeenCalledTimes(1);
   });
 });
+
+function routedConn(handler: (sql: string, params?: unknown[]) => unknown) {
+  const conn = mkConn();
+  conn.execute = vi.fn().mockImplementation(async (sql: string, params?: unknown[]) => handler(sql, params));
+  return conn;
+}
+
+const ACTOR = { sub: 7, role: 'researcher', name: '教研员' };
+
+const CREATE_INPUT = {
+  paperId: 42,
+  questionNo: 5,
+  type: 'choice',
+  content: '新题干',
+  options: null,
+  answer: 'B',
+  explanation: null,
+  approach: null,
+  materialText: null,
+  knowledgePointIds: [3],
+  note: '补漏题',
+  actor: ACTOR,
+};
+
+describe('ResearchQuestionsRepository.createQuestionWithPaper', () => {
+  it('事务写 questions/paper_questions/知识点/审计 并同步 question_count；语文作文 in_exam=0', async () => {
+    const conn = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers') && sql.includes('FOR UPDATE')) {
+        return [[{ id: 42, subject_id: 2, title: '语文卷', year: 2026, grade_band: 'junior' }], []];
+      }
+      if (sql.startsWith('INSERT INTO questions')) return [{ insertId: 101 }, []];
+      return [[], []];
+    });
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+
+    const res = await repo.createQuestionWithPaper({
+      ...CREATE_INPUT,
+      content: '请以“成长”为题写一篇文章',
+    });
+    expect(res).toEqual({ questionId: 101 });
+
+    const questionInsert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO questions'))!;
+    expect(String(questionInsert[0])).toContain('content_hash');
+    expect(String(questionInsert[0])).toContain('NULL, 1, 1)');
+    expect(questionInsert[1]).toEqual([
+      2, 'choice', '请以“成长”为题写一篇文章', null, 'B', null, null, null, 'junior', '语文卷', 2026,
+    ]);
+    const linkInsert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO paper_questions'))!;
+    expect(linkInsert[1]).toEqual([42, 101, 5, 0]);
+    const kpInsert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO question_knowledge_points'))!;
+    expect(kpInsert[1]).toEqual([101, 3]);
+    expect(conn.execute.mock.calls.some((c) => String(c[0]).includes('question_count = (SELECT COUNT'))).toBe(true);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      action: 'question.create', targetType: 'question', targetId: 101, paperId: 42,
+      afterJson: expect.objectContaining({ questionNo: 5, knowledgePointIds: [3] }), note: '补漏题',
+    }));
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+    expect(conn.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('普通题 in_exam=1；没有 modelTags 时不写标签表', async () => {
+    const conn = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers') && sql.includes('FOR UPDATE')) {
+        return [[{ id: 42, subject_id: 1, title: '数学卷', year: 2025, grade_band: 'junior' }], []];
+      }
+      if (sql.startsWith('INSERT INTO questions')) return [{ insertId: 102 }, []];
+      return [[], []];
+    });
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    await repo.createQuestionWithPaper({ ...CREATE_INPUT, knowledgePointIds: [] });
+    const linkInsert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO paper_questions'))!;
+    expect(linkInsert[1]).toEqual([42, 102, 5, 1]);
+    expect(conn.execute.mock.calls.some((c) => String(c[0]).includes('question_model_tags'))).toBe(false);
+  });
+
+  it('审计失败 → 回滚不 commit', async () => {
+    const conn = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers')) return [[{ id: 42, subject_id: 1, title: '卷', year: null, grade_band: null }], []];
+      if (sql.startsWith('INSERT INTO questions')) return [{ insertId: 102 }, []];
+      return [[], []];
+    });
+    const audit = mockAudit({ fail: true });
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    await expect(repo.createQuestionWithPaper(CREATE_INPUT)).rejects.toThrow('audit insert failed');
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('ResearchQuestionsRepository.referenceQuestionsWithPaper', () => {
+  it('跳过已在本卷的题，按顺序从最大题号后追加并写 paper.question_add 审计', async () => {
+    const conn = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers') && sql.includes('FOR UPDATE')) {
+        return [[{ id: 42, subject_id: 1 }], []];
+      }
+      if (sql.startsWith('SELECT id, subject_id, is_active, content FROM questions')) {
+        return [[
+          { id: 11, subject_id: 1, is_active: 1, content: '题A' },
+          { id: 12, subject_id: 1, is_active: 1, content: '题B' },
+        ], []];
+      }
+      if (sql.startsWith('SELECT question_id FROM paper_questions')) return [[{ question_id: 12 }], []];
+      if (sql.startsWith('SELECT COALESCE(MAX(question_no)')) return [[{ max_no: 3 }], []];
+      return [[], []];
+    });
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+
+    const res = await repo.referenceQuestionsWithPaper(42, [11, 12], ACTOR);
+    expect(res).toEqual({
+      added: [{ questionId: 11, questionNo: 4 }],
+      skipped: [{ questionId: 12, reason: 'already_linked' }],
+    });
+    const linkInsert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO paper_questions'))!;
+    expect(linkInsert[1]).toEqual([42, 11, 4, 1]);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      action: 'paper.question_add', targetType: 'paper', targetId: 42, paperId: 42,
+      afterJson: { questionId: 11, questionNo: 4 },
+    }));
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('跨学科 / 已停用 / 不存在 → 400 且回滚', async () => {
+    for (const row of [
+      { id: 11, subject_id: 2, is_active: 1, content: '他科' },
+      { id: 11, subject_id: 1, is_active: 0, content: '停用' },
+    ]) {
+      const conn = routedConn((sql) => {
+        if (sql.includes('FROM exam_papers')) return [[{ id: 42, subject_id: 1 }], []];
+        if (sql.startsWith('SELECT id, subject_id, is_active, content FROM questions')) return [[row], []];
+        return [[], []];
+      });
+      const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+      await expect(repo.referenceQuestionsWithPaper(42, [11], ACTOR))
+        .rejects.toBeInstanceOf(BadRequestException);
+      expect(conn.rollback).toHaveBeenCalledTimes(1);
+    }
+    const conn = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers')) return [[{ id: 42, subject_id: 1 }], []];
+      if (sql.startsWith('SELECT id, subject_id, is_active, content FROM questions')) return [[], []];
+      return [[], []];
+    });
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    await expect(repo.referenceQuestionsWithPaper(42, [99], ACTOR))
+      .rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('ResearchQuestionsRepository.removeQuestionFromPaper', () => {
+  const LINK_ROW = {
+    question_no: 5,
+    type: 'choice',
+    content: '![图](/uploads/research/a1b2.png) 题干',
+    options: null,
+    answer: 'A',
+    explanation: null,
+    approach: null,
+    material_text: null,
+  };
+
+  function baseHandler(overrides: {
+    shared?: boolean;
+    blocked?: boolean;
+  } = {}) {
+    return (sql: string) => {
+      if (sql.includes('FROM exam_papers') && sql.includes('FOR UPDATE')) return [[{ id: 42 }], []];
+      if (sql.includes('FROM paper_questions pq JOIN questions')) return [[LINK_ROW], []];
+      if (sql.startsWith('SELECT 1 AS hit FROM paper_questions')) {
+        return [overrides.shared ? [{ hit: 1 }] : [], []];
+      }
+      if (sql.includes('UNION ALL')) return [overrides.blocked ? [{ 1: 1 }] : [], []];
+      return [[], []];
+    };
+  }
+
+  it('共享题：只解绑不删题、不收集图片，审计 question.delete after={deletedQuestion:false}', async () => {
+    const conn = routedConn(baseHandler({ shared: true }));
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    const res = await repo.removeQuestionFromPaper(42, 9, ACTOR);
+    expect(res).toEqual({
+      ok: true, deletedQuestion: false, retainedReason: 'shared', deletedImageUrls: [],
+    });
+    expect(conn.execute.mock.calls.some((c) => String(c[0]).startsWith('DELETE FROM questions'))).toBe(false);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      action: 'question.delete', targetType: 'question', targetId: 9, paperId: 42,
+      beforeJson: expect.objectContaining({ questionNo: 5, type: 'choice' }),
+      afterJson: { questionDeleted: false, retainedReason: 'shared' },
+    }));
+  });
+
+  it('独占但被学生数据引用：保留题目，retainedReason=referenced', async () => {
+    const conn = routedConn(baseHandler({ blocked: true }));
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    const res = await repo.removeQuestionFromPaper(42, 9, ACTOR);
+    expect(res).toEqual({
+      ok: true, deletedQuestion: false, retainedReason: 'referenced', deletedImageUrls: [],
+    });
+    expect(conn.execute.mock.calls.some((c) => String(c[0]).startsWith('DELETE FROM questions'))).toBe(false);
+    const blockCall = conn.execute.mock.calls.find((c) => String(c[0]).includes('UNION ALL'))!;
+    expect(blockCall[1]).toHaveLength(8);
+  });
+
+  it('独占且无引用：DELETE questions 并收集 research 图片 URL', async () => {
+    const conn = routedConn(baseHandler());
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    const res = await repo.removeQuestionFromPaper(42, 9, ACTOR);
+    expect(res).toEqual({
+      ok: true, deletedQuestion: true, retainedReason: null,
+      deletedImageUrls: ['/uploads/research/a1b2.png'],
+    });
+    expect(conn.execute.mock.calls.some((c) => String(c[0]).startsWith('DELETE FROM questions'))).toBe(true);
+    expect(conn.execute.mock.calls.some((c) => String(c[0]).includes('question_count = (SELECT COUNT'))).toBe(true);
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('试卷不存在 / 题目不在本卷返回原因（不写审计）', async () => {
+    const paperMissing = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers')) return [[], []];
+      return [[], []];
+    });
+    const repo1 = mkRepo({ getConnection: vi.fn().mockResolvedValue(paperMissing) });
+    expect(await repo1.removeQuestionFromPaper(42, 9, ACTOR))
+      .toEqual({ ok: false, reason: 'paper_not_found' });
+
+    const linkMissing = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers')) return [[{ id: 42 }], []];
+      return [[], []];
+    });
+    const repo2 = mkRepo({ getConnection: vi.fn().mockResolvedValue(linkMissing) });
+    expect(await repo2.removeQuestionFromPaper(42, 9, ACTOR))
+      .toEqual({ ok: false, reason: 'link_not_found' });
+  });
+});

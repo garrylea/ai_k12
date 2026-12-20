@@ -28,7 +28,10 @@ const AuditQuerySchema = z.object({
   actorId: optionalInt(1),
   action: z.preprocess(
     (v) => (v === '' || v === undefined ? undefined : v),
-    z.enum(['paper.delete', 'paper.update', 'question.update', 'image.delete']).optional(),
+    z.enum([
+      'paper.delete', 'paper.update', 'paper.question_add',
+      'question.create', 'question.delete', 'question.update', 'image.delete', 'material.update',
+    ]).optional(),
   ),
   targetType: z.preprocess(
     (v) => (v === '' || v === undefined ? undefined : v),

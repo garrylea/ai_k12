@@ -47,7 +47,7 @@ export interface PaperDeleteOutcome {
 }
 
 /** 删除题时会触发 ON DELETE RESTRICT 的表（schema 固定 8 张，勿凭印象增删）。 */
-const BLOCKING_TABLES = [
+export const BLOCKING_TABLES = [
   'main_error_books',
   'aux_error_books',
   'answers',

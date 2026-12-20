@@ -45,4 +45,12 @@ describe('ResearchAuditController', () => {
       from: new Date('2026-11-01T00:00:00.000Z'), to: undefined, page: 2, pageSize: 10,
     });
   });
+
+  it('接受新增题目/引用题目/删除题目动作筛选', async () => {
+    const { controller, service } = makeController();
+    for (const action of ['question.create', 'paper.question_add', 'question.delete']) {
+      await controller.list({ action, page: '1', pageSize: '20' });
+      expect(service.list).toHaveBeenLastCalledWith(expect.objectContaining({ action }));
+    }
+  });
 });

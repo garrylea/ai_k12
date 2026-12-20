@@ -200,3 +200,16 @@ describe('ResearchAuditPage 竞态与重新加载反馈', () => {
     expect(screen.queryByTestId('audit-loading')).not.toBeInTheDocument();
   });
 });
+
+describe('ResearchAuditPage 新增动作筛选项', () => {
+  it('动作下拉包含 新增题目 / 引用题目 / 删除题目', async () => {
+    renderPage();
+    await screen.findByTestId('audit-table');
+    const select = screen.getByTestId('audit-filter-action') as HTMLSelectElement;
+    const values = Array.from(select.options).map((o) => o.value);
+    expect(values).toEqual(expect.arrayContaining(['question.create', 'paper.question_add', 'question.delete']));
+    expect(select.textContent).toContain('新增题目');
+    expect(select.textContent).toContain('引用题目');
+    expect(select.textContent).toContain('删除题目');
+  });
+});

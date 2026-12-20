@@ -958,6 +958,9 @@ SSE 事件（HTTP 恒为 **200**；`data: {json}\n\n`）：
 | GET | `/api/research/papers` | 试卷列表（迁移） | MVP |
 | GET | `/api/research/papers/{id}` | 试卷详情 + 题目五字段当前值 + 材料字段 + 知识点/模型标签（新增） | MVP |
 | PATCH | `/api/research/papers/{id}` | 修改试卷名称（新增） | MVP |
+| POST | `/api/research/papers/{id}/questions` | 在试卷中新建题目并挂入本卷（新增，201） | MVP |
+| POST | `/api/research/papers/{id}/questions/reference` | 引用其它试卷题目加入本卷（新增，201） | MVP |
+| DELETE | `/api/research/papers/{id}/questions/{questionId}` | 从本卷删除题目（独占且无引用时物理删除，新增） | MVP |
 | GET | `/api/research/papers/{id}/delete-preview` | 删除影响面预览（迁移，只读） | MVP |
 | DELETE | `/api/research/papers/{id}` | 删除套卷 + 图片清理（迁移） | MVP |
 | GET | `/api/research/questions/tag-options` | 教研编辑抽屉可选项：本学科知识点 + 数学模型大类/模型（新增） | MVP |
@@ -981,6 +984,18 @@ Query（zod 校验，空串视为未填）：`subjectId?`（正整数）/ `year?
 **2.1 `PATCH /api/research/papers/{id}`（新增，改名）**
 
 Body（zod）：`title`（去首尾空格后 1–200 字，对齐 `exam_papers.title VARCHAR(200)`）。路径参数 `id` 正整数 → 1001；卷不存在 → 404；名称与库内相同（去空格后）→ 400/1001「无变更字段」。单事务 `UPDATE exam_papers SET title=?` + `content_audit_logs`（`action='paper.update'`, `target_type='paper'`, `target_id=id`, `paper_id=id`, `before_json/after_json = {title}`），审计失败整笔回滚；`source_key` 不动。返回 `{id, title}`。错误：1001、1003、1005、404。
+
+**2.2 `POST /api/research/papers/{id}/questions`（新增，新建题目，201）**
+
+Body（zod）：`questionNo`（必填，整数 1–9999）/ `type`（题库 `QUESTION_TYPES` 白名单）/ `content`（非空，≤20000）/ `options?`（`[{label,text}]`，1–10 条或 null，剥 `isCorrect`）/ `answer`（非空，≤20000）/ `explanation?`（≤20000，空串落 NULL）/ `approach?`（≤20000，空串落 NULL，禁止相对路径图）/ `materialText?`（≤20000，null 或空白落 NULL）/ `knowledgePointIds?`（1–3 个不重复正整数，须属本卷学科）/ `modelTags?`（仅数学，校验/归一化同 `PATCH /api/research/questions/{id}`，传 `[]` 也置人工锁）/ `confirmedSource`（必须 true）/ `note?`（≤255）。逐步逻辑：① 校验 `paperId` 与 body；② 查试卷不存在 → 404；③ 校验知识点与模型标签；④ 单事务锁 `exam_papers` 行 → `INSERT questions`（`sub_no=0`、`difficulty=2`、`content_hash=NULL`、`material_url=NULL`、`answer_verified=1`、`is_active=1`、`grade_band/source/source_year` 取试卷值，`source=试卷标题`）→ `INSERT paper_questions`（`question_no=questionNo`、`in_exam` 按语文作文规则）→ 知识点 `role='primary'` → `modelTags` 写 `source='manual'`/`confidence=1.00` 并置 `model_tagged_at` + `model_tag_source='manual'` → `UPDATE exam_papers.question_count=(SELECT COUNT(*) FROM paper_questions WHERE paper_id=?)` → 同连接写 `content_audit_logs`（`action='question.create'`, `target_type='question'`, `target_id=新 id`, `paper_id`, `after_json={questionNo,type,content,options,answer,explanation,approach,materialText,knowledgePointIds,modelTags}`, `note`）→ commit；任一步失败整笔回滚。返回 `{questionId, questionNo}`。错误：1001、1003、1005、404。
+
+**2.3 `POST /api/research/papers/{id}/questions/reference`（新增，引用其它试卷题目，201）**
+
+Body（zod）：`questionIds`（1–100 个不重复正整数）。逐步逻辑：① 校验 `paperId` 与 body；② 事务锁 `exam_papers` 行（不存在 → 404）；③ 批量查 `questions`，任一不存在 / 非本卷同学科 / `is_active=0` → 400/1001（整单不写）；④ 已在 `paper_questions` 的 id 记 `skipped:[{questionId, reason:'already_linked'}]`；⑤ 以 `COALESCE(MAX(question_no),0)` 为基准，按请求数组顺序对未跳过题分配最大题号 + N（>9999 → 1001），写 `paper_questions`（`in_exam` 同语文作文规则），逐条同连接写 `content_audit_logs`（`action='paper.question_add'`, `target_type='paper'`, `target_id=paperId`, `paper_id=paperId`, `after_json={questionId, questionNo}`）；⑥ 同步 `exam_papers.question_count` → commit。返回 `{added:[{questionId, questionNo}], skipped:[{questionId, reason}]}`。错误：1001、1003、1005、404。
+
+**2.4 `DELETE /api/research/papers/{id}/questions/{questionId}`（新增，删除本卷题目）**
+
+逐步逻辑：① 校验两个 id 为正整数；② 事务锁 `exam_papers` 行（不存在 → 404）与 `paper_questions` 关联行（题目不在本卷 → 404），读题目快照后 `DELETE FROM paper_questions WHERE paper_id=? AND question_id=?`；③ 若该 `question_id` 仍被其它 `paper_questions` 引用 → 保留题目，`deletedQuestion=false, retainedReason='shared'`；否则检查 8 张 RESTRICT 表（`main_error_books/aux_error_books/answers/exam_answers/variation_questions/special_answer_records/remediation_set_items/featured_question_set_items`，**不排除本卷会话**）→ 被引用则保留，`retainedReason='referenced'`；否则 `DELETE FROM questions WHERE id=?`，`deletedQuestion=true, retainedReason=null`；④ 同步 `exam_papers.question_count`；⑤ 同连接写 `content_audit_logs`（`action='question.delete'`, `target_type='question'`, `target_id=questionId`, `paper_id`, `before_json` 题目快照关键字段, `after_json={questionDeleted, retainedReason}`）→ commit；⑥ 若物理删题，commit 后按图片清理铁律清理该题五字段 + 私有资料的 `/uploads/research/` 图，`deletedImages` 计数（失败只记日志）。返回 `{paperId, questionId, deletedQuestion, retainedReason, deletedImages}`；其余题号不重排。错误：1001、1003、1005、404。
 
 **3. `GET /api/research/papers/{id}/delete-preview`（迁移）**
 
@@ -1006,7 +1021,7 @@ Body（zod）：`url`（必须匹配 `^materials/{subject}/{12位hex}/content\.m
 
 **6. `GET /api/research/audit`（新增）**
 
-Query：`actorId? / action? / targetType? / targetId? / from?(ISO) / to?(ISO) / page=1 / pageSize=20(1-100)`。按 `created_at DESC` 分页；时间区间用 `BETWEEN`，非法时间 → 1001。返回 `{items: [{id, actorId, actorRole, actorName, action, targetType, targetId, paperId, beforeJson, afterJson, note, createdAt}], total, page, pageSize}`。`action` 枚举 `paper.delete / paper.update / question.update / image.delete / material.update`（`targetType` 相应含 `material`）。错误：1001、1003、1005。
+Query：`actorId? / action? / targetType? / targetId? / from?(ISO) / to?(ISO) / page=1 / pageSize=20(1-100)`。按 `created_at DESC` 分页；时间区间用 `BETWEEN`，非法时间 → 1001。返回 `{items: [{id, actorId, actorRole, actorName, action, targetType, targetId, paperId, beforeJson, afterJson, note, createdAt}], total, page, pageSize}`。`action` 枚举 `paper.delete / paper.update / paper.question_add / question.create / question.delete / question.update / image.delete / material.update`（`targetType` 相应含 `material`）。错误：1001、1003、1005。
 
 **7. `POST /api/research/images`（新增，上传）**
 
@@ -2908,6 +2923,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.62 | 2026-12-20 | **教研试卷题目增删与跨卷引用**：新增 `POST /api/research/papers/{id}/questions`（新建题目并挂入本卷，201）、`POST /api/research/papers/{id}/questions/reference`（引用同学科其它试卷题目加入本卷，201）、`DELETE /api/research/papers/{id}/questions/{questionId}`（从本卷移除；独占且无学生数据引用时物理删除并清理 research 图片，否则只解绑）。同事务同步 `exam_papers.question_count` 并写审计（`question.create` / `paper.question_add` / `question.delete`）；审计查询 `action` 枚举同步扩充；无表结构变更。教研详情页新增「新增题目」「引用其它试卷题目」入口与行内「删除」，抽屉新增模式复用编辑字段；openapi.yaml 同步三个 path 及 schema。 |
 | v4.61 | 2026-12-20 | **数学新增题型「几综 / 代综 / 新定义 / 圆综」**：`questions.type` 白名单扩为 11 种（`geometry_synthesis`/`algebra_synthesis`/`new_definition`/`circle_synthesis`，code 与中考模型大类一致）；数据管线 `question_labeler` 数学提示词与 `ExamQuestion`/题型校验枚举同步，LLM 按新定义 > 圆综 > 几综 > 代综优先级判定多步综合解答题；教研 `PATCH /api/research/questions/{id}` 与训练 `targeted/start`/按题型专项接受新类型；四类均按主观题处理（自评模式直接 `self_assess`、不计入客观正确率、不进 `objectiveCount`），学生端题型标签/专项筛选/错题与不再展示筛选/打印留白同步。`questions.type` 为 VARCHAR(20)，四类 code 最长 18 字符，无需 DDL。openapi.yaml 同步枚举与说明。 |
 | v4.60 | 2026-12-19 | **训练「讲一讲」传完整题目与多图**（端点与响应字段无变更）：训练轨训练页（专项/错题/相似题/变式）的 `questionText` 改为完整题面（材料 + 题干 + 选项，保留图片 Markdown 引用），复用 `aux_training` 会话时同步更新旧题面锚；`POST /api/ai/tutor/stream` 对 `aux_training` 自动解析题面锚里的题干/选项/材料图片（`/uploads` 走上传目录、其余走资产目录，跳过外链/越界/缺失；最多 12 张），替换为【图1】…【图N】并以带标签 `image_url` 部件随本轮消息送多模态模型；存量仅题干锚且与题库原文一致时用题库 options/material 补齐。仅注入模型输入，学生消息与持久化保持原话。openapi.yaml 同步描述。 |
 | v4.59 | 2026-12-18 | **打标模型套餐补充默认模型与可用性持久化**：新增 `POST /api/admin/llm-plans/{planKey}/models/{id}/label-default`（显式 200，设 `is_label_default` 全局唯一 = `label_model_tags.py` 不传 `--model` 的默认模型）；`POST .../models/{id}/validate` 结果落库 `last_test_at/last_test_ok/last_test_message`，GET 列表返回 `isLabelDefault/lastTestAt/lastTestOk/lastTestMessage`（后台套餐列表直接显示模型名/状态/默认标记）。迁移 `2026-12-18_llm_plan_model_health.sql`；openapi 同步（1 新 path + 1 新 operation + schema 字段）。 |
