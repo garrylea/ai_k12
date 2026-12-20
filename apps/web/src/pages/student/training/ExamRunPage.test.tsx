@@ -453,6 +453,69 @@ describe('ExamRunPage 选题测试展示', () => {
   });
 });
 
+describe('ExamRunPage 回看已答题再点向右箭头', () => {
+  beforeEach(() => {
+    sessionMock.mockReset();
+    answerMock.mockReset();
+    submitMock.mockReset();
+    answerMock.mockResolvedValue({ saved: true });
+    submitMock.mockResolvedValue({ correctCount: 1, totalCount: 3, accuracy: 80 });
+  });
+
+  const threeQuestions: ExamSessionInfo = {
+    ...SESSION,
+    questions: [
+      { questionId: 101, questionNo: 1, text: '第一题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+      { questionId: 102, questionNo: 2, text: '第二题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+      { questionId: 103, questionNo: 3, text: '第三题题干', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null },
+    ],
+  };
+
+  it('改答案后点提交按钮：重新提交并判题，再进入下一题（不丢修改）', async () => {
+    sessionMock.mockResolvedValue(threeQuestions);
+    sessionStorage.setItem('exam:session', JSON.stringify(threeQuestions));
+
+    renderPage();
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('radio')[1]); // Q1 选 B
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+    await waitFor(() => expect(screen.getByText('第二题题干')).toBeInTheDocument());
+
+    // 翻回第一题改选 A，点向右箭头（提交按钮）
+    fireEvent.click(screen.getByRole('button', { name: /上一题/ }));
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+
+    expect(answerMock.mock.calls.map((c) => c[2])).toEqual(['B', 'A']);
+    await waitFor(() => expect(screen.getByText('第二题题干')).toBeInTheDocument());
+  });
+
+  it('未改答案点提交按钮：只翻页，不重复提交判题', async () => {
+    sessionMock.mockResolvedValue(threeQuestions);
+    sessionStorage.setItem('exam:session', JSON.stringify(threeQuestions));
+
+    renderPage();
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    });
+    await waitFor(() => expect(screen.getByText('第二题题干')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /上一题/ }));
+    await waitFor(() => expect(screen.getByText('第一题题干')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '提交' }));
+
+    expect(answerMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByText('第二题题干')).toBeInTheDocument());
+  });
+});
+
 describe('ExamRunPage 交卷等待态不显示草稿', () => {
   beforeEach(() => {
     sessionMock.mockReset();

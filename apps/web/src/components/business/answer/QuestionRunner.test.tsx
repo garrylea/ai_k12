@@ -166,7 +166,7 @@ describe('QuestionRunner 回看上一题保留作答（bug 复现）', () => {
     expect(optionRadio('选项A')).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('三道题答完前两题后回看，必须能通过「下一题」返回当前未答题', async () => {
+  it('三道题答完前两题后回看，提交按钮在未改答案时只翻页返回未答题（不重判）', async () => {
     const { user } = await renderRunner();
 
     await user.click(optionRadio('选项A') as HTMLElement);
@@ -183,10 +183,10 @@ describe('QuestionRunner 回看上一题保留作答（bug 复现）', () => {
     await user.click(screen.getByRole('button', { name: '上一题' }));
     expect(screen.getByText('第一题题干')).toBeInTheDocument();
 
-    // 回看后不能要求重交已答题，必须用独立的“下一题”逐题返回。
-    await user.click(screen.getByRole('button', { name: '下一题' }));
+    // 已提交且答案未改：点提交按钮只翻页，不重复判题。
+    await user.click(screen.getByRole('button', { name: '提交' }));
     expect(screen.getByText('第二题题干')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '下一题' }));
+    await user.click(screen.getByRole('button', { name: '提交' }));
     expect(screen.getByText('第三题题干')).toBeInTheDocument();
   });
 
@@ -1286,7 +1286,7 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
   ];
   const BLOCK_MSG = '本题已作答，如需重做请重新进入练习';
 
-  it('回看已自评题可用「下一题」返回，不触发重复提交拦截', async () => {
+  it('回看已自评题可用提交按钮返回（未改答案只翻页，不触发重复提交拦截）', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({
       isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '参考答案',
@@ -1312,12 +1312,12 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
     expect(screen.getByText('第一道自评题')).toBeTruthy();
     const callsBefore = onSubmit.mock.calls.length;
 
-    await user.click(screen.getByRole('button', { name: '下一题' }));
+    await user.click(screen.getByRole('button', { name: '提交' }));
     expect(screen.getByText('第二道自评题')).toBeTruthy();
     expect(onSubmit).toHaveBeenCalledTimes(callsBefore);
   });
 
-  it('回退到已作答自评题再提交：不调用 onSubmit，停留当前题并显示提示', async () => {
+  it('回退到已作答自评题改答案再提交：不调用 onSubmit，停留当前题并显示提示', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({
       isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '参考答案',
@@ -1341,10 +1341,12 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
     await user.click(screen.getByRole('button', { name: '我做对了' }));
     expect(await screen.findByText('第二道自评题')).toBeTruthy();
 
-    // 回退到第一题（resultsRef 已有该题结果），答案已回填 → 再次提交必须被拦下
+    // 回退到第一题（resultsRef 已有该题结果），答案已回填 → 改动后再提交必须被拦下
     await user.click(screen.getByRole('button', { name: '上一题' }));
     expect(screen.getByText('第一道自评题')).toBeTruthy();
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('第一题答案');
+    await user.clear(screen.getByRole('textbox'));
+    await user.type(screen.getByRole('textbox'), '改后的答案');
     const callsBefore = onSubmit.mock.calls.length;
     await user.click(screen.getByRole('button', { name: '提交' }));
 
@@ -1389,8 +1391,10 @@ describe('P1：回退已作答自评题拦截与 409 兜底', () => {
     expect(onSubmit).toHaveBeenCalledTimes(callsBefore);
     expect(screen.getByTestId('submit-blocked')).toHaveTextContent(BLOCK_MSG);
 
-    // 答完第二题收尾：第一题仍保留原始作答与待自评状态，未被失败记录覆盖
-    await user.click(screen.getByRole('button', { name: '下一题' }));
+    // 答完第二题收尾：先把改过的答案还原（自评题不能再提交），未改后提交按钮只翻页
+    await user.clear(screen.getByRole('textbox'));
+    await user.type(screen.getByRole('textbox'), '第一题答案');
+    await user.click(screen.getByRole('button', { name: '提交' }));
     expect(await screen.findByText('第二道自评题')).toBeTruthy();
     await user.type(screen.getByRole('textbox'), '第二题答案');
     await user.click(screen.getByRole('button', { name: '提交' }));

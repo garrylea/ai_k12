@@ -1107,9 +1107,9 @@ describe('专项作答页刷新续答', () => {
     fireEvent.click(screen.getByRole('button', { name: '上一题' }));
     expect(await screen.findByText('题目 1')).toBeInTheDocument();
     expect(screen.getAllByRole('radio')[1]).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('button', { name: '下一题' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '下一题' }));
+    // 未改答案点提交按钮：只翻页不重判（不新增判题请求）
+    fireEvent.click(screen.getByRole('button', { name: '提交' }));
     await screen.findByText('题目 2');
     await answerCurrentChoice();
     expect(judgeMock).toHaveBeenCalledTimes(2);

@@ -57,12 +57,6 @@ const ChevronLeftIcon = () => (
   </svg>
 );
 
-const ChevronRightIcon = () => (
-  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="9 18 15 12 9 6" />
-  </svg>
-);
-
 // 自定义 img：题面图走 MarkdownImg 的 bucketHeight 模式——按宽高比分桶固定高度
 // （>5→60px / 其它→120px，见 markdown.tsx MarkdownImg 注释），
 // resolveAsset / 破图隐藏仍由 MarkdownImg 处理。className 不带固定高（分桶算法给），
@@ -226,9 +220,15 @@ export function QuestionRunner({
   const resultsRef = useRef<Record<string, RunnerAnswerRecord>>(
     initialResults ? { ...initialResults } : {},
   );
-  // 已提交题集合（同步写入，不等异步判题返回）：回看历史题时用它放出独立的「下一题」，
-  // 不能靠 resultsRef —— fire-and-forget 判题还没返回时 resultsRef 仍是空的。
+  // 已提交题集合（同步写入，不等异步判题返回）：回看时识别"已提交且未改"的题（只翻页不重判）。
   const submittedRef = useRef<Set<string>>(new Set(Object.keys(initialResults ?? {})));
+  // 各题最后一次成功提交的答案文本（key = q.n）：回看时判断答案是否改过。
+  // 向右箭头按钮统一决定：未提交过 / 改过答案 -> 提交（保存+重判）；已提交且未改 -> 只翻页。
+  const submittedAnswersRef = useRef<Record<string, string>>(
+    initialResults
+      ? Object.fromEntries(Object.entries(initialResults).map(([n, r]) => [n, r.studentAnswer ?? '']))
+      : {},
+  );
   const pendingRef = useRef<Map<number, Promise<unknown>>>(new Map());
   // 重交竞态防护：每次提交递增该题的序号，慢的旧 promise resolve 时序号不匹配即丢弃，
   // 防止首次提交的慢 AI 判题结果覆盖学生重交后的新结果。
@@ -424,6 +424,7 @@ export function QuestionRunner({
         }
         // ai 模式 / 客观题语义的返回：noStandardAnswer（空答案守卫）也走这里——中性记录不进自评
         submittedRef.current.add(question.n);
+        submittedAnswersRef.current[question.n] = submittedAnswer;
         resultsRef.current[question.n] = {
           isCorrect: res.isCorrect ?? false,
           method: res.method,
@@ -469,6 +470,7 @@ export function QuestionRunner({
           referenceAnswer: res.referenceAnswer ?? null,
         };
         submittedRef.current.add(question.n);
+        submittedAnswersRef.current[question.n] = submittedAnswer;
         notifyProgress();
         advance(thisIdx);
       } catch (e: unknown) {
@@ -485,6 +487,7 @@ export function QuestionRunner({
     const p = Promise.resolve(onSubmit(question, submittedAnswer))
       .then((res: RunnerJudgeOutcome) => {
         if (seqRef.current[question.n] !== seq) return res; // 过期结果（已被重交覆盖），丢弃
+        submittedAnswersRef.current[question.n] = submittedAnswer;
         resultsRef.current[question.n] = {
           isCorrect: res.isCorrect ?? false,
           method: res.method,
@@ -536,6 +539,7 @@ export function QuestionRunner({
       studentAnswer: submittedAnswer,
     };
     submittedRef.current.add(question.n);
+    submittedAnswersRef.current[question.n] = submittedAnswer;
     notifyProgress();
     const idxOf = questions.findIndex((x) => x.n === question.n);
     setSelfAssess(null);
@@ -543,6 +547,14 @@ export function QuestionRunner({
   }, [selfAssess, onSelfAssess, questions, advance, idx, notifyProgress]);
 
   if (!q) return null;
+
+  // 已提交且答案与最后一次成功提交一致：向右箭头按钮只翻页，不重复判题；
+  // 未提交过或改过答案则走提交（保存 + 重新判题）。
+  const lastSubmittedAnswer = submittedAnswersRef.current[q.n];
+  const unchangedSubmitted =
+    submittedRef.current.has(q.n) &&
+    lastSubmittedAnswer !== undefined &&
+    answer === lastSubmittedAnswer;
 
   // ===== 选择题判定：auto 模式下 choice/multi_choice/true_false 走点选 =====
   const choiceOptions: Array<{ label: string; text: string }> | null = (() => {
@@ -1006,19 +1018,16 @@ export function QuestionRunner({
                 <span>上一题</span>
               </button>
             )}
-            {idx < total - 1 && submittedRef.current.has(q.n) && (
-              <button
-                onClick={() => setIdx((i) => Math.min(total - 1, i + 1))}
-                disabled={saving}
-                className="flex items-center gap-1 h-10 px-4 rounded-lg border border-[var(--bg-subtle)] text-[var(--text-tertiary)] text-sm disabled:opacity-40 hover:bg-[var(--bg-base)] transition-colors"
-              >
-                <span>下一题</span>
-                <ChevronRightIcon />
-              </button>
-            )}
           </div>
           <button
-            onClick={handleSubmit}
+            onClick={() => {
+              if (unchangedSubmitted) {
+                // 已提交且未改答案：纯翻页，不再重复提交判题
+                setIdx((i) => Math.min(total - 1, i + 1));
+                return;
+              }
+              void handleSubmit();
+            }}
             disabled={saving || !answer.trim() || answerUploading || hasPendingUpload || hasUploadFailure}
             className="w-12 h-12 rounded-full bg-[var(--brand-500)] text-white flex items-center justify-center disabled:opacity-40 hover:bg-[var(--brand-600)] transition-all shadow-md"
             title={
