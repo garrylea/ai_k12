@@ -127,6 +127,104 @@ describe('草稿白板：选中工具起手判定', () => {
   });
 });
 
+describe('草稿白板：键盘微移与工具快捷键', () => {
+  const undoKey = () => fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+  const redoKey = (init: { ctrlKey?: boolean; metaKey?: boolean } = { ctrlKey: true }) =>
+    fireEvent.keyDown(document, { key: 'r', ...init });
+  const press = (key: string, init: Record<string, unknown> = {}) => fireEvent.keyDown(document.body, { key, ...init });
+  const toolPressed = (container: Element, titlePrefix: string) =>
+    container.querySelector(`button[title^="${titlePrefix}"]`)!.getAttribute('aria-pressed') === 'true';
+
+  function selectAll(canvas: Element, container: Element) {
+    pickTool(container, '选中');
+    dragSelect(canvas, [50, 50], [300, 200]);
+  }
+
+  it('选中后方向键每次移动 1px（四向）', () => {
+    const { container, canvas } = setup();
+    penLine(canvas, 100);
+    selectAll(canvas, container);
+    const pts = () => getDraft('q1')[0].points;
+
+    press('ArrowLeft');
+    expect(pts()[0]).toMatchObject({ x: 99, y: 100 });
+    expect(pts()[1]).toMatchObject({ x: 199, y: 100 });
+    press('ArrowUp');
+    expect(pts()[0]).toMatchObject({ x: 99, y: 99 });
+    press('ArrowRight');
+    expect(pts()[0]).toMatchObject({ x: 100, y: 99 });
+    press('ArrowDown');
+    expect(pts()[0]).toMatchObject({ x: 100, y: 100 });
+  });
+
+  it('方向键微移可撤销、Ctrl/Cmd+R 重做', () => {
+    const { container, canvas } = setup();
+    penLine(canvas, 100);
+    selectAll(canvas, container);
+    press('ArrowLeft');
+    expect(getDraft('q1')[0].points[0].x).toBe(99);
+
+    undoKey();
+    expect(getDraft('q1')[0].points[0].x).toBe(100);
+    redoKey({ ctrlKey: true });
+    expect(getDraft('q1')[0].points[0].x).toBe(99);
+
+    undoKey();
+    redoKey({ metaKey: true });
+    expect(getDraft('q1')[0].points[0].x).toBe(99);
+  });
+
+  it('按住方向键连发只记一步：撤销一次回到微移前', () => {
+    const { container, canvas } = setup();
+    penLine(canvas, 100);
+    selectAll(canvas, container);
+
+    press('ArrowRight');
+    press('ArrowRight', { repeat: true });
+    press('ArrowRight', { repeat: true });
+    expect(getDraft('q1')[0].points[0].x).toBe(103);
+
+    undoKey();
+    expect(getDraft('q1')[0].points[0].x).toBe(100);
+  });
+
+  it('没有选区时方向键不拦截页面滚动', () => {
+    const { canvas } = setup();
+    penLine(canvas, 100);
+    const ev = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(canvas).toBeTruthy();
+  });
+
+  it('P/A/L/T/E/S/R 切换对应工具，输入框内不抢按键', () => {
+    const { container } = setup();
+    expect(toolPressed(container, '手写笔')).toBe(true);
+
+    press('l');
+    expect(toolPressed(container, '直线')).toBe(true);
+    press('r');
+    expect(toolPressed(container, '矩形')).toBe(true);
+    press('e');
+    expect(toolPressed(container, '椭圆')).toBe(true);
+    press('s');
+    expect(toolPressed(container, '三角形')).toBe(true);
+    press('t');
+    expect(toolPressed(container, '文本')).toBe(true);
+    press('a');
+    expect(toolPressed(container, '选中')).toBe(true);
+    press('p');
+    expect(toolPressed(container, '手写笔')).toBe(true);
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: 't' });
+    fireEvent.keyDown(input, { key: 'ArrowLeft' });
+    expect(toolPressed(container, '手写笔')).toBe(true);
+    input.remove();
+  });
+});
+
 describe('草稿白板：撤销 / 重做', () => {
   const undoKey = () => fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
   const redoKey = () => fireEvent.keyDown(document, { key: 'z', ctrlKey: true, shiftKey: true });
@@ -682,6 +780,23 @@ describe('草稿白板：旋转', () => {
     fireEvent.pointerMove(canvas, { pointerId: 5, pointerType: 'mouse', buttons: 1, clientX: 200, clientY: 100 });
     fireEvent.pointerUp(canvas, { pointerId: 5, pointerType: 'mouse', clientX: 200, clientY: 100 });
   }
+
+  it('直线落笔带中点标记：绕端点旋转后标记跟到新中点', () => {
+    const { container, canvas } = setup();
+    horizontalLine(container, canvas);
+    expect(getDraft('q1')[0].center).toMatchObject({ x: 150, y: 100 });
+
+    pickTool(container, '选中');
+    dragSelect(canvas, [50, 50], [300, 200]);
+    fireEvent.pointerDown(canvas, { pointerId: 51, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 51, pointerType: 'mouse', clientX: 100, clientY: 100 });
+    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 74 }, canvas, 52);
+
+    const s = getDraft('q1')[0];
+    expect(s.center).toBeDefined();
+    expect(s.center!.x).toBeCloseTo(100, 3);
+    expect(s.center!.y).toBeCloseTo(150, 3);
+  });
 
   it('选中后拖旋转手柄 90°：水平线变竖直线，撤销复原', () => {
     const { container, canvas } = setup();

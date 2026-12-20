@@ -63,6 +63,14 @@ export function pushState(key: string, state: DraftState): boolean {
   return true;
 }
 
+/** 就地替换当前步的快照：用于同一次手势的连续增量（如按住方向键微移），不新增撤销步 */
+export function amendState(key: string, state: DraftState): boolean {
+  const entry = store.get(key);
+  if (!entry || entry.index === 0) return false;
+  entry.states[entry.index] = state;
+  return true;
+}
+
 export function undo(key: string): DraftState | null {
   const entry = store.get(key);
   if (!entry || entry.index === 0) return null;

@@ -2,6 +2,21 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-20 · 草稿白板：线段中点标记（补齐此前遗漏）
+
+**现象**：画直线（含拖拽预览）看不到线段中点；此前只实现了正圆圆心标记与「选中单条直线后的旋转中心候选点」，线段中点的实心标记从未落地（2026-09-12 原口径还写明了直线不标）。
+
+**修法**：`shapeCommitPoints('line')` 产出 `center = 端点中点`（Shift 吸附后的终点），预览与 `commitShapeStroke` 共用 → 落笔前后都按 `drawStroke` 的 `stroke.center` 画 r=3 实心点；克隆/粘贴/移动/方向键微移/旋转已统一平移或绕枢轴变换 `center`，无需额外改动。`draft-render.ts` 与白板内注释同步（`center` 现为「正圆圆心 / 线段中点」）。
+
+**验证**：`DraftWhiteboard.test.tsx` 补「直线落笔带中点标记：绕端点旋转后标记跟到新中点」1 条，`DraftWhiteboard` 90 条 + `draft-render` 20 条通过；PRD §7.12 直线条目已同步。
+
+## 2026-12-20 · 草稿白板：方向键 1px 微移选中元素 + 工具快捷键 + Ctrl/Cmd+R 重做
+
+- `DraftWhiteboard.tsx`：选中工具下选中笔迹/贴图/文本后，方向键每次移动 1px（笔迹先 `cloneStroke` 写时复制平移，圆心标记与旋转中心同步平移；贴图/文本按拖动同口径 `Math.max(0, round(...))` 夹在画布内）。按住连发通过 `draft-history.amendState` 替换当前步快照，撤销一次回到微移前（不刷爆 50 步上限）；焦点在输入框/文本编辑器/范围滑杆时放行。
+- 工具快捷键：`P` 手写笔 / `A` 选中 / `L` 直线 / `T` 文本 / `E` 椭圆 / `S` 三角形 / `R` 矩形（忽略带 Ctrl/Cmd/Alt 的组合键与输入框焦点）；工具按钮 title 补上快捷键与微移提示。
+- `Ctrl/Cmd+R` 改绑重做（原注释因担心刷新丢内存草稿不绑；按用户要求改绑）：`DraftWhiteboard` 的撤销/重做监听新增 `r` 分支并 `preventDefault`；Electron `apps/desktop/main.js` 用 `before-input-event` 拦截默认菜单 Reload 并把同一次按键作为页面 `keydown` 转发给渲染层，避免 PC App 整页刷新。
+- 测试：`draft-history.test.ts` 补 `amendState` 2 条；`DraftWhiteboard.test.tsx` 新增「键盘微移与工具快捷键」5 条（四向 1px / 撤销重做 Ctrl+R 与 Cmd+R / 按住连发合并一步 / 无选区不拦截滚动 / P A L T E S R 切工具与输入框不抢键）。PRD §7.12 同步。
+
 ## 2026-12-20 · 数学新增题型：几综 / 代综 / 新定义 / 圆综
 
 **需求**：数学学科增加四类题型，导入题库 LLM 分类提示词、教研编辑抽屉题型下拉同步，全链路一致。

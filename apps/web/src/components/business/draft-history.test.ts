@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  initHistory, pushState, undo, redo, canUndo, canRedo, clearHistory, getHistory,
+  initHistory, pushState, amendState, undo, redo, canUndo, canRedo, clearHistory, getHistory,
 } from './draft-history';
 import type { Stroke } from './draft-store';
 import { setDraft, getDraft, clearDraft } from './draft-store';
@@ -51,6 +51,21 @@ describe('draft-history', () => {
     const h = getHistory('k')!;
     expect(h.states).toHaveLength(51);
     expect(h.index).toBe(50);
+  });
+
+  it('amendState 替换当前步快照、不新增撤销步（按住方向键连发）', () => {
+    initHistory('k', st(0));
+    pushState('k', st(1));
+    expect(amendState('k', st(2))).toBe(true);
+    expect(getHistory('k')!.states).toHaveLength(2);
+    expect(getHistory('k')!.states[1].strokes[0].points[0].x).toBe(2);
+    expect(undo('k')!.strokes[0].points[0].x).toBe(0);
+  });
+
+  it('amendState 不覆盖初始态', () => {
+    initHistory('k', st(0));
+    expect(amendState('k', st(9))).toBe(false);
+    expect(getHistory('k')!.states[0].strokes[0].points[0].x).toBe(0);
   });
 
   it('clearDraft 连历史一起清', () => {

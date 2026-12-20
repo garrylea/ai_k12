@@ -323,6 +323,20 @@ function createWindow() {
   // 本次创建的窗口。`closed` 处理器靠它区分「旧窗口晚到的 closed」与「当前窗口」。
   const thisWindow = win;
 
+  // 草稿白板把 Ctrl/Cmd+R 绑成重做，而默认菜单的 Reload（CmdOrCtrl+R）会先于页面 keydown 命中并整页刷新。
+  // 这里拦掉菜单刷新，再把同一次按键作为页面 keydown 转发给渲染层（白板监听 document，命中即重做）。
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !(input.meta || input.control) || input.alt || input.shift) return;
+    if (typeof input.key !== 'string' || input.key.toLowerCase() !== 'r') return;
+    event.preventDefault();
+    const init = {
+      key: 'r', ctrlKey: !!input.control, metaKey: !!input.meta, bubbles: true, cancelable: true,
+    };
+    void thisWindow.webContents
+      .executeJavaScript(`document.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify(init)}))`)
+      .catch(() => {});
+  });
+
   // 窗口就绪后主动激活：看护/launchd 拉起的进程是「后台启动」，macOS 不会自己把它带到前台，
   // 于是窗口停在别的应用后面、kiosk 也进不去（2026-11-10 用户实测：日志里 appActive=false、
   // fullscreen=false，守护每秒重试）。这里统一抢一次前台，家长模式下也保证窗口可见。

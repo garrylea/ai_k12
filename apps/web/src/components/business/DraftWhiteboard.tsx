@@ -5,7 +5,7 @@ import {
   type Stroke, type DraftImage, type DraftPoint, type DraftText,
 } from './draft-store';
 import {
-  initHistory, pushState, undo as undoHistory, redo as redoHistory, canUndo, canRedo,
+  initHistory, pushState, amendState, undo as undoHistory, redo as redoHistory, canUndo, canRedo,
   type DraftState,
 } from './draft-history';
 import {
@@ -30,6 +30,25 @@ import {
 } from './draft-text';
 
 type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 'ellipse' | 'triangle' | 'text';
+
+/** 工具快捷键（草稿区聚焦时的单字母键）。Ctrl/Cmd+R 是重做，纯 R 是矩形，仅在有修饰键时按重做处理。 */
+const TOOL_SHORTCUTS: Readonly<Record<string, Tool>> = {
+  p: 'pen',
+  a: 'select',
+  l: 'line',
+  t: 'text',
+  e: 'ellipse',
+  s: 'triangle',
+  r: 'rect',
+};
+
+/** 方向键微移选区的 1px 位移 */
+const ARROW_NUDGE: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
 
 /** 拖拽成形的图形工具（直线/矩形/椭圆），共用同一手势骨架 */
 type ShapeKind = 'line' | 'rect' | 'ellipse';
@@ -576,7 +595,8 @@ function sampleEllipse(x0: number, y0: number, x1: number, y1: number): DraftPoi
 }
 
 /** 图形手势（直线/矩形/椭圆共用骨架）的预览与提交点列：Shift 约束在此统一生效。
- *  center 仅椭圆按住 Shift（包围盒被修正为正方形 = 正圆）时给出——未按 Shift 的椭圆、直线、矩形都不标圆心。 */
+ *  center：直线标线段中点（与正圆圆心标记同款实心点）；椭圆仅按住 Shift（正圆）时标圆心；
+ *  矩形不标中心。 */
 function shapeCommitPoints(
   kind: 'line' | 'rect' | 'ellipse',
   g: { x0: number; y0: number; x1: number; y1: number; shift: boolean },
@@ -588,6 +608,7 @@ function shapeCommitPoints(
         { x: g.x0, y: g.y0, pressure: 0.5 },
         { x: end.x, y: end.y, pressure: 0.5 },
       ],
+      center: { x: (g.x0 + end.x) / 2, y: (g.y0 + end.y) / 2, pressure: 0.5 },
     };
   }
   const corner = g.shift ? squareBox(g.x0, g.y0, g.x1, g.y1) : { x: g.x1, y: g.y1 };
@@ -919,6 +940,8 @@ export function DraftWhiteboard({
    *  笔迹移动/旋转会克隆，那两个手势里会把它改挂到克隆上；贴图用 id，旋转生成新对象也不失配。 */
   const rotatePivotRef = useRef<RotatePivotChoice | null>(null);
   const themeMode = useThemeStore((s) => s.mode);
+  /** 方向键微移「按住连发」的会话：同一次按住里的重复事件只 amend 当前步，不新增撤销步 */
+  const nudgeSessionRef = useRef<{ key: string; questionId: string; recorded: boolean } | null>(null);
   /** 拖拽悬停在画布上：落点高亮（拖进草稿时让学生看见「松手会放这里」） */
   const [dropHover, setDropHover] = useState(false);
 
@@ -1221,7 +1244,7 @@ export function DraftWhiteboard({
   }, [redraw]);
 
   // 图形工具产出（弧/整圆/直线，后续矩形/椭圆/三角形同）提交：与手写笔迹同管道（渲染/橡皮/持久化）
-  // center 仅正圆传入（圆规整圆 / Shift 正圆），其余图形不传
+  // center：直线 = 线段中点标记；圆规整圆 / Shift 正圆 = 圆心标记；其余图形不传
   const commitShapeStroke = useCallback((points: DraftPoint[], center?: DraftPoint) => {
     // 颜色/线宽/线型跟着属性条落进笔迹本身（之后改属性不影响已画的）
     const stroke = makeStroke(points, styleRef.current, { center });
@@ -1742,6 +1765,80 @@ export function DraftWhiteboard({
     applyHistoryState(snap);
     bumpHistory((v) => v + 1);
   }, [gestureBusy, questionId, applyHistoryState]);
+
+  /** 选中元素微移（方向键）：与拖动手势同口径——笔迹先 cloneStroke 再平移（含圆心标记与旋转中心），
+   *  贴图/文本夹在画板内（>=0）。返回是否真有元素发生位移。 */
+  const applyNudge = useCallback((dx: number, dy: number): boolean => {
+    const selS = selectedStrokesRef.current;
+    const selI = selectedImageIdsRef.current;
+    const selT = selectedTextIdsRef.current;
+    if (selS.size === 0 && selI.size === 0 && selT.size === 0) return false;
+    let changed = false;
+    if (selS.size) {
+      const cloneOf = new Map<Stroke, Stroke>();
+      const next = strokesRef.current.map((s) => {
+        if (!selS.has(s)) return s;
+        const c = cloneStroke(s);
+        for (const p of c.points) { p.x += dx; p.y += dy; }
+        if (c.center) { c.center.x += dx; c.center.y += dy; }
+        cloneOf.set(s, c);
+        return c;
+      });
+      if (cloneOf.size) {
+        strokesRef.current = next;
+        selectedStrokesRef.current = new Set(cloneOf.values());
+        const pivotChoice = rotatePivotRef.current;
+        if (pivotChoice?.kind === 'stroke') {
+          const clone = cloneOf.get(pivotChoice.stroke);
+          if (clone) {
+            rotatePivotRef.current = {
+              kind: 'stroke', stroke: clone, x: pivotChoice.x + dx, y: pivotChoice.y + dy,
+            };
+          }
+        }
+        if (persist) setDraft(questionId, strokesRef.current);
+        changed = true;
+      }
+    }
+    if (selI.size) {
+      let moved = false;
+      const next = imagesRef.current.map((im) => {
+        if (!selI.has(im.id)) return im;
+        const x = Math.max(0, Math.round(im.x + dx));
+        const y = Math.max(0, Math.round(im.y + dy));
+        if (x === im.x && y === im.y) return im;
+        moved = true;
+        return { ...im, x, y };
+      });
+      if (moved) {
+        updateImages(() => next);
+        const pivotChoice = rotatePivotRef.current;
+        if (pivotChoice?.kind === 'image' && selI.has(pivotChoice.id)) {
+          rotatePivotRef.current = {
+            kind: 'image', id: pivotChoice.id, x: pivotChoice.x + dx, y: pivotChoice.y + dy,
+          };
+        }
+        changed = true;
+      }
+    }
+    if (selT.size) {
+      let moved = false;
+      const next = textsRef.current.map((t) => {
+        if (!selT.has(t.id)) return t;
+        const x = Math.max(0, Math.round(t.x + dx));
+        const y = Math.max(0, Math.round(t.y + dy));
+        if (x === t.x && y === t.y) return t;
+        moved = true;
+        return { ...t, x, y };
+      });
+      if (moved) {
+        updateTexts(() => next);
+        changed = true;
+      }
+    }
+    if (changed) redraw();
+    return changed;
+  }, [persist, questionId, redraw, updateImages, updateTexts]);
 
   /** 命中检测：笔画优先（canvas 恒绘制在贴图之上，视觉上层先命中），均从末位（最上层）向前找。
    *  笔迹用严格的起手容差（SELECT_HIT_SLOP）——宽判定会把「拖框框选」抢成「抓住这条笔画」。 */
@@ -2314,6 +2411,7 @@ export function DraftWhiteboard({
     pendingCopyRef.current = null;
     pasteGenerationRef.current = 0;
     textPasteGenerationRef.current = 0;
+    nudgeSessionRef.current = null;
     // 历史登记初始态：必须在任何 pushState 之前，否则第一笔会被当成初始态、撤销不到空板
     initHistory(questionId, {
       strokes: strokesRef.current,
@@ -2680,14 +2778,41 @@ export function DraftWhiteboard({
     shapeGestureRef.current = null;
     resetTriangle();
     selectGestureRef.current = null;
+    nudgeSessionRef.current = null;
     setSelection(new Set(), new Set(), new Set());
     pushHistory();
   };
 
-  // 选中工具：Delete/Backspace 删除选中元素（笔画整条 / 贴图整张；焦点在输入框时放行）
+  // 选中工具：Delete/Backspace 删除选中元素；方向键 1px 微移（按住连发只替换当前步快照，撤销一次回到微移前）
   useEffect(() => {
     if (tool !== 'select') return;
     const onKey = (e: KeyboardEvent) => {
+      const arrow = ARROW_NUDGE[e.key];
+      if (arrow) {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (isEditableTarget(e.target)) return;
+        const el = e.target as HTMLElement | null;
+        if (el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return; // 滑杆方向键原生调值
+        const selS = selectedStrokesRef.current;
+        const selI = selectedImageIdsRef.current;
+        const selT = selectedTextIdsRef.current;
+        if (selS.size === 0 && selI.size === 0 && selT.size === 0) return;
+        if (gestureBusy()) return;
+        e.preventDefault();
+        if (!applyNudge(arrow[0], arrow[1])) return;
+        const session = nudgeSessionRef.current;
+        if (e.repeat && session && session.key === e.key && session.questionId === questionId && session.recorded) {
+          amendState(questionId, {
+            strokes: strokesRef.current,
+            images: imagesRef.current,
+            texts: textsRef.current,
+          });
+        } else {
+          pushHistory();
+          nudgeSessionRef.current = { key: e.key, questionId, recorded: true };
+        }
+        return;
+      }
       if (e.key !== 'Delete' && e.key !== 'Backspace') return;
       if (isEditableTarget(e.target)) return;
       const selS = selectedStrokesRef.current;
@@ -2695,6 +2820,7 @@ export function DraftWhiteboard({
       const selT = selectedTextIdsRef.current;
       if (selS.size === 0 && selI.size === 0 && selT.size === 0) return;
       e.preventDefault();
+      nudgeSessionRef.current = null;
       if (selS.size) {
         strokesRef.current = strokesRef.current.filter((s) => !selS.has(s));
         if (persist) setDraft(questionId, strokesRef.current);
@@ -2706,17 +2832,35 @@ export function DraftWhiteboard({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [tool, persist, questionId, updateImages, updateTexts, setSelection, pushHistory]);
+  }, [tool, persist, questionId, updateImages, updateTexts, setSelection, pushHistory, applyNudge, gestureBusy]);
 
-  // 撤销/重做全局快捷键：Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y。
-  // 不绑 Ctrl+R —— 它是浏览器/Electron 的刷新，误触会整页重载、内存草稿全丢。
+  // 工具快捷键：P 手写笔 / A 选中 / L 直线 / T 文本 / E 椭圆 / S 三角形 / R 矩形。
+  // 输入框内不抢按键；带 Ctrl/Cmd/Alt 的组合键不吃（如 Ctrl/Cmd+R 重做）。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const next = TOOL_SHORTCUTS[e.key.toLowerCase()];
+      if (!next) return;
+      e.preventDefault();
+      setTool(next);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  // 撤销/重做全局快捷键：Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y、Ctrl/Cmd+R。
+  // Ctrl/Cmd+R 按用户指定重做：Electron 主进程同时拦截默认菜单刷新并转发为页面 keydown。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;       // 在输入框里要撤销文字
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); return; }
-      if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); doRedo(); }
+      if ((key === 'z' && e.shiftKey) || key === 'y' || (key === 'r' && !e.shiftKey)) {
+        e.preventDefault();
+        doRedo();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -2805,16 +2949,16 @@ export function DraftWhiteboard({
     >
       {/* 工具条（flex-wrap：40% 窄抽屉下按钮多时折行，不溢出） */}
       <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--bg-subtle)]">
-        {toolBtn('pen', '手写笔', <PenIcon />)}
-        {toolBtn('text', '文本（点画布输入 Markdown/LaTeX/HTML/SVG）', <TextIcon />)}
+        {toolBtn('pen', '手写笔（P）', <PenIcon />)}
+        {toolBtn('text', '文本（T）（点画布输入 Markdown/LaTeX/HTML/SVG）', <TextIcon />)}
         {toolBtn('compass', '圆规', <CompassIcon />)}
         {toolBtn('dot', '点（点按放置一个点）', <DotIcon />)}
-        {toolBtn('line', '直线（按住 Shift 吸附 45° 方向）', <LineIcon />)}
-        {toolBtn('rect', '矩形（按住 Shift 画正方形）', <RectIcon />)}
-        {toolBtn('ellipse', '椭圆（按住 Shift 画正圆）', <EllipseIcon />)}
-        {toolBtn('triangle', '三角形（三点成形，顶点可拖拽调整；Shift 等边）', <TriangleIcon />)}
+        {toolBtn('line', '直线（L）（按住 Shift 吸附 45° 方向）', <LineIcon />)}
+        {toolBtn('rect', '矩形（R）（按住 Shift 画正方形）', <RectIcon />)}
+        {toolBtn('ellipse', '椭圆（E）（按住 Shift 画正圆）', <EllipseIcon />)}
+        {toolBtn('triangle', '三角形（S）（三点成形，顶点可拖拽调整；Shift 等边）', <TriangleIcon />)}
         {toolBtn('eraser', '橡皮', <EraserIcon />)}
-        {toolBtn('select', '选中（点选/框选，拖动移动，上方手柄旋转，Delete 删除）', <SelectIcon />)}
+        {toolBtn('select', '选中（A）（点选/框选，拖动移动，上方手柄旋转，Delete 删除，方向键微移）', <SelectIcon />)}
         <div className="flex-1" />
         <button
           onClick={doUndo}
@@ -2828,8 +2972,8 @@ export function DraftWhiteboard({
         <button
           onClick={doRedo}
           disabled={!canRedo(questionId)}
-          title="重做（Ctrl+Shift+Z）"
-          aria-label="重做（Ctrl+Shift+Z）"
+          title="重做（Ctrl+R / Ctrl+Shift+Z）"
+          aria-label="重做（Ctrl+R / Ctrl+Shift+Z）"
           className="w-[38px] h-[38px] rounded-xl border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] flex items-center justify-center text-[var(--text-tertiary)] hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[var(--learn-card-bg)]"
         >
           <RedoIcon />

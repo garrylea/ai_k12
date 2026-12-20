@@ -23,7 +23,7 @@ function dashPattern(size: number): number[] {
  *   曲线天然穿过相邻点中点 = 渲染期低通（抑制手抖高频抖动）；
  * - 输入侧不做 EWMA 前向平滑（之前 streamline 让笔尖滞后），最新采样点直接落笔 →
  *   渲染零跟手延迟。stroke.size 通常为 INK_WIDTH（「点」工具为 DOT_SIZE，单点笔迹取它当直径）。
- * - stroke.center 存在时（正圆）在轮廓之上补一个实心圆心点。
+ * - stroke.center 存在时（正圆圆心 / 线段中点）在轮廓之上补一个实心标记点。
  */
 export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
   const pts = stroke.points;
@@ -54,7 +54,7 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void 
   ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
   ctx.stroke();
   if (stroke.center) {
-    // 正圆圆心标记：实心点（颜色取调用方设的 fillStyle，与笔迹同色）
+    // 中心/中点标记：实心点（颜色取调用方设的 fillStyle，与笔迹同色）
     ctx.beginPath();
     ctx.arc(stroke.center.x, stroke.center.y, CENTER_DOT_R, 0, Math.PI * 2);
     ctx.fill();
