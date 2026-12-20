@@ -324,17 +324,19 @@ describe('ResearchQuestionEditDrawer 静态提示与预览', () => {
     }));
   });
 
-  it('解析里的图不参与拖拽（只有题干图可拖进草稿）', () => {
+  it('解析里的图也能拖进草稿（教研对照解析图标注）', () => {
     renderDrawer(q({ explanation: '读图 ![示意](/uploads/research/a.png) 后作答' }));
     const img = within(screen.getByTestId('preview-explanation')).getByRole('img');
 
     fireEvent.pointerDown(img, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0 });
     fireEvent.pointerMove(img, { pointerId: 1, pointerType: 'mouse', clientX: 40, clientY: 10 });
 
-    expect(beginImageDrag).not.toHaveBeenCalled();
+    expect(beginImageDrag).toHaveBeenCalledWith({
+      src: '/uploads/research/a.png', pointerId: 1, clientX: 40, clientY: 10,
+    });
   });
 
-  it('解析里的内嵌 <svg> 不参与拖拽', () => {
+  it('解析里的内嵌 <svg> 也能拖进草稿（栅格化为 PNG）', async () => {
     renderDrawer(q({
       explanation: '读图 <svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg> 后作答',
     }));
@@ -343,7 +345,9 @@ describe('ResearchQuestionEditDrawer 静态提示与预览', () => {
     fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0 });
     fireEvent.pointerMove(svg, { pointerId: 1, pointerType: 'mouse', clientX: 40, clientY: 10 });
 
-    expect(beginImageDrag).not.toHaveBeenCalled();
+    await waitFor(() => expect(beginImageDrag).toHaveBeenCalledWith({
+      src: 'data:image/png;base64,RASTER-SVG', pointerId: 1, clientX: 40, clientY: 10,
+    }));
   });
 
   it('预览与学生端同一套管线：软换行保留，LaTeX / 原生 HTML / SVG 都渲染', () => {

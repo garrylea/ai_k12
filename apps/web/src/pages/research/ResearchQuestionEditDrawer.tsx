@@ -209,7 +209,8 @@ function toggleAnswer(
 /** 统一 markdown 渲染：/uploads/ 由 markdown.tsx 的 resolveAsset 特判透传。
  *  上传失败占位（spec §6.1「标红失败图」）在预览中染成错误色。
  *  插件与运行态一致（含 remarkBreaks）：学生看到的换行/公式/HTML/SVG 与这里预览相同。
- *  `dragToDraft`：题干预览里的图可拖进右侧草稿（Pointer 事件，鼠标/触屏都能拖，同题面图口径）。 */
+ *  `dragToDraft`：预览里的图片/内嵌 SVG 可拖进右侧草稿（教研要拿解析/思路里的图对照标注；
+ *  Pointer 事件，鼠标/触屏都能拖，同题面图口径）。选项卡片不开启。 */
 function MaterialMarkupHelp({ testId }: { testId: string }) {
   return (
     <div
@@ -400,8 +401,8 @@ function EditField({
       />
       {markdown && (
         <div data-testid={`preview-${fieldKey}`} className="mt-1 rounded-lg border border-gray-100 p-2 text-sm">
-          {/* 只有题干图可拖进草稿（PRD §7.12：答案/解析/思路里的图不提供拖入，避免误拖） */}
-          <MarkdownBlock text={value} dragToDraft={fieldKey === 'content'} />
+          {/* 教研编辑用：题干/私有资料/答案/解析/思路里的图与内嵌 SVG 都可拖进右侧草稿 */}
+          <MarkdownBlock text={value} dragToDraft />
         </div>
       )}
     </div>
@@ -1368,7 +1369,7 @@ export default function ResearchQuestionEditDrawer({
                   <ReactMarkdown
                     remarkPlugins={markdownRemarkPlugins}
                     rehypePlugins={markdownRehypePlugins}
-                    components={markdownComponents}
+                    components={draggableMarkdownComponents}
                   >
                     {preprocessMaterialMarkdown(materialDoc.text)}
                   </ReactMarkdown>
