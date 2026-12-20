@@ -77,6 +77,8 @@ def parse_args(argv=None):
   python src/import_cli.py --answers 题解.md                          # 只导 .md 答案
   python src/import_cli.py --answers "35中 期末月考"                  # 关键词匹配试卷 + 找答案文件
   python src/import_cli.py --answers 题解.md --dry-run                # 只看会改哪些题
+  python src/import_cli.py --file "自建专项题1" --self-built --preview   # 自建专题卷（手写 md）只看切题
+  python src/import_cli.py --file "自建专项题1" --self-built             # 自建专题卷：物化+建卷+入库
         """,
     )
     parser.add_argument("--source", choices=["all", "zgkao", "smartedu"], default="all",
@@ -128,10 +130,10 @@ def parse_args(argv=None):
     parser.add_argument("--questions-only", action="store_true", help="入库只写试卷题（不碰教材卡）")
     parser.add_argument("--cards-only", action="store_true", help="入库只写教材卡（不碰试卷题）")
     parser.add_argument("--self-built", action="store_true",
-                        help="自建专题卷：## 试卷 + ## 参考答案 + 每题 "
-                             "### 答案/思路/解析（解析写入 explanation）；"
-                             "自动跳过 convert（手工 md 无 PDF）与答案回填（答案已在 md 里）。"
-                             "需配合 --file/--files 指定自建卷")
+                        help="自建专题卷：md 放 output/md/<学科>/<学段>/...，格式为 "
+                             "## 试卷 + ## 参考答案 + 每题 ### 答案/思路/解析"
+                             "（解析写入 explanation）；自动跳过 convert（手工 md 无 PDF）"
+                             "与答案回填（答案已在 md 里）。需配合 --file/--files 指定自建卷")
     parser.add_argument("--interval", type=float, default=0.0,
                         help="extract 每次 LLM 调用后 sleep 秒数（默认 0）")
     parser.add_argument("--batch-size", type=int, default=0,
