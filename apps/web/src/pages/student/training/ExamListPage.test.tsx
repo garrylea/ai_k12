@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import ExamListPage from './ExamListPage';
 import {
   createExamSession,
@@ -39,6 +39,16 @@ const getPaperPracticeStatusesMock = vi.mocked(getPaperPracticeStatuses);
 const startPaperPracticeMock = vi.mocked(startPaperPractice);
 const createExamSessionMock = vi.mocked(createExamSession);
 
+const paper = {
+  id: 12,
+  title: '2025 海淀一模',
+  year: 2025,
+  district: '海淀',
+  examType: '一模',
+  gradeBand: null,
+  questionCount: 43,
+};
+
 beforeEach(() => {
   getJudgeModeMock.mockReset();
   getJudgeModeMock.mockResolvedValue({
@@ -72,6 +82,19 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+function renderAtRouter(subjectId: number) {
+  const router = createMemoryRouter(
+    [
+      { path: '/student/training/exam', element: <ExamListPage /> },
+      { path: '/student/training/exam/setup/:paperId', element: <div>准备页占位</div> },
+      { path: '/student/training/exam/run/:sessionId', element: <div>考试页</div> },
+    ],
+    { initialEntries: [`/student/training/exam?subjectId=${subjectId}`] },
+  );
+  render(<RouterProvider router={router} />);
+  return router;
+}
+
 function renderAt(subjectId: number) {
   return render(
     <MemoryRouter initialEntries={[`/student/training/exam?subjectId=${subjectId}`]}>
@@ -102,17 +125,7 @@ describe('ExamListPage 标题读配置', () => {
   });
 });
 
-describe('ExamListPage 分段练习入口', () => {
-  const paper = {
-    id: 12,
-    title: '2025 海淀一模',
-    year: 2025,
-    district: '海淀',
-    examType: '一模',
-    gradeBand: null,
-    questionCount: 43,
-  };
-
+describe('ExamListPage 真题卷入口', () => {
   beforeEach(() => {
     getExamPapersMock.mockResolvedValue([paper]);
     getPaperPracticeStatusesMock.mockResolvedValue({
@@ -126,25 +139,48 @@ describe('ExamListPage 分段练习入口', () => {
     });
   });
 
-  it.each([1, 4])('subjectId=%i 显示进度并可选择每次题量', async (subjectId) => {
+  it('数学/物理点击试卷卡片 → 直接进入试卷准备页，不再打开弹窗', async () => {
     const user = userEvent.setup();
-    renderAt(subjectId);
-    expect(await screen.findByText('分段练习 · 已完成 12/43')).toBeInTheDocument();
-    await user.click(screen.getByText('2025 海淀一模'));
-    await user.click(screen.getByRole('button', { name: '分段练习' }));
-    expect(screen.getByRole('button', { name: '1 题' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '3 题' })).toBeInTheDocument();
+    const router = renderAtRouter(1);
+    await user.click(await screen.findByText('2025 海淀一模'));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/student/training/exam/setup/12');
+      expect(router.state.location.search).toBe('?subjectId=1');
+    });
+    expect(screen.queryByRole('button', { name: '整卷模拟' })).toBeNull();
   });
 
-  it('开始分段练习后进入服务端返回的会话页', async () => {
+  it('物理同样进入试卷准备页', async () => {
     const user = userEvent.setup();
-    renderAt(1);
+    const router = renderAtRouter(4);
     await user.click(await screen.findByText('2025 海淀一模'));
-    await user.click(screen.getByRole('button', { name: '分段练习' }));
-    await user.click(screen.getByRole('button', { name: '2 题' }));
-    await user.click(screen.getByRole('button', { name: '开始分段练习' }));
-    expect(startPaperPracticeMock).toHaveBeenCalledWith(12, 2);
-    expect(await screen.findByText('分段练习页')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/student/training/exam/setup/12');
+      expect(router.state.location.search).toBe('?subjectId=4');
+    });
+  });
+
+  it('数学/物理列表仍显示分段练习进度', async () => {
+    renderAtRouter(1);
+    expect(await screen.findByText('分段练习 · 已完成 12/43')).toBeInTheDocument();
+  });
+
+  it.each([2, 3])('subjectId=%i 非数学/物理点击卡片仍打开时长选择弹窗', async (subjectId) => {
+    const user = userEvent.setup();
+    renderAtRouter(subjectId);
+    await user.click(await screen.findByText('2025 海淀一模'));
+    expect(await screen.findByText('考试时长')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '分段练习' })).toBeNull();
+    expect(screen.getByRole('button', { name: '开始考试' })).toBeInTheDocument();
+  });
+
+  it('语文不显示分段练习入口，保留整卷时长档', async () => {
+    const user = userEvent.setup();
+    renderAtRouter(2);
+    await user.click(await screen.findByText('2025 海淀一模'));
+    expect(screen.queryByRole('button', { name: '分段练习' })).toBeNull();
+    expect(screen.getByText('考试时长')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /90 分钟/ })).toBeInTheDocument();
   });
 
   it('needsConsent=true：整卷模拟等学生做出选择后才创建考试会话', async () => {
@@ -156,11 +192,10 @@ describe('ExamListPage 分段练习入口', () => {
       mode: 'cloud',
     });
     const user = userEvent.setup();
-    renderAt(1);
+    renderAtRouter(3);
 
     await user.click(await screen.findByText('2025 海淀一模'));
-    await user.click(await screen.findByRole('button', { name: '整卷模拟' }));
-    await user.click(screen.getByRole('button', { name: '开始考试' }));
+    await user.click(await screen.findByRole('button', { name: '开始考试' }));
 
     // 弹窗等待期间不得创建会话（全局 host 未挂载，直接驱动 store 完成选择）
     expect(createExamSessionMock).not.toHaveBeenCalled();
@@ -170,13 +205,5 @@ describe('ExamListPage 分段练习入口', () => {
 
     // 选择「不允许」后按会话带到考试会话创建请求
     await waitFor(() => expect(createExamSessionMock).toHaveBeenCalledWith(12, 90, 'denied'));
-  });
-
-  it('语文不显示分段练习入口', async () => {
-    const user = userEvent.setup();
-    renderAt(2);
-    await user.click(await screen.findByText('2025 海淀一模'));
-    expect(screen.queryByRole('button', { name: '分段练习' })).toBeNull();
-    expect(screen.getByText('考试时长')).toBeInTheDocument();
   });
 });

@@ -215,6 +215,14 @@ export default function ExamListPage() {
     }
   };
 
+  const openPaper = (paper: ExamPaper) => {
+    if (supportsPaperPractice) {
+      navigate(`/student/training/exam/setup/${paper.id}?subjectId=${subjectId}`);
+      return;
+    }
+    void openDurationModal(paper);
+  };
+
   const closeDurationModal = () => {
     setSelectedPaper(null);
     setStartError(null);
@@ -355,7 +363,7 @@ export default function ExamListPage() {
                   <Card
                     key={paper.id}
                     className="cursor-pointer hover:shadow-[var(--shadow-elevated)] bg-[var(--learn-card-bg)] border border-[var(--learn-card-border)]"
-                    onClick={() => void openDurationModal(paper)}
+                    onClick={() => openPaper(paper)}
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0 space-y-2">

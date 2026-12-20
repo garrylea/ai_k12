@@ -2732,15 +2732,22 @@ export interface ExamQuestion {
   materialUrl: string | null;
   /** 材料位置：'before'=题干上方；null=题干下方 */
   materialPosition?: string | null;
+  /** 是否有标准答案（仅试卷详情下发；false = 不计分） */
+  hasAnswer?: boolean;
 }
 
 /** 试卷详情：题目元数据 + 推荐时长（不含 answer/explanation，防答案泄露）。 */
 export interface ExamPaperDetail {
   id: number;
   title: string;
+  /** 试卷真实学科；旧响应缺失时前端回退 query subjectId。 */
+  subjectId?: number;
   durationMinutes: number;
   questions: ExamQuestion[];
 }
+
+/** 考试范围：整卷 / 选题。 */
+export type ExamScope = 'full' | 'selected';
 
 /**
  * 会话信息（create 与 getSession 响应共享 deadlineAt）：
@@ -2750,6 +2757,10 @@ export interface ExamPaperDetail {
  */
 export interface ExamSessionInfo {
   sessionId: number;
+  /** 试卷 id / 范围（选题会话）；旧响应可能缺失。 */
+  paperId?: number;
+  scope?: ExamScope;
+  questionNos?: number[];
   /** 试卷标题（exam_papers.title）；打印页眉展示试卷来源用。 */
   paperTitle?: string;
   status?: 'in_progress' | 'submitted';
@@ -2762,6 +2773,10 @@ export interface ExamSessionInfo {
 
 /** 交卷/收卷汇总（submit 响应；getResults 内嵌同构字段）。accuracy 为百分比一位小数。 */
 export interface ExamSummary {
+  /** 试卷 id / 范围（选题会话）；旧响应可能缺失。 */
+  paperId?: number;
+  scope?: ExamScope;
+  questionNos?: number[];
   correctCount: number;
   totalCount: number;
   accuracy: number;
@@ -2835,14 +2850,38 @@ export function getExamPaperDetail(id: number): Promise<ExamPaperDetail> {
   return fetchApi<ExamPaperDetail>(`/exams/papers/${id}`);
 }
 
+export interface InProgressExamSession {
+  sessionId: number;
+  paperId: number;
+  scope: ExamScope;
+  questionNos?: number[];
+  durationMinutes: number;
+  deadlineAt: string;
+  remainingSeconds: number;
+  questionCount: number;
+}
+
+export function getInProgressExamSessions(
+  paperId: number,
+): Promise<{ items: InProgressExamSession[] }> {
+  const qs = new URLSearchParams({ paperId: String(paperId) });
+  return fetchApi<{ items: InProgressExamSession[] }>(`/exams/sessions/in-progress?${qs.toString()}`);
+}
+
 export function createExamSession(
   paperId: number,
   durationMinutes: number,
   judgeConsent?: JudgeConsentChoice,
+  questionNos?: number[],
 ): Promise<ExamSessionInfo> {
   return fetchApi<ExamSessionInfo>('/exams/sessions', {
     method: 'POST',
-    body: JSON.stringify({ paperId, durationMinutes, judgeConsent }),
+    body: JSON.stringify({
+      paperId,
+      durationMinutes,
+      judgeConsent,
+      ...(questionNos ? { questionNos } : {}),
+    }),
   });
 }
 
@@ -4604,6 +4643,8 @@ export type PracticeHistorySource = 'exam' | 'special' | 'paper_practice';
 
 export interface PracticeHistoryItem {
   source: PracticeHistorySource;
+  /** source='exam' 时区分整卷与选题测试。 */
+  examScope?: ExamScope;
   sessionId: number;
   subjectId: number;
   title: string | null;
