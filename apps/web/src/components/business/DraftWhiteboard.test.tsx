@@ -197,11 +197,11 @@ describe('草稿白板：键盘微移与工具快捷键', () => {
     expect(canvas).toBeTruthy();
   });
 
-  it('B/A/L/T/C/E/S/R 切换对应工具，输入框内不抢按键', () => {
+  it('B/A/X/T/C/E/S/R/D 切换对应工具，输入框内不抢按键', () => {
     const { container } = setup();
     expect(toolPressed(container, '手写笔')).toBe(true);
 
-    press('l');
+    press('x');
     expect(toolPressed(container, '直线')).toBe(true);
     press('r');
     expect(toolPressed(container, '矩形')).toBe(true);
@@ -209,6 +209,8 @@ describe('草稿白板：键盘微移与工具快捷键', () => {
     expect(toolPressed(container, '椭圆')).toBe(true);
     press('e');
     expect(toolPressed(container, '橡皮')).toBe(true);
+    press('d');
+    expect(toolPressed(container, '点（')).toBe(true);
     press('s');
     expect(toolPressed(container, '三角形')).toBe(true);
     press('t');

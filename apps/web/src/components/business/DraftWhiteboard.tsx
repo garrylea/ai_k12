@@ -35,12 +35,13 @@ type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 
 const TOOL_SHORTCUTS: Readonly<Record<string, Tool>> = {
   b: 'pen',
   a: 'select',
-  l: 'line',
+  x: 'line',
   t: 'text',
   c: 'ellipse',
   e: 'eraser',
   s: 'triangle',
   r: 'rect',
+  d: 'dot',
 };
 
 /** 方向键微移选区的 1px 位移 */
@@ -2835,7 +2836,7 @@ export function DraftWhiteboard({
     return () => document.removeEventListener('keydown', onKey);
   }, [tool, persist, questionId, updateImages, updateTexts, setSelection, pushHistory, applyNudge, gestureBusy]);
 
-  // 工具快捷键：B 手写笔 / A 选中 / L 直线 / T 文本 / C 椭圆 / E 橡皮 / S 三角形 / R 矩形。
+  // 工具快捷键：B 手写笔 / A 选中 / X 直线 / T 文本 / C 椭圆 / E 橡皮 / S 三角形 / R 矩形 / D 点。
   // 输入框内不抢按键；带 Ctrl/Cmd/Alt 的组合键不吃（如 Ctrl/Cmd+R 重做）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2953,8 +2954,8 @@ export function DraftWhiteboard({
         {toolBtn('pen', '手写笔（B）', <PenIcon />)}
         {toolBtn('text', '文本（T）（点画布输入 Markdown/LaTeX/HTML/SVG）', <TextIcon />)}
         {toolBtn('compass', '圆规', <CompassIcon />)}
-        {toolBtn('dot', '点（点按放置一个点）', <DotIcon />)}
-        {toolBtn('line', '直线（L）（按住 Shift 吸附 45° 方向）', <LineIcon />)}
+        {toolBtn('dot', '点（D）（点按放置一个点）', <DotIcon />)}
+        {toolBtn('line', '直线（X）（按住 Shift 吸附 45° 方向）', <LineIcon />)}
         {toolBtn('rect', '矩形（R）（按住 Shift 画正方形）', <RectIcon />)}
         {toolBtn('ellipse', '椭圆（C）（按住 Shift 画正圆）', <EllipseIcon />)}
         {toolBtn('triangle', '三角形（S）（三点成形，顶点可拖拽调整；Shift 等边）', <TriangleIcon />)}
