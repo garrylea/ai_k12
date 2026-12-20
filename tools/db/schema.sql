@@ -487,6 +487,8 @@ CREATE TABLE IF NOT EXISTS exam_sessions (
   student_id BIGINT NOT NULL,
   paper_id BIGINT NOT NULL,
   subject_id BIGINT NOT NULL,
+  scope_key VARCHAR(512) NOT NULL DEFAULT 'full' COMMENT 'full=整卷模拟；selected:<排序题号逗号拼接>=选题测试',
+  question_ids JSON DEFAULT NULL COMMENT '选题测试展开后的题目ID数组（排序去重）；NULL=整卷',
   judge_consent VARCHAR(10) DEFAULT NULL COMMENT 'allowed|denied；本次考试云端判题选择；NULL=未选择',
   status VARCHAR(20) NOT NULL DEFAULT 'in_progress',
   duration_minutes SMALLINT NOT NULL,
@@ -496,6 +498,7 @@ CREATE TABLE IF NOT EXISTS exam_sessions (
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY idx_es_student_status (student_id, status),
+  KEY idx_es_student_paper_scope (student_id, paper_id, status, scope_key),
   CONSTRAINT fk_es_paper FOREIGN KEY (paper_id) REFERENCES exam_papers (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
