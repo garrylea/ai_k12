@@ -7,6 +7,7 @@ import type { ExamQuestion } from '@/services/api';
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const QUESTIONS: ExamQuestion[] = [
@@ -70,12 +71,35 @@ describe('ExamQuestionPicker', () => {
     expect(pop.querySelector('img')).toBeTruthy();
   });
 
-  it('浮层展示选项并使用 Markdown 渲染', () => {
+  it('浮层展示选项并使用 Markdown/KaTeX 渲染', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: '查看第13题完整题干' }));
     const pop = screen.getByTestId('question-full-popover');
     expect(pop).toHaveTextContent('A.');
     expect(pop).toHaveTextContent('无答案题');
+    expect(pop.querySelector('.katex')).toBeTruthy();
+    expect(pop.textContent).not.toContain('$x=1$');
+  });
+
+  it('滚动时临时浮层关闭、固定浮层保持并重新定位；浮层内滚动不关闭', () => {
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: '查看第12题完整题干' });
+    fireEvent.mouseEnter(trigger);
+    const pop = screen.getByTestId('question-full-popover');
+    fireEvent.scroll(pop);
+    expect(screen.getByTestId('question-full-popover')).toBeTruthy();
+    fireEvent.scroll(window);
+    expect(screen.queryByTestId('question-full-popover')).toBeNull();
+
+    fireEvent.click(trigger); // pin
+    expect(screen.getByTestId('question-full-popover').style.top).toBe('8px');
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+      top: 100, bottom: 140, left: 20, right: 400, width: 380, height: 40, x: 20, y: 100,
+      toJSON: () => ({}),
+    } as DOMRect);
+    fireEvent.scroll(window);
+    const pinnedPop = screen.getByTestId('question-full-popover');
+    expect(pinnedPop.style.top).toBe('148px');
   });
 
   it('鼠标悬停打开、移入浮层保持；悬停中点击 pin 后移出不关闭，再点关闭', () => {

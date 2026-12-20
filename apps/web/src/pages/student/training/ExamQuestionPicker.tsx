@@ -80,9 +80,10 @@ function splitGroupMaterials(rows: ExamQuestion[]): { before: MaterialEntry[]; a
         before.push({ key, url, text: null });
       }
     }
-    const text = q.materialText?.trim() ? q.materialText : null;
+    const trimmedText = q.materialText?.trim() ?? '';
+    const text = trimmedText ? q.materialText : null;
     if (text) {
-      const key = `text:${text}`;
+      const key = `text:${trimmedText}`;
       if (!seen.has(key)) {
         seen.add(key);
         const entry = { key, url: null, text };
@@ -206,13 +207,24 @@ export function ExamQuestionPicker({
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPopover(null); };
     const onResize = () => computePos(popover.questionNo);
+    const onScroll = (e: Event) => {
+      const target = e.target instanceof Node ? e.target : null;
+      if (target && panelRef.current?.contains(target)) return;
+      if (popover.pinned) computePos(popover.questionNo);
+      else {
+        clearTimer();
+        setPopover(null);
+      }
+    };
     document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('pointerdown', onDown);
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [popover]);
 
