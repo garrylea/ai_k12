@@ -79,10 +79,43 @@ describe('ExamSessionsRepository.create', () => {
 
     const [sql, params] = pool.execute.mock.calls[0];
     expect(sql).toContain('judge_consent');
-    expect(params).toEqual([7, 5, 1, 'allowed', 30, deadlineAt]);
+    expect(params).toEqual([7, 5, 1, 'allowed', 30, deadlineAt, 'full', null]);
 
     await repo.create({ studentId: 7, paperId: 5, subjectId: 1, durationMinutes: 30, deadlineAt });
-    expect(pool.execute.mock.calls[1][1]).toEqual([7, 5, 1, null, 30, deadlineAt]);
+    expect(pool.execute.mock.calls[1][1]).toEqual([7, 5, 1, null, 30, deadlineAt, 'full', null]);
+  });
+});
+
+describe('ExamSessionsRepository — scope 字段', () => {
+  it('create 写入 scope_key 与 question_ids JSON；缺省落入 full/null', async () => {
+    const pool = mockPool([{ affectedRows: 1, insertId: 9 }]);
+    const repo = new ExamSessionsRepository(pool as any);
+    await repo.create({
+      studentId: 7, paperId: 5, subjectId: 1, durationMinutes: 15,
+      deadlineAt: new Date('2026-12-20T10:00:00Z'), scopeKey: 'selected:12,26', questionIds: [10, 11],
+    });
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('scope_key, question_ids');
+    expect(params.slice(6)).toEqual(['selected:12,26', '[10,11]']);
+  });
+
+  it('findInProgressByStudentPaper 按 scope_key 隔离', async () => {
+    const pool = mockPool([]);
+    const repo = new ExamSessionsRepository(pool as any);
+    await repo.findInProgressByStudentPaper(7, 5, 'selected:12');
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('scope_key = ?');
+    expect(params).toEqual([7, 5, 'selected:12']);
+  });
+
+  it('countActiveSelectedSessions 只数未过期选题会话', async () => {
+    const pool = mockPool([{ cnt: 2 }]);
+    const repo = new ExamSessionsRepository(pool as any);
+    await expect(repo.countActiveSelectedSessions(7, 5)).resolves.toBe(2);
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain("scope_key LIKE 'selected:%'");
+    expect(sql).toContain('deadline_at > NOW(3)');
+    expect(params).toEqual([7, 5]);
   });
 });
 

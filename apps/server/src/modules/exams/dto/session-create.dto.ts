@@ -6,6 +6,7 @@
  */
 
 import type { PointsAwardDto } from '../../points/dto/points.dto.js';
+import type { ExamScope } from '../../../common/exam-scope.util.js';
 
 /** POST /api/exams/sessions 请求体。 */
 export interface SessionCreateDto {
@@ -14,6 +15,8 @@ export interface SessionCreateDto {
   /** 本次考试的云端判题同意（会话级，存入 exam_sessions.judge_consent）：
    *  本地离线时只有 allowed 才走云端；缺省/denied 一律自评。 */
   judgeConsent?: 'allowed' | 'denied';
+  /** 选题测试：原卷题号数组；不传或 null = 整卷模拟。 */
+  questionNos?: number[] | null;
 }
 
 /** POST /api/exams/sessions/:id/answers 请求体。 */
@@ -44,6 +47,9 @@ export interface SessionQuestionDto {
  *  （前端据此直接踢结果页）；新建/正常续考缺省（前端视为 in_progress）。 */
 export interface SessionCreatedDto {
   sessionId: number;
+  paperId: number;
+  scope: ExamScope;
+  questionNos?: number[];
   /** 试卷标题（exam_papers.title）；打印页眉展示试卷来源用。 */
   paperTitle: string;
   status?: 'in_progress' | 'submitted';
@@ -55,6 +61,9 @@ export interface SessionCreatedDto {
 /** GET /api/exams/sessions/:id 响应（answered 只含 answerText，不泄露对错）。 */
 export interface SessionStateDto {
   sessionId: number;
+  paperId: number;
+  scope: ExamScope;
+  questionNos?: number[];
   /** 试卷标题（exam_papers.title）；打印页眉展示试卷来源用。 */
   paperTitle: string;
   status: 'in_progress' | 'submitted';
@@ -68,6 +77,9 @@ export interface SessionStateDto {
 /** 交卷/收卷汇总（submit 响应；getResults 内嵌同构字段）。
  *  `points` 为 Task 9 交卷发分结果（`math_paper`）；发分故障时为 undefined（JSON 里无该字段）。 */
 export interface ExamSummaryDto {
+  paperId: number;
+  scope: ExamScope;
+  questionNos?: number[];
   correctCount: number;
   totalCount: number;
   accuracy: number; // 百分比，一位小数（如 33.3）；分母只算客观题
@@ -117,4 +129,16 @@ export interface ExamResultItemDto {
  *  故本响应运行时不填 `points`（此处继承来的可选字段是类型层面的已知不精确）。 */
 export interface ExamResultsDto extends ExamSummaryDto {
   items: ExamResultItemDto[];
+}
+
+/** GET /api/exams/sessions/in-progress 条目。 */
+export interface InProgressExamSessionDto {
+  sessionId: number;
+  paperId: number;
+  scope: ExamScope;
+  questionNos?: number[];
+  durationMinutes: number;
+  deadlineAt: Date;
+  remainingSeconds: number;
+  questionCount: number;
 }

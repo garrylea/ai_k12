@@ -13,6 +13,7 @@ const mk = (overrides: any = {}) => ({
     updateJudgeConsent: vi.fn().mockResolvedValue(undefined),
     findById: vi.fn().mockResolvedValue(null),
     findInProgressByStudentPaper: vi.fn().mockResolvedValue(null),
+    countActiveSelectedSessions: vi.fn().mockResolvedValue(0),
     markSubmitted: vi.fn().mockResolvedValue(undefined),
     upsertAnswer: vi.fn().mockResolvedValue(undefined),
     findAnswersBySession: vi.fn().mockResolvedValue([]),
@@ -78,6 +79,8 @@ const sessionRow = (o: any = {}) => ({
   submitted_at: null,
   created_at: new Date(Date.now() - 60000),
   updated_at: new Date(Date.now() - 60000),
+  scope_key: 'full',
+  question_ids: null,
   ...o,
 });
 /** papersRepo mock：试卷存在 + 题单 3 题。 */
@@ -174,7 +177,7 @@ describe('ExamsService.getPaperDetail', () => {
     expect(r.id).toBe(1);
     expect(r.title).toBe('2025 年期末卷');
     expect(r.questions).toHaveLength(3);
-    expect(r.questions[0]).toEqual({ questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, materialPosition: null });
+    expect(r.questions[0]).toEqual({ questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, materialPosition: null, hasAnswer: true });
     expect(r.questions[2].options).toBeNull();
   });
 
@@ -219,7 +222,7 @@ describe('ExamsService.getPaperDetail', () => {
     });
     const r = await mkSvc(deps).getPaperDetail(1);
     const q = r.questions[0];
-    expect(Object.keys(q).sort()).toEqual(['materialPosition', 'materialText', 'materialUrl', 'options', 'questionId', 'questionNo', 'subNo', 'text', 'type']);
+    expect(Object.keys(q).sort()).toEqual(['hasAnswer', 'materialPosition', 'materialText', 'materialUrl', 'options', 'questionId', 'questionNo', 'subNo', 'text', 'type']);
     expect(JSON.stringify(r)).not.toContain('answer');
     expect(JSON.stringify(r)).not.toContain('explanation');
   });
@@ -258,7 +261,7 @@ describe('ExamsService.createSession', () => {
   it('无 in_progress 会话 -> 新建：deadline = now + duration，返回题单 + remainingSeconds', async () => {
     const deps = mk({ examPapersRepo: papersRepoWithPaper() });
     const r = await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 30 });
-    expect(deps.examSessionsRepo.findInProgressByStudentPaper).toHaveBeenCalledWith(1, 5);
+    expect(deps.examSessionsRepo.findInProgressByStudentPaper).toHaveBeenCalledWith(1, 5, 'full');
     expect(deps.examSessionsRepo.create).toHaveBeenCalledTimes(1);
     const arg = deps.examSessionsRepo.create.mock.calls[0][0];
     expect(arg).toMatchObject({ studentId: 1, paperId: 5, subjectId: 1, durationMinutes: 30, judgeConsent: null });
@@ -365,6 +368,79 @@ describe('ExamsService.createSession', () => {
       await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 30 });
       expect(deps.examSessionsRepo.updateJudgeConsent).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('ExamsService.createSession — 选题测试', () => {
+  const twoGroupQuestions = [
+    ...paperQuestions,
+    { questionId: 13, questionNo: 2, subNo: 1, text: '第 2 题第(1)问', type: 'choice', options: null, hasAnswer: 1 },
+  ];
+  const mkSelected = (overrides: any = {}) => mk({
+    examPapersRepo: papersRepoWith(twoGroupQuestions),
+    ...overrides,
+  });
+
+  it('传 questionNos：展开同题号全部小问、返回 scope/questionNos/paperId、落 scope_key 与 question_ids', async () => {
+    const deps = mkSelected();
+    const r = await mkSvc(deps).createSession(1, {
+      paperId: 5, durationMinutes: 15, questionNos: [2],
+    });
+    expect(r).toMatchObject({ scope: 'selected', questionNos: [2], paperId: 5 });
+    expect(r.questions.map((q) => q.questionId)).toEqual([11, 13]);
+    expect(deps.examSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      scopeKey: 'selected:2', questionIds: [11, 13], durationMinutes: 15,
+    }));
+    expect(deps.examSessionsRepo.findInProgressByStudentPaper).toHaveBeenCalledWith(1, 5, 'selected:2');
+  });
+
+  it('选题时长边界：5/180 通过，4/181/小数 400', async () => {
+    for (const durationMinutes of [5, 180]) {
+      await expect(mkSvc(mkSelected()).createSession(1, { paperId: 5, durationMinutes, questionNos: [1] }))
+        .resolves.toMatchObject({ scope: 'selected' });
+    }
+    for (const durationMinutes of [4, 181, 15.5]) {
+      await expect(mkSvc(mkSelected()).createSession(1, { paperId: 5, durationMinutes, questionNos: [1] }))
+        .rejects.toMatchObject({ status: 400 });
+    }
+  });
+
+  it('questionNos 空数组/含其他卷题号 → 400 且不建会话', async () => {
+    for (const questionNos of [[], [99], [0]]) {
+      const deps = mkSelected();
+      await expect(mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos }))
+        .rejects.toMatchObject({ status: 400 });
+      expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it('并行上限：无既有同范围会话且已有 3 场 → 409 code 4104', async () => {
+    const deps = mkSelected({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        countActiveSelectedSessions: vi.fn().mockResolvedValue(3),
+      },
+    });
+    await expect(mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] }))
+      .rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 4104 }) });
+  });
+
+  it('同范围续考不占名额、不重置 deadline', async () => {
+    const deadlineAt = new Date(Date.now() + 300000);
+    const existing = sessionRow({ scope_key: 'selected:1', question_ids: '[10]', deadline_at: deadlineAt });
+    const deps = mkSelected({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findInProgressByStudentPaper: vi.fn().mockResolvedValue(existing),
+        countActiveSelectedSessions: vi.fn().mockResolvedValue(3),
+      },
+    });
+    const r = await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] });
+    expect(r.sessionId).toBe(77);
+    expect(r.deadlineAt).toBe(deadlineAt);
+    expect(r.scope).toBe('selected');
+    expect(deps.examSessionsRepo.countActiveSelectedSessions).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
   });
 });
 
@@ -819,6 +895,7 @@ describe('ExamsService.submit', () => {
     expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(77);
     // 汇总只算客观题：1/2 = 50，主观 1 题单列
     expect(r).toEqual({
+      paperId: 5, scope: 'full',
       correctCount: 1, totalCount: 3, accuracy: 50, objectiveCount: 2,
       subjectiveCount: 1, partialCount: 0, unscoredCount: 0,
     });
@@ -914,6 +991,7 @@ describe('ExamsService.submit', () => {
       sessionId: 77, questionId: 12, isCorrect: null, method: 'self_assess',
     }));
     expect(r).toEqual({
+      paperId: 5, scope: 'full',
       correctCount: 0, totalCount: 3, accuracy: 0, objectiveCount: 0,
       subjectiveCount: 1, partialCount: 0, unscoredCount: 0,
     });
@@ -938,6 +1016,7 @@ describe('ExamsService.submit', () => {
     // q10 客观未答 + q11 failed -> 各入一次错题本；q12 主观走 self_assess 不入（共 2 次）
     expect(deps.mainErrorRepo.create).toHaveBeenCalledTimes(2);
     expect(r).toEqual({
+      paperId: 5, scope: 'full',
       correctCount: 0, totalCount: 3, accuracy: 0, objectiveCount: 0,
       subjectiveCount: 1, partialCount: 0, unscoredCount: 0,
     });
@@ -960,6 +1039,7 @@ describe('ExamsService.submit', () => {
     // q12（proof）属主观题型，模型/历史判过的对错不计入客观题统计：
     // 客观题只剩 q10 对 + q11 错 -> 1/2 = 50
     expect(r).toEqual({
+      paperId: 5, scope: 'full',
       correctCount: 1, totalCount: 3, accuracy: 50, objectiveCount: 2,
       subjectiveCount: 0, partialCount: 0, unscoredCount: 0,
     });
@@ -1005,6 +1085,7 @@ describe('ExamsService.submit', () => {
     expect(deps.mainErrorRepo.create).toHaveBeenCalledWith(expect.objectContaining({ question_id: 10 }));
     // 模型判过的主观题（q12）不计入客观题统计
     expect(r).toEqual({
+      paperId: 5, scope: 'full',
       correctCount: 0, totalCount: 3, accuracy: 0, objectiveCount: 0,
       subjectiveCount: 0, partialCount: 0, unscoredCount: 0,
     });
@@ -1502,6 +1583,7 @@ describe('ExamsService.finalizeSession 无答案题（no_standard_answer）', ()
     expect(deps.mainErrorRepo.create).not.toHaveBeenCalled();
     // 分母 35（=38-3）；3 道空答案题 is_correct=NULL 但不得混进 subjectiveCount
     expect(summary).toEqual({
+      paperId: 5, scope: 'full',
       correctCount: 35, totalCount: 35, accuracy: 100, objectiveCount: 35,
       subjectiveCount: 0, partialCount: 0, unscoredCount: 3,
     });

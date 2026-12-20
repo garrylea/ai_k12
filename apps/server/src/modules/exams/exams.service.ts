@@ -1,5 +1,6 @@
-import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, InternalServerErrorException, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ExamPapersRepository } from '../../database/repositories/exam-papers.repo.js';
+import type { PaperQuestionRow } from '../../database/repositories/exam-papers.repo.js';
 // 注意：repo 类必须是值导入（非 import type）——NestJS DI 依赖
 // emitDecoratorMetadata 的设计时类型，type-only import 运行时被擦除会导致
 // 构造参数元数据退化为 Object、注入解析失败（ExamsModule 启动报错）。
@@ -17,6 +18,15 @@ import { parseOptions } from '../../common/utils/parse-options.util.js';
 import { asJudgeConsent, parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 import { paperTaskCode, materialPositionFor } from '../../common/subject-config.js';
 import { SUBJECTIVE_QUESTION_TYPES } from '../../common/question-types.js';
+import {
+  FULL_SCOPE_KEY,
+  InvalidExamScopeError,
+  examScopeOf,
+  parseScopeQuestionNos,
+  parseSessionQuestionIdList,
+  selectedScopeKey,
+  type ExamScope,
+} from '../../common/exam-scope.util.js';
 import type { ExamSessionRow, ExamAnswerRow } from '../../database/repositories/exam-sessions.repo.js';
 import type { ExamPaperDto, PaperDetailDto, PaperQueryDto } from './dto/paper-query.dto.js';
 import type {
@@ -97,8 +107,12 @@ export class ExamsService {
     return {
       id: paper.id,
       title: paper.title,
+      subjectId: Number(paper.subject_id),
       durationMinutes: computeRecommendedDuration(questions),
-      questions: questions.map((q) => this.toSessionQuestion(q)),
+      questions: questions.map((q) => ({
+        ...this.toSessionQuestion(q),
+        hasAnswer: Number(q.hasAnswer) !== 0,
+      })),
     };
   }
 
@@ -108,65 +122,124 @@ export class ExamsService {
 
   /** 开考/续考：同卷已有 in_progress 会话直接返回（不重置时长），否则新建。 */
   async createSession(studentId: number, dto: SessionCreateDto): Promise<SessionCreatedDto> {
-    const duration = dto.durationMinutes;
-    if (!Number.isInteger(duration) || duration < MIN_DURATION || duration > MAX_DURATION) {
-      throw new BadRequestException(`durationMinutes 仅允许 ${MIN_DURATION}-${MAX_DURATION} 的整数`);
-    }
-    // 会话级云端判题同意：非法值 400，缺省 NULL。后续本场考试的判题都读这个值。
-    const judgeConsent = parseJudgeConsent(dto.judgeConsent);
     const paper = await this.examPapersRepo.findById(dto.paperId);
-    if (!paper) {
-      throw new NotFoundException(`试卷不存在：${dto.paperId}`);
+    if (!paper) throw new NotFoundException(`试卷不存在：${dto.paperId}`);
+    const judgeConsent = parseJudgeConsent(dto.judgeConsent);
+    const hasSelected = dto.questionNos !== undefined && dto.questionNos !== null;
+
+    if (!hasSelected) {
+      const duration = dto.durationMinutes;
+      if (!Number.isInteger(duration) || duration < MIN_DURATION || duration > MAX_DURATION) {
+        throw new BadRequestException(`durationMinutes 仅允许 ${MIN_DURATION}-${MAX_DURATION} 的整数`);
+      }
+      const existing = await this.examSessionsRepo.findInProgressByStudentPaper(
+        studentId, dto.paperId, FULL_SCOPE_KEY,
+      );
+      if (existing) {
+        // 续考同样采用**本次**选择：前端每次开考都会带 judgeConsent，
+        // 不更新会沿用上一次（甚至迁移前的 NULL），导致 allowed/denied 互相错位。
+        if (judgeConsent) {
+          await this.examSessionsRepo.updateJudgeConsent(existing.id, judgeConsent);
+          existing.judge_consent = judgeConsent;
+        }
+        if (this.isExpired(existing)) {
+          // 命中的 in_progress 会话已超时：先自动收卷（与 getSession 同语义）再返回
+          // status='submitted'（前端 ExamRunPage 据此直接踢结果页），不新建会话
+          await this.finalizeSession(existing);
+          return {
+            sessionId: existing.id, paperId: existing.paper_id, scope: 'full',
+            paperTitle: paper.title, status: 'submitted',
+            deadlineAt: existing.deadline_at, remainingSeconds: 0,
+            questions: (await this.loadSessionQuestions(existing)).map((q) => this.toSessionQuestion(q)),
+          };
+        }
+        return {
+          sessionId: existing.id, paperId: existing.paper_id, scope: 'full',
+          paperTitle: paper.title, deadlineAt: existing.deadline_at,
+          remainingSeconds: this.remainingSeconds(existing),
+          questions: (await this.loadSessionQuestions(existing)).map((q) => this.toSessionQuestion(q)),
+        };
+      }
+      const deadlineAt = new Date(Date.now() + duration * 60000);
+      const sessionId = await this.examSessionsRepo.create({
+        studentId, paperId: dto.paperId, subjectId: paper.subject_id!,
+        durationMinutes: duration, deadlineAt, judgeConsent: judgeConsent ?? null,
+        scopeKey: FULL_SCOPE_KEY, questionIds: null,
+      });
+      const created = sessionRowStub(sessionId, dto.paperId, paper.subject_id!, FULL_SCOPE_KEY, null);
+      return {
+        sessionId, paperId: dto.paperId, scope: 'full', paperTitle: paper.title,
+        deadlineAt, remainingSeconds: this.remainingSeconds({ deadline_at: deadlineAt }),
+        questions: (await this.loadSessionQuestions(created)).map((q) => this.toSessionQuestion(q)),
+      };
     }
 
-    const existing = await this.examSessionsRepo.findInProgressByStudentPaper(studentId, dto.paperId);
+    const rawNos = dto.questionNos!;
+    if (!Array.isArray(rawNos) || rawNos.length === 0
+      || rawNos.some((n) => !Number.isInteger(n) || n <= 0)) {
+      throw new BadRequestException('questionNos 须为非空正整数数组');
+    }
+    const duration = dto.durationMinutes;
+    if (!Number.isInteger(duration) || duration < 5 || duration > 180) {
+      throw new BadRequestException('选题测试时长仅允许 5–180 分钟');
+    }
+    const questionNos = [...new Set(rawNos)].sort((a, b) => a - b);
+    const scopeKey = selectedScopeKey(questionNos);
+    if (scopeKey.length > 512) throw new BadRequestException('选题数量过多');
 
+    const allQuestions = await this.examPapersRepo.findQuestionsByPaperId(dto.paperId);
+    const noSet = new Set(questionNos);
+    const availableNos = new Set(allQuestions.map((q) => Number(q.questionNo)));
+    if (questionNos.some((n) => !availableNos.has(n))) {
+      throw new BadRequestException('题目不在该试卷题单中');
+    }
+    const selectedQuestions = allQuestions.filter((q) => noSet.has(Number(q.questionNo)));
+    const questionIds = [...new Set(selectedQuestions.map((q) => Number(q.questionId)))].sort((a, b) => a - b);
+    if (questionIds.length === 0) throw new BadRequestException('题目不在该试卷题单中');
+
+    const existing = await this.examSessionsRepo.findInProgressByStudentPaper(
+      studentId, dto.paperId, scopeKey,
+    );
     if (existing) {
-      // 续考同样采用**本次**选择：前端每次开考都会带 judgeConsent，
-      // 不更新会沿用上一次（甚至迁移前的 NULL），导致 allowed/denied 互相错位。
       if (judgeConsent) {
         await this.examSessionsRepo.updateJudgeConsent(existing.id, judgeConsent);
-        // 同步内存行：同一请求后续的 finalizeSession（超时自动收卷）要读到新值。
         existing.judge_consent = judgeConsent;
       }
       if (this.isExpired(existing)) {
-        // 命中的 in_progress 会话已超时：先自动收卷（与 getSession 同语义）再返回
-        // status='submitted'（前端 ExamRunPage 据此直接踢结果页），不新建会话
         await this.finalizeSession(existing);
         return {
-          sessionId: existing.id,
-          paperTitle: paper.title,
-          status: 'submitted',
-          deadlineAt: existing.deadline_at,
-          remainingSeconds: 0,
-          questions: await this.loadQuestions(existing.paper_id),
+          sessionId: existing.id, paperId: existing.paper_id, scope: 'selected', questionNos,
+          paperTitle: paper.title, status: 'submitted',
+          deadlineAt: existing.deadline_at, remainingSeconds: 0,
+          questions: (await this.loadSessionQuestions(existing)).map((q) => this.toSessionQuestion(q)),
         };
       }
-      // 续考：返回既有会话（deadline 不变）
       return {
-        sessionId: existing.id,
-        paperTitle: paper.title,
-        deadlineAt: existing.deadline_at,
+        sessionId: existing.id, paperId: existing.paper_id, scope: 'selected', questionNos,
+        paperTitle: paper.title, deadlineAt: existing.deadline_at,
         remainingSeconds: this.remainingSeconds(existing),
-        questions: await this.loadQuestions(existing.paper_id),
+        questions: (await this.loadSessionQuestions(existing)).map((q) => this.toSessionQuestion(q)),
       };
+    }
+
+    const activeSelected = await this.examSessionsRepo.countActiveSelectedSessions(studentId, dto.paperId);
+    if (activeSelected >= 3) {
+      throw new ConflictException({
+        code: 4104,
+        message: '本卷进行中的选题测试已达上限，请先完成其中一场',
+      });
     }
 
     const deadlineAt = new Date(Date.now() + duration * 60000);
     const sessionId = await this.examSessionsRepo.create({
-      studentId,
-      paperId: dto.paperId,
-      subjectId: paper.subject_id!,
-      durationMinutes: duration,
-      deadlineAt,
-      judgeConsent: judgeConsent ?? null,
+      studentId, paperId: dto.paperId, subjectId: paper.subject_id!,
+      durationMinutes: duration, deadlineAt, judgeConsent: judgeConsent ?? null,
+      scopeKey, questionIds,
     });
     return {
-      sessionId,
-      paperTitle: paper.title,
-      deadlineAt,
-      remainingSeconds: this.remainingSeconds({ deadline_at: deadlineAt }),
-      questions: await this.loadQuestions(dto.paperId),
+      sessionId, paperId: dto.paperId, scope: 'selected', questionNos, paperTitle: paper.title,
+      deadlineAt, remainingSeconds: this.remainingSeconds({ deadline_at: deadlineAt }),
+      questions: selectedQuestions.map((q) => this.toSessionQuestion(q)),
     };
   }
 
@@ -181,6 +254,7 @@ export class ExamsService {
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
       return {
         sessionId,
+        ...this.scopeFields(session),
         paperTitle,
         status: 'submitted',
         deadlineAt: session.deadline_at,
@@ -196,6 +270,7 @@ export class ExamsService {
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
       return {
         sessionId,
+        ...this.scopeFields(session),
         paperTitle,
         status: 'submitted',
         deadlineAt: session.deadline_at,
@@ -208,6 +283,7 @@ export class ExamsService {
     const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
     return {
       sessionId,
+      ...this.scopeFields(session),
       paperTitle,
       status: 'in_progress',
       deadlineAt: session.deadline_at,
@@ -368,12 +444,15 @@ export class ExamsService {
       const subjectiveIds = new Set(
         questions.filter((q) => SUBJECTIVE_TYPES.has(q.type)).map((q) => q.questionId),
       );
-      return this.summarize(
-        questions.length,
-        answers,
-        new Set(questions.map((q) => q.questionId)),
-        subjectiveIds,
-      );
+      return {
+        ...this.summarize(
+          questions.length,
+          answers,
+          new Set(questions.map((q) => q.questionId)),
+          subjectiveIds,
+        ),
+        ...this.scopeFields(session),
+      };
     }
     return this.finalizeSession(session);
   }
@@ -433,7 +512,7 @@ export class ExamsService {
       undefined,
       subjectiveIds,
     );
-    return { ...summary, items };
+    return { ...summary, ...this.scopeFields(session), items };
   }
 
   // ============================================================
@@ -636,6 +715,7 @@ export class ExamsService {
         new Set(questions.map((q) => q.questionId)),
         subjectiveIds,
       ),
+      ...this.scopeFields(session),
       points,
     };
   }
@@ -714,7 +794,7 @@ export class ExamsService {
     answers: Array<Pick<ExamAnswerRow, 'question_id' | 'is_correct' | 'score' | 'method'>>,
     scopedQuestionIds?: Set<number>,
     subjectiveQuestionIds?: Set<number>,
-  ): ExamSummaryDto {
+  ): Omit<ExamSummaryDto, 'paperId' | 'scope' | 'questionNos'> {
     const scoped = scopedQuestionIds
       ? answers.filter((a) => scopedQuestionIds.has(a.question_id))
       : answers;
@@ -758,6 +838,37 @@ export class ExamsService {
     return session.deadline_at.getTime() <= Date.now();
   }
 
+  /** 会话范围字段（响应统一携带）：整卷无 questionNos，选题带题号数组。 */
+  private scopeFields(session: ExamSessionRow): {
+    paperId: number; scope: ExamScope; questionNos?: number[];
+  } {
+    const scopeKey = session.scope_key ?? FULL_SCOPE_KEY;
+    const scope = examScopeOf(scopeKey);
+    return scope === 'selected'
+      ? { paperId: Number(session.paper_id), scope, questionNos: parseScopeQuestionNos(scopeKey) }
+      : { paperId: Number(session.paper_id), scope };
+  }
+
+  /** 会话题单行（未映射）：按 session.question_ids 过滤当前可考题；非法/空交集直接 500。 */
+  private async loadSessionQuestions(session: ExamSessionRow): Promise<PaperQuestionRow[]> {
+    const all = await this.examPapersRepo.findQuestionsByPaperId(session.paper_id);
+    let ids: number[] | null;
+    try {
+      ids = parseSessionQuestionIdList(session.question_ids);
+    } catch (err) {
+      this.logger.error(`invalid exam session question_ids (session=${session.id}): ${String(err)}`);
+      throw new InternalServerErrorException('考试会话题目范围数据异常');
+    }
+    if (ids === null) return all;
+    const set = new Set(ids);
+    const scoped = all.filter((q) => set.has(Number(q.questionId)));
+    if (scoped.length === 0) {
+      this.logger.error(`empty exam session question scope (session=${session.id})`);
+      throw new InternalServerErrorException('考试会话题目范围数据异常');
+    }
+    return scoped;
+  }
+
   /** 题单加载 + 白名单映射（同 getPaperDetail，不含 answer/explanation）。 */
   private async loadQuestions(paperId: number): Promise<SessionQuestionDto[]> {
     const questions = await this.examPapersRepo.findQuestionsByPaperId(paperId);
@@ -790,6 +901,21 @@ export class ExamsService {
     }
     return map;
   }
+}
+
+/**
+ * 会话行内存桩：新建会话后供 loadSessionQuestions 读取范围，不落库。
+ */
+function sessionRowStub(
+  id: number, paperId: number, subjectId: number, scopeKey: string, questionIds: number[] | null,
+): ExamSessionRow {
+  const now = new Date();
+  return {
+    id, student_id: 0, paper_id: paperId, subject_id: subjectId, judge_consent: null,
+    status: 'in_progress', duration_minutes: 0, started_at: now, deadline_at: now,
+    submitted_at: null, created_at: now, updated_at: now,
+    scope_key: scopeKey, question_ids: questionIds,
+  };
 }
 
 /**
