@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import ExamSetupPage from './ExamSetupPage';
+import {
+  createExamSession, getExamPaperDetail, getInProgressExamSessions, getJudgeMode,
+  getPaperPracticeStatuses, startPaperPractice,
+  type ExamPaperDetail, type ExamSessionInfo,
+} from '@/services/api';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
+
+vi.mock('@/services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/api')>();
+  return {
+    ...actual,
+    getExamPaperDetail: vi.fn(),
+    getPaperPracticeStatuses: vi.fn(),
+    getInProgressExamSessions: vi.fn(),
+    startPaperPractice: vi.fn(),
+    createExamSession: vi.fn(),
+    getJudgeMode: vi.fn(),
+  };
+});
+
+afterEach(() => cleanup());
+
+const detail = {
+  id: 12, title: '2025 海淀一模', subjectId: 1, durationMinutes: 90,
+  questions: [
+    { questionId: 1, questionNo: 12, subNo: 0, text: '第 12 题题干', type: 'proof', options: null, materialText: null, materialUrl: null, hasAnswer: true },
+    { questionId: 2, questionNo: 12, subNo: 1, text: '第 12 题第(1)问', type: 'proof', options: null, materialText: null, materialUrl: null, hasAnswer: true },
+    { questionId: 3, questionNo: 26, subNo: 0, text: '第 26 题题干', type: 'choice', options: null, materialText: null, materialUrl: null, hasAnswer: true },
+  ],
+};
+
+function renderPage(query: string = 'subjectId=1') {
+  return render(
+    <MemoryRouter initialEntries={[`/student/training/exam/setup/12?${query}`]}>
+      <Routes>
+        <Route path="/student/training/exam/setup/:paperId" element={<ExamSetupPage />} />
+        <Route path="/student/training/exam/run/:sessionId" element={<div>考试运行页</div>} />
+        <Route path="/student/training/paper-practice/run/:sessionId" element={<div>分段练习页</div>} />
+        <Route path="/student/training/exam" element={<div>真题列表页</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  useJudgeConsentStore.getState().reset();
+  vi.mocked(getJudgeMode).mockReset();
+  vi.mocked(getJudgeMode).mockResolvedValue({
+    localAvailable: true, cloudConfigured: false, cloudModelKey: null, needsConsent: false, mode: 'local',
+  });
+  vi.mocked(getExamPaperDetail).mockReset();
+  vi.mocked(getExamPaperDetail).mockResolvedValue(detail as unknown as ExamPaperDetail);
+  vi.mocked(getPaperPracticeStatuses).mockReset();
+  vi.mocked(getPaperPracticeStatuses).mockResolvedValue({ items: [] });
+  vi.mocked(getInProgressExamSessions).mockReset();
+  vi.mocked(getInProgressExamSessions).mockResolvedValue({ items: [] });
+  vi.mocked(startPaperPractice).mockReset();
+  vi.mocked(startPaperPractice).mockResolvedValue({ sessionId: 88 });
+  vi.mocked(createExamSession).mockReset();
+  vi.mocked(createExamSession).mockResolvedValue({ sessionId: 99, deadlineAt: new Date().toISOString(), remainingSeconds: 900, questions: [] } as unknown as ExamSessionInfo);
+});
+
+describe('ExamSetupPage', () => {
+  it('默认分段练习：开始分段练习跳转', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    expect(screen.getByRole('radio', { name: /分段练习/ })).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByRole('radio', { name: /分段练习/ }));
+    await user.click(screen.getByRole('button', { name: '3 题' }));
+    await user.click(screen.getByRole('button', { name: '开始分段练习' }));
+    await waitFor(() => expect(startPaperPractice).toHaveBeenCalledWith(12, 3));
+    expect(await screen.findByText('分段练习页')).toBeTruthy();
+  });
+
+  it('全卷模拟：选择时长后创建不带 questionNos 的会话', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /全卷模拟/ }));
+    await user.click(screen.getByRole('button', { name: '90 分钟' }));
+    await user.click(screen.getByRole('button', { name: '开始全卷模拟' }));
+    await waitFor(() => expect(createExamSession).toHaveBeenCalledWith(12, 90, undefined));
+    expect(await screen.findByText('考试运行页')).toBeTruthy();
+  });
+
+  it('选题测试：同题号合并、未选禁用、自定义时长校验、开始传升序题号', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /选题测试/ }));
+    expect(screen.getByRole('button', { name: '开始选题测试' })).toHaveProperty('disabled', true);
+    await user.click(screen.getByRole('button', { name: '第26题' }));
+    await user.click(screen.getByRole('button', { name: '第12题' }));
+    const custom = screen.getByLabelText('自定义测试时长');
+    await user.type(custom, '181');
+    expect(screen.getByText(/5–180/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '开始选题测试' })).toHaveProperty('disabled', true);
+    await user.clear(custom);
+    await user.type(custom, '45');
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+    await waitFor(() => expect(createExamSession).toHaveBeenCalledWith(12, 45, undefined, [12, 26]));
+    expect(await screen.findByText('考试运行页')).toBeTruthy();
+  });
+
+  it('进行中选题：显示摘要，点继续按原时长与题号续考', async () => {
+    vi.mocked(getInProgressExamSessions).mockResolvedValue({ items: [{
+      sessionId: 77, paperId: 12, scope: 'selected', questionNos: [12, 26],
+      durationMinutes: 20, deadlineAt: new Date(Date.now() + 600000).toISOString(), remainingSeconds: 600, questionCount: 3,
+    }] });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /选题测试/ }));
+    expect(screen.getByText(/第 12、26 题 · 剩余 10 分钟/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '继续' }));
+    await waitFor(() => expect(createExamSession).toHaveBeenCalledWith(12, 20, undefined, [12, 26]));
+    expect(await screen.findByText('考试运行页')).toBeTruthy();
+  });
+
+  it('进行中全卷：显示剩余时间，继续全卷模拟创建整卷会话', async () => {
+    vi.mocked(getInProgressExamSessions).mockResolvedValue({ items: [{
+      sessionId: 66, paperId: 12, scope: 'full', questionNos: undefined,
+      durationMinutes: 90, deadlineAt: new Date(Date.now() + 1200000).toISOString(), remainingSeconds: 1200, questionCount: 3,
+    }] });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /全卷模拟/ }));
+    expect(screen.getByText(/进行中 · 剩余 20 分钟/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '继续全卷模拟' }));
+    await waitFor(() => expect(createExamSession).toHaveBeenCalledWith(12, 90, undefined));
+  });
+
+  it('学科以试卷详情的 subjectId 为准，忽略 query 回退', async () => {
+    vi.mocked(getExamPaperDetail).mockResolvedValue({ ...detail, subjectId: 4 } as unknown as ExamPaperDetail);
+    renderPage('subjectId=1');
+    await screen.findByText('2025 海淀一模');
+    await waitFor(() => expect(getPaperPracticeStatuses).toHaveBeenCalledWith(4));
+    expect(screen.queryByText('该学科暂不支持此页面')).toBeNull();
+  });
+
+  it('详情缺 subjectId 时回退 query 的学科', async () => {
+    const withoutSubject: Record<string, unknown> = { ...detail };
+    delete withoutSubject.subjectId;
+    vi.mocked(getExamPaperDetail).mockResolvedValue(withoutSubject as unknown as ExamPaperDetail);
+    renderPage('subjectId=4');
+    await screen.findByText('2025 海淀一模');
+    await waitFor(() => expect(getPaperPracticeStatuses).toHaveBeenCalledWith(4));
+  });
+});

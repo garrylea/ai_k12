@@ -36,6 +36,7 @@ import MeaningRunPage from '@/pages/student/training/chinese/MeaningRunPage';
 import VocabularyConfigPage from '@/pages/student/training/english/VocabularyConfigPage';
 import VocabularyRunPage from '@/pages/student/training/english/VocabularyRunPage';
 import ExamListPage from '@/pages/student/training/ExamListPage';
+import ExamSetupPage from '@/pages/student/training/ExamSetupPage';
 import ExamRunPage from '@/pages/student/training/ExamRunPage';
 import ExamResultPage from '@/pages/student/training/ExamResultPage';
 import PaperPracticeRunPage from '@/pages/student/training/PaperPracticeRunPage';
@@ -416,6 +417,15 @@ export const routes: RouteObject[] = [
     path: '/student/training/exam',
     element: (      <RequireRole role="student">
         <ExamListPage />
+      </RequireRole>
+    ),
+  },
+  // 考试试卷准备页（全屏沉浸层；全卷/分段/选题三模式，选题经 sessionStorage 交接）
+  {
+    path: '/student/training/exam/setup/:paperId',
+    element: (
+      <RequireRole role="student">
+        <ExamSetupPage />
       </RequireRole>
     ),
   },

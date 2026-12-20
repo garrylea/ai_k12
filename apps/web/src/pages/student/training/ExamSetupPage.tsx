@@ -1,0 +1,446 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Button, Card, PageHeader, Skeleton } from '@/components/base';
+import { StudentAccountActions } from '@/components/business';
+import {
+  createExamSession,
+  getExamPaperDetail,
+  getInProgressExamSessions,
+  getPaperPracticeStatuses,
+  startPaperPractice,
+  type ExamPaperDetail,
+  type InProgressExamSession,
+  type PaperPracticeBatchSize,
+  type PaperPracticeStatusItem,
+} from '@/services/api';
+import { getTrainingSubject, parseSubjectId } from '@/constants';
+import { useJudgeConsentStore } from '@/store/judgeConsentStore';
+import { ExamQuestionPicker } from './ExamQuestionPicker';
+import { formatPaperQuestionNo } from '@/utils/questionSource';
+
+const DURATION_OPTIONS = [60, 75, 90, 120] as const;
+const SELECTED_DURATION_PRESETS = [15, 20, 30] as const;
+const PRACTICE_BATCH_OPTIONS = [1, 2, 3] as const;
+const SELECTED_MIN = 5;
+const SELECTED_MAX = 180;
+
+type SetupMode = 'full' | 'segment' | 'selected';
+
+function nearestDuration(recommended: number): number {
+  return DURATION_OPTIONS.reduce((best, cur) =>
+    Math.abs(cur - recommended) < Math.abs(best - recommended) ? cur : best);
+}
+
+function remainingMinutes(item: InProgressExamSession): number {
+  return Math.max(1, Math.ceil(item.remainingSeconds / 60));
+}
+
+function questionRangeLabel(nos: number[]): string {
+  const head = nos.length <= 6 ? nos.join('、') : `${nos.slice(0, 3).join('、')} 等 ${nos.length} 题`;
+  return nos.length <= 6 ? `第 ${head} 题` : `第 ${head}`;
+}
+
+export default function ExamSetupPage() {
+  const navigate = useNavigate();
+  const { paperId: paperIdParam } = useParams();
+  const paperId = Number(paperIdParam);
+  const [searchParams] = useSearchParams();
+  const querySubjectId = parseSubjectId(searchParams.get('subjectId'));
+  const ensureJudgeConsent = useJudgeConsentStore((s) => s.ensure);
+  const resetJudgeConsent = useJudgeConsentStore((s) => s.reset);
+
+  const [detail, setDetail] = useState<ExamPaperDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [practiceStatus, setPracticeStatus] = useState<PaperPracticeStatusItem | null>(null);
+  const [inProgress, setInProgress] = useState<InProgressExamSession[]>([]);
+
+  const [mode, setMode] = useState<SetupMode>('segment');
+  const [duration, setDuration] = useState<number>(DURATION_OPTIONS[0]);
+  const [batchSize, setBatchSize] = useState<PaperPracticeBatchSize>(2);
+  const [selectedNos, setSelectedNos] = useState<Set<number>>(() => new Set());
+  const [presetDuration, setPresetDuration] = useState<number>(15);
+  const [customDuration, setCustomDuration] = useState('');
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!Number.isInteger(paperId) || paperId < 1) {
+      setError('试卷不存在'); setLoading(false); return;
+    }
+    setLoading(true); setError(null);
+    try {
+      const d = await getExamPaperDetail(paperId);
+      setDetail(d);
+      setDuration(nearestDuration(d.durationMinutes));
+      const sid = d.subjectId ?? querySubjectId;
+      const [statusRes, progressRes] = await Promise.all([
+        getPaperPracticeStatuses(sid).catch(() => null),
+        getInProgressExamSessions(paperId).catch(() => null),
+      ]);
+      const status = statusRes?.items.find((i) => i.paperId === paperId) ?? null;
+      setPracticeStatus(status);
+      setInProgress(progressRes?.items ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载试卷失败');
+      setDetail(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [paperId, querySubjectId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const subjectId = detail?.subjectId ?? querySubjectId;
+  const subject = getTrainingSubject(subjectId);
+  const supported = subject?.supportsPaperPractice === true;
+  const activeFull = inProgress.find((x) => x.scope === 'full') ?? null;
+  const activeSelected = inProgress.filter((x) => x.scope === 'selected');
+
+  const customTrimmed = customDuration.trim();
+  const customNum = Number(customTrimmed);
+  const customInvalid = customTrimmed !== '' && (
+    !Number.isInteger(customNum) || customNum < SELECTED_MIN || customNum > SELECTED_MAX
+  );
+  const selectedDuration = customTrimmed === '' ? presetDuration : customNum;
+  const selectedDurationValid = customTrimmed === '' || !customInvalid;
+  const canStartSelected = selectedNos.size > 0 && selectedDurationValid && !starting;
+
+  const selectedQuestions = useMemo(() => detail?.questions ?? [], [detail]);
+
+  const handOffExam = useCallback((session: Awaited<ReturnType<typeof createExamSession>>) => {
+    sessionStorage.setItem('exam:session', JSON.stringify(session));
+    navigate(`/student/training/exam/run/${session.sessionId}?subjectId=${subjectId}`);
+  }, [navigate, subjectId]);
+
+  const runStart = async (action: (consent: 'allowed' | 'denied' | undefined) => Promise<void>) => {
+    if (starting) return;
+    setStarting(true); setStartError(null);
+    try {
+      resetJudgeConsent();
+      await ensureJudgeConsent(subjectId);
+      const consent = useJudgeConsentStore.getState().consent ?? undefined;
+      await action(consent);
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : '开始失败，请重试');
+      setStarting(false);
+    }
+  };
+
+  const startFull = () => runStart(async (consent) => {
+    const session = await createExamSession(paperId, duration, consent);
+    handOffExam(session);
+  });
+
+  const startSegment = () => runStart(async () => {
+    const { sessionId } = await startPaperPractice(paperId, batchSize);
+    navigate(`/student/training/paper-practice/run/${sessionId}?subjectId=${subjectId}`);
+  });
+
+  const startSelected = () => runStart(async (consent) => {
+    const nos = [...selectedNos].sort((a, b) => a - b);
+    const session = await createExamSession(paperId, selectedDuration, consent, nos);
+    handOffExam(session);
+  });
+
+  const resumeSelected = (item: InProgressExamSession) => runStart(async (consent) => {
+    const session = await createExamSession(
+      paperId, item.durationMinutes, consent, item.questionNos ?? [],
+    );
+    handOffExam(session);
+  });
+
+  const toggleNo = (no: number) => setSelectedNos((prev) => {
+    const next = new Set(prev);
+    if (next.has(no)) next.delete(no); else next.add(no);
+    return next;
+  });
+
+  if (loading) {
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <div className="min-h-screen bg-[var(--bg-page)] px-4 pt-6 sm:px-8 sm:pt-8">
+          <div className="mx-auto max-w-[64rem] space-y-4">
+            <Skeleton width="35%" height={20} />
+            <Skeleton height={160} />
+            <Skeleton height={260} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !detail) {
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--bg-page)] text-[var(--text-primary)]">
+          <p className="text-sm text-[var(--learn-text-secondary)]">{error ?? '试卷不存在'}</p>
+          <div className="flex gap-3">
+            <Button variant="secondary" size="md" onClick={() => navigate(`/student/training/exam?subjectId=${querySubjectId}`)}>返回真题列表</Button>
+            <Button variant="primary" size="md" onClick={() => void load()}>重试</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!supported) {
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--bg-page)] text-[var(--text-primary)]">
+          <p className="text-sm text-[var(--learn-text-secondary)]">该学科暂不支持此页面</p>
+          <Button variant="secondary" size="md" onClick={() => navigate(`/student/training/exam?subjectId=${subjectId}`)}>返回真题列表</Button>
+        </div>
+      </div>
+    );
+  }
+
+  const modes: Array<{ key: SetupMode; title: string; desc: string; badge?: string }> = [
+    { key: 'full', title: '全卷模拟', desc: '整卷限时，交卷出分', badge: activeFull ? `进行中 · 剩余 ${remainingMinutes(activeFull)} 分钟` : undefined },
+    { key: 'segment', title: '分段练习', desc: '每次 1–3 题，随做随判', badge: practiceStatus?.status === 'in_progress' ? `已完成 ${practiceStatus.completedQuestionCount}/${practiceStatus.totalQuestionCount}` : practiceStatus?.status === 'completed' ? '已完成' : undefined },
+    { key: 'selected', title: '选题测试', desc: '自选题目，限时小卷', badge: activeSelected.length > 0 ? (activeSelected.length === 1 ? `进行中 · 剩余 ${remainingMinutes(activeSelected[0])} 分钟` : `进行中 ${activeSelected.length} 场`) : undefined },
+  ];
+
+  return (
+    <div className="student-theme-container" data-theme="student-day" data-school="junior">
+      <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)]">
+        <div className="mx-auto w-full max-w-[64rem] px-4 pb-16 pt-6 sm:px-8 sm:pt-8">
+          <PageHeader
+            to={`/student/training/exam?subjectId=${subjectId}`}
+            caption="返回真题列表"
+            title={detail.title}
+            actions={<StudentAccountActions />}
+          />
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-[var(--learn-text-secondary)]">
+            <span>共 {selectedQuestions.length} 题</span>
+            <span>·</span>
+            <span>推荐时长 {detail.durationMinutes} 分钟</span>
+          </div>
+
+          <div className="mt-6 grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="考试模式">
+            {modes.map((m) => {
+              const active = mode === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  aria-pressed={active}
+                  onClick={() => { setStartError(null); setMode(m.key); }}
+                  className={
+                    'rounded-[var(--radius-card)] border p-4 text-left transition-colors '
+                    + (active
+                      ? 'border-[var(--brand-500)] bg-[var(--brand-100)]'
+                      : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] hover:border-[var(--brand-500)]')
+                  }
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-base font-semibold text-[var(--learn-text-primary)]">{m.title}</span>
+                    <span
+                      aria-hidden="true"
+                      className={
+                        'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border '
+                        + (active
+                          ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
+                          : 'border-[var(--learn-card-border)]')
+                      }
+                    >
+                      {active && (
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M20 6 9 17l-5-5" />
+                        </svg>
+                      )}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-[var(--learn-text-secondary)]">{m.desc}</p>
+                  {m.badge && (
+                    <p className="mt-2 text-xs font-medium text-[var(--brand-600)]">{m.badge}</p>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <Card className="mt-5 border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] p-5">
+            {mode === 'full' && (
+              <div className="space-y-5">
+                <div>
+                  <div className="text-xs font-medium text-[var(--learn-text-secondary)]">考试时长</div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {DURATION_OPTIONS.map((d) => {
+                      const active = duration === d;
+                      const recommended = nearestDuration(detail.durationMinutes) === d;
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setDuration(d)}
+                          className={
+                            'inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium transition-colors '
+                            + (active
+                              ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
+                              : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] text-[var(--learn-text-secondary)] hover:border-[var(--brand-500)]')
+                          }
+                        >
+                          {d} 分钟
+                          {recommended && <span aria-hidden="true" className="rounded-[var(--radius-pill)] bg-[var(--brand-100)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--brand-600)]">推荐</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {startError && <p className="text-sm text-[var(--error)]">{startError}</p>}
+                <div className="flex justify-end">
+                  <Button variant="primary" size="md" loading={starting} onClick={() => void startFull()}>
+                    {activeFull ? '继续全卷模拟' : '开始全卷模拟'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'segment' && (
+              <div className="space-y-5">
+                <div>
+                  <div className="text-xs font-medium text-[var(--learn-text-secondary)]">每次题量</div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {PRACTICE_BATCH_OPTIONS.map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        aria-pressed={batchSize === size}
+                        onClick={() => setBatchSize(size)}
+                        className={
+                          'h-10 min-w-[4rem] rounded-full border px-4 text-sm font-medium transition-colors '
+                          + (batchSize === size
+                            ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
+                            : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] text-[var(--learn-text-secondary)] hover:border-[var(--brand-500)]')
+                        }
+                      >
+                        {size} 题
+                      </button>
+                    ))}
+                  </div>
+                  {practiceStatus?.status === 'in_progress' && (
+                    <p className="mt-3 text-sm text-[var(--learn-text-secondary)]">
+                      已完成 {practiceStatus.completedQuestionCount}/{practiceStatus.totalQuestionCount}，下次从未完成题继续
+                    </p>
+                  )}
+                  {practiceStatus?.status === 'completed' && (
+                    <p className="mt-3 text-sm text-[var(--learn-text-secondary)]">已完成，可再次练习</p>
+                  )}
+                </div>
+                {startError && <p className="text-sm text-[var(--error)]">{startError}</p>}
+                <div className="flex justify-end">
+                  <Button variant="primary" size="md" loading={starting} onClick={() => void startSegment()}>
+                    {practiceStatus?.status === 'in_progress' ? '继续分段练习' : practiceStatus?.status === 'completed' ? '重新分段练习' : '开始分段练习'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'selected' && (
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+                <ExamQuestionPicker
+                  questions={selectedQuestions}
+                  selectedNos={selectedNos}
+                  onToggle={toggleNo}
+                  onSelectAll={() => setSelectedNos(new Set(selectedQuestions.map((q) => q.questionNo)))}
+                  onClear={() => setSelectedNos(new Set())}
+                />
+                <div className="space-y-4 rounded-[var(--radius-card)] border border-[var(--learn-card-border)] bg-[var(--bg-base)] p-4 lg:sticky lg:top-6 lg:self-start">
+                  {activeSelected.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-[var(--learn-text-secondary)]">进行中的选题测试</div>
+                      {activeSelected.map((item) => (
+                        <div key={item.sessionId} className="flex items-center justify-between gap-2 text-sm">
+                          <span className="text-[var(--learn-text-primary)]">
+                            {questionRangeLabel(item.questionNos ?? [])} · 剩余 {remainingMinutes(item)} 分钟
+                          </span>
+                          <Button variant="secondary" size="sm" disabled={starting} onClick={() => void resumeSelected(item)}>继续</Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--learn-text-primary)]">
+                      已选 {selectedNos.size} 题
+                    </div>
+                    {selectedNos.size > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {[...selectedNos].sort((a, b) => a - b).map((no) => (
+                          <button
+                            key={no}
+                            type="button"
+                            onClick={() => toggleNo(no)}
+                            className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--brand-100)] px-2 py-0.5 text-xs font-medium text-[var(--brand-600)]"
+                            aria-label={`移除第${no}题`}
+                          >
+                            {formatPaperQuestionNo(no, 0)?.replace('试卷', '') ?? `第 ${no} 题`} ×
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-xs font-medium text-[var(--learn-text-secondary)]">测试时长</div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {SELECTED_DURATION_PRESETS.map((m) => {
+                        const active = customTrimmed === '' && presetDuration === m;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => { setCustomDuration(''); setPresetDuration(m); }}
+                            className={
+                              'h-9 rounded-full border px-3 text-sm font-medium transition-colors '
+                              + (active
+                                ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
+                                : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] text-[var(--learn-text-secondary)] hover:border-[var(--brand-500)]')
+                            }
+                          >
+                            {m} 分钟
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <label className="mt-3 flex items-center gap-2">
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={SELECTED_MIN}
+                        max={SELECTED_MAX}
+                        value={customDuration}
+                        onChange={(e) => setCustomDuration(e.target.value)}
+                        placeholder="自定义分钟"
+                        aria-label="自定义测试时长"
+                        className="h-10 w-32 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] px-3 text-sm text-[var(--learn-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-100)]"
+                      />
+                      <span className="text-sm text-[var(--learn-text-secondary)]">分钟</span>
+                    </label>
+                    {customInvalid && (
+                      <p className="mt-1.5 text-xs text-[var(--error)]">请输入 {SELECTED_MIN}–{SELECTED_MAX} 的整数分钟</p>
+                    )}
+                  </div>
+                  {startError && <p className="text-sm text-[var(--error)]">{startError}</p>}
+                  <Button
+                    variant="primary"
+                    size="md"
+                    loading={starting}
+                    disabled={!canStartSelected}
+                    onClick={() => void startSelected()}
+                    className="w-full"
+                  >
+                    开始选题测试
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
