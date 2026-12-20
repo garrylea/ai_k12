@@ -1952,3 +1952,45 @@ describe('ExamsService — 选题会话范围贯穿', () => {
     expect(errorSpy).toHaveBeenCalled();
   });
 });
+
+describe('ExamsService.listInProgress', () => {
+  it('返回未过期整卷/选题会话并按 scope/题目范围计算题数', async () => {
+    const full = sessionRow({ id: 90, scope_key: 'full', question_ids: null });
+    const sel = sessionRow({
+      id: 91, scope_key: 'selected:1,2', question_ids: '[10,11]', started_at: new Date(), duration_minutes: 15,
+    });
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        listInProgressByStudentPaper: vi.fn().mockResolvedValue([full, sel]),
+      },
+    });
+    const r = await mkSvc(deps).listInProgress(1, 5);
+    expect(r.items).toHaveLength(2);
+    expect(r.items[0]).toMatchObject({ sessionId: 90, paperId: 5, scope: 'full', questionCount: 3 });
+    expect(r.items[0].questionNos).toBeUndefined();
+    expect(r.items[1]).toMatchObject({
+      sessionId: 91, paperId: 5, scope: 'selected', questionNos: [1, 2], questionCount: 2, durationMinutes: 15,
+    });
+  });
+
+  it('paperId 非正整数 → 400', async () => {
+    await expect(mkSvc(mk()).listInProgress(1, 0)).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('ExamsService.getPaperDetail — subjectId 与 hasAnswer', () => {
+  it('返回 subjectId 与每题 hasAnswer 布尔，不下发答案正文', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWith([
+        { ...paperQuestions[0], hasAnswer: 1 },
+        { ...paperQuestions[1], hasAnswer: 0 },
+      ]),
+    });
+    const r = await mkSvc(deps).getPaperDetail(5);
+    expect(r.subjectId).toBe(1);
+    expect(r.questions.map((q) => q.hasAnswer)).toEqual([true, false]);
+    expect((r.questions[0] as any).answer).toBeUndefined();
+  });
+});

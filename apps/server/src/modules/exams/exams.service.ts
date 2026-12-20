@@ -29,7 +29,7 @@ import {
 import type { ExamSessionRow, ExamAnswerRow } from '../../database/repositories/exam-sessions.repo.js';
 import type { ExamPaperDto, PaperDetailDto, PaperQueryDto } from './dto/paper-query.dto.js';
 import type {
-  ExamResultsDto, ExamSummaryDto, SessionCreatedDto, SessionCreateDto,
+  ExamResultsDto, ExamSummaryDto, InProgressExamSessionDto, SessionCreatedDto, SessionCreateDto,
   SessionQuestionDto, SessionStateDto, SubmitAnswerDto,
 } from './dto/session-create.dto.js';
 
@@ -113,6 +113,27 @@ export class ExamsService {
         hasAnswer: Number(q.hasAnswer) !== 0,
       })),
     };
+  }
+
+  /** 进行中会话（含整卷与选题测试），按 scope/题目范围计算题数。 */
+  async listInProgress(studentId: number, paperId: number): Promise<{ items: InProgressExamSessionDto[] }> {
+    if (!Number.isInteger(paperId) || paperId < 1) {
+      throw new BadRequestException('paperId 须为正整数');
+    }
+    const sessions = await this.examSessionsRepo.listInProgressByStudentPaper(studentId, paperId);
+    const items: InProgressExamSessionDto[] = [];
+    for (const session of sessions) {
+      const questions = await this.loadSessionQuestions(session);
+      items.push({
+        sessionId: Number(session.id),
+        ...this.scopeFields(session),
+        durationMinutes: Number(session.duration_minutes),
+        deadlineAt: session.deadline_at,
+        remainingSeconds: Math.max(0, this.remainingSeconds(session)),
+        questionCount: questions.length,
+      });
+    }
+    return { items };
   }
 
   // ============================================================

@@ -41,6 +41,15 @@ export class ExamsController {
     return this.examsService.createSession(user.sub, dto);
   }
 
+  /** 进行中会话（含整卷与选题测试）；必须声明在 sessions/:id 之前，否则被 ParseIntPipe 捕获。 */
+  @Get('sessions/in-progress')
+  async inProgress(
+    @Query('paperId', ParseIntPipe) paperId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.examsService.listInProgress(user.sub, paperId);
+  }
+
   /** 会话状态：题单 + 已答 map（不回传对错）+ 剩余秒数；超时服务端自动收卷。 */
   @Get('sessions/:id')
   async getSession(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtUser) {
