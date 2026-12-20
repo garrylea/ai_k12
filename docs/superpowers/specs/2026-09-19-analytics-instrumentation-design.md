@@ -386,7 +386,7 @@ ON DUPLICATE KEY UPDATE
 | `error_book_added` | server | question_id, subject_id | parent | |
 | `error_book_cleared` | server | question_id, cleared_count | parent | |
 | `points_awarded` | server | task_code, points, ref_type | parent | `PointsService.award` 内 |
-| `exam_submitted` | server | session_id, paper_id | parent | |
+| `exam_submitted` | server | paperId, scope, selectedQuestionCount?(仅选题) | parent | 2026-12-20 起 props 为 `{paperId, scope:'full'\|'selected'}`，选题另带 `selectedQuestionCount`（原卷题号组数）；由 `finalizeSession` 唯一收口 |
 | `special_unit_judged` | server | module, ref_type, ref_id, verdict | parent | 同时写 `special_practice_logs` |
 | `llm_fallback_triggered` | server | scene, from_model, to_model | **ops** | 同时进 `llm_call_logs` |
 

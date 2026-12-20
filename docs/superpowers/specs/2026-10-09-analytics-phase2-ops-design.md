@@ -162,3 +162,4 @@ module 白名单 = 上述 8 个（不含 `aux_qna`/`admin`/`parent`——无漏�
 10. **llm-tokens**：unavailable 单列不当 0 求和（§7 表 7 照实现）；`day` 分组按 DB 墙上时钟（同机部署成立，T11 deferred）。
 11. **前端格式化**：`fmtDuration` 3599s 边界修（T14 brief 骨架缺陷）；Events 页时间列 zh-CN 本地化 + Invalid Date 容错（T16 评审修复）；Overview「周活跃」卡改「窗口活跃」（`wau` = 窗口内去重人数，勿写死周活，T8 deferred / T15 落实）。
 12. **解析与传输细节**：`parseWindow` 往返校验拒 `2026-02-30` 类无效日期（T8 评审修复）；批量 1-50 仅 Zod 层约束（T12）；tracker 传输失败全 `.catch(() => {})`、pagehide 未 flush 丢弃（裁决 4）。
+13. **`exam_submitted` props 扩 scope（2026-12-20）**：真题选题测试复用考试收口，props 改为 `{paperId, scope: 'full'|'selected'}`，选题另带 `selectedQuestionCount`（选中的原卷题号组数，不是题目行数）；运营考试漏斗/事件流查询口径不变（仍 `event='exam_submitted' AND module='exam'`），事件流可按 `props->>'$.scope'` 区分。

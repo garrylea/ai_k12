@@ -238,9 +238,9 @@ SELECT COUNT(DISTINCT DATE(ts)) AS active_days FROM (
   - `activeDays` / `answered` / `correct` / `rate` / `selfAssessCount`：judged 时间落窗
   - `errorsAdded`：`main_error_books.created_at` 落窗
   - `errorsCleared`：`main_error_books.cleared_at` 落窗（`is_cleared = 1`）
-  - `examCount`：`exam_sessions.submitted_at` 落窗且 `status='submitted'`
+  - `examCount`：`exam_sessions.submitted_at` 落窗且 `status='submitted'` 且 `scope_key='full'`（2026-12-20 起选题测试不计入）
 - `weakPoints` Top 10，按 `unclearedCount` 降序、`totalWrongCount` 次之。统计的是**全部未清零错题**（不限于窗口），因为「现在还剩哪些没清」才是家长关心的；`weakPointsUncoveredCount` = 同样范围内**映射不到任何知识点**的未清零错题数（实测整体占 60%），前端必须显式提示口径。
-- `exams` 只含 `status='submitted'` 的场次，按 `submitted_at` 降序，最多 20 场（不限窗口，让家长看到全部考试史）。
+- `exams` 只含 `status='submitted'` 且 `scope_key='full'` 的整卷场次（2026-12-20 起选题测试不计入），按 `submitted_at` 降序，最多 20 场（不限窗口，让家长看到全部考试史）。
 
 **契约变更**：openapi 的 `LearningReport` / `ReportContent`（`summary/strengths/weaknesses/suggestions` 的 AI 文本形状）**作废**，替换为上述结构；`GET /parent/students/{studentId}/reports/{reportId}` **从 openapi 与 API 文档中删除**（不再有落库报告 ID）。
 
@@ -356,13 +356,15 @@ SELECT subject_id, SUM(correct) AS correct, SUM(total) AS answered FROM (
   UNION ALL
   SELECT es.subject_id, SUM(ea.is_correct = 1), COUNT(*)
   FROM exam_sessions es JOIN exam_answers ea ON ea.session_id = es.id
-  WHERE es.student_id = ? AND es.status = 'submitted' AND ea.is_correct IS NOT NULL
+  WHERE es.student_id = ? AND es.status = 'submitted' AND es.scope_key = 'full' AND ea.is_correct IS NOT NULL
     AND ea.judged_at >= ? AND ea.judged_at < ?
   GROUP BY es.subject_id
 ) t GROUP BY subject_id
 ```
 
 `rate` = `correct / answered * 100` 保留一位小数；`answered = 0` 时 `rate = null`（不是 0，避免「0% 正确率」的误读）。
+
+> **2026-12-20 整卷/选题口径**：真题选题测试（`scope_key='selected:...'`）不是整卷考试——`getExamCounts`、`listSubmittedExams`、`getAccuracyBySubject`、`getAccuracyTrend` 的考试部分一律限定 `scope_key='full'`；`buildActivitySources` 中的 `exam_sessions.submitted_at` 不加 scope 过滤（选题测试交卷仍算活跃）。家长端仪表盘 `subjects[].examCount`、报告 `stats.examCount`/`exams` 同步只算整卷。
 
 **窗口可选**：仪表盘走「累计」（`from`/`to` 均不传时，两个源都**去掉** `judged_at` 条件）；报告页走窗口（传 `from`/`to`）。同一方法一套 SQL，按参数拼接条件——**不要写两份**，否则口径必然分叉。
 

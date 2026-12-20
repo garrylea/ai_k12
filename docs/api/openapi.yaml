@@ -2707,7 +2707,7 @@ paths:
     get:
       tags: [Parent]
       summary: 家长仪表盘
-      description: 一次返回名下所有孩子的概览（含各自的按学科卡片），前端孩子 Tab 本地切换，不逐孩请求。
+      description: 一次返回名下所有孩子的概览（含各自的按学科卡片），前端孩子 Tab 本地切换，不逐孩请求。考试数只统计整卷（scope_key='full'，2026-12-20）
       operationId: getDashboard
       responses:
         '200':
@@ -2728,6 +2728,8 @@ paths:
       description: >-
         服务层实时聚合，不调 LLM、不写 learning_reports。`period` 非法值归一化为 `weekly`（不 400）。
         无数据时返回 200 + 空数组 / `rate: null`，不是 404。
+        考试场次、考试记录（exams）与学科正确率/趋势中的考试部分只统计整卷
+        （exam_sessions.scope_key='full'）；活跃天数仍包含选题测试交卷（2026-12-20）。
       operationId: getReport
       parameters:
         - name: studentId
@@ -8314,10 +8316,10 @@ paths:
       description: >-
         试卷详情（student JWT）。durationMinutes 为推荐时长：choice/true_false
         每题 1 分钟、其余每题 3 分钟，总和向上取整到 15 的倍数，clamp 到
-        [30, 180]。白名单序列化：questions 只含
-        questionId/questionNo/text/type/options（options 为 JSON 字符串
-        parse 后的数组，无/坏 JSON 为 null），answer/explanation 一律剥离
-        （考试防作弊）。试卷不存在 404。
+        [30, 180]。响应含 subjectId（试卷真实学科）。白名单序列化：questions 只含
+        questionId/questionNo/subNo/text/type/options/materialText/materialUrl/materialPosition/hasAnswer
+        （options 为 JSON 字符串 parse 后的数组，无/坏 JSON 为 null；hasAnswer 为是否有标准答案，
+        仅详情下发、不泄露答案正文），answer/explanation 一律剥离（考试防作弊）。试卷不存在 404。
       operationId: getExamPaperDetail
       security: [{ bearerAuth: [] }]
       parameters:
@@ -8347,13 +8349,21 @@ paths:
       tags: [Exams]
       summary: 开考/续考
       description: >-
-        开考或续考（student JWT）。durationMinutes 限 10-300 整数
-        （越界/非整数 400）；试卷不存在 404。judgeConsent 在开考与续考时
+        开考或续考（student JWT）。不传 questionNos 或为 null：整卷模拟，
+        durationMinutes 限 10-300 整数（越界/非整数 400）；试卷不存在 404。
+        传 questionNos（非空正整数数组，2026-12-20 选题测试，仅数学/物理，其他学科 400）：
+        durationMinutes 限 5-180 整数（越界/非整数 400）；题号须存在于该卷可考题
+        （否则 400）；按题号展开同题号全部小问写 question_ids，
+        scope_key='selected:<升序题号逗号拼接>'（>512 字符 400）；
+        响应 questions 只含选中题。judgeConsent 在开考与续考时
         都会写入/更新 exam_sessions.judge_consent：命中已有 in_progress
         会话时，请求携带该字段会同步更新会话，缺省则保留既有值。续考语义：
-        同学生同卷已有 in_progress 会话直接返回既有会话（deadlineAt 不变、
-        不重置时长），否则新建（deadline = now + duration）。命中的续考会话
-        已超时则先自动收卷再返回 status='submitted'（不新建）。新建/续考响应同构。
+        同学生同卷同 scope_key 已有 in_progress 会话直接返回既有会话（deadlineAt 不变、
+        不重置时长），否则新建（deadline = now + duration）；整卷与选题、
+        不同选题组合之间互不续用。命中的续考会话已超时则先自动收卷再返回
+        status='submitted'（不新建）。并行上限：同学生同卷未过期进行中选题会话
+        已达 3 场时新建新组合返回 409 code=4104。选题测试不发积分。
+        新建/续考响应同构。
       operationId: createExamSession
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -8375,9 +8385,62 @@ paths:
                       data:
                         $ref: '#/components/schemas/ExamSessionCreated'
         '400':
-          description: durationMinutes 越界（仅允许 10-300 的整数）
+          description: 参数非法（整卷 durationMinutes 10-300 整数；选题 questionNos 非空正整数数组且题号属于该卷、scope_key ≤512、时长 5-180 整数、仅数学/物理）
         '404':
           description: 试卷不存在
+        '409':
+          description: 本卷进行中的选题测试已达上限（code=4104）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: integer
+                    example: 4104
+                  message:
+                    type: string
+                    example: 本卷进行中的选题测试已达上限，请先完成其中一场
+
+  /exams/sessions/in-progress:
+    get:
+      tags: [Exams]
+      summary: 进行中会话列表（整卷 + 选题测试）
+      description: >-
+        进行中会话查询（student JWT，2026-12-20）。**路由必须声明在
+        /exams/sessions/{id} 之前**，否则 in-progress 会被 :id 的 ParseIntPipe 捕获。
+        paperId 必填正整数（非法 400）。返回该生该卷 status='in_progress' 且
+        deadline_at > NOW(3) 的会话，scope_key='full' 在前、其余按 started_at DESC。
+        不触发收卷、已过期会话不返回（懒收卷：同范围再次开考或 GET 会话时自动收卷）。
+      operationId: listInProgressExamSessions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: paperId
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: 试卷 id（必填正整数）
+      responses:
+        '200':
+          description: 进行中会话列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/InProgressExamSession'
+                        required: [items]
+        '400':
+          description: paperId 非法（须为正整数）
 
   /exams/sessions/{id}:
     get:
@@ -8471,7 +8534,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/ExamAnswerSaved'
         '400':
-          description: 题目不在该试卷题单中
+          description: 题目不在该卷/本次考试题单中
         '409':
           description: 已交卷（code=4101）或超时已自动收卷（code=4102）
           content:
@@ -8508,7 +8571,8 @@ paths:
         （method='failed'）仍入错题本，非客观题失败降级 self_assess（is_correct=NULL、
         needsSelfAssessment，不按错计，2026-12-13）；⑤ 已判题 -> 跳过。最后
         markSubmitted 并返回汇总（accuracy 为百分比一位小数；totalCount 为有效题数，
-        已扣除 unscoredCount）。
+        已扣除 unscoredCount）。选题测试（scope='selected'）只汇总选中题且不发任何积分
+        （points 键缺省），整卷积分不变；响应带 paperId/scope/questionNos?。
       operationId: submitExam
       security: [{ bearerAuth: [] }]
       parameters:
@@ -8547,9 +8611,11 @@ paths:
         selfAssessment（该生最近一次自评 correct|incorrect|null）、
         analysis（判题题解）与 explanation（题库解析）；内嵌与交卷汇总同构的
         correctCount/totalCount/accuracy/subjectiveCount——主观题
-        （self_assess 模式 is_correct=NULL）不计对错，correctCount/accuracy
+        (self_assess 模式 is_correct=NULL）不计对错，correctCount/accuracy
         只算客观题。跨模式口径：subjectiveCount 按 is_correct NULL 推断，
         遗留 ai 模式已判主观行（is_correct 非 NULL）计为客观错题。
+        选题会话按当前范围过滤答案行、只返回选中题并带 paperId/scope/questionNos?；
+        question_ids 解析异常或与可考题交集为空返回 500。
       operationId: getExamResults
       security: [{ bearerAuth: [] }]
       parameters:
@@ -10067,7 +10133,7 @@ components:
 
     PracticeHistoryItem:
       type: object
-      description: 练习记录列表项 / 详情头（2026-11-01 一期）
+      description: 练习记录列表项 / 详情头（2026-11-01 一期；2026-12-20 增加 examScope 与选题测试标题）
       properties:
         source:
           type: string
@@ -10079,6 +10145,14 @@ components:
         title:
           type: string
           nullable: true
+          description: >-
+            考试标题：整卷为卷名原样；选题测试为 `选题测试：<卷名> · <题号摘要>`
+            （≤6 题全部列出如「第 12、26 题」，>6 题列前 3 个并注明总数如「第 12、26、30 等 10 题」，
+            整体截断 120 字；2026-12-20）
+        examScope:
+          type: string
+          enum: [full, selected]
+          description: 仅 source='exam' 返回：full=整卷模拟；selected=选题测试（2026-12-20）
         module:
           type: string
           nullable: true
@@ -12529,7 +12603,7 @@ components:
 
     DashboardSubject:
       type: object
-      description: 只包含该学生**已开始**的学科（`progress.status <> 'not_started'`），未开始的不出现。
+      description: 只包含该学生**已开始**的学科（`progress.status <> 'not_started'`），未开始的不出现。考试数只统计整卷（scope_key='full'，2026-12-20）
       properties:
         subjectId:
           type: integer
@@ -12545,6 +12619,7 @@ components:
           $ref: '#/components/schemas/ErrorBookSummary'
         examCount:
           type: integer
+          description: 已交卷整卷考试场次（exam_sessions.scope_key='full'；选题测试不计入）
 
     DashboardStudent:
       type: object
@@ -12623,10 +12698,11 @@ components:
           description: 窗口内 `main_error_books.cleared_at` 条数（`is_cleared = 1`）。
         examCount:
           type: integer
-          description: 窗口内 `exam_sessions.submitted_at` 且 `status='submitted'` 的场次。
+          description: 窗口内 `exam_sessions.submitted_at` 且 `status='submitted'` 的整卷场次（scope_key='full'；选题测试不计入，2026-12-20）。
 
     ReportSubjectRow:
       type: object
+      description: 各学科答题量/正确率；考试部分只统计整卷（scope_key='full'，2026-12-20）
       properties:
         subjectId:
           type: integer
@@ -12712,7 +12788,7 @@ components:
           description: 仍未清零里**映射不到任何知识点**的错题数（实测约占 60%），UI 必须显式提示。
         exams:
           type: array
-          description: 全部考试史（不限窗口），按 `submitted_at` 降序，最多 20 场。
+          description: 全部整卷考试史（scope_key='full'，不限窗口），按 `submitted_at` 降序，最多 20 场；选题测试不计入（2026-12-20）。
           items:
             $ref: '#/components/schemas/ExamRecord'
 
@@ -15103,11 +15179,16 @@ components:
           type: string
           nullable: true
           description: 材料位置（服务端按学科推导，不存库）；物理/化学/道法='before'（题干上方），语文/英语=null（题干下方）
+        hasAnswer:
+          type: boolean
+          description: >-
+            是否有标准答案（questions.answer 非空；2026-12-20）。仅试卷详情下发，
+            不泄露答案正文；会话题单/结果题单不返回本字段。
       required: [questionId, questionNo, text, type, options, materialText]
 
     ExamPaperDetail:
       type: object
-      description: 试卷详情（题目元数据 + 推荐时长）
+      description: 试卷详情（题目元数据 + 推荐时长 + 学科）
       properties:
         id:
           type: integer
@@ -15115,6 +15196,9 @@ components:
         title:
           type: string
           description: 试卷标题
+        subjectId:
+          type: integer
+          description: 试卷真实学科 id（2026-12-20；准备页据此发起后续请求，不信任 query）
         durationMinutes:
           type: integer
           description: 推荐时长（分钟）——choice/true_false 每题 1 分钟、其余每题 3 分钟，总和向上取整到 15 的倍数，clamp [30, 180]
@@ -15122,7 +15206,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ExamQuestionMeta'
-      required: [id, title, durationMinutes, questions]
+      required: [id, title, subjectId, durationMinutes, questions]
+
+    ExamScope:
+      type: string
+      enum: [full, selected]
+      description: 考试范围：full=整卷模拟；selected=选题测试（2026-12-20）
 
     ExamSessionCreateRequest:
       type: object
@@ -15133,9 +15222,7 @@ components:
           description: 试卷 id（试卷不存在 404）
         durationMinutes:
           type: integer
-          minimum: 10
-          maximum: 300
-          description: 考试时长（分钟），限 10-300 整数（越界/非整数 400）
+          description: 考试时长（分钟）：整卷模拟限 10-300 整数，选题测试限 5-180 整数（越界/非整数 400）
         judgeConsent:
           type: string
           enum: [allowed, denied]
@@ -15145,6 +15232,15 @@ components:
             （NULL=未选择）；非法值 400。开考与续考都会写入/更新该字段；命中已有
             in_progress 会话时携带本字段会同步更新会话，缺省则保留既有值。
             本次考试的提交/后台判题/交卷补判都读取该会话值，本地离线时只有 allowed 才走云端，否则自评
+        questionNos:
+          type: array
+          nullable: true
+          items:
+            type: integer
+          description: >-
+            可选（2026-12-20 选题测试）；不传或 null = 整卷模拟。非空正整数数组，
+            重复去重升序；仅数学(1)/物理(4)支持；每个题号须在该卷可考题中；按题号展开
+            同题号全部小问为 question_ids，scope_key='selected:<升序题号>'。
 
     ExamSessionCreated:
       type: object
@@ -15156,6 +15252,16 @@ components:
         sessionId:
           type: integer
           description: 考试会话 id
+        paperId:
+          type: integer
+          description: 试卷 id（2026-12-20）
+        scope:
+          $ref: '#/components/schemas/ExamScope'
+        questionNos:
+          type: array
+          items:
+            type: integer
+          description: 仅选题会话返回（scope='selected'）：排序后的原卷题号数组
         paperTitle:
           type: string
           description: 试卷标题（exam_papers.title），打印页眉展示试卷来源
@@ -15172,10 +15278,10 @@ components:
           description: 剩余秒数（deadline - now）
         questions:
           type: array
-          description: 题单（白名单，无 answer/explanation）
+          description: 题单（白名单，无 answer/explanation；选题会话只含选中题号组）
           items:
             $ref: '#/components/schemas/ExamQuestionMeta'
-      required: [sessionId, paperTitle, deadlineAt, remainingSeconds, questions]
+      required: [sessionId, paperId, scope, paperTitle, deadlineAt, remainingSeconds, questions]
 
     ExamSubmitAnswerRequest:
       type: object
@@ -15204,6 +15310,16 @@ components:
         sessionId:
           type: integer
           description: 考试会话 id
+        paperId:
+          type: integer
+          description: 试卷 id（2026-12-20）
+        scope:
+          $ref: '#/components/schemas/ExamScope'
+        questionNos:
+          type: array
+          items:
+            type: integer
+          description: 仅选题会话返回（scope='selected'）：排序后的原卷题号数组
         paperTitle:
           type: string
           description: 试卷标题（exam_papers.title），打印页眉展示试卷来源
@@ -15220,7 +15336,7 @@ components:
           description: 剩余秒数（submitted 为 0）
         questions:
           type: array
-          description: 题单（白名单，无 answer/explanation）
+          description: 题单（白名单，无 answer/explanation；选题会话只含选中题号组）
           items:
             $ref: '#/components/schemas/ExamQuestionMeta'
         answered:
@@ -15233,12 +15349,50 @@ components:
                 type: string
                 nullable: true
                 description: 学生作答文本（无判题字段，不泄露对错）
-      required: [sessionId, paperTitle, status, deadlineAt, remainingSeconds, questions, answered]
+      required: [sessionId, paperId, scope, paperTitle, status, deadlineAt, remainingSeconds, questions, answered]
+
+    InProgressExamSession:
+      type: object
+      description: 进行中会话条目（GET /exams/sessions/in-progress，2026-12-20）
+      properties:
+        sessionId:
+          type: integer
+        paperId:
+          type: integer
+        scope:
+          $ref: '#/components/schemas/ExamScope'
+        questionNos:
+          type: array
+          items:
+            type: integer
+          description: 仅选题会话返回（scope='selected'）：升序原卷题号
+        durationMinutes:
+          type: integer
+          description: 学生会话时长（分钟）
+        deadlineAt:
+          type: string
+          format: date-time
+        remainingSeconds:
+          type: integer
+        questionCount:
+          type: integer
+          description: 本次会话范围的题目行数（含同题号小问；整卷为全卷可考题数）
+      required: [sessionId, paperId, scope, durationMinutes, deadlineAt, remainingSeconds, questionCount]
 
     ExamSummary:
       type: object
-      description: 交卷汇总（submit 响应；results 内嵌同构字段）——客观正确率按题型排除 short_answer/proof 及数学综合题四类（即使模型判过也不计入），correctCount/accuracy 只算客观题；无参考答案题既不进对错也不进主观，单列 unscoredCount
+      description: 交卷汇总（submit 响应；results 内嵌同构字段）——客观正确率按题型排除 short_answer/proof 及数学综合题四类（即使模型判过也不计入），correctCount/accuracy 只算客观题；无参考答案题既不进对错也不进主观，单列 unscoredCount。2026-12-20 起带 paperId/scope/questionNos?（选题只带 questionNos）
       properties:
+        paperId:
+          type: integer
+          description: 试卷 id
+        scope:
+          $ref: '#/components/schemas/ExamScope'
+        questionNos:
+          type: array
+          items:
+            type: integer
+          description: 仅选题会话返回（scope='selected'）：排序后的原卷题号数组
         correctCount:
           type: integer
           description: 答对题数（is_correct=1 计数；未作答/补判失败均按错计）
@@ -15260,14 +15414,14 @@ components:
         unscoredCount:
           type: integer
           description: 无参考答案、不判不计的题数（method='no_standard_answer'，已从 totalCount 与 accuracy 分母剔除）
-      required: [correctCount, totalCount, accuracy, objectiveCount, subjectiveCount, partialCount, unscoredCount]
+      required: [paperId, scope, correctCount, totalCount, accuracy, objectiveCount, subjectiveCount, partialCount, unscoredCount]
 
     ExamSubmitResult:
       description: >-
         交卷响应（仅在 ExamSummary 之上多一个 `points`）。**仅 submit 响应带 `points`**：
         finalizeSession 里发分在交卷路径上，`getResults` 只读已交卷的汇总、不补发分，
         故结果页（ExamResults）内嵌的汇总里该字段缺省（JSON 里无此键，不是 0）。
-        发分故障时同样缺省。
+        发分故障时同样缺省；**选题测试（scope='selected'）不发任何积分**，`points` 恒缺省（不是 0）。
       allOf:
         - $ref: '#/components/schemas/ExamSummary'
         - type: object
@@ -15275,7 +15429,7 @@ components:
             points:
               allOf:
                 - $ref: '#/components/schemas/PointsAwardDto'
-              description: 交卷发分结果（按学科取 taskCode：math_paper / cn_paper / physics_paper / chemistry_paper / politics_paper / en_paper，丙类埋点，2026-09-17；2026-10-28 加语文；2026-10-31 加物/化/道法；2026-11-24 加英语）
+              description: 交卷发分结果（按学科取 taskCode：math_paper / cn_paper / physics_paper / chemistry_paper / politics_paper / en_paper，丙类埋点，2026-09-17；2026-10-28 加语文；2026-10-31 加物/化/道法；2026-11-24 加英语）；选题测试不发任何积分，该字段缺省
 
     ExamResultItem:
       type: object
