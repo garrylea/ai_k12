@@ -33,11 +33,12 @@ type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 
 
 /** 工具快捷键（草稿区聚焦时的单字母键）。Ctrl/Cmd+R 是重做，纯 R 是矩形，仅在有修饰键时按重做处理。 */
 const TOOL_SHORTCUTS: Readonly<Record<string, Tool>> = {
-  p: 'pen',
+  b: 'pen',
   a: 'select',
   l: 'line',
   t: 'text',
-  e: 'ellipse',
+  c: 'ellipse',
+  e: 'eraser',
   s: 'triangle',
   r: 'rect',
 };
@@ -2834,7 +2835,7 @@ export function DraftWhiteboard({
     return () => document.removeEventListener('keydown', onKey);
   }, [tool, persist, questionId, updateImages, updateTexts, setSelection, pushHistory, applyNudge, gestureBusy]);
 
-  // 工具快捷键：P 手写笔 / A 选中 / L 直线 / T 文本 / E 椭圆 / S 三角形 / R 矩形。
+  // 工具快捷键：B 手写笔 / A 选中 / L 直线 / T 文本 / C 椭圆 / E 橡皮 / S 三角形 / R 矩形。
   // 输入框内不抢按键；带 Ctrl/Cmd/Alt 的组合键不吃（如 Ctrl/Cmd+R 重做）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2949,15 +2950,15 @@ export function DraftWhiteboard({
     >
       {/* 工具条（flex-wrap：40% 窄抽屉下按钮多时折行，不溢出） */}
       <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--bg-subtle)]">
-        {toolBtn('pen', '手写笔（P）', <PenIcon />)}
+        {toolBtn('pen', '手写笔（B）', <PenIcon />)}
         {toolBtn('text', '文本（T）（点画布输入 Markdown/LaTeX/HTML/SVG）', <TextIcon />)}
         {toolBtn('compass', '圆规', <CompassIcon />)}
         {toolBtn('dot', '点（点按放置一个点）', <DotIcon />)}
         {toolBtn('line', '直线（L）（按住 Shift 吸附 45° 方向）', <LineIcon />)}
         {toolBtn('rect', '矩形（R）（按住 Shift 画正方形）', <RectIcon />)}
-        {toolBtn('ellipse', '椭圆（E）（按住 Shift 画正圆）', <EllipseIcon />)}
+        {toolBtn('ellipse', '椭圆（C）（按住 Shift 画正圆）', <EllipseIcon />)}
         {toolBtn('triangle', '三角形（S）（三点成形，顶点可拖拽调整；Shift 等边）', <TriangleIcon />)}
-        {toolBtn('eraser', '橡皮', <EraserIcon />)}
+        {toolBtn('eraser', '橡皮（E）', <EraserIcon />)}
         {toolBtn('select', '选中（A）（点选/框选，拖动移动，上方手柄旋转，Delete 删除，方向键微移）', <SelectIcon />)}
         <div className="flex-1" />
         <button
