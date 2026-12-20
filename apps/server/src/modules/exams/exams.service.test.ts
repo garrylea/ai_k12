@@ -1889,6 +1889,45 @@ describe('ExamsService — 选题会话范围贯穿', () => {
     }));
   });
 
+  it('getResults 选题会话只保留选中题答案行；范围非法/空交集仍 500', async () => {
+    const rows = [
+      { question_id: 10, question_order: 1, answer_text: 'A', is_correct: 1, method: 'exact', analysis: null, text: '选择题 1', type: 'choice', options: '["A. 1", "B. 2"]', explanation: null, answer: 'A' },
+      { question_id: 12, question_order: 3, answer_text: '错', is_correct: 0, method: 'exact', analysis: null, text: '未选题', type: 'choice', options: null, explanation: null, answer: 'B' },
+    ];
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow({
+          status: 'submitted', scope_key: 'selected:1', question_ids: '[10]',
+        })),
+        findAnswersWithQuestions: vi.fn().mockResolvedValue(rows),
+      },
+    });
+    const r = await mkSvc(deps).getResults(1, 77);
+    expect(r).toMatchObject({ scope: 'selected', questionNos: [1], paperId: 5 });
+    expect(r.items.map((i) => i.questionId)).toEqual([10]);
+    expect(r.totalCount).toBe(1);
+    expect(r.correctCount).toBe(1);
+
+    for (const question_ids of ['{bad', '[]', '[99999]']) {
+      const badDeps = mk({
+        examPapersRepo: papersRepoWithPaper(),
+        examSessionsRepo: {
+          ...mk().examSessionsRepo,
+          findById: vi.fn().mockResolvedValue(sessionRow({
+            status: 'submitted', scope_key: 'selected:1', question_ids,
+          })),
+          findAnswersWithQuestions: vi.fn().mockResolvedValue(rows),
+        },
+      });
+      const svc = mkSvc(badDeps);
+      const errorSpy = vi.spyOn((svc as any).logger, 'error').mockImplementation(() => undefined);
+      await expect(svc.getResults(1, 77)).rejects.toMatchObject({ status: 500 });
+      expect(errorSpy).toHaveBeenCalled();
+    }
+  });
+
   it('question_ids 非法或与可考题交集为空 → 500 + logger.error', async () => {
     for (const question_ids of ['{bad', '[]', '[99999]']) {
       const deps = mk({

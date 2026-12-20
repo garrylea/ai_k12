@@ -465,7 +465,15 @@ export class ExamsService {
     if (session.status !== 'submitted') {
       throw new HttpException({ code: 4103, message: '考试尚未交卷，暂无成绩' }, 409);
     }
-    const rows = await this.examSessionsRepo.findAnswersWithQuestions(sessionId);
+    const allRows = await this.examSessionsRepo.findAnswersWithQuestions(sessionId);
+    // 选题会话：先按当前会话题单硬校验（非法/空交集 500），再滤掉范围外历史行，
+    // 防止脏 answer 行泄漏进 items/summary。整卷保持原口径，不按当前可考题过滤历史行。
+    let rows = allRows;
+    if (examScopeOf(session.scope_key ?? FULL_SCOPE_KEY) === 'selected') {
+      const questions = await this.loadSessionQuestions(session);
+      const allowedIds = new Set(questions.map((q) => q.questionId));
+      rows = allRows.filter((row) => allowedIds.has(row.question_id));
+    }
     // 自评状态恢复：主观题 self_assess 的题查该生最近一次自评；无参考答案的题不能自评，排除
     const selfAssessed = await this.selfAssessRepo.findLatestByStudentAndQuestionIds(
       studentId,
