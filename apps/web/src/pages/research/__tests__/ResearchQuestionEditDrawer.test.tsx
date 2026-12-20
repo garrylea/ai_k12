@@ -41,6 +41,14 @@ vi.mock('@/components/business/draft-image-drag', () => ({
   beginImageDrag: vi.fn(),
   wasJustDragged: vi.fn(() => false),
 }));
+// 内嵌 <svg> 栅格化在 jsdom 里没有真实图片解码：固定返回 PNG data URL，只验起拖链路
+vi.mock('@/components/business/draft-svg-raster', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/business/draft-svg-raster')>();
+  return {
+    ...actual,
+    rasterizeSvgElement: vi.fn(async () => 'data:image/png;base64,RASTER-SVG'),
+  };
+});
 // 白板依赖 canvas / ResizeObserver，jsdom 下用桩替代：只验证抽屉的展开/收起与 props 接线。
 vi.mock('@/components/business/DraftWhiteboard', () => ({
   DraftWhiteboard: ({ questionId, persist }: { questionId: string; persist?: boolean }) => (
@@ -302,12 +310,38 @@ describe('ResearchQuestionEditDrawer 静态提示与预览', () => {
     });
   });
 
+  it('题干预览里的内嵌 <svg> 能拖进右侧草稿（先栅格化成 PNG）', async () => {
+    renderDrawer(q({
+      content: '如图 <svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg> 作答',
+    }));
+    const svg = screen.getByTestId('preview-content').querySelector('svg')!;
+
+    fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(svg, { pointerId: 1, pointerType: 'mouse', clientX: 40, clientY: 10 });
+
+    await waitFor(() => expect(beginImageDrag).toHaveBeenCalledWith({
+      src: 'data:image/png;base64,RASTER-SVG', pointerId: 1, clientX: 40, clientY: 10,
+    }));
+  });
+
   it('解析里的图不参与拖拽（只有题干图可拖进草稿）', () => {
     renderDrawer(q({ explanation: '读图 ![示意](/uploads/research/a.png) 后作答' }));
     const img = within(screen.getByTestId('preview-explanation')).getByRole('img');
 
     fireEvent.pointerDown(img, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0 });
     fireEvent.pointerMove(img, { pointerId: 1, pointerType: 'mouse', clientX: 40, clientY: 10 });
+
+    expect(beginImageDrag).not.toHaveBeenCalled();
+  });
+
+  it('解析里的内嵌 <svg> 不参与拖拽', () => {
+    renderDrawer(q({
+      explanation: '读图 <svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg> 后作答',
+    }));
+    const svg = screen.getByTestId('preview-explanation').querySelector('svg')!;
+
+    fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(svg, { pointerId: 1, pointerType: 'mouse', clientX: 40, clientY: 10 });
 
     expect(beginImageDrag).not.toHaveBeenCalled();
   });

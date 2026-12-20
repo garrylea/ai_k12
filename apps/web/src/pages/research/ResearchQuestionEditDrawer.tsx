@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
   MarkdownImg,
+  MarkdownSvg,
   markdownComponents,
   markdownRehypePlugins,
   markdownRemarkPlugins,
@@ -133,11 +134,13 @@ const failedToken = (n: number) => `［图${n} 上传失败］`;
 /** 失败标记由本组件生成，预览里补一层标红 span；rehype-raw 会把内联 HTML 渲染成真实元素。 */
 const FAILED_TOKEN_RE = /［图\d+ 上传失败］/g;
 
-/** 可拖进草稿的 markdown 组件：仅把 img 换成开启 dragToDraft 的 MarkdownImg。
+/** 可拖进草稿的 markdown 组件：img 换成开启 dragToDraft 的 MarkdownImg，
+ *  内嵌 <svg> 走 MarkdownSvg（先栅格化成 PNG 再进草稿）。
  *  与训练轨题面图一致（pointer 事件；iPad 上原生 HTML5 拖拽不生效）。 */
 const draggableMarkdownComponents = {
   ...markdownComponents,
   img: (props: { src?: string; alt?: string }) => <MarkdownImg {...props} dragToDraft />,
+  svg: MarkdownSvg,
 };
 
 function initialDrafts(q: ResearchQuestionDetail | null): Drafts {

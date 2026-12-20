@@ -2,6 +2,14 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-20 · 教研题干预览内嵌 `<svg>` 也可拖进草稿
+
+**现象**：教研（research）题目编辑抽屉里，题干的内嵌 `<svg>` 图拖不进右侧草稿（普通图片与 `<img src="...svg">` 正常）。
+
+**根因**：上次给 `draggableQuestionMarkdownComponents` 加 `svg: MarkdownSvg` 时，只覆盖了训练轨/自由作答页；`ResearchQuestionEditDrawer` 里另写了一份 `draggableMarkdownComponents`（只换了 `img`），没有跟着补 `svg`。
+
+**改动**：抽屉的 `draggableMarkdownComponents` 补 `svg: MarkdownSvg`（仍只对题干预览开启，答案/解析/思路不拖）；回归 2 条在 `ResearchQuestionEditDrawer.test.tsx`（题干 `<svg>` 起拖栅格化 PNG、解析 `<svg>` 不参与拖拽）。
+
 ## 2026-12-20 · 题干/材料内嵌 `<svg>` 可拖进草稿（先栅格化成 PNG）
 
 **需求**：题干里的几何 SVG 也要能拖到草稿上缩放/旋转/涂鸦；草稿只放位图，避免 SVG 作为 `<img>` 在 Safari 渲染差异、自然尺寸缺失、页面 CSS/字体依赖与判题快照上的不确定性。
