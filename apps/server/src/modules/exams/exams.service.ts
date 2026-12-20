@@ -250,7 +250,7 @@ export class ExamsService {
     const session = await this.loadOwnedSession(studentId, sessionId);
     const paper = await this.examPapersRepo.findById(session.paper_id);
     const paperTitle = paper?.title ?? '';
-    const questions = await this.loadQuestions(session.paper_id);
+    const questions = (await this.loadSessionQuestions(session)).map((q) => this.toSessionQuestion(q));
 
     if (session.status === 'submitted') {
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
@@ -309,10 +309,10 @@ export class ExamsService {
       throw new HttpException({ code: 4101, message: '考试已交卷，不能再作答' }, 409);
     }
 
-    const questions = await this.examPapersRepo.findQuestionsByPaperId(session.paper_id);
+    const questions = await this.loadSessionQuestions(session);
     const q = questions.find((x) => x.questionId === dto.questionId);
     if (!q) {
-      throw new BadRequestException('题目不在该试卷题单中');
+      throw new BadRequestException('题目不在本次考试题单中');
     }
 
     if (this.isExpired(session)) {
@@ -439,7 +439,7 @@ export class ExamsService {
   async submit(studentId: number, sessionId: number): Promise<ExamSummaryDto> {
     const session = await this.loadOwnedSession(studentId, sessionId);
     if (session.status === 'submitted') {
-      const questions = await this.examPapersRepo.findQuestionsByPaperId(session.paper_id);
+      const questions = await this.loadSessionQuestions(session);
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
       // 分母来自 questions（只含 active+in_exam），统计同样限定在这批题内——
       // 题被停用后 answers 仍有历史行，不限定会算出 unscored > total。
@@ -559,7 +559,7 @@ export class ExamsService {
   private async finalizeSession(session: ExamSessionRow): Promise<ExamSummaryDto> {
     await this.waitForPendingJudges(session.id);
     this.judgeVersions.delete(session.id);
-    const questions = await this.examPapersRepo.findQuestionsByPaperId(session.paper_id);
+    const questions = await this.loadSessionQuestions(session);
     const answers = await this.examSessionsRepo.findAnswersBySession(session.id);
     const byQuestion = new Map(answers.map((a) => [a.question_id, a]));
     const mode = await this.resolveJudgeMode(session);
@@ -690,9 +690,10 @@ export class ExamsService {
     }
 
     await this.examSessionsRepo.markSubmitted(session.id);
-    const points = toPointsAwardDto(
-      await this.awardPaperPoints(session.student_id, session.id, session.subject_id),
-    );
+    const scope = this.scopeFields(session);
+    const points = scope.scope === 'full'
+      ? toPointsAwardDto(await this.awardPaperPoints(session.student_id, session.id, session.subject_id))
+      : undefined;
     const finalAnswers = await this.examSessionsRepo.findAnswersBySession(session.id);
     // 埋点（Phase 2）：exam_submitted 的唯一收口在 finalizeSession——四条收卷路径
     // （submit / getSession 超时 / submitAnswer 超时 / createSession 撞过期）都只对
@@ -705,7 +706,11 @@ export class ExamsService {
       module: 'exam',
       refType: 'exam_session',
       refId: session.id,
-      props: { paperId: session.paper_id },
+      props: {
+        paperId: session.paper_id,
+        scope: scope.scope,
+        ...(scope.scope === 'selected' ? { selectedQuestionCount: scope.questionNos!.length } : {}),
+      },
     });
     const subjectiveIds = new Set(
       questions.filter((q) => SUBJECTIVE_TYPES.has(q.type)).map((q) => q.questionId),
@@ -717,8 +722,8 @@ export class ExamsService {
         new Set(questions.map((q) => q.questionId)),
         subjectiveIds,
       ),
-      ...this.scopeFields(session),
-      points,
+      ...scope,
+      ...(points !== undefined ? { points } : {}),
     };
   }
 
@@ -869,12 +874,6 @@ export class ExamsService {
       throw new InternalServerErrorException('考试会话题目范围数据异常');
     }
     return scoped;
-  }
-
-  /** 题单加载 + 白名单映射（同 getPaperDetail，不含 answer/explanation）。 */
-  private async loadQuestions(paperId: number): Promise<SessionQuestionDto[]> {
-    const questions = await this.examPapersRepo.findQuestionsByPaperId(paperId);
-    return questions.map((q) => this.toSessionQuestion(q));
   }
 
   private toSessionQuestion(q: {

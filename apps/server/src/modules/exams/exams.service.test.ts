@@ -1328,7 +1328,7 @@ describe('ExamsService.submit — 埋点（exam_submitted）', () => {
       module: 'exam',
       refType: 'exam_session',
       refId: 77,
-      props: { paperId: 5 },
+      props: { paperId: 5, scope: 'full' },
     }));
   });
 });
@@ -1819,5 +1819,97 @@ describe('多选部分得分（score = 0.5）计入正确率', () => {
     expect(r.accuracy).toBe(50);
     expect(r.objectiveCount).toBe(2);
     expect(r.partialCount).toBe(0);
+  });
+});
+
+describe('ExamsService — 选题会话范围贯穿', () => {
+  const selectedSession = (o: any = {}) => sessionRow({
+    scope_key: 'selected:1,2', question_ids: '[10, 11]', ...o,
+  });
+
+  it('getSession 只返回选中题并带 scope/questionNos/paperId', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(selectedSession()),
+      },
+    });
+    const r = await mkSvc(deps).getSession(1, 77);
+    expect(r).toMatchObject({ scope: 'selected', questionNos: [1, 2], paperId: 5 });
+    expect(r.questions.map((q) => q.questionId)).toEqual([10, 11]);
+  });
+
+  it('submitAnswer 拒绝不在会话范围的题', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(selectedSession()),
+      },
+    });
+    await expect(mkSvc(deps).submitAnswer(1, 77, { questionId: 12, answerText: 'x' }))
+      .rejects.toMatchObject({ status: 400, message: '题目不在本次考试题单中' });
+  });
+
+  it('finalize 只处理选中题，不写未选中错题；选题不发积分；props 带 scope/selectedQuestionCount', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWith([paperQuestions[0], objectiveSecondQuestion, paperQuestions[2]]),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(selectedSession({ scope_key: 'selected:1', question_ids: '[10]' })),
+        findAnswersBySession: vi.fn().mockResolvedValue([]),
+      },
+    });
+    const r = await mkSvc(deps).submit(1, 77);
+    expect(r).toMatchObject({ scope: 'selected', questionNos: [1], paperId: 5 });
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledTimes(1);
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({ questionId: 10 }));
+    expect(deps.mainErrorRepo.create).toHaveBeenCalledTimes(1);
+    expect(deps.pointsService.award).not.toHaveBeenCalled();
+    expect(r.points).toBeUndefined();
+    expect(deps.events.track).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'exam_submitted',
+      props: { paperId: 5, scope: 'selected', selectedQuestionCount: 1 },
+    }));
+  });
+
+  it('整卷 finalize 仍发积分且 props 为 scope=full', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow()),
+      },
+    });
+    await mkSvc(deps).submit(1, 77);
+    expect(deps.pointsService.award).toHaveBeenCalledTimes(1);
+    expect(deps.events.track).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'exam_submitted', props: { paperId: 5, scope: 'full' },
+    }));
+  });
+
+  it('question_ids 非法或与可考题交集为空 → 500 + logger.error', async () => {
+    for (const question_ids of ['{bad', '[]', '[99999]']) {
+      const deps = mk({
+        examPapersRepo: papersRepoWithPaper(),
+        examSessionsRepo: {
+          ...mk().examSessionsRepo,
+          findById: vi.fn().mockResolvedValue(selectedSession({ question_ids })),
+        },
+      });
+      await expect(mkSvc(deps).getSession(1, 77)).rejects.toMatchObject({ status: 500 });
+    }
+    const badDeps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(selectedSession({ question_ids: '[]' })),
+      },
+    });
+    const svc = mkSvc(badDeps);
+    const errorSpy = vi.spyOn((svc as any).logger, 'error').mockImplementation(() => undefined);
+    await expect(svc.getSession(1, 77)).rejects.toMatchObject({ status: 500 });
+    expect(errorSpy).toHaveBeenCalled();
   });
 });
