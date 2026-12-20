@@ -20,7 +20,6 @@ import { paperTaskCode, materialPositionFor } from '../../common/subject-config.
 import { SUBJECTIVE_QUESTION_TYPES } from '../../common/question-types.js';
 import {
   FULL_SCOPE_KEY,
-  InvalidExamScopeError,
   examScopeOf,
   parseScopeQuestionNos,
   parseSessionQuestionIdList,
@@ -174,6 +173,9 @@ export class ExamsService {
       };
     }
 
+    if (paper.subject_id !== 1 && paper.subject_id !== 4) {
+      throw new BadRequestException('选题测试仅支持数学和物理');
+    }
     const rawNos = dto.questionNos!;
     if (!Array.isArray(rawNos) || rawNos.length === 0
       || rawNos.some((n) => !Number.isInteger(n) || n <= 0)) {

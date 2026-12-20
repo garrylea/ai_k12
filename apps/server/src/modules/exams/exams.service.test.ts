@@ -414,6 +414,36 @@ describe('ExamsService.createSession — 选题测试', () => {
     }
   });
 
+  it('questionNos 过多致 scope_key 超 512 → 400 选题数量过多且不建会话', async () => {
+    const deps = mkSelected();
+    const questionNos = Array.from({ length: 150 }, (_, i) => 100 + i);
+    await expect(mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos }))
+      .rejects.toMatchObject({ status: 400, message: '选题数量过多' });
+    expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('非数学/物理试卷传 questionNos → 400 且不建会话；整卷仍可用', async () => {
+    const cnDeps = mkSelected({
+      examPapersRepo: {
+        ...papersRepoWith(twoGroupQuestions),
+        findById: vi.fn().mockResolvedValue({ ...paperRow, subject_id: 2 }),
+      },
+    });
+    await expect(mkSvc(cnDeps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] }))
+      .rejects.toMatchObject({ status: 400, message: '选题测试仅支持数学和物理' });
+    expect(cnDeps.examSessionsRepo.create).not.toHaveBeenCalled();
+
+    const fullDeps = mkSelected({
+      examPapersRepo: {
+        ...papersRepoWith(twoGroupQuestions),
+        findById: vi.fn().mockResolvedValue({ ...paperRow, subject_id: 2 }),
+      },
+    });
+    await expect(mkSvc(fullDeps).createSession(1, { paperId: 5, durationMinutes: 30 }))
+      .resolves.toMatchObject({ scope: 'full' });
+    expect(fullDeps.examSessionsRepo.create).toHaveBeenCalledTimes(1);
+  });
+
   it('并行上限：无既有同范围会话且已有 3 场 → 409 code 4104', async () => {
     const deps = mkSelected({
       examSessionsRepo: {

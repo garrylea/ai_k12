@@ -21,7 +21,7 @@ describe('exam-scope.util', () => {
     expect(parseSessionQuestionIdList(null)).toBeNull();
     expect(parseSessionQuestionIdList('[3, 1, 3]')).toEqual([1, 3]);
     expect(parseSessionQuestionIdList([2, 1])).toEqual([1, 2]);
-    for (const bad of ['{bad', '[]', '{}', [0], ['x'], []]) {
+    for (const bad of ['{bad', '[]', '{}', [0], ['x'], [], [true], ['5'], [[5]]]) {
       expect(() => parseSessionQuestionIdList(bad)).toThrow(InvalidExamScopeError);
     }
   });

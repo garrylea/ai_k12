@@ -42,10 +42,10 @@ export function parseSessionQuestionIdList(raw: unknown): number[] | null {
   if (!Array.isArray(value) || value.length === 0) {
     throw new InvalidExamScopeError('question_ids 必须是非空数组');
   }
-  const ids = value.map((v) => Number(v));
-  if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+  if (value.some((v) => typeof v !== 'number' || !Number.isInteger(v) || v <= 0)) {
     throw new InvalidExamScopeError('question_ids 含非法题目 id');
   }
+  const ids = value as number[];
   return [...new Set(ids)].sort((a, b) => a - b);
 }
 
