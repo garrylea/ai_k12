@@ -39,7 +39,7 @@
 | 进行中会话 | 新增进行中会话查询接口；准备页模式卡与配置区显示整卷/选题的进行中摘要与「继续」入口 |
 | 并行选题会话 | 同一学生同一试卷同时最多 3 场未过期进行中选题会话；超过时 409，先完成或等待其中一场 |
 | 过期会话 | 保持现有懒收卷语义：无后台 sweep；进行中列表不返回已过期会话；同范围再次开始或进入会话时自动收卷并出结果 |
-| `question_ids` 解析异常 | 硬失败 500 + error 日志，不得降级为空集或全卷 |
+| `question_ids` 解析异常/与可考题交集为空 | 硬失败 500 + error 日志，不得降级为空集或全卷 |
 | `scope_key` 长度 | 列宽 `VARCHAR(512)`；拼出的 key 超过 512 时 400 |
 | 无参考答案题 | 试卷详情下发 `hasAnswer`；题号组内所有题均无参考答案时，选题列表显示「不计分」 |
 | 学科来源 | 试卷详情返回 `subjectId`；准备页后续所有请求以该字段为准，不信任 query 中的 `subjectId` |
@@ -124,9 +124,8 @@ loading ──成功──> ready
   1. `resetJudgeConsent()`
   2. `await ensureJudgeConsent(detail.subjectId)`
   3. `createExamSession(paperId, duration, consent)`（不带 `questionNos`）
-  4. 若返回会话范围 `scope === 'full'`
-  5. `sessionStorage.setItem('exam:session', JSON.stringify(session))`
-  6. 跳 `/student/training/exam/run/:sessionId?subjectId=<detail.subjectId>`
+  4. `sessionStorage.setItem('exam:session', JSON.stringify(session))`
+  5. 跳 `/student/training/exam/run/:sessionId?subjectId=<detail.subjectId>`
 
 #### 分段练习
 
@@ -151,10 +150,16 @@ loading ──成功──> ready
   - **选择区**：左侧复选框式勾选控件 + 「第 N 题」+ 组级状态（全部题 `hasAnswer === false` 时显示「不计分」）。点击选择区（含题号、勾选控件及该区域空白处）切换选中；`aria-pressed` / checkbox 语义；触屏点击热区不小于 44×44px。
   - **预览区**：题干纯文本预览按钮（去掉 Markdown 图片/标记后合并、压缩空白、截断约 80 字；**不显示题型**）。点击/点按预览区只负责开合完整题干浮层，**不切换选中**。
   - 已选项整行有品牌描边/浅底 + 勾选标记。
-- **完整题干浮层**：
-  - 桌面鼠标：悬停预览区打开；鼠标可从预览区移入浮层继续阅读/滚动，移出触发短延迟关闭。
-  - 键盘：Tab 聚焦预览按钮，Enter/Space 开合，`Escape` 关闭。
-  - 触屏（iPad 主断点）：点按预览按钮打开；浮层内可用手指滚动；浮层右上角提供显式「关闭」按钮（≥44×44px 热区）；点浮层外遮罩关闭；触屏不依赖 hover，不使用「移出延迟关闭」。再次点按同一预览按钮或点另一题预览按钮可切换浮层内容。
+- **完整题干浮层**（状态 = 是否打开 + 当前题号；打开后可处于「悬停临时」或「pin 固定」两种来源，关闭条件统一：点击同一预览按钮、点击浮层外、显式关闭按钮、`Escape`）：
+  - 桌面鼠标：
+    - 悬停预览区打开「悬停临时」浮层；鼠标从预览区移入浮层继续阅读/滚动；移出预览区+浮层后短延迟关闭。
+    - 悬停已打开时**点击**预览按钮 = 将该题浮层 pin 为固定态（鼠标移出也不关），再次点击同一预览按钮 = 关闭；`Escape`、点浮层外、点关闭按钮也关闭。
+    - 另一题预览按钮被点击 = 直接切换为另一题的固定态浮层（不产生「先关再开」的两次操作）。
+  - 键盘：Tab 聚焦预览按钮，Enter/Space 同上（打开并 pin / 关闭），`Escape` 关闭。
+  - 触屏（iPad 主断点）：
+    - 无 hover；点按预览按钮 = 打开并 pin；再次点按同一预览按钮 = 关闭。
+    - 点按另一题的预览按钮 = 一次点按直接切换到该题浮层（不设阻断式遮罩；浮层外关闭用 `document` 级 outside-pointerdown 检测：目标不在当前浮层与触发按钮内才关闭，由新预览按钮的点击处理切换，避免遮罩吞掉这次点按）。
+    - 浮层内可用手指滚动；浮层右上角提供显式「关闭」按钮（≥44×44px 热区）；点浮层外区域关闭；不使用「移出延迟关闭」。
   - 浮层内容：去重后的材料（`materialText` / `materialUrl`，按 `materialPosition` 放在题干前或后）；组内每道题（含小问）的完整题干，使用现有 Markdown 渲染管线（含图片 `resolveAsset`、LaTeX、HTML、表格、SVG）；有选项时展示选项列表。
   - 浮层不显示题型、答案、解析、知识点。
   - 浮层渲染到 `document.body` portal，位置根据触发元素与视口自动上下翻转，避免超出视口；触屏最大高度约 `70vh` 可滚动。
@@ -242,7 +247,7 @@ loadSessionQuestions(session): Promise<PaperQuestionRow[]>
   - 否则解析 JSON（mysql2 可能返回字符串或已解析数组，两种都兼容）；结果必须是**非空**正整数数组，否则视为数据异常：`logger.error` 记录会话 id 与原始值，并抛 500（`InternalServerErrorException`），**禁止**降级为空集或全卷。
 - `loadSessionQuestions`：
   - `parseSessionQuestionIds(session) === null` → 返回 `findQuestionsByPaperId(session.paper_id)` 全量。
-  - 否则从整卷题中只保留 `questionId` 在集合内的题。
+  - 否则从整卷题中只保留 `questionId` 在集合内的题；**若解析正常但过滤后为空**（所选题全部被停用/移出考试范围），同样视为数据异常：`logger.error` 记录会话 id 与原始值并抛 500（`InternalServerErrorException`），不得静默返回 0 题会话。
 
 以下路径必须改用该方法，禁止再直接对会话调用 `findQuestionsByPaperId`：
 
@@ -264,6 +269,7 @@ loadSessionQuestions(session): Promise<PaperQuestionRow[]>
 GET /api/exams/sessions/in-progress?paperId=12
 ```
 
+- **路由声明顺序（必守）**：`exams.controller.ts` 中 `@Get('sessions/:id')` 带 `ParseIntPipe`，新增的 `@Get('sessions/in-progress')` **必须声明在 `@Get('sessions/:id')` 之前**，否则 `in-progress` 会被 `:id` 捕获并直接 400；实现时加注释说明该顺序约束。
 - 仅 student JWT，校验 `paperId` 为正整数。
 - 查询该学生该试卷 `status='in_progress' AND deadline_at > NOW(3)` 的会话，按 `scope_key='full'` 在前、其余按 `started_at DESC` 排序。
 - 响应：
@@ -273,6 +279,7 @@ GET /api/exams/sessions/in-progress?paperId=12
   "items": [
     {
       "sessionId": 99,
+      "paperId": 12,
       "scope": "full",
       "durationMinutes": 90,
       "deadlineAt": "2026-12-20T10:30:00.000Z",
@@ -281,6 +288,7 @@ GET /api/exams/sessions/in-progress?paperId=12
     },
     {
       "sessionId": 101,
+      "paperId": 12,
       "scope": "selected",
       "questionNos": [12, 26],
       "durationMinutes": 15,
@@ -322,7 +330,7 @@ GET /api/exams/sessions/in-progress?paperId=12
   - 题号摘要：题号 ≤6 个时全部列出，如 `第 12、26 题`；>6 个时列前 3 个并注明总数，如 `第 12、26、30 等 10 题`。题号从 `scope_key` 的 `selected:` 后缀解析（升序）。
 - 列表（`listSubmittedByStudent`）与详情（`findByIdOwned`）同一 helper 生成标题；`examScope` 由 `scope_key` 推导。
 - 前端练习记录列表：`source='exam'` 且 `examScope='selected'` 的来源标签显示「选题测试」，否则沿用「考试」；详情头直接显示服务端标题。
-- `countSubmittedByStudent` / `countSubmittedByList` 不排除选题会话（练习记录总量包含选题测试）。
+- `countSubmittedByStudent` 不排除选题会话（分页总数包含选题测试）。
 
 #### 5.5.3 运营埋点
 
@@ -366,11 +374,11 @@ questionNos?: number[] // 仅 selected；由 scope_key 解析并升序
 
 所有会话相关响应都带范围信息（旧客户端忽略即可）：
 
-- `POST /api/exams/sessions`（`SessionCreatedDto`）：`scope`、`questionNos?`
-- `GET /api/exams/sessions/:id`（`SessionStateDto`）：`scope`、`questionNos?`
-- `POST /api/exams/sessions/:id/submit`（`ExamSummaryDto`）：`scope`、`questionNos?`
-- `GET /api/exams/sessions/:id/results`（`ExamResultsDto`）：`scope`、`questionNos?`
-- `GET /api/exams/sessions/in-progress`：每项带 `scope`、`questionNos?`
+- `POST /api/exams/sessions`（`SessionCreatedDto`）：`scope`、`questionNos?`、`paperId`
+- `GET /api/exams/sessions/:id`（`SessionStateDto`）：`scope`、`questionNos?`、`paperId`
+- `POST /api/exams/sessions/:id/submit`（`ExamSummaryDto`）：`scope`、`questionNos?`、`paperId`
+- `GET /api/exams/sessions/:id/results`（实现返回 `ExamSummary & { items }`，字段加在 `ExamSummary` 上）：`scope`、`questionNos?`、`paperId`
+- `GET /api/exams/sessions/in-progress`：每项带 `scope`、`questionNos?`、`paperId`
 
 `ExamPaperDetail` 同步扩展：
 
@@ -387,7 +395,7 @@ questionNos?: number[] // 仅 selected；由 scope_key 解析并升序
 | 选题测试时长非整数/越界 | 400 | `选题测试时长仅允许 5–180 分钟` |
 | 整卷时长非整数/越界 | 400 | 维持现有文案 |
 | 进行中选题会话已达 3 场 | 409 | `{ code: 4104, message: '本卷进行中的选题测试已达上限，请先完成其中一场' }` |
-| `question_ids` 解析/校验失败 | 500 | `考试会话题目范围数据异常` + `logger.error` |
+| `question_ids` 解析/校验失败，或与当前可考题交集为空 | 500 | `考试会话题目范围数据异常` + `logger.error` |
 | 单题提交题目不在会话范围 | 400 | `题目不在本次考试题单中` |
 | 会话不属于当前学生 | 404/403 | 维持现有行为 |
 | 试卷不存在 | 404 | 维持现有行为 |
@@ -431,13 +439,13 @@ questionNos?: number[] // 仅 selected；由 scope_key 解析并升序
   - `createExamSession` 增加可选第 4 参数 `questionNos?: number[]`（仅在有值时写入请求体）；
   - 新增 `getInProgressExamSessions(paperId)`；
   - `ExamPaperDetail` 增加 `subjectId`、题目 `hasAnswer`；`ExamQuestion` 增加可选 `hasAnswer`；
-  - `ExamSessionInfo` / `ExamSummary` / `ExamResults` 增加 `scope`、`questionNos?`。
+  - `ExamSessionInfo` 与 `ExamSummary` 增加 `scope`、`questionNos?`、`paperId`（`getExamResults` 返回 `ExamSummary & { items }`，结果响应自动继承）。
 - `ExamRunPage.tsx`：
   - 标题与打印页眉：`scope==='selected'` 时显示「<学科>选题测试 · <卷名>（N 题）」，否则保持现文案；
   - `RunExitGuard` 离开提示：选题会话提示「离开后计时不会暂停，可回到准备页重选相同题号继续」；
   - 不改变倒计时、交卷、恢复、结果跳转语义。
 - `ExamResultPage.tsx`：
-  - 标题/庆祝副标题与「返回真题列表」按钮按 `scope` 区分（整卷沿用现文案）；
+  - 标题/庆祝副标题与返回按钮按 `scope` 区分：整卷沿用现文案并返回真题列表；选题显示「选题测试已交卷」类文案，返回按钮回本卷准备页 `/student/training/exam/setup/:paperId?subjectId=<当前 subjectId>`（依赖结果响应新增的 `paperId`）；
   - 不改变积分、自评、逐题结果逻辑。
 - `PracticeHistoryPage.tsx`：`examScope==='selected'` 的来源标签显示「选题测试」。
 
@@ -452,12 +460,13 @@ questionNos?: number[] // 仅 selected；由 scope_key 解析并升序
 - 选题时长 5、180 通过；4、181、非整数 → 400；整卷 10–300 校验不回归。
 - 整卷在考时创建选题会话不续用整卷；同选题续用；不同选题新建；选题会话不影响整卷续考。
 - 并行上限：已有 3 场未过期选题会话时新建第 4 种选题 → 409；续用已有选题不拦截；过期会话不占名额；不同试卷互不影响。
-- 进行中查询接口：返回未过期整卷/选题会话、`scope`/`questionNos`/`durationMinutes`/`remainingSeconds`/`questionCount` 正确、已过期与会话归属隔离（不能查他人）；排序正确。
+- 进行中查询接口：返回未过期整卷/选题会话、`scope`/`questionNos`/`durationMinutes`/`remainingSeconds`/`questionCount` 正确、已过期与会话归属隔离（不能查他人）；排序正确；路由 `GET /api/exams/sessions/in-progress` 不被 `sessions/:id` + `ParseIntPipe` 捕获（真起服务或控制器路由顺序测试验证）。
 - 选题会话单题提交不属于选中的题号 → 400。
 - 超时自动收卷只处理选中题：只生成选中题的作答行；未答客观题只把选中题写入错题本；汇总只按选中题。
 - 选题交卷响应无 `points` 且 `pointsService.award` 未被调用；整卷交卷仍发分。
 - 结果接口只返回选中题、带 `scope`/`questionNos`；已交卷重算路径同样按选中题过滤。
-- `question_ids` 为非法 JSON / 非数组 / 空数组 / 含非正整数 → 500 且记录 `logger.error`，不得返回全卷或空题单。
+- `question_ids` 为非法 JSON / 非数组 / 空数组 / 含非正整数 → 500 且记录 `logger.error`，不得返回全卷或空题单；`question_ids` 合法但与当前可考题交集为空 → 同样 500 + `logger.error`。
+- 会话/交卷/结果响应带 `scope`、`questionNos?`、`paperId`；整卷响应 `scope='full'`、无 `questionNos`。
 - 家长端聚合：选题会话不计入 `getExamCounts`、`listSubmittedExams`、`getAccuracyBySubject`、`getAccuracyTrend`；整卷仍计入；活跃天数查询仍包含选题交卷时间。
 - 练习记录：选题测试出现在列表与详情，标题为 `选题测试：<卷名> · 第 12、26 题`（多题号截断规则），`examScope='selected'`；整卷标题与 `examScope='full'` 不变；分页总数包含选题。
 - 埋点：选题交卷 `exam_submitted` props 含 `scope='selected'` 与 `selectedQuestionCount=题号组数`；整卷 `scope='full'`；运营漏斗现有查询不回归。
@@ -474,15 +483,15 @@ questionNos?: number[] // 仅 selected；由 scope_key 解析并升序
   - 进行中选题会话列表渲染；点「继续」按原 `durationMinutes`、`questionNos` 调用 `createExamSession` 并跳运行页；返回 `status='submitted'` 时跳结果页路径。
   - 选题测试：同题号多小问只渲染一项；不显示题型；全部无答案的题号组显示「不计分」；多选/取消/全选/清空；已选标签移除。
   - 预览交互：
-    - 鼠标悬停打开浮层，移入浮层保持、移出延迟关闭；
-    - 键盘聚焦 Enter/Space 打开、Escape 关闭；
-    - 触摸点按预览区打开浮层、带显式关闭按钮、点遮罩关闭，且点预览区不改变选中状态；
+    - 鼠标悬停打开临时浮层，移入浮层保持、移出延迟关闭；悬停中点击预览按钮 pin 固定，再点关闭，移出不再关闭；
+    - 键盘聚焦 Enter/Space 打开并 pin / 关闭、Escape 关闭；
+    - 触摸点按预览区打开并 pin、带显式关闭按钮、点浮层外区域关闭（非阻断 outside-pointerdown），且点预览区不改变选中状态；点另一题预览按钮一次点按直接切换浮层内容；
     - 点选择区/题号切换选中且不打开浮层；
     - 浮层包含图片（断言渲染后的 `img`）与全部小问。
   - 时长预设与自定义：默认 15；5/180 合法；小数/越界/空提交报错且禁用开始。
   - 未选题时开始按钮禁用；开始时调用 `createExamSession` 并传入升序 `questionNos` 与时长。
   - 加载失败/开始失败（含 409 上限文案）/同意弹窗流程；`afterEach(cleanup)`。
-- `ExamRunPage` / `ExamResultPage`：`scope='selected'` 时标题、离开提示、结果页标题与返回按钮文案切换；`scope='full'` 或缺失时保持原行为；原有倒计时/交卷/自评测试不回归。
+- `ExamRunPage` / `ExamResultPage`：`scope='selected'` 时标题、离开提示、结果页标题切换，结果页返回按钮回本卷准备页；整卷返回真题列表；`scope='full'` 或缺失时保持原行为；原有倒计时/交卷/自评测试不回归。
 - `PracticeHistoryPage`：`examScope='selected'` 显示「选题测试」标签。
 - 运行 `apps/server`、`apps/web` 的测试与构建。
 
