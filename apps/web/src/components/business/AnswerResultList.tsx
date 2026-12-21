@@ -457,6 +457,10 @@ export function AnswerResultList({
               const referenceAnswerText = subjective && !failed && !hasSolutionContent
                 ? (referenceAnswers?.[q.n] ?? '').trim()
                 : '';
+              // 模型判错时的出错原因（简答/证明等非客观题）：判错直接展示，不依赖「查看解析」
+              const errorAnalysis = !correct && !failed && !unscored && !noAnswer
+                ? (rec?.analysis ?? '').trim()
+                : '';
               const showGenerateEntry = canGenerate && !hasSolutionContent;
               const showGenButton = showExistingButton || showGenerateEntry;
               const explanationExpanded = onDemandEnabled
@@ -533,6 +537,17 @@ export function AnswerResultList({
                           <div className="text-[13px] font-semibold text-[var(--success)] leading-[1.6]">
                             <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                               {preprocessMarkdown(normalizeAnswerMath(correctAnswerText))}
+                            </ReactMarkdown>
+                          </div>
+                        </div>
+                      )}
+                      {/* 模型判错：直接展示出错原因（简答/证明等非客观题） */}
+                      {errorAnalysis && (
+                        <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg border-l-[3px] border-[var(--error)]" data-testid={`result-analysis-${q.n}`}>
+                          <span className="text-xs font-semibold text-[var(--error)]">出错原因：</span>
+                          <div className="mt-1 text-[13px] text-[var(--text-primary)] leading-[1.7]">
+                            <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                              {preprocessMarkdown(normalizeAnswerMath(errorAnalysis))}
                             </ReactMarkdown>
                           </div>
                         </div>

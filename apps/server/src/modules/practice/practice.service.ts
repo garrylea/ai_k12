@@ -148,9 +148,8 @@ export class PracticeService {
         // 上面三个早退（self_assess/noStandardAnswer/null 防御）已滤掉 isCorrect=null，此处恒为 boolean
         is_correct: result.isCorrect,
         method: result.method,
-        // JudgeOutput 已无 analysis（判错解析改由 ExplanationCacheService 生成入 questions.explanation）；
-        // practice_results.analysis 落库侧清理留待后续任务。
-        analysis: null,
+        // 模型判错时的出错原因（简答/证明等非客观题）；写回结果页「出错原因」展示。
+        analysis: result.analysis ?? null,
         error_type: result.errorType,
       });
     } catch (err) {

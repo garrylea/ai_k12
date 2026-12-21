@@ -445,6 +445,7 @@ export class ExamsService {
         isCorrect: out.isCorrect === null ? null : (out.isCorrect ? 1 : 0),
         score: out.score ?? null,
         method: out.method,
+        analysis: out.analysis ?? null,
         errorType: out.errorType ?? null,
         judgedAt: new Date(),
       });
@@ -683,6 +684,7 @@ export class ExamsService {
             isCorrect: out.isCorrect === null ? null : (out.isCorrect ? 1 : 0),
             score: out.score ?? null,
             method: out.method,
+            analysis: out.analysis ?? null,
             errorType: out.errorType ?? null,
             judgedAt: new Date(),
           });

@@ -172,10 +172,10 @@ describe('PracticeHistoryDetailPage', () => {
       questions: [
         {
           questionId: 100, questionOrder: 1, answerText: 'B', isCorrect: false, score: 0,
-          method: 'exact', analysis: '解析一', judgedAt: null,
+          method: 'ai', analysis: '出错原因一：漏了关键步骤', judgedAt: null,
           materialText: '阅读下面的材料，完成第1-3题。',
           materialUrl: null,
-          questionContent: '第1题题面', questionAnswer: 'C', questionAnalysis: null,
+          questionContent: '第1题题面', questionAnswer: 'C', questionAnalysis: '解析一',
           refType: 'question', refId: null, sentenceIndex: null,
           passageTitle: null, passageSentence: null,
           canRedo: false, canSimilar: false,
@@ -200,7 +200,8 @@ describe('PracticeHistoryDetailPage', () => {
     // 「答对」同时出现在状态徽章与页头统计
     expect(screen.getAllByText('答对').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('C')).toBeInTheDocument(); // 正确答案
-    expect(screen.getByText('解析一')).toBeInTheDocument();
+    expect(screen.getByText('解析一')).toBeInTheDocument(); // 题库解析
+    expect(screen.getByTestId('history-analysis')).toHaveTextContent('出错原因一：漏了关键步骤');
     expect(screen.getByText('题库解析二')).toBeInTheDocument();
     // 材料独立区块渲染（2026-11-02 用户要求：语文/英语阅读、物化题内材料）
     const material = screen.getByTestId('history-material-text');
@@ -307,8 +308,8 @@ describe('PracticeHistoryDetailPage', () => {
       session: EXAM_SESSION,
       questions: [{
         questionId: 100, questionOrder: 1, answerText: 'B', isCorrect: false, score: 0,
-        method: 'exact', analysis: '第一行解析\n第二行解析', judgedAt: null, materialText: null, materialUrl: null,
-        questionContent: '题面', questionAnswer: '∵AB∥CD，\n∴∠1=∠2。', questionAnalysis: null,
+        method: 'exact', analysis: null, judgedAt: null, materialText: null, materialUrl: null,
+        questionContent: '题面', questionAnswer: '∵AB∥CD，\n∴∠1=∠2。', questionAnalysis: '第一行解析\n第二行解析',
         refType: 'question', refId: null, sentenceIndex: null,
         passageTitle: null, passageSentence: null,
         canRedo: false, canSimilar: false,

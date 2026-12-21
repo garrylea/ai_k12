@@ -292,6 +292,30 @@ describe('主观题自评（self_assess 模式）', () => {
     expect(await screen.findByText('第二题题干')).toBeTruthy();
   });
 
+  it('deferSelfAssess：判题返回的 analysis 写入结果记录', async () => {
+    const onFinish = vi.fn();
+    render(
+      <QuestionRunner
+        questions={[{ n: '1', text: '证明题', type: 'short_answer' }]}
+        subjectId={1}
+        draftKeyPrefix="analysis-test"
+        variant="embedded"
+        deferSelfAssess
+        onSubmit={async (): Promise<RunnerJudgeOutcome> => ({
+          isCorrect: false, method: 'ai', errorType: 'logic', analysis: '第(2)问漏了全等条件',
+        })}
+        onFinish={onFinish}
+      />,
+    );
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '我的证明' } });
+    fireEvent.click(screen.getByRole('button', { name: /提交/ }));
+    await waitFor(() => expect(onFinish).toHaveBeenCalled());
+    const results = onFinish.mock.calls[0][0];
+    expect(results['1']).toMatchObject({
+      isCorrect: false, method: 'ai', errorType: 'logic', analysis: '第(2)问漏了全等条件',
+    });
+  });
+
   it('deferSelfAssess：needsSelfAssessment 仍立即下一题，记录待自评', async () => {
     const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({
       isCorrect: null, method: 'self_assess', needsSelfAssessment: true, referenceAnswer: '参考答案',

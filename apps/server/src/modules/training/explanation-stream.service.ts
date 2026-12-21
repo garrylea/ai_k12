@@ -77,7 +77,7 @@ function makeAbortError(): Error {
 /**
  * 按需解析流式生成：SSE 端点（POST /api/training/questions/:questionId/explanation/stream）。
  *
- * 免费路径优先：已有解析 / 长答案短路直接 done 返回，不调模型、不占 in-flight、不计频控；
+ * 免费路径优先：已有解析直接 done 返回，不调模型、不占 in-flight、不计频控；
  * 只有真正要进入模型调用的请求才登记同题 in-flight、每学生并发、10 分钟滑动窗口频控。
  * 单实例内存限流（同 ExplanationCacheService 口径）。
  */
@@ -197,7 +197,7 @@ export class ExplanationStreamService {
       const docText = await this.materialDoc?.getText(q.material_url ?? null);
       if (signal?.aborted) throw makeAbortError();
       const material = [docText, q.material_text].filter(Boolean).join('\n\n') || null;
-      const images = resolveQuestionImages([
+      const media = await resolveQuestionImages([
         { text: q.content, prefix: '题图' },
         { text: q.answer, prefix: '答案图' },
       ]);
@@ -208,13 +208,13 @@ export class ExplanationStreamService {
         subject,
         subjectLabel: SUBJECT_LABELS[code],
         question: {
-          content: q.content,
-          answer: q.answer ?? undefined,
+          content: media.texts[0] ?? q.content,
+          answer: media.texts[1] ?? (q.answer ?? undefined),
           options: parseQuestionOptions(q.options),
           material,
           fullScore: q.full_score ?? null,
         },
-        images,
+        images: media.images,
         wrongAnswer: '',
         ...(prepared.explanationTemplate ? { explanationTemplate: prepared.explanationTemplate } : {}),
         knowledgePoint: { id: '', name: '' },

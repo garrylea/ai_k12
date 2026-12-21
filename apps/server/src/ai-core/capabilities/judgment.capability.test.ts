@@ -41,7 +41,7 @@ const judgeRequest = {
 beforeEach(() => mockChat.mockReset());
 
 describe('JudgmentCapability', () => {
-  it('答错返回 isCorrect=false + errorType（不再生成 analysis）', async () => {
+  it('答错返回 isCorrect=false + errorType（模型未返回 analysis 时为 null）', async () => {
     mockChat.mockResolvedValueOnce({
       content: '{"isCorrect":false,"errorType":"calculation"}',
       reasoningContent: '',

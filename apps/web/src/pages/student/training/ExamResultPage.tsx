@@ -85,8 +85,9 @@ export default function ExamResultPage() {
   const backLabel = isSelectedExam ? '返回试卷准备页' : '返回考试列表';
   const [items, setItems] = useState<ExamResultItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // 错题解析：初始为 getExamResults 的 explanation（存量历史 analysis 兜底）；
-  // mount 后对仍为空的错题后台补拉（只读库，有就给、没有给 null），完成后合并。
+  // 解析：初始为 getExamResults 的题库 explanation；
+  // mount 后对仍为空的题后台补拉（只读库，有就给、没有给 null），完成后合并。
+  // 注意 analysis 是模型判错的出错原因，不并入解析。
   const [explanations, setExplanations] = useState<Record<string, string | null>>({});
 
   useEffect(() => {
@@ -105,11 +106,12 @@ export default function ExamResultPage() {
         setSummary(res);
         setItems(res.items);
 
-        // 初始解析：DB 题解优先，存量考试的历史 analysis 兜底（spec §5.2）
+        // 初始解析：只取题库 explanation；analysis 是出错原因，不混入解析
         const base: Record<string, string | null> = {};
         const missingIds: number[] = [];
         for (const it of res.items) {
-          const text = it.explanation ?? it.analysis;
+          // 解析只取题库 explanation；exam_answers.analysis 是模型判错的出错原因，不再当解析兜底
+          const text = it.explanation;
           base[paperQuestionKey(it.questionNo, it.subNo)] = text;
           // 所有题都可能显示「查看解析」：题库有解析就应直接展示，不能只看错题
           if (text == null && it.questionId != null) {
@@ -227,6 +229,7 @@ export default function ExamResultPage() {
         selfAssessment: 'correct' | 'incorrect' | null;
         unscored: boolean;
         referenceAnswer: string | null;
+        analysis: string | null;
       }
     > = {};
     for (const it of items ?? []) {
@@ -249,6 +252,7 @@ export default function ExamResultPage() {
         selfAssessment: it.selfAssessment ?? null,
         unscored: it.method === 'no_standard_answer',
         referenceAnswer: it.answer ?? null,
+        analysis: it.analysis ?? null,
       };
     }
     return map;

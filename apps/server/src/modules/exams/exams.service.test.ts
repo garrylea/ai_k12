@@ -501,11 +501,11 @@ describe('ExamsService.submitAnswer', () => {
     expect(inflight.isCorrect).toBeUndefined();
     expect(outcome).toEqual({ kind: 'returned', value: { saved: true } });
 
-    judged.resolve({ questionId: 10, isCorrect: false, method: 'exact', errorType: null, errorBookId: 9 });
+    judged.resolve({ questionId: 10, isCorrect: false, method: 'ai', errorType: 'logic', analysis: '第(2)问漏了全等条件', errorBookId: 9 });
     await vi.waitFor(() => {
       expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith({
         sessionId: 77, questionId: 10, questionOrder: 1, answerText: 'A',
-        isCorrect: 0, score: null, method: 'exact', errorType: null, judgedAt: expect.any(Date),
+        isCorrect: 0, score: null, method: 'ai', analysis: '第(2)问漏了全等条件', errorType: 'logic', judgedAt: expect.any(Date),
       });
     });
   });

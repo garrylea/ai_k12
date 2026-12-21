@@ -292,7 +292,7 @@ export class TrainingService {
           answerText: input.studentAnswer,
           isCorrect: result.isCorrect,
           method: result.method ?? 'exact',
-          analysis: result.explanation ?? null,
+          analysis: result.analysis ?? null,
           judgedAt: new Date(),
         });
         // 整轮题单落库：**必须排在本行作答之后、且自己兜异常**——占位行是「锦上添花」，

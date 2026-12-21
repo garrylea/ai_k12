@@ -49,10 +49,10 @@ function defaultUploadDir(): string {
  * 读取题干/答案/解析/思路里引用的本地图片为 data URL。
  * 只读本地资产（/uploads/ 走 UPLOAD_DIR，其余相对路径走 ASSETS_DIR）；http(s)/data/file/越界一律跳过。
  */
-export function readQuestionImageDataUrl(
+export async function readQuestionImageDataUrl(
   ref: string,
   opts: { assetsDir?: string; uploadDir?: string; maxBytes?: number } = {},
-): string | null {
+): Promise<string | null> {
   let clean = (ref ?? '').trim().replace(/^<|>$/g, '');
   if (!clean || /^(?:https?:)?\/\//i.test(clean) || /^data:/i.test(clean) || /^file:/i.test(clean)) return null;
   clean = clean.split(/[?#]/, 1)[0];
@@ -75,33 +75,67 @@ export function readQuestionImageDataUrl(
   const mime = MIME_BY_EXT[path.extname(abs).toLowerCase()];
   if (!mime) return null;
   try {
-    const st = fs.statSync(abs);
+    const st = await fs.promises.stat(abs);
     if (!st.isFile() || st.size <= 0 || st.size > (opts.maxBytes ?? MAX_ANSWER_IMAGE_BYTES)) return null;
-    return `data:${mime};base64,${fs.readFileSync(abs).toString('base64')}`;
+    const buf = await fs.promises.readFile(abs);
+    return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
     return null;
   }
 }
 
-/** 题干/答案/解析/思路里的本地图 → data URL，按字段分别标 `题图N` / `答案图N` / `解析图N` / `思路图N`。
- *  坏图/越界/超限跳过，绝不阻断主链路。 */
-export function resolveQuestionImages(
+export interface ResolvedQuestionImages {
+  images: Array<{ label: string; dataUrl: string }>;
+  /** 与 fields 一一对应：图片引用已替换成【题图N】等同名标签，坏图/越界/超限引用直接移除。 */
+  texts: string[];
+  skipped: number;
+}
+
+/**
+ * 题干/答案/解析/思路里的本地图 → data URL，按字段分别标 `题图N` / `答案图N` / `解析图N` / `思路图N`。
+ * 同时把原文中的 Markdown 图片 / `<img src>` 引用替换为对应标签（坏图移除引用），避免模型同时看到
+ * 两套指代、或因坏图跳号导致标签与图片错位。读盘走 fs.promises（不阻塞请求事件循环）。
+ * 坏图/越界/超限跳过，绝不阻断主链路。
+ */
+export async function resolveQuestionImages(
   fields: Array<{ text: string | null | undefined; prefix: string }>,
   opts: { assetsDir?: string; uploadDir?: string; maxBytes?: number; maxImages?: number } = {},
-): Array<{ label: string; dataUrl: string }> {
+): Promise<ResolvedQuestionImages> {
   const limit = opts.maxImages ?? MAX_QUESTION_IMAGES;
   const images: Array<{ label: string; dataUrl: string }> = [];
+  const texts: string[] = [];
+  let skipped = 0;
   for (const { text, prefix } of fields) {
+    const raw = text ?? '';
+    if (!raw) { texts.push(''); continue; }
+    const regex = new RegExp(QUESTION_IMAGE_REF_RE.source, QUESTION_IMAGE_REF_RE.flags);
+    let out = '';
+    let lastIndex = 0;
     let n = 0;
-    for (const ref of extractQuestionImageRefs(text)) {
-      if (images.length >= limit) return images;
-      const dataUrl = readQuestionImageDataUrl(ref, opts);
-      if (!dataUrl) continue;
+    for (const m of raw.matchAll(regex)) {
+      const start = m.index ?? 0;
+      const full = m[0];
+      out += raw.slice(lastIndex, start);
+      lastIndex = start + full.length;
+      const ref = (m[1] || m[2] || m[3] || '').trim();
+      if (images.length >= limit || !ref) {
+        skipped += 1;
+        continue;
+      }
+      const dataUrl = await readQuestionImageDataUrl(ref, opts);
+      if (!dataUrl) {
+        skipped += 1;
+        continue;
+      }
       n += 1;
-      images.push({ label: `${prefix}${n}`, dataUrl });
+      const label = `${prefix}${n}`;
+      images.push({ label, dataUrl });
+      out += `【${label}】`;
     }
+    out += raw.slice(lastIndex);
+    texts.push(out);
   }
-  return images;
+  return { images, texts, skipped };
 }
 
 export interface AnswerImageRow {
@@ -115,18 +149,18 @@ export function extractUploadedImageUrls(answer: string, limit = MAX_ANSWER_IMAG
 }
 
 /** 读文件统一出口：非图片 / 超限 / 路径越界 / 读取失败返回 null。 */
-export function readUploadedImageDataUrl(
+export async function readUploadedImageDataUrl(
   row: AnswerImageRow,
   uploadDir = process.env.UPLOAD_DIR ?? './uploads',
   maxBytes = MAX_ANSWER_IMAGE_BYTES,
-): string | null {
+): Promise<string | null> {
   if (!row.mime_type.startsWith('image/')) return null;
   if (row.size_bytes > maxBytes) return null;
   const base = path.resolve(uploadDir);
   const abs = path.resolve(base, row.url.replace(/^\/uploads\//, ''));
   if (!abs.startsWith(base + path.sep)) return null;
   try {
-    const buf = fs.readFileSync(abs);
+    const buf = await fs.promises.readFile(abs);
     return `data:${row.mime_type};base64,${buf.toString('base64')}`;
   } catch {
     return null;

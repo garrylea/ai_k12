@@ -30,6 +30,8 @@ export interface RunnerAnswerRecord {
   isCorrect: boolean;
   method: string;
   errorType?: string | null;
+  /** 模型判错时的出错原因（简答/证明等非客观题，来自判题 analysis）。 */
+  analysis?: string | null;
   studentAnswer: string;
   /** 题目标答（客观题是选项字母，主观题是参考答案）：结果页展示「正确答案」用 */
   referenceAnswer?: string | null;
@@ -46,6 +48,7 @@ export interface RunnerJudgeOutcome {
   isCorrect: boolean | null;
   method: string;
   errorType?: string | null;
+  analysis?: string | null;
   /** 主观题 self_assess 模式：true 时 Runner 进入自评视图（同步等待，不 fire-and-forget） */
   needsSelfAssessment?: boolean;
   referenceAnswer?: string | null;

@@ -175,7 +175,7 @@ describe('PracticeService.judge', () => {
     expect(deps.structuring.structure).toHaveBeenCalled();
     expect(deps.questionsRepo.findOrCreate).toHaveBeenCalled();
     // 结构化真正新建（created:true）-> 触发解析缓存生成（合成最小对象）
-    expect(deps.explanationCache.ensureExplanation).toHaveBeenCalledWith({ id: 77, answer: 'a', explanation: 'e' });
+    expect(deps.explanationCache.ensureExplanation).toHaveBeenCalledWith({ id: 77, explanation: 'e' });
   });
 
   it('未命中 -> AI 判错且 findOrCreate 命中既有题（created:false）-> 不触发 ensureExplanation', async () => {

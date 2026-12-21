@@ -66,6 +66,8 @@ export interface RemediationAnswerResult {
   isCorrect: boolean | null;
   method: string;
   errorType: string | null;
+  /** 模型判错时的出错原因（简答/证明等非客观题）。 */
+  analysis: string | null;
   needsSelfAssessment: boolean;
   referenceAnswer: string | null;
   explanation: string | null;
@@ -312,6 +314,7 @@ export class RemediationService {
     judged: {
       method: string;
       errorType?: string | null;
+      analysis?: string | null;
       needsSelfAssessment?: boolean;
       referenceAnswer?: string | null;
       explanation?: string | null;
@@ -371,6 +374,7 @@ export class RemediationService {
       isCorrect,
       method: judged.method,
       errorType: judged.errorType ?? null,
+      analysis: judged.analysis ?? null,
       needsSelfAssessment: judged.needsSelfAssessment ?? false,
       referenceAnswer: judged.referenceAnswer ?? null,
       explanation: judged.explanation ?? null,

@@ -1564,6 +1564,21 @@ describe('TrainingService.judgeTraining — special_answer_records 旁路写入'
     }));
   });
 
+  it('带 sessionUid 时判题后写 special_answer_records，analysis 存模型判错原因（不存 explanation）', async () => {
+    const judged = { isCorrect: false, method: 'ai', errorType: 'logic', analysis: '第(2)问漏了全等条件', explanation: null };
+    const deps = mk({
+      judgeCore: { judgeQuestion: vi.fn().mockResolvedValue(judged) },
+    });
+    const result = await mkSvc(deps).judgeTraining({
+      studentId: 7, questionId: 100, subjectId: 1, studentAnswer: '我的证明', source: 'targeted',
+      sessionUid: 'abc-analysis', questionOrder: 1,
+    });
+    expect(result).toBe(judged);
+    expect(deps.specialAnswersRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
+      analysis: '第(2)问漏了全等条件',
+    }));
+  });
+
   it('不带 sessionUid 时不写作答记录（向后兼容）', async () => {
     const deps = mk({
       judgeCore: { judgeQuestion: vi.fn().mockResolvedValue(judgeResult) },

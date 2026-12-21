@@ -66,8 +66,8 @@ export class ExplanationCacheService {
     @Optional() private readonly materialDoc?: MaterialDocService,
   ) {}
 
-  /** 判错分支调用：fire-and-forget。q 只用 id/answer/explanation 三个字段。 */
-  ensureExplanation(q: Pick<QuestionRow, 'id' | 'answer' | 'explanation'>): void {
+  /** 判错分支调用：fire-and-forget。只用 id/explanation（answer 不再用于长答案直写）。 */
+  ensureExplanation(q: Pick<QuestionRow, 'id' | 'explanation'>): void {
     if (q.explanation?.trim()) return;
     this.enqueue(q.id);
   }
@@ -144,7 +144,7 @@ export class ExplanationCacheService {
       // 2026-11-20：整篇文章改由 material_url 指向的素材文件提供（读不到就只有题内材料）。
       const docText = await this.materialDoc?.getText(q.material_url ?? null);
       const material = [docText, q.material_text].filter(Boolean).join('\n\n') || null;
-      const images = resolveQuestionImages([
+      const media = await resolveQuestionImages([
         { text: q.content, prefix: '题图' },
         { text: q.answer, prefix: '答案图' },
       ]);
@@ -155,13 +155,13 @@ export class ExplanationCacheService {
         subjectLabel: SUBJECT_LABELS[subjectCode ?? ''],
         // 选项必须带上：不给选项，模型只能顺着「参考答案」的字母编理由。
         question: {
-          content: q.content,
-          answer: q.answer ?? undefined,
+          content: media.texts[0] ?? q.content,
+          answer: media.texts[1] ?? (q.answer ?? undefined),
           options: parseQuestionOptions(q.options),
           // 2026-11-02：材料随题交给模型（语文/英语阅读、物化题内材料）
           material,
         },
-        images,
+        images: media.images,
         wrongAnswer: '',
         knowledgePoint: { id: '', name: '' },
       }, { modelKey: 'local' });

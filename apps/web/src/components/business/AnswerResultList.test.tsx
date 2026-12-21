@@ -228,6 +228,35 @@ describe('AnswerResultList 解析入口', () => {
     expect(screen.queryByText('解析生成中…')).toBeNull();
   });
 
+  it('模型判错（简答/证明）直接在卡片展示「出错原因」，答对不展示', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '证明题' }]}
+        answers={{ '1': {
+          isCorrect: false, method: 'ai', studentAnswer: '我的证明',
+          referenceAnswer: '参考证明', analysis: '第(2)问只写结论，未证明 $\\triangle ADB \\cong \\triangle APC$',
+        } }}
+        onClose={() => {}}
+      />,
+    );
+    const analysis = screen.getByTestId('result-analysis-1');
+    expect(analysis).toHaveTextContent('出错原因');
+    expect(analysis).toHaveTextContent('未证明');
+    expect(analysis.querySelector('.katex')).not.toBeNull();
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '证明题' }]}
+        answers={{ '1': {
+          isCorrect: true, method: 'ai', studentAnswer: '我的证明', referenceAnswer: '参考证明', analysis: '依据正确',
+        } }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('result-analysis-1')).toBeNull();
+  });
+
   it('主观题有解析：显示查看解析并可展开', async () => {
     render(
       <AnswerResultList

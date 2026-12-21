@@ -8611,7 +8611,7 @@ paths:
         isCorrect（0|1|null，null=主观题待自评）、answerText、
         answer（参考答案，自评对照展示）、needsSelfAssessment（主观题待自评）、
         selfAssessment（该生最近一次自评 correct|incorrect|null）、
-        analysis（判题题解）与 explanation（题库解析）；内嵌与交卷汇总同构的
+        analysis（模型判错的出错原因，简答/证明等非客观题；客观题/判对为 null）与 explanation（题库解析）；内嵌与交卷汇总同构的
         correctCount/totalCount/accuracy/subjectiveCount——主观题
         (self_assess 模式 is_correct=NULL）不计对错，correctCount/accuracy
         只算客观题。跨模式口径：subjectiveCount 按 is_correct NULL 推断，
@@ -13327,6 +13327,12 @@ components:
           nullable: true
           enum: [logic, calculation, format, missing]
           description: AI 判定的错误类型，仅 method=ai 时返回
+        analysis:
+          type: string
+          nullable: true
+          description: >-
+            模型判错时的出错原因（简答/证明/计算等非客观题，2026-12-21 起）；仅 method=ai
+            且 isCorrect=false 时有值，判对/客观题 exact/自评/未作答为 null。结果页直接展示「出错原因」。
         errorBookId:
           type: integer
           nullable: true
@@ -14268,6 +14274,10 @@ components:
         errorType:
           type: string
           nullable: true
+        analysis:
+          type: string
+          nullable: true
+          description: 模型判错时的出错原因（简答/证明等非客观题）；否则 null
         needsSelfAssessment:
           type: boolean
         referenceAnswer:
@@ -14279,7 +14289,7 @@ components:
         remainingCount:
           type: integer
           description: 落定后剩余 pending 变式数
-      required: [isCorrect, method, errorType, needsSelfAssessment, referenceAnswer, explanation, remainingCount]
+      required: [isCorrect, method, errorType, analysis, needsSelfAssessment, referenceAnswer, explanation, remainingCount]
 
     RemediationPointsAward:
       type: object
@@ -14325,6 +14335,10 @@ components:
           type: string
           nullable: true
           description: 错因枚举（logic/calculation/format/missing）；无错因为 null
+        analysis:
+          type: string
+          nullable: true
+          description: 模型判错时的出错原因（简答/证明等非客观题）；否则 null
         needsSelfAssessment:
           type: boolean
           description: 是否待学生自评（主观题）
@@ -14347,7 +14361,7 @@ components:
         remainingCount:
           type: integer
           description: 套题内仍未答对的题数（setCompleted 时为 0）
-      required: [isCorrect, method, errorType, needsSelfAssessment, referenceAnswer, explanation, points, setCompleted, remainingCount]
+      required: [isCorrect, method, errorType, analysis, needsSelfAssessment, referenceAnswer, explanation, points, setCompleted, remainingCount]
 
     DictationPassageListResult:
       type: object
@@ -15542,7 +15556,7 @@ components:
         analysis:
           type: string
           nullable: true
-          description: 题解（仅错题，复用判题 analysis；对题为 null）
+          description: 模型判错时的出错原因（简答/证明等非客观题；客观/判对为 null）
         errorType:
           type: string
           nullable: true

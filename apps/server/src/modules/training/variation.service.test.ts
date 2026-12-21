@@ -141,7 +141,7 @@ describe('VariationService.submitAnswer', () => {
     });
     expect(h.variationRepo.markAnswered).toHaveBeenCalledWith(VARIATION_ID, true);
     expect(r).toEqual({
-      isCorrect: true, method: 'exact', errorType: null,
+      isCorrect: true, method: 'exact', errorType: null, analysis: null,
       needsSelfAssessment: false, referenceAnswer: null, explanation: null,
       remainingCount: 0,
     });
@@ -205,7 +205,7 @@ describe('VariationService.selfAssess', () => {
       studentId: STUDENT_ID, questionId: QUESTION_ID, assessment: 'correct',
     });
     expect(r).toEqual({
-      isCorrect: true, method: 'self_assess', errorType: null,
+      isCorrect: true, method: 'self_assess', errorType: null, analysis: null,
       needsSelfAssessment: false, referenceAnswer: null, explanation: null,
       remainingCount: 0,
     });

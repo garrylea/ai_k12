@@ -212,7 +212,9 @@ function QuestionCard({
   const isChineseSpecial = q.questionId === null;
   const answered = q.method !== 'unanswered' && q.answerText != null;
   const approach = q.questionApproach?.trim() || null;
-  const explanation = (q.analysis || q.questionAnalysis)?.trim() || null;
+  // 题库解析（questionAnalysis）与模型判错原因（analysis）分开：前者是「解析」，后者是「出错原因」
+  const explanation = q.questionAnalysis?.trim() || null;
+  const errorAnalysis = q.isCorrect === false && q.analysis?.trim() ? q.analysis.trim() : null;
   // 面板/loading 是逐题状态：切记录时卡片 key 可能复用，关掉上一条残留的面板
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -343,6 +345,18 @@ function QuestionCard({
           <span className="text-[var(--text-tertiary)]">（未作答）</span>
         )}
       </div>
+
+      {/* 模型判错时的出错原因（简答/证明等非客观题） */}
+      {errorAnalysis && (
+        <div className="mb-2 rounded-[var(--radius-md)] border-l-[3px] border-[var(--error)] bg-[var(--bg-base)] px-3 py-2 text-sm" data-testid="history-analysis">
+          <span className="text-xs font-semibold text-[var(--error)]">出错原因：</span>
+          <MarkdownBlock
+            text={normalizeAnswerMath(errorAnalysis)}
+            breaks
+            className="mt-1 text-[var(--text-primary)]"
+          />
+        </div>
+      )}
 
       {/* 正确答案 */}
       {q.questionAnswer ? (

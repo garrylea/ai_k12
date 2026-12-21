@@ -609,6 +609,25 @@ describe('ExamResultPage 同题号小问不串数据', () => {
     });
   });
 
+  it('模型判错的 analysis 显示为「出错原因」，不混进「查看解析」内容', async () => {
+    const judged: ExamResultItem = {
+      ...ITEM, questionId: 201, questionNo: 26, subNo: 0,
+      text: '证明题', type: 'short_answer', options: null,
+      answerText: '我的证明', isCorrect: 0, method: 'ai',
+      answer: '参考证明', explanation: null, analysis: '第(2)问漏了全等条件',
+    };
+    resultsMock.mockResolvedValue({
+      ...SUMMARY, correctCount: 0, totalCount: 1, accuracy: 0, items: [judged],
+    });
+
+    renderResult();
+    await screen.findByText('答题结果');
+    expect(screen.getByTestId('result-analysis-26')).toHaveTextContent('第(2)问漏了全等条件');
+    // analysis 不是题库解析：无 explanation 时点查看解析仍进入模型选择
+    fireEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    expect(screen.getByRole('button', { name: '本地模型' })).toBeInTheDocument();
+  });
+
   it('两小问各自直接显示参考答案，无查看参考答案按钮，自评只改被点的那一问', async () => {
     const subjective = (id: number, sub: number, answer: string): ExamResultItem => ({
       ...ITEM, questionId: id, questionNo: 26, subNo: sub,

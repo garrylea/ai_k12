@@ -3,11 +3,8 @@ import { QuestionsRepository, MainErrorBooksRepository, QuestionSelfAssessmentsR
 import { QuestionStructuringCapability } from '../../ai-core/capabilities/question-structuring.capability.js';
 import { JudgmentCapability } from '../../ai-core/capabilities/judgment.capability.js';
 import {
-  extractUploadedImageUrls,
   readUploadedImageDataUrl,
-  extractQuestionImageRefs,
-  readQuestionImageDataUrl,
-  MAX_QUESTION_IMAGES,
+  resolveQuestionImages,
 } from '../../common/utils/answer-image.util.js';
 import { ExplanationCacheService } from './explanation-cache.service.js';
 import { MaterialDocService } from './material-doc.service.js';
@@ -124,6 +121,8 @@ export interface JudgeOutput {
   isCorrect: boolean | null;
   method: 'exact' | 'ai' | 'self_assess' | 'unanswered';
   errorType: 'logic' | 'calculation' | 'format' | 'missing' | null;
+  /** 模型判错时的出错原因（简答/证明等非客观题）；客观题 exact / 自评 / 未作答恒 null。 */
+  analysis?: string | null;
   errorBookId: number | undefined;
   /**
    * 本次调用**实际入账**的积分（甲类逐目标发分，spec §7.2）。
@@ -218,18 +217,28 @@ export class JudgeCoreService {
   ) {}
 
   /**
-   * 从学生作答 Markdown 中解析内嵌图片 → data URL，按出现顺序标 `作答图1..K`。
-   * 只收属于当前学生、真实可读的图片；缺失/无权/坏图跳过，绝不阻断判题主链路。
+   * 从学生作答 Markdown 中解析内嵌图片 → data URL，按出现顺序标 `作答图1..K`，
+   * 并把原文中的图片引用替换成同名标签（无权/坏图/超限移除引用），避免模型同时看到 URL 引用与标签。
+   * 只收属于当前学生、真实可读的图片；绝不阻断判题主链路。
    */
   private async resolveAnswerImages(
     studentId: number,
     studentAnswer: string,
-  ): Promise<Array<{ label: string; dataUrl: string }>> {
-    if (!this.filesRepo) return [];
-    const urls = extractUploadedImageUrls(studentAnswer);
-    if (urls.length === 0) return [];
+  ): Promise<{ images: Array<{ label: string; dataUrl: string }>; text: string }> {
+    if (!this.filesRepo) return { images: [], text: studentAnswer };
+    const regex = /!\[[^\]]*\]\((\/uploads\/[^)\s]+)\)/g;
+    const refs = [...studentAnswer.matchAll(regex)];
+    if (refs.length === 0) return { images: [], text: studentAnswer };
     const images: Array<{ label: string; dataUrl: string }> = [];
-    for (const url of urls) {
+    let out = '';
+    let lastIndex = 0;
+    for (const m of refs) {
+      const start = m.index ?? 0;
+      const full = m[0];
+      out += studentAnswer.slice(lastIndex, start);
+      lastIndex = start + full.length;
+      const url = m[1];
+      if (images.length >= 6) continue;
       let row: Awaited<ReturnType<UploadedFilesRepository['findByUrlAndOwner']>>;
       try {
         row = await this.filesRepo.findByUrlAndOwner(url, studentId);
@@ -238,42 +247,17 @@ export class JudgeCoreService {
         continue;
       }
       if (!row) continue;
-      const dataUrl = readUploadedImageDataUrl(row);
+      const dataUrl = await readUploadedImageDataUrl(row);
       if (!dataUrl) {
         this.logger.warn(`resolve answer image skipped (student=${studentId}, url=${url})`);
         continue;
       }
-      images.push({ label: `作答图${images.length + 1}`, dataUrl });
+      const label = `作答图${images.length + 1}`;
+      images.push({ label, dataUrl });
+      out += `【${label}】`;
     }
-    return images;
-  }
-
-  /**
-   * 题干/答案/解析/思路里的本地图片 → data URL，按字段分别标 `题图N` / `答案图N` / `解析图N` / `思路图N`。
-   * 坏图/越界/超限跳过，绝不阻断判题主链路。
-   */
-  private async resolveQuestionImages(
-    q: Pick<QuestionRow, 'content' | 'answer' | 'explanation' | 'approach'> | null | undefined,
-  ): Promise<Array<{ label: string; dataUrl: string }>> {
-    if (!q) return [];
-    const groups: Array<{ text: string | null | undefined; prefix: string }> = [
-      { text: q.content, prefix: '题图' },
-      { text: q.answer, prefix: '答案图' },
-      { text: q.explanation, prefix: '解析图' },
-      { text: q.approach, prefix: '思路图' },
-    ];
-    const images: Array<{ label: string; dataUrl: string }> = [];
-    for (const { text, prefix } of groups) {
-      let n = 0;
-      for (const ref of extractQuestionImageRefs(text)) {
-        if (images.length >= MAX_QUESTION_IMAGES) return images;
-        const dataUrl = readQuestionImageDataUrl(ref);
-        if (!dataUrl) continue;
-        n += 1;
-        images.push({ label: `${prefix}${n}`, dataUrl });
-      }
-    }
-    return images;
+    out += studentAnswer.slice(lastIndex);
+    return { images, text: out };
   }
 
   /**
@@ -294,6 +278,7 @@ export class JudgeCoreService {
       isCorrect: defaultIncorrect ? false : null,
       method: 'self_assess',
       errorType: null,
+      analysis: null,
       errorBookId: undefined,
       needsSelfAssessment: true,
       referenceAnswer: q?.answer ?? null,
@@ -335,30 +320,44 @@ export class JudgeCoreService {
     q: QuestionRow,
     input: JudgeCoreQuestionInput,
     mode: JudgeMode,
-  ): Promise<{ isCorrect: boolean; errorType: JudgeOutput['errorType'] } | null> {
+  ): Promise<{ isCorrect: boolean; errorType: JudgeOutput['errorType']; analysis: string | null } | null> {
     if (!this.judgeMode || mode === 'self_assess') return null;
+    const media = await resolveQuestionImages([
+      { text: q.content, prefix: '题图' },
+      { text: q.answer, prefix: '答案图' },
+      { text: q.explanation, prefix: '解析图' },
+      { text: q.approach, prefix: '思路图' },
+    ]);
+    const [questionContent, standardAnswer, reference, approach] = media.texts;
+    const answerMedia = await this.resolveAnswerImages(input.studentId, input.studentAnswer);
     const request = {
-      questionContent: q.content,
-      standardAnswer: q.answer ?? '',
-      reference: q.explanation ?? '',
-      approach: q.approach ?? null,
-      studentAnswer: input.studentAnswer,
+      questionContent: questionContent ?? q.content,
+      standardAnswer: standardAnswer ?? (q.answer ?? ''),
+      reference: reference ?? (q.explanation ?? ''),
+      approach: approach || null,
+      studentAnswer: answerMedia.text,
       subject: subjectCodeOf(q.subject_id),
       material: await this.resolveMaterial(q),
       questionType: judgmentQuestionTypeFor(q.type),
       images: [
-        ...(await this.resolveQuestionImages(q)),
-        ...(await this.resolveAnswerImages(input.studentId, input.studentAnswer)),
+        ...media.images,
+        ...answerMedia.images,
       ],
     };
     const call = (prefer: 'local' | 'cloud') =>
       this.judgment.judge(request, { prefer, allowFallback: false });
+    const normalize = (r: { isCorrect: boolean; errorType?: string | null; analysis?: string | null }) => ({
+      isCorrect: r.isCorrect,
+      errorType: (r.errorType ?? null) as JudgeOutput['errorType'],
+      // 只有判错才把出错原因带给学生（判对不展示 analysis；模型偶尔仍回 analysis 也忽略）
+      analysis: r.isCorrect ? null : (r.analysis?.trim() || null),
+    });
 
     try {
       if (mode === 'local') {
         try {
           const r = await call('local');
-          return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
+          return normalize(r);
         } catch (localErr) {
           this.logger.warn(`judgment local failed (q=${q.id}): ${localErr}`);
           this.judgeMode.invalidateLocal(Number(q.subject_id));
@@ -366,7 +365,7 @@ export class JudgeCoreService {
             try {
               const r = await call('cloud');
               this.judgeMode.markDegraded(input.judgeSessionKey, 'cloud');
-              return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
+              return normalize(r);
             } catch (cloudErr) {
               this.logger.warn(`judgment cloud failed (q=${q.id}): ${cloudErr}`);
             }
@@ -376,7 +375,7 @@ export class JudgeCoreService {
         }
       }
       const r = await call('cloud');
-      return { isCorrect: r.isCorrect, errorType: r.errorType ?? null };
+      return normalize(r);
     } catch (err) {
       // 非本地分支的兜底：可能是云端判题失败，也可能是 cloudAllowed 等辅助调用抛错。
       this.logger.warn(`judgment failed (mode=${mode}, q=${q.id}): ${err}`);
@@ -482,6 +481,7 @@ export class JudgeCoreService {
     let isCorrect: boolean | null;
     let method: JudgeOutput['method'];
     let errorType: 'logic' | 'calculation' | 'format' | 'missing' | null = null;
+    let analysis: string | null = null;
     // 甲类逐目标发分（error_fix）：默认 0，仅清零确实命中未清行且非考试来源时改变。
     let pointsAwarded = 0;
     let awardReason: JudgeOutput['awardReason'];
@@ -533,6 +533,7 @@ export class JudgeCoreService {
       }
       isCorrect = judged.isCorrect;
       errorType = judged.errorType;
+      analysis = judged.analysis;
       method = 'ai';
     }
 
@@ -541,7 +542,7 @@ export class JudgeCoreService {
     // 补偿套题（2026-09-21，spec §6/§8）：套题自清零——不入错题本、不清零原错题、不发 error_fix
     //（原错题已按 §7.4 入本，套题内做错不重复记账）。掌握度回写保留（finishJudge，派生数据与判题来源无关）。
     if (input.source === 'remediation') {
-      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
+      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
@@ -549,7 +550,7 @@ export class JudgeCoreService {
     // 错题升级变式（PRD §7.10，2026-10-11）：纯加练完全隔离——不入错题本、不清零原错题、
     // 不发 error_fix（用户裁决，与补偿套题同口径）。掌握度回写保留（finishJudge）。
     if (input.source === 'variation') {
-      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
+      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
@@ -585,7 +586,7 @@ export class JudgeCoreService {
     // referenceAnswer 对所有题型都下发（2026-12-01）：结果页要给客观错题直接显示
     // 「正确答案：C」。原先只有 self_assess 分支带它，客观题结果页只剩对错，
     // 而库里 88% 的客观题没有解析可展开 —— 学生永远看不到正确答案。
-    const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, errorBookId, pointsAwarded, awardReason, score, referenceAnswer: q.answer };
+    const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, errorBookId, pointsAwarded, awardReason, score, referenceAnswer: q.answer };
     this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
     return this.finishJudge(input.studentId, out);
   }
@@ -602,8 +603,8 @@ export class JudgeCoreService {
    * 错题本的三项机制（重做—清零 / 级别递进 / 错题练习数据源）对篇目级作答都没有落点，
    * 见 docs/superpowers/specs/2026-09-15-chinese-interpretation-special-design.md §2。
    *
-   * 不调用 ExplanationCacheService.ensureExplanation：它的「answer >= 100 字直写解析」
-   * 规则会让长文言文的解析变成「解析 = 正文」（设计 spec §5 第 6 步）。
+   * 不调用 ExplanationCacheService.ensureExplanation：文言文默写按句/字比对，
+   * 解析由题库/其他链路负责（不再有「长答案直写」规则）。
    */
   async judgeDictation(input: JudgeDictationInput): Promise<JudgeDictationOutput> {
     // bodyDiff 已回投原文标点，学生看到的是带标点的整句，判对错口径不受影响。
@@ -616,6 +617,7 @@ export class JudgeCoreService {
     let isCorrect: boolean | null;
     let method: JudgeOutput['method'];
     let errorType: 'logic' | 'calculation' | 'format' | 'missing' | null = null;
+    let analysis: string | null = null;
     // 甲类逐目标发分（error_fix）：card 路径同样参与（spec §6.5 明确「无论入口是错题专项
     // 还是主线清零阶段都走这一个函数」，主线清零 UI 正是这条 judgePractice 路径）。
     let pointsAwarded = 0;
@@ -629,7 +631,7 @@ export class JudgeCoreService {
     // practice_results 由 PracticeService 以 method='unanswered' 落行（保证课程完成
     // 门禁的作答覆盖计数不缺行）。
     if (q && (!q.answer || !q.answer.trim())) {
-      const out: JudgeOutput = { questionId: q.id, isCorrect: null, method: 'unanswered', errorType: null, errorBookId: undefined, noStandardAnswer: true, pointsAwarded: 0 };
+      const out: JudgeOutput = { questionId: q.id, isCorrect: null, method: 'unanswered', errorType: null, analysis: null, errorBookId: undefined, noStandardAnswer: true, pointsAwarded: 0 };
       this.trackAnswer(input.studentId, 'mainline', out, q.id, streakKey);
       return out;
     }
@@ -657,6 +659,7 @@ export class JudgeCoreService {
         isCorrect: null,
         method: 'self_assess',
         errorType: null,
+        analysis: null,
         errorBookId: undefined,
         needsSelfAssessment: true,
         referenceAnswer: q.answer,
@@ -669,12 +672,21 @@ export class JudgeCoreService {
       // spec §11: AI 判定失败 -> 503，不进错题本，前端可区分处理。
       // 参考 ai.service.ts mapLLMError 的错误风格（code 5001, HTTP 503）。
       try {
+        const media = q
+          ? await resolveQuestionImages([
+            { text: q.content, prefix: '题图' },
+            { text: q.answer, prefix: '答案图' },
+            { text: q.explanation, prefix: '解析图' },
+            { text: q.approach, prefix: '思路图' },
+          ])
+          : { images: [], texts: [], skipped: 0 };
+        const answerMedia = await this.resolveAnswerImages(input.studentId, input.studentAnswer);
         const result = await this.judgment.judge({
-          questionContent: input.questionText,
-          standardAnswer: q?.answer ?? '',
-          reference: q?.explanation ?? '',
-          approach: q?.approach ?? null,
-          studentAnswer: input.studentAnswer,
+          questionContent: q ? (media.texts[0] ?? input.questionText) : input.questionText,
+          standardAnswer: q?.answer != null ? (media.texts[1] ?? q.answer) : '',
+          reference: q?.explanation != null ? (media.texts[2] ?? q.explanation) : '',
+          approach: q?.approach ? (media.texts[3] || null) : null,
+          studentAnswer: answerMedia.text,
           // q 可能不存在（孤儿题）——回落 math 档，与无学科信息时的历史口径一致。
           subject: q?.subject_id != null ? subjectCodeOf(q.subject_id) : 'math',
           // 2026-11-02：阅读理解/题内材料随题交给模型
@@ -682,12 +694,13 @@ export class JudgeCoreService {
           material: await this.resolveMaterial(q),
           questionType,
           images: [
-            ...(await this.resolveQuestionImages(q)),
-            ...(await this.resolveAnswerImages(input.studentId, input.studentAnswer)),
+            ...media.images,
+            ...answerMedia.images,
           ],
         });
         isCorrect = result.isCorrect;
         errorType = result.errorType ?? null;
+        analysis = result.isCorrect ? null : (result.analysis?.trim() || null);
       } catch (err) {
         this.logger.error(`judgment.judge failed: ${err}`);
         throw new HttpException(
@@ -703,7 +716,7 @@ export class JudgeCoreService {
 
     // 路由 3：答错 -> 入主线错题本（find-or-create，避免重复答错堆积；未入库的题先结构化 + 插题）
     if (!isCorrect) {
-      // 判错 -> 触发解析缓存生成（fire-and-forget；explanation 已有/长答案直写，见 ExplanationCacheService）
+      // 判错 -> 触发解析缓存生成（fire-and-forget；ExplanationCacheService 已有解析跳过，无解析调模型生成）
       if (q) {
         this.explanationCache.ensureExplanation(q);
       }
@@ -733,9 +746,9 @@ export class JudgeCoreService {
             });
             questionId = created.id;
             // 仅真正新建（created.created）时触发解析缓存生成：命中既有题时其解析由
-            // 判错后对 DB 行 q 的 ensureExplanation 处理，避免长答案直写覆盖既有解析。
+            // 判错后对 DB 行 q 的 ensureExplanation 处理，避免重复入队。
             if (created.created) {
-              this.explanationCache.ensureExplanation({ id: created.id, answer: structured.answer, explanation: structured.explanation });
+              this.explanationCache.ensureExplanation({ id: created.id, explanation: structured.explanation });
             }
             questionCreated = created.created;
           } else {
@@ -800,7 +813,7 @@ export class JudgeCoreService {
       }
     }
 
-    const out: JudgeOutput = { questionId, isCorrect, method, errorType, errorBookId, pointsAwarded, awardReason };
+    const out: JudgeOutput = { questionId, isCorrect, method, errorType, analysis, errorBookId, pointsAwarded, awardReason };
     this.trackAnswer(input.studentId, 'mainline', out, questionId, streakKey);
     return out;
   }

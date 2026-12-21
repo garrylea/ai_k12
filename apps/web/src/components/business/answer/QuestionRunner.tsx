@@ -429,6 +429,7 @@ export function QuestionRunner({
           isCorrect: res.isCorrect ?? false,
           method: res.method,
           errorType: res.errorType ?? null,
+          analysis: res.analysis ?? null,
           studentAnswer: submittedAnswer,
           // 客观题也带标准答案：结果页要直接显示「正确答案：C」（2026-12-01）
           referenceAnswer: res.referenceAnswer ?? null,
@@ -466,6 +467,7 @@ export function QuestionRunner({
           isCorrect: res.isCorrect ?? false,
           method: res.method,
           errorType: res.errorType ?? null,
+          analysis: res.analysis ?? null,
           studentAnswer: submittedAnswer,
           referenceAnswer: res.referenceAnswer ?? null,
         };
@@ -492,6 +494,7 @@ export function QuestionRunner({
           isCorrect: res.isCorrect ?? false,
           method: res.method,
           errorType: res.errorType ?? null,
+          analysis: res.analysis ?? null,
           studentAnswer: submittedAnswer,
           referenceAnswer: res.referenceAnswer ?? null,
           needsSelfAssess: res.needsSelfAssessment === true,

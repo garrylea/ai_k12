@@ -865,6 +865,8 @@ export interface JudgeResult {
   isCorrect: boolean | null;
   method: 'exact' | 'ai' | 'self_assess' | 'unanswered';
   errorType?: 'logic' | 'calculation' | 'format' | 'missing' | null;
+  /** 模型判错时的出错原因（简答/证明等非客观题） */
+  analysis?: string | null;
   errorBookId?: number;
   /** 主观题 self_assess 模式：渲染自评 UI，参考答案/解析随判题返回 */
   needsSelfAssessment?: boolean;
@@ -908,6 +910,7 @@ export interface PracticeResult {
   studentAnswer: string;
   isCorrect: boolean;
   method: 'exact' | 'ai';
+  analysis: string | null;
   errorType: 'logic' | 'calculation' | 'format' | 'missing' | null;
 }
 
@@ -2107,6 +2110,7 @@ export interface RemediationAnswerResult {
   isCorrect: boolean | null;
   method: string;
   errorType: string | null;
+  analysis?: string | null;
   needsSelfAssessment: boolean;
   referenceAnswer: string | null;
   explanation: string | null;
@@ -2173,6 +2177,7 @@ export interface VariationAnswerResult {
   isCorrect: boolean | null;
   method: string;
   errorType: string | null;
+  analysis?: string | null;
   needsSelfAssessment: boolean;
   referenceAnswer: string | null;
   explanation: string | null;

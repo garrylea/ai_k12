@@ -2,6 +2,27 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-21 · review nit：题图引用替换为同名标签 + 图片异步读盘/去重
+
+**改动**：
+- `answer-image.util.ts`：`resolveQuestionImages` 改为异步（`fs.promises.stat/readFile`，`readQuestionImageDataUrl` 同改异步）并返回 `{ images, texts, skipped }`；同时把题干/答案/解析/思路正文里的 Markdown 图片 / `<img src>` 引用替换为对应的 `【题图N】`/`【答案图N】`/`【解析图N】`/`【思路图N】`，坏图/越界/超限直接移除引用且不占编号（不再只对成功图编号却保留原文 URL 引用，避免模型看到两套指代或错图推理）。
+- `judge-core.service.ts`：删除私有 `resolveQuestionImages` 副本，改调公共异步工具；判题 prompt 的题干/答案/解析/思路使用替换后的 `texts`；学生作答图片 `resolveAnswerImages` 同样异步（`await readUploadedImageDataUrl`）并把 `/uploads/...` 引用替换为 `【作答图N】`（无权/坏图/超限移除引用）。
+- `explanation-stream.service.ts` / `explanation-cache.service.ts`：`await resolveQuestionImages` 并把替换后的正文与 `images` 传给 `ExplanationRequest`；`solution.md` 输入说明改为「正文引用已替换为同名标签、与附图一一对应」。
+- 测试：`answer-image.util.test.ts` 异步化并补坏图移除/不占编号/引用替换断言；`judge-core.service.test.ts` 断言题干/答案/解析/思路与作答正文均替换为标签且无 Markdown 引用残留。
+- 验证：服务端全量 3444 条测试通过、`tsc --noEmit` 通过；Web 端未改动（此前全量 2565 条绿）。
+
+## 2026-12-21 · 判题 analysis 接通：简答/证明判错显示「出错原因」
+
+**需求（用户裁决）**：选择/判断等客观题只显示对错；简答/证明/计算等非客观题模型判错时，除了对错还要告诉学生错在哪（出错信息）。
+
+**改动**：
+- 五个判题提示词（math-calculation / math-proof / math-short-answer / chinese / english / general）：判错时必须输出 `analysis`（具体出错步骤/哪一问/漏了什么/为什么错）；判对时 `errorType` 与 `analysis` 均为 `null`。
+- `JudgeCoreService`：`judgeModel` 透传 `analysis` 到 `JudgeOutput.analysis`（判对/自评/客观题 exact 恒 null/undefined）；`judgeForPractice` 同步透传；`PracticeService` 落库 `practice_results.analysis`；`TrainingService` 旁路写 `special_answer_records.analysis = result.analysis`（不再误存 explanation）；`ExamsService` 两个模型判题分支写 `exam_answers.analysis`。
+- `VariationService` / `RemediationService` 响应增加 `analysis` 并透传。
+- 前端：`JudgeResult` / `RunnerAnswerRecord` / `RunnerJudgeOutcome` / `PracticeResult` / `VariationAnswerResult` / `RemediationAnswerResult` 增加 `analysis`；`QuestionRunner` 记录 `res.analysis`；`AnswerResultList` 对判错的模型判定题在卡片内直接显示「出错原因」（Markdown/LaTeX，`data-testid=result-analysis-*`，不依赖「查看解析」）；`ExamResultPage` 把 exam_answers.analysis 映射到结果卡并**不再把 analysis 当作 explanation 兜底**；`PracticeHistoryDetailPage` 分开显示「出错原因」（analysis）与题库「解析」（questionAnalysis）；`practiceStore.loadResults` 载入 analysis。
+- 文档同步：constraints/ai-core（硬约束由「勿加回 analysis」修订为「客观题不产出、非客观题判错必须输出并展示」）、UX §5.14、API 文档 v4.66、openapi schema（JudgeResult / VariationAnswerResult / RemediationAnswerResult）；changelog。
+- 测试：服务端全量 3444 条绿、Web 全量 2565 条绿；类型检查通过。
+
 ## 2026-12-21 · 数学结果页解析云端主模型改为 qwen4-max（用户裁决）
 
 **改动**：

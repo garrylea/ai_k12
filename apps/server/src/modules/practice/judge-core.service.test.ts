@@ -456,6 +456,26 @@ describe('judgeQuestion 四路由（self_assess 模式）', () => {
     );
   });
 
+  it('short_answer 判错：模型 analysis 透传到 JudgeOutput；判对时忽略 analysis', async () => {
+    const { svc } = makeService({
+      questions: { findById: vi.fn(async () => q('short_answer')) },
+      judgeMode: mkJudgeMode(),
+    });
+    (svc as any).judgment = {
+      judge: vi.fn(async () => ({ isCorrect: false, errorType: 'missing', analysis: '第(2)问只写结论未说明理由' })),
+    };
+    const wrong = await svc.judgeQuestion({ studentId: 7, subjectId: 1, questionId: 10, studentAnswer: '45°', source: 'targeted' });
+    expect(wrong).toMatchObject({ isCorrect: false, method: 'ai', errorType: 'missing', analysis: '第(2)问只写结论未说明理由' });
+
+    // 判对：即使模型顺手回了 analysis，也不下发给学生
+    (svc as any).judgment = {
+      judge: vi.fn(async () => ({ isCorrect: true, errorType: null, analysis: '依据正确' })),
+    };
+    const right = await svc.judgeQuestion({ studentId: 7, subjectId: 1, questionId: 10, studentAnswer: 'ans', source: 'targeted' });
+    expect(right.isCorrect).toBe(true);
+    expect(right.analysis ?? null).toBeNull();
+  });
+
   it('calculation 归一化不等（0.5 vs 1/2）-> 交模型复核，questionType=calculation', async () => {
     // 归一后 '0.5' vs '1/2' 不等（路由 1b 不命中），交模型复核等价性
     //（0.5 与 1/2 数值相等，AI 判对是合理转换，非 exact 误判错）。
@@ -860,6 +880,27 @@ describe('judgeForPractice error_fix 发分（card 中心 / 主线清零入口�
     expect(out.pointsAwarded).toBe(0);
     expect(out.awardReason).toBeUndefined();
     expect(points.award).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('judgeForPractice 模型判错 analysis 透传', () => {
+  it('calculation 不等交模型判错：analysis 写入 JudgeOutput（客观 exact 恒无 analysis）', async () => {
+    const input = { studentId: 7, subjectId: 1, cardId: 3, lessonId: 5, questionN: '0-1', questionText: '题面', studentAnswer: '3' };
+    const { svc } = makeService({
+      questions: { findById: vi.fn(async () => q('calculation', '2')) },
+      mainError: {
+        findUnclearedByStudentQuestion: vi.fn(async () => null),
+        findUnclearedByStudentQuestionId: vi.fn(async () => null),
+        create: vi.fn(async () => 101),
+        clearUnclearedByStudentQuestion: vi.fn(async () => 0),
+        clearUnclearedByStudentQuestionId: vi.fn(async () => 0),
+      },
+    });
+    (svc as any).judgment = {
+      judge: vi.fn(async () => ({ isCorrect: false, errorType: 'calculation', analysis: '结果应为 2，你算成了 3' })),
+    };
+    const out = await svc.judgeForPractice(input, q('calculation', '2') as any);
+    expect(out).toMatchObject({ isCorrect: false, method: 'ai', errorType: 'calculation', analysis: '结果应为 2，你算成了 3' });
   });
 });
 
@@ -1302,6 +1343,7 @@ describe('JudgeCoreService — 学生作答图片传给判题模型', () => {
     expect((deps.judgment.judge as any).mock.calls[0][0].images).toEqual([
       { label: '作答图1', dataUrl: expectDataUrl },
     ]);
+    expect((deps.judgment.judge as any).mock.calls[0][0].studentAnswer).toBe('如图 【作答图1】 所示，求合力');
   });
 
   it('judgeForPractice 模型判题：同样传入作答图片', async () => {
@@ -1393,7 +1435,11 @@ describe('JudgeCoreService — 题干/答案/解析/思路图片与参考思路�
     await mkSvc(deps).judgeQuestion({ studentId: 7, subjectId: 1, questionId: 10, studentAnswer: '答案 ![图](/uploads/aux/a.png)', source: 'targeted' });
     const req = (deps.judgment.judge as any).mock.calls[0][0];
     expect(req.questionType).toBe('proof');
-    expect(req.approach).toBe(qRow.approach);
+    // 原文图片引用替换为对应标签（不再同时出现 Markdown 引用，模型只认一套指代）
+    expect(req.questionContent).toBe('如图 【题图1】');
+    expect(req.standardAnswer).toBe('答案 【答案图1】');
+    expect(req.reference).toBe('解析 【解析图1】');
+    expect(req.approach).toBe('思路 【思路图1】');
     expect(req.images).toEqual([
       { label: '题图1', dataUrl: dataUrl('S', 'image/jpeg') },
       { label: '答案图1', dataUrl: dataUrl('A') },

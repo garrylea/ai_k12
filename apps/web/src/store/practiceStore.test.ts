@@ -55,7 +55,7 @@ describe('practiceStore', () => {
   it('loadResults 用 DB 结果填充 answers（key = questionN）', () => {
     usePracticeStore.getState().setSession(42, QUESTIONS);
     usePracticeStore.getState().loadResults(42, QUESTIONS, [
-      { questionN: '0-1', questionText: 'q1', studentAnswer: 'x=2', isCorrect: true, method: 'exact', errorType: null },
+      { questionN: '0-1', questionText: 'q1', studentAnswer: 'x=2', isCorrect: true, method: 'exact', analysis: null, errorType: null },
     ]);
 
     const s = usePracticeStore.getState();
@@ -68,7 +68,7 @@ describe('practiceStore', () => {
     // 用户已作答 0-2（尚未落库），随后 loadResults 返回 DB 只含 0-1
     usePracticeStore.getState().record('0-2', 'x=3', { questionId: 99, isCorrect: true, method: 'exact', pointsAwarded: 0 });
     usePracticeStore.getState().loadResults(42, QUESTIONS, [
-      { questionN: '0-1', questionText: 'q1', studentAnswer: 'x=2', isCorrect: false, method: 'ai', errorType: null },
+      { questionN: '0-1', questionText: 'q1', studentAnswer: 'x=2', isCorrect: false, method: 'ai', analysis: null, errorType: null },
     ]);
 
     const s = usePracticeStore.getState();
