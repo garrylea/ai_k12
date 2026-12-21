@@ -68,7 +68,8 @@ class SmartEduAdapter(SiteAdapter):
         return []
 
     def supported_filters(self) -> set[str]:
-        return {"subject", "level", "grade", "semester", "publisher"}
+        return {"subject", "level", "grade", "semester", "publisher",
+                "title_contain", "title_exclude"}
 
     def required_args(self) -> set[str]:
         return set()
@@ -159,7 +160,14 @@ class SmartEduAdapter(SiteAdapter):
             key = raw_key.rstrip("s")
             if key not in supported:
                 continue
-            if item.tags.get(key) not in allowed:
+            # 书名关键词是可选的纯增量过滤：不传时根本没有这两个 key，行为与旧版一致。
+            if key == "title_contain":
+                if not any(kw in item.title for kw in allowed):
+                    return False
+            elif key == "title_exclude":
+                if any(kw in item.title for kw in allowed):
+                    return False
+            elif item.tags.get(key) not in allowed:
                 return False
         return True
 

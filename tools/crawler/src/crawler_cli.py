@@ -27,7 +27,8 @@ _ADAPTERS = {
 _ADAPTER_REQUIRED = {"zgkao": {"url"}, "smartedu": set()}
 _ADAPTER_FILTERS = {
     "zgkao": {"years", "subjects", "districts", "grades"},
-    "smartedu": {"subject", "level", "grade", "semester", "publisher"},
+    "smartedu": {"subject", "level", "grade", "semester", "publisher",
+                 "title_contain", "title_exclude"},
 }
 
 _UNRESOLVED_EXIT_CODE = 2
@@ -45,6 +46,8 @@ def parse_args(argv=None):
     parser.add_argument("--grade", help="年级过滤（zgkao: 初一/初二/初三/高一/高二/高三；smartedu: 九年级）")
     parser.add_argument("--semester", help="册次过滤（smartedu）")
     parser.add_argument("--publisher", help="版本过滤（smartedu）")
+    parser.add_argument("--title-contain", help="书名须含任一关键词，逗号分隔（smartedu，如排除五四学制时反向用）")
+    parser.add_argument("--title-exclude", help="书名含任一关键词即排除，逗号分隔（smartedu，如 五•四学制,五四学制）")
     parser.add_argument("--latest-only", action="store_true", default=True, help="smartedu 同书只取最新")
     parser.add_argument("--no-latest-only", dest="latest_only", action="store_false")
     parser.add_argument("--force", action="store_true", help="强制重新下载")
@@ -69,6 +72,8 @@ def _validate_args(parser, args):
         "grade": args.grade,
         "semester": args.semester,
         "publisher": args.publisher,
+        "title_contain": args.title_contain,
+        "title_exclude": args.title_exclude,
     }
     for key, value in filter_map.items():
         if value is not None and key not in supported and key + "s" not in supported:
@@ -77,7 +82,8 @@ def _validate_args(parser, args):
 
 def _build_filters(args):
     filters = {}
-    for key in ["year", "subject", "district", "level", "grade", "semester", "publisher"]:
+    for key in ["year", "subject", "district", "level", "grade", "semester", "publisher",
+                "title_contain", "title_exclude"]:
         value = getattr(args, key, None)
         if value:
             filters[key + "s"] = set(value.split(","))
