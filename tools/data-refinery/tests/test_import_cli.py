@@ -1608,3 +1608,58 @@ def test_answers_file_entry_keyword_imports_into_matched_paper(
     assert import_cli._answers_file_entry(args)() == 0
     assert calls == [["--doc", str(doc), "--paper-id", "1859"]]
     assert args._keyword_paper_id == 1859
+
+
+def test_chinese_passages_requires_file_selector():
+    import pytest
+    with pytest.raises(SystemExit):
+        parse_args(["--chinese-passages"])
+
+
+def test_chinese_passages_rejects_other_modes():
+    import pytest
+    for extra in (["--answers", "a.md"], ["--fix-only"], ["--self-built"],
+                  ["--preview"], ["--cards-only"]):
+        with pytest.raises(SystemExit):
+            parse_args(["--chinese-passages", "--file", "七年级 下册"] + extra)
+
+
+def test_chinese_passages_default_subject():
+    a = parse_args(["--chinese-passages", "--file", "七年级 下册"])
+    assert a.subject == "语文"
+
+
+def test_chinese_stage_specs_order_and_dry_run():
+    a = parse_args(["--chinese-passages", "--subject", "语文",
+                    "--file", "七年级 下册"])
+    specs = import_cli.chinese_stage_specs(a, "语文/初中/统编版/七年级/下册/书")
+    assert [s[0] for s in specs] == ["toc", "extract", "load"]
+    assert specs[0][1][:3] == ["--toc", "--book", "语文/初中/统编版/七年级/下册/书"]
+    assert specs[2][1][-1] != "--overwrite-existing"
+
+    d = parse_args(["--chinese-passages", "--file", "七年级 下册", "--dry-run"])
+    specs_d = import_cli.chinese_stage_specs(d, "语文/初中/统编版/七年级/下册/书")
+    assert [s[0] for s in specs_d] == ["toc"]
+    assert "--dry-run" in specs_d[0][1]
+
+    o = parse_args(["--chinese-passages", "--file", "七年级 下册",
+                    "--overwrite-existing", "--limit", "3"])
+    specs_o = import_cli.chinese_stage_specs(o, "语文/初中/统编版/七年级/下册/书")
+    assert "--limit" in specs_o[1][1] and specs_o[1][1][-1] == "3"
+    assert "--overwrite-existing" in specs_o[2][1]
+
+
+def test_execute_chinese_passages_calls_sub_cli_in_order(monkeypatch):
+    calls = []
+    monkeypatch.setattr(import_cli, "chinese_textbook_main",
+                        lambda argv: calls.append(argv) or 0)
+    monkeypatch.setattr(import_cli, "_resolve_file", lambda args, cfg: None)
+
+    def fake_resolve(args, cfg):
+        args._resolved_rel = "语文/初中/统编版/七年级/下册/书"
+        return None
+
+    monkeypatch.setattr(import_cli, "_resolve_file", fake_resolve)
+    assert import_cli.main(["--chinese-passages", "--file", "七年级 下册"]) == 0
+    assert [c[0] for c in calls] == ["--toc", "--extract", "--load"]
+    assert calls[0][1:3] == ["--book", "语文/初中/统编版/七年级/下册/书"]

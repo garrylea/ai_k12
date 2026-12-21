@@ -49,6 +49,7 @@ from pathlib import Path
 
 from answer_backfill import backfill as answers_backfill
 from answer_merger import is_answer_pair
+from chinese_textbook_cli import main as chinese_textbook_main
 from config import RefineryConfig
 from convert_cli import main as convert_main
 from db_loader_cli import main as db_loader_main
@@ -140,6 +141,14 @@ def parse_args(argv=None):
                         help="extract 每 N 页后批次间歇（默认 0=不分批）")
     parser.add_argument("--batch-sleep", type=float, default=0.0,
                         help="extract 批次之间 sleep 秒数")
+    parser.add_argument("--chinese-passages", action="store_true",
+                        help="语文古诗文课本导入（deepseek-flash 直读图片；需 --file/--files 指定课本）")
+    parser.add_argument("--skip-toc", action="store_true",
+                        help="古诗文导入跳过目录识别（复用已有 candidates.json）")
+    parser.add_argument("--overwrite-existing", action="store_true",
+                        help="古诗文导入允许更新数据库已有同名篇目（默认跳过已有）")
+    parser.add_argument("--limit", type=int, default=None,
+                        help="古诗文导入只处理前 N 篇（打样）")
     args = parser.parse_args(argv)
     if args.questions_only and args.cards_only:
         parser.error("--questions-only 与 --cards-only 互斥")
@@ -197,6 +206,28 @@ def parse_args(argv=None):
                             (args.skip_load, "--skip-load")):
             if given:
                 parser.error(f"--reload-paper 不能与 {flag} 同用")
+    if args.chinese_passages:
+        conflicts = []
+        for given, flag in (
+            (args.answers, "--answers"), (args.fix_only, "--fix-only"),
+            (args.self_built, "--self-built"), (args.preview, "--preview"),
+            (args.reload_paper, "--reload-paper"), (args.cards_only, "--cards-only"),
+            (args.questions_only, "--questions-only"),
+        ):
+            if given:
+                conflicts.append(flag)
+        if conflicts:
+            parser.error("--chinese-passages 只用于古诗文课本导入，不能与 "
+                         + " / ".join(conflicts) + " 同用")
+        if not (args.file or args.files):
+            parser.error("--chinese-passages 需要 --file/--files 指定要导入的课本"
+                         "（如 --file \"七年级 下册\"）")
+        raw_subjects = str(args.subject or "").replace("，", ",").split(",")
+        subjects = {s.strip().lower() for s in raw_subjects if s.strip()}
+        if not subjects:
+            args.subject = "语文"
+        elif not subjects <= {"语文", "chinese"}:
+            parser.error("--chinese-passages 只支持语文课本")
     # 全范围跑（不传 --file）时不会经过 _resolve_file 的命中分支，这里给默认值，
     # 保证下游可以无条件读取。
     args._paired_answer_rel = None
@@ -1233,8 +1264,60 @@ def _confirm_reload(args) -> int | None:
     return None
 
 
+def chinese_stage_specs(args, resolved_rel: str) -> list[tuple[str, list[str]]]:
+    """古诗文课本导入的子阶段 [(stage_key, argv)]；dry-run 只跑 toc 预览。"""
+    book = resolved_rel
+    specs: list[tuple[str, list[str]]] = []
+    if not args.skip_toc:
+        argv = ["--toc", "--book", book]
+        if args.dry_run:
+            argv.append("--dry-run")
+        specs.append(("toc", argv))
+    if args.dry_run:
+        return specs
+    if not args.skip_extract:
+        argv = ["--extract", "--book", book]
+        if args.limit:
+            argv += ["--limit", str(args.limit)]
+        specs.append(("extract", argv))
+    if not args.skip_load:
+        argv = ["--load", "--book", book]
+        if args.overwrite_existing:
+            argv.append("--overwrite-existing")
+        specs.append(("load", argv))
+    return specs
+
+
+def _execute_chinese_passages(args) -> int:
+    cfg = RefineryConfig.from_env()
+    print(f"=== import_cli 古诗文课本导入{' (dry-run)' if args.dry_run else ''} ===", flush=True)
+    rc = _resolve_file(args, cfg)
+    if rc is not None:
+        return rc
+    resolved = getattr(args, "_resolved_rel", None)
+    if not resolved:
+        print("[ERROR] 未能解析出唯一课本目录", flush=True)
+        return 2
+    specs = chinese_stage_specs(args, resolved)
+    labels = {"toc": "1/3 目录识别（deepseek-flash）",
+              "extract": "2/3 正文/字词/译文提取与自检（deepseek-flash）",
+              "load": "3/3 入库 chinese_passages"}
+    for key, argv in specs:
+        label = labels[key]
+        print(f"=== {label} ===", flush=True)
+        print(f"    argv: {' '.join(argv)}", flush=True)
+        code = chinese_textbook_main(argv)
+        if code not in (None, 0):
+            print(f"[ERROR] {label} 返回 {code}，已停止；后续阶段未执行", flush=True)
+            return code
+    print("=== 完成 ===", flush=True)
+    return 0
+
+
 def _execute(args) -> int:
     """按 args 里的范围跑完整管线（单卷/单批）。"""
+    if getattr(args, "chinese_passages", False):
+        return _execute_chinese_passages(args)
     answers_only = _answers_only(args)
     if args.self_built:
         # 自建卷是手工 md：没有 PDF 可转（也避免 MinerU token 拦截）；
