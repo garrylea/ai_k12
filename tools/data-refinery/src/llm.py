@@ -40,7 +40,8 @@ class LLMClient:
                  max_tokens: int = 16384, max_retries: int = 0,
                  thinking: bool = False, enable_cache: bool = False,
                  thinking_budget: int = 8192,
-                 response_format: dict | None = None):
+                 response_format: dict | None = None,
+                 temperature: float | None = None):
         self._provider = provider
         self._model = model
         self._max_tokens = max_tokens
@@ -48,6 +49,7 @@ class LLMClient:
         self._enable_cache = bool(enable_cache)
         self._thinking_budget = thinking_budget
         self._response_format = response_format
+        self._temperature = temperature
         self._max_retries = max_retries
         self._base_url = base_url or self.default_base_url
         self._timeout = timeout if timeout is not None else self.default_timeout
@@ -105,6 +107,8 @@ class LLMClient:
                 {"role": "user", "content": user_content},
             ],
         }
+        if self._temperature is not None:
+            kwargs["temperature"] = self._temperature
         extra: dict[str, Any] = {}
         extra.update(self._thinking_param(self._thinking))
         extra.update(self._cache_param(self._enable_cache))
@@ -268,7 +272,8 @@ class AnthropicCompatClient(LLMClient):
                  base_url: str | None = None, timeout: int | None = None,
                  max_tokens: int = 16384, max_retries: int = 0,
                  thinking: bool = False, enable_cache: bool = False,
-                 thinking_budget: int = 8192):
+                 thinking_budget: int = 8192,
+                 temperature: float | None = None):
         self._provider = provider
         self._model = model
         self._max_tokens = max_tokens

@@ -252,3 +252,23 @@ def test_complete_with_images_builds_multimodal_message():
     assert messages[1]["content"][0] == {"type": "text", "text": "user text"}
     assert messages[1]["content"][1] == {
         "type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
+
+
+def test_temperature_forwarded_when_set():
+    from llm import LLMClient
+    c = LLMClient(api_key="fake", model="m", temperature=0.0)
+    assert c._build_kwargs("sys", "user")["temperature"] == 0.0
+
+
+def test_temperature_absent_by_default():
+    from llm import LLMClient
+    c = LLMClient(api_key="fake", model="m")
+    assert "temperature" not in c._build_kwargs("sys", "user")
+
+
+def test_anthropic_compat_accepts_temperature_kwarg():
+    from llm import AnthropicCompatClient
+    from unittest.mock import patch
+    with patch("anthropic.Anthropic"):
+        llm = AnthropicCompatClient(api_key="fake", model="m", temperature=0.0)
+    assert llm.model == "m"
