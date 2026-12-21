@@ -55,7 +55,11 @@ def test_extract_toc_batches_and_requires_all_pages_reported():
                             "unit": "第三单元", "is_ancient": True}]), p(5)]}
     r2 = {"pages": [p(6), p(7, [{"title": "水调歌头", "author": "苏轼", "printed_page": 58,
                                  "unit": "第三单元", "is_ancient": True}])]}
-    client = _FakeFlash([json.dumps(r1, ensure_ascii=False), json.dumps(r2, ensure_ascii=False)])
+    r_all = {"pages": [p(4, [{"title": "岳阳楼记", "author": "范仲淹", "printed_page": 50,
+                              "unit": "第三单元", "is_ancient": True}]), p(5), p(6),
+                       p(7, [{"title": "水调歌头", "author": "苏轼", "printed_page": 58,
+                              "unit": "第三单元", "is_ancient": True}])]}
+    client = _FakeFlash([json.dumps(r_all, ensure_ascii=False)])
     got = ex.extract_toc(client, _page_items([4, 5, 6, 7]), batch_size=4)
     assert [x["title"] for x in got] == ["岳阳楼记", "水调歌头"]
     assert len(client.calls) == 1
@@ -94,8 +98,8 @@ def test_calibrate_offset_reads_footer_page_numbers():
 def test_calibrate_offset_unreliable_requires_manual_offset():
     raw = json.dumps({"pages": [
         {"image_page": 47, "printed_page": 40, "readable": True},
-        {"image_page": 93, "printed_page": None, "readable": False},
-        {"image_page": 139, "printed_page": None, "readable": False},
+        {"image_page": 94, "printed_page": None, "readable": False},
+        {"image_page": 140, "printed_page": None, "readable": False},
     ]})
     client = _FakeFlash([raw])
     with pytest.raises(ValueError, match="--offset"):
