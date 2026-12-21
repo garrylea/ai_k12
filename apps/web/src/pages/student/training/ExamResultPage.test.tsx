@@ -521,6 +521,9 @@ describe('ExamResultPage 选题测试展示', () => {
     ], { initialEntries: ['/student/training/exam/result/77?subjectId=1'] });
     render(<RouterProvider router={router} />);
     const back = await screen.findByRole('button', { name: '返回试卷准备页' });
+    // 模式三的底部按钮是 X 图标（无文字），点击关闭结果页回到准备页继续选题
+    expect(back.textContent).toBe('');
+    expect(back.querySelector('[data-icon="close"]')).toBeTruthy();
     fireEvent.click(back);
     expect(await screen.findByText('准备页占位')).toBeTruthy();
     expect(router.state.location.pathname).toBe('/student/training/exam/setup/12');

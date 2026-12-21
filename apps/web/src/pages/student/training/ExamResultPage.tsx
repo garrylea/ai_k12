@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { paperQuestionKey } from '@/utils/questionSource';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnswerResultList } from '@/components/business/AnswerResultList';
+import { CloseIcon } from '@/components/business/answer/resultNavIcons';
 import { CelebrationOverlay } from '@/components/business';
 import { RemediationOfferCard } from '@/components/business/RemediationOfferCard';
 import {
@@ -431,6 +432,8 @@ export default function ExamResultPage() {
             )
           }
           primaryLabel={backLabel}
+          primaryIcon={isSelectedExam ? <CloseIcon /> : undefined}
+          primaryIconOnly={isSelectedExam}
           onClose={() => navigate(backPath)}
         />
       </div>
