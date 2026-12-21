@@ -1251,8 +1251,11 @@ python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --fil
   - `<book>-review.md`：篇名/作者/朝代/体裁/字数/句数/字词数/来源页与告警清单；
   - `<book>-unresolved.md`：未通过篇目及原因 —— 三种失败都进这里：① 提取失败（找不到/模型标不确定/正文不完整/超最大页数/多次校验不过）；② 组装自检失败（切句拼不回正文、解释自检不过）；③ 调用或解析异常。
 - 入库口径：默认 `skip_existing=True` —— 库里已存在的同名篇目**整行跳过、不覆盖**（解释三列也不动）；
-  `--overwrite-existing` 才更新。`memorize_required` 只在 INSERT 时写、默认 `1`（`--memorize-required 0` 可改），
-  `ON DUPLICATE KEY UPDATE` 永不覆盖；`genre` 由模型输出（`poem` = 诗/词/曲，`prose` = 文言文，
+  `--overwrite-existing` 才更新。`memorize_required` 只在 INSERT 时写、固定默认 `1`（主入口
+  `import_cli.py --chinese-passages` **不透传**该开关）；如需改 `0`，走子脚本
+  `python src/chinese_textbook_cli.py --load --book "七年级 下册" --memorize-required 0`。
+  `ON DUPLICATE KEY UPDATE` 子句里**不含 `memorize_required`**（冲突更新不会覆盖它，其余列按 `VALUES(...)` 更新）；
+  `genre` 由模型输出（`poem` = 诗/词/曲，`prose` = 文言文，
   `form` 为 `shi` / `ci` / `qu` / `wen`），并在 INSERT/UPDATE 时写入 `genre` 列。
 - **旧 B 类脚本暂不删除**：`dictation_cli.py` 与 `dictation_locate.py` / `dictation_slice.py` /
   `dictation_repair.py` 及其提示词保留原样，等后续讨论后再决定废弃或删除。
