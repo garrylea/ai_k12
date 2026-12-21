@@ -3,6 +3,7 @@ import LoginPage from '@/pages/auth/LoginPage';
 import RegisterPage from '@/pages/auth/RegisterPage';
 import ForgotPasswordPage from '@/pages/auth/ForgotPasswordPage';
 import SubjectSelectPage from '@/pages/auth/SubjectSelectPage';
+import ChineseTextbooksPage from '@/pages/student/ChineseTextbooksPage';
 import EntrySelectPage from '@/pages/auth/EntrySelectPage';
 import StarMapPage from '@/pages/student/StarMapPage';
 import CourseDetailPage from '@/pages/student/CourseDetailPage';
@@ -178,6 +179,15 @@ export const routes: RouteObject[] = [
     element: (
       <RequireRole role="student">
         <SubjectSelectPage />
+      </RequireRole>
+    ),
+  },
+  // 语文课本列表：点「语文」进入，6 本统编版课本点开即读 PDF
+  {
+    path: '/student/chinese-textbooks',
+    element: (
+      <RequireRole role="student">
+        <ChineseTextbooksPage />
       </RequireRole>
     ),
   },

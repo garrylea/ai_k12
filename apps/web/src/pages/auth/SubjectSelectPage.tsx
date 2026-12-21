@@ -13,10 +13,12 @@ interface SubjectConfig {
   available: boolean;
   /** 学科图标；三科各不同，别再共用一枚书本。 */
   icon: SubjectIconName;
+  /** 点击后直达的路径（语文=课本列表）；不填则走星图。 */
+  to?: string;
 }
 
 const subjects: SubjectConfig[] = [
-  { key: 'chinese', name: '语文', available: false, icon: 'chinese' },
+  { key: 'chinese', name: '语文', available: true, icon: 'chinese', to: '/student/chinese-textbooks' },
   { key: 'math', name: '数学', available: true, icon: 'math' },
   { key: 'english', name: '英语', available: false, icon: 'english' },
 ];
@@ -44,6 +46,10 @@ export default function SubjectSelectPage() {
 
   const handleSelect = (subject: SubjectConfig) => {
     if (!subject.available) return;
+    if (subject.to) {
+      navigate(subject.to);
+      return;
+    }
     const subjectId = subjectIdByCode[subject.key];
     if (!subjectId) return; // subjects not loaded yet
     navigate('/student/star-map', { state: { subjectId } });

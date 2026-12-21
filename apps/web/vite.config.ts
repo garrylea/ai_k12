@@ -23,6 +23,7 @@ export default defineConfig({
       '/api': apiProxyTarget,
       '/assets': apiProxyTarget,
       '/uploads': apiProxyTarget,
+      '/textbooks': apiProxyTarget,
     },
   },
   // 构建资产放在 /static/ 前缀下：/assets 需要代理给后端（教材图片、上传文件），
@@ -38,6 +39,7 @@ export default defineConfig({
       '/api': apiProxyTarget,
       '/assets': apiProxyTarget,
       '/uploads': apiProxyTarget,
+      '/textbooks': apiProxyTarget,
     },
   },
 });
