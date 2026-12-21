@@ -795,6 +795,12 @@ python3 src/normalize_embedded_answers_cli.py --apply
 
 ### 4.9 dictation_cli — 语文古诗文默写采集入库（旁路管线）
 
+> **2026-12-21 起新入口**：语文古诗文课本导入改走
+> `python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级"`
+> （deepseek-flash 直读图片；正文+字词+逐句译文/整篇译文同一次提取；默认跳过已有篇目、
+> 默认 `memorize_required=1`、`genre` 由模型给出）。本节旧的 `dictation_cli.py` / MinerU
+> 流程与脚本暂保留待讨论，见 §4.14。
+
 > **这条旁路只服务「训练 → 语文 → 专项 → 古诗文默写」**，产物进 `chinese_passages`
 > （2026-09-15 独立化改造已实施：由 `dictation_passages` 改名而来、摘除 `question_id`），
 > **既不接进 4.1–4.5 的四阶段主线，也不写 `questions` 表**（避免动到 cards/questions 的既有语义）。
@@ -1200,6 +1206,56 @@ E 编辑器改整题 · R 全换（清空材料/图）
 - **清空答案**：答案槽 `:c` 记 `answer=""` + `clear_answer=True`，写库后该题答案变成空串；旧记录没有该字段时，空答案仍按旧语义「不覆盖已有答案」。
 - **多题号粘贴**：按题号分别生成记录（题干/选项/材料），**不批量改答案**；其余字段请逐题再跑一次。
 - **非 TTY**：不进入交互，直接打印待处理数与唯一入口命令。
+
+### 4.14 import_cli --chinese-passages — 语文古诗文课本图片直读（2026-12-21）
+
+**唯一入口**（不需要先爬虫 / convert / toc_parse，也不调 MinerU）：deepseek-flash 直接读课本扫描图片，
+一次提取原文 `body`、逐句 `sentences`（含逐句译文）、课下注释 `key_terms`、`full_translation`
+与元信息（作者、朝代、`genre`、`form`、来源页），写入 `chinese_passages` 并更新解释三列内容；
+不碰教材页 Markdown，也不写 `questions` / `cards`。子脚本 `src/chinese_textbook_cli.py`
+（`--toc` / `--extract` / `--load`）只用于调试或单步重跑。
+
+```bash
+cd tools/data-refinery
+
+# 单本：只导七年级下册（--subject 默认语文；必须给 --file 或 --files）
+python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级"
+
+# 多本：关键词逗号分隔（等价于对每个关键词各跑一遍 --file）
+python src/import_cli.py --chinese-passages --subject 语文 --files "七年级 下册,八年级 下册"
+
+# 只预览目录（不写盘、不调正文提取、不入库）
+python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级" --dry-run
+
+# 只提取不写库（产物落盘，可先看 review/unresolved）
+python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级" --skip-load
+```
+
+**参数**：
+
+| 参数 | 作用 |
+|---|---|
+| `--dry-run` | 只调目录识别打印候选篇目，不写盘、不入库 |
+| `--skip-toc` | 跳过目录识别，复用已有 `candidates.json` |
+| `--skip-extract` | 跳过正文/字词/译文提取（需已有 `<book>.jsonl` 才可继续入库） |
+| `--skip-load` | 跳过入库（停在 JSONL / review / unresolved 产物） |
+| `--overwrite-existing` | 允许更新库里已有同名篇目；默认跳过已有、不覆盖已有行 |
+| `--limit N` | 只处理前 N 篇（打样） |
+
+- 必须显式给 `--file` 或 `--files`，否则报错退出（非 0）；学科只支持语文。
+- 模型调用 `temperature=0.0` 固定（消除生僻字/异体字漂移）；模型/密钥走 `FLASH_LLM_*`，
+  缺省回落到 `LLM_FALLBACK_*`（默认 deepseek-flash）；正文提取前会用红色小图做多模态预检。
+- 产物目录：`output/chinese_textbook/语文/<册次>/<书名目录>/`，共四个文件：
+  - `candidates.json`：目录候选篇目（篇名/作者/印刷页/单元/是否存疑）；
+  - `<book>.jsonl`：通过校验的篇目（含 `body` / `key_terms` / `sentences` / `full_translation` / `genre`）；
+  - `<book>-review.md`：篇名/作者/朝代/体裁/字数/句数/字词数/来源页与告警清单；
+  - `<book>-unresolved.md`：未通过篇目及原因 —— 三种失败都进这里：① 提取失败（找不到/模型标不确定/正文不完整/超最大页数/多次校验不过）；② 组装自检失败（切句拼不回正文、解释自检不过）；③ 调用或解析异常。
+- 入库口径：默认 `skip_existing=True` —— 库里已存在的同名篇目**整行跳过、不覆盖**（解释三列也不动）；
+  `--overwrite-existing` 才更新。`memorize_required` 只在 INSERT 时写、默认 `1`（`--memorize-required 0` 可改），
+  `ON DUPLICATE KEY UPDATE` 永不覆盖；`genre` 由模型输出（`poem` = 诗/词/曲，`prose` = 文言文，
+  `form` 为 `shi` / `ci` / `qu` / `wen`），并在 INSERT/UPDATE 时写入 `genre` 列。
+- **旧 B 类脚本暂不删除**：`dictation_cli.py` 与 `dictation_locate.py` / `dictation_slice.py` /
+  `dictation_repair.py` 及其提示词保留原样，等后续讨论后再决定废弃或删除。
 
 ## 5. 推荐工作流
 

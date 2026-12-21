@@ -3,6 +3,21 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-21 新增（语文古诗文课本图片直读 deepseek-flash：import_cli --chinese-passages）
+
+**背景**：旧语文古诗文默写走 MinerU 转 MD + 版面规则切正文（`dictation_cli.py` 旁路），新增课本要先爬虫/convert/toc_parse/人工候选清单，低年级版面易失配。新链路改为 deepseek-flash 直读课本扫描图片，一次提取正文+字词+逐句译文/整篇译文。
+
+**改动**：
+- 新入口 `import_cli.py --chinese-passages`（需 `--file`/`--files`，只支持语文）：串联 `chinese_textbook_cli.py` 的 `--toc` / `--extract` / `--load` 三阶段；`--dry-run` 只预览目录，另有 `--skip-toc` / `--skip-extract` / `--skip-load` / `--overwrite-existing` / `--limit N`。
+- 模型与提示词：新增 `chinese_toc.txt` / `chinese_passage.txt` / `chinese_page_number.txt` 与 `chinese_textbook_client.py`（`FLASH_LLM_*` 回落到 `LLM_FALLBACK_*`，`temperature=0.0` 固定，红色小图多模态预检）；`llm.py` 支持 `temperature` 透传供 deepseek-flash 使用。
+- 提取与校验：`chinese_textbook_images.py`（定位课本目录/列图片页）+ `chinese_textbook_extract.py`（目录校验、印刷页偏移校准、正文 schema 校验/重试、按句归属字词、`assemble_item` 自检）；模型输出 `genre`（poem/prose）与 `form`（shi/ci/qu/wen）。
+- 入库：`dictation_loader.load_passages` 新增 `default_memorize_required` / `write_genre` / `skip_existing`，CLI 默认 `skip_existing=True`（已有篇目整行跳过、不覆盖）、新行默认 `memorize_required=1`、写入模型 `genre`；`memorize_required` 仍只在 INSERT 写、UPDATE 永不覆盖。随后由 `interpretation_loader` 只对未跳过条目更新字词/逐句译文/整篇译文三列。
+- 产物：`output/chinese_textbook/语文/<册次>/<书名目录>/` 下 `candidates.json`、`<book>.jsonl`、`<book>-review.md`、`<book>-unresolved.md`（提取失败/组装失败/异常三类未通过篇目）。
+- 质量门（2026-12-21 实测通过，原始结果与脚本在 `tools/data-refinery/output/prompt_eval/chinese_flash/`）：目录九上 24/24、七下 19/19；正文 8 篇（水调歌头、岳阳楼记、十五从军征、孙权劝学等）在最终提示词 + `temperature=0` 下逐字对照课本通过，重点字词与课本注释一致；本地 Qwen3.8-27B 对照不达标（九上目录漏 2 页、岳阳楼记字词 recall 57.1%）。
+- 离线回归：新增 `tests/test_chinese_textbook_prompt_fixtures.py` 与 6 份 deepseek-flash 真实输出 fixture（目录 2、正文 4），验证输出结构、正文字数/句数、字词数量、关键生僻字与 `genre`/`form`。
+- 文档：使用手册新增 §4.14，§4.9 开头加新入口注记。
+- **旧脚本保留不动**：`dictation_cli.py` / `dictation_locate.py` / `dictation_slice.py` / `dictation_repair.py` 及旧提示词与测试未删改，待后续讨论。
+
 ## 2026-12-21 · crawler 修复：checkpoint 不验盘 + smartedu 按 item id 短路致整本漏下
 
 **现象**：`textbook_cli.py --area 北京 --subject 语文 --grade 七年级` 命中 2 本，汇总报「新下载 186，已存在 1，失败 0」，但磁盘上只有七下，七上目录不存在。
