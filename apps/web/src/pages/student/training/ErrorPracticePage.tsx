@@ -6,6 +6,7 @@ import {
   markdownRehypePlugins,
   markdownComponents,
   MarkdownImg,
+  preprocessMarkdown,
 } from '@/components/markdown';
 import { Button, Card, PageHeader, Skeleton, Tag } from '@/components/base';
 import { StudentAccountActions } from '@/components/business';
@@ -441,7 +442,7 @@ export default function ErrorPracticePage() {
                               ),
                             }}
                           >
-                            {entry.questionText}
+                            {preprocessMarkdown(entry.questionText)}
                           </ReactMarkdown>
                         </div>
                         {isOrphan && (
