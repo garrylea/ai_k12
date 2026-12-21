@@ -183,6 +183,18 @@ python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --fil
 
 默认按 `(篇名, 册次)` 跳过库中已有篇目（保护九上/九下），新导入 `memorize_required=1`、`genre` 由模型给出；加 `--dry-run` 只预览目录候选，不写库。详见使用手册 §4.14。
 
+### 0.3 古诗含义模板导出（`meaning_cli`）
+
+按年级/学期导出「含义专项」空白模板（原文预填、含义/情感留空），人工填写后用 `--apply` 回写：
+
+```bash
+python src/meaning_cli.py --export --input inputs/meaning/七年级.md --grade 七年级          # 七年级上下册全部
+python src/meaning_cli.py --export --input inputs/meaning/七上.md --grade 七年级 --semester 上册  # 只七上
+python src/meaning_cli.py --apply  --input inputs/meaning/七年级.md                          # 填完回写
+```
+
+`--semester` 只认 `上册` / `下册`；**不填 = 所指定年级的上下册全部**，两个都不填 = 全量。过滤只对 `--export` 生效，`--apply` 始终按原文定位整表写。标准答案由人工手写，CLI 不调 LLM。
+
 ### 1. convert：素材 → Markdown
 
 ```bash

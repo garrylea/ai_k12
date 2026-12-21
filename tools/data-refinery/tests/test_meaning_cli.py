@@ -89,6 +89,8 @@ def _args(tmp_path, name="诗词含义.md"):
     a.input = str(tmp_path / name)
     a.output_dir = str(tmp_path / "out")
     a.limit = None
+    a.grade = None
+    a.semester = None
     return a
 
 
@@ -415,3 +417,62 @@ def test_run_apply_喂手写文档也入库_且不写关键字词(tmp_path, monk
     assert written[0]["meaning"] == "以「凄凉地」与「二十三年」两个时空坐标，把半生贬谪一笔写尽。"
     assert "关键字词" not in updates[0][1][0]
     assert "巴山楚水：诗人曾被贬" not in updates[0][1][0]   # key_terms 内容一个字都不写
+
+
+# ==================== --export 按年级/学期过滤 ====================
+
+
+class TestExportScope:
+    def test_parse_args_年级学期默认不填(self):
+        a = cli.parse_args(["--export", "--input", "x.md"])
+        assert a.grade is None and a.semester is None
+
+    def test_parse_args_接受年级与学期(self):
+        a = cli.parse_args(["--export", "--input", "x.md",
+                            "--grade", "七年级", "--semester", "上册"])
+        assert a.grade == "七年级" and a.semester == "上册"
+
+    def test_parse_args_学期只认上下册(self):
+        import pytest
+        with pytest.raises(SystemExit):
+            cli.parse_args(["--export", "--input", "x.md", "--semester", "全册"])
+
+    def test_不填年级学期_导出全部且不丢抽题池条件(self):
+        conn = _FakeConn([])
+        cli._fetch_passages(conn, export_pool=True)
+        sql, params = conn.cur.executed[0]
+        assert "verified = 1" in sql and "JSON_LENGTH(sentences)" in sql
+        assert "grade" not in sql and "semester =" not in sql
+        assert params == []
+
+    def test_只填年级_导出该年级上下册(self):
+        conn = _FakeConn([])
+        cli._fetch_passages(conn, export_pool=True, grade="七年级")
+        sql, params = conn.cur.executed[0]
+        assert "grade = %s" in sql
+        assert "semester = %s" not in sql          # 不填学期 → 不限制册次
+        assert params == ["七年级"]
+
+    def test_年级加学期_只导该册(self):
+        conn = _FakeConn([])
+        cli._fetch_passages(conn, export_pool=True, grade="七年级", semester="上册")
+        sql, params = conn.cur.executed[0]
+        assert "grade = %s" in sql and "semester = %s" in sql
+        assert params == ["七年级", "上册"]
+
+    def test_apply路径不受过滤参数影响(self):
+        conn = _FakeConn([])
+        cli._fetch_passages(conn, grade="七年级", semester="上册")
+        sql, params = conn.cur.executed[0]
+        assert "WHERE" not in sql and "verified" not in sql   # 全表，无抽题池条件
+        assert params == []
+
+    def test_run_export_把参数传到查询(self, tmp_path, monkeypatch):
+        conn = _FakeConn([])
+        monkeypatch.setattr(cli, "_connect", lambda config: conn)
+        args = _args(tmp_path)
+        args.grade, args.semester = "八年级", "下册"
+        assert cli.run_export(args, _config()) == 1          # 假连接无行 → 按原逻辑返回 1
+        sql, params = conn.cur.executed[0]
+        assert "grade = %s" in sql and "semester = %s" in sql
+        assert params == ["八年级", "下册"]

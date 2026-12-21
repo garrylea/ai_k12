@@ -8,7 +8,11 @@
     # 1) 出带原文的模板（每句原文已预填，人工只填「含义」「情感」两个空）
     python src/meaning_cli.py --export --input inputs/meaning/诗词含义.md
 
-    # 2) 填完回写（幂等）
+    # 1a) 按范围出模板：--grade 必填时可加 --semester；不填 --semester = 该年级上下册全出
+    python src/meaning_cli.py --export --input inputs/meaning/七年级.md --grade 七年级
+    python src/meaning_cli.py --export --input inputs/meaning/七上.md --grade 七年级 --semester 上册
+
+    # 2) 填完回写（幂等；--grade/--semester 对 --apply 不生效，入库按原文定位整表写）
     python src/meaning_cli.py --apply  --input inputs/meaning/诗词含义.md
 
 ## `--input` 认两种格式（`--apply` 自动识别）
@@ -137,6 +141,9 @@ def parse_args(argv=None):
                         help="模板文件路径（--export 写到它，--apply 读它）")
     parser.add_argument("--output-dir", help="产物根目录（默认 output/meaning）")
     parser.add_argument("--limit", type=int, help="--export 只出前 N 篇（打样用）")
+    parser.add_argument("--grade", help="--export 按年级过滤，如 七年级/八年级/九年级；不填 = 全部年级")
+    parser.add_argument("--semester", choices=("上册", "下册"),
+                        help="--export 按学期过滤；不填 = 所指定年级的上下册全部")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--export", action="store_true", help="出带原文的模板（不写库）")
     action.add_argument("--apply", action="store_true", help="把填好的模板写库（只写 sentence_meanings 一列）")
@@ -175,31 +182,41 @@ def _connect(config: RefineryConfig):
                            password=config.db_pass, database=config.db_name, charset="utf8mb4")
 
 
+#: SELECT 列顺序是下游硬编码的下标（row[0]=id … row[3]=sentence_meanings），勿加列。
+_SELECT_COLS = "SELECT id, work_title, sentences, sentence_meanings FROM chinese_passages"
 #: 出模板的范围 = 抽题池（`chinese-passages.repo.ts` 的 MEANING_GATE）**去掉**「已有含义」这一条。
 #: 于是模板恰好覆盖「把这些空填完就能进含义专项」的篇目，不埋没任何一篇可填的。
-_EXPORT_SQL = (
-    "SELECT id, work_title, sentences, sentence_meanings FROM chinese_passages "
-    "WHERE verified = 1 AND is_active = 1 AND JSON_LENGTH(sentences) > 0 "
-    "ORDER BY semester, sort_order, id"
-)
-
-_FETCH_ALL_SQL = (
-    "SELECT id, work_title, sentences, sentence_meanings FROM chinese_passages "
-    "ORDER BY semester, sort_order, id"
-)
+_EXPORT_COND = "verified = 1 AND is_active = 1 AND JSON_LENGTH(sentences) > 0"
+_ORDER_BY = " ORDER BY semester, sort_order, id"
 
 
-def _fetch_passages(conn, *, export_pool: bool = False, limit: int | None = None) -> list[tuple]:
+def _fetch_passages(conn, *, export_pool: bool = False, limit: int | None = None,
+                    grade: str | None = None, semester: str | None = None) -> list[tuple]:
     """→ [(id, work_title, sentences JSON, sentence_meanings JSON)]。
 
     `--apply` 取**全表**：模板里的篇目可能已被人为停用/去校验，
     但含义是内容，不该因为状态位而写不进去（状态位也不归本管线管）。
+    所以 grade/semester 只在 `export_pool=True` 时拼进 WHERE，apply 永远不受过滤。
+    年级/学期走参数化绑定，不拼进 SQL 字符串。
     """
-    sql = _EXPORT_SQL if export_pool else _FETCH_ALL_SQL
+    conds: list[str] = []
+    params: list[str] = []
+    if export_pool:
+        conds.append(_EXPORT_COND)
+        if grade:
+            conds.append("grade = %s")
+            params.append(grade)
+        if semester:
+            conds.append("semester = %s")
+            params.append(semester)
+    sql = _SELECT_COLS
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+    sql += _ORDER_BY
     if limit:
         sql += f" LIMIT {int(limit)}"
     with conn.cursor() as cur:
-        cur.execute(sql)
+        cur.execute(sql, params)
         return list(cur.fetchall())
 
 
@@ -533,7 +550,8 @@ def render_template(rows: list[tuple]) -> str:
 def run_export(args, config) -> int:
     conn = _connect(config)
     try:
-        rows = _fetch_passages(conn, export_pool=True, limit=args.limit)
+        rows = _fetch_passages(conn, export_pool=True, limit=args.limit,
+                               grade=args.grade, semester=args.semester)
     finally:
         conn.close()
 
@@ -558,7 +576,8 @@ def run_export(args, config) -> int:
     path.write_text(render_template(rows), encoding="utf-8")
     n_titles = len(_group_by_title(rows))
     n_sentences = sum(len(_load_json_list(r[2])) for r in rows)
-    print(f"[ok] 模板已写出：{path}（库中 {len(rows)} 行 → 合并为 {n_titles} 篇 / {n_sentences} 句）",
+    scope = "".join(x for x in (args.grade, args.semester) if x) or "全部年级·学期"
+    print(f"[ok] 模板已写出：{path}（范围：{scope}；库中 {len(rows)} 行 → 合并为 {n_titles} 篇 / {n_sentences} 句）",
           flush=True)
     print("[..] 填好每句的「含义」「情感」后跑 --apply（没填的句子留空，会自动留 null）", flush=True)
     return 0
