@@ -193,7 +193,7 @@ python src/meaning_cli.py --export --input inputs/meaning/七上.md --grade 七�
 python src/meaning_cli.py --apply  --input inputs/meaning/七年级.md                          # 填完回写
 ```
 
-`--semester` 只认 `上册` / `下册`；**不填 = 所指定年级的上下册全部**，两个都不填 = 全量。过滤只对 `--export` 生效，`--apply` 始终按原文定位整表写。标准答案由人工手写，CLI 不调 LLM。
+`--semester` 只认 `上册` / `下册`；**不填 = 所指定年级的上下册全部**，两个都不填 = 全量。只导出诗词（`genre='poem'`），文言文不出模板。过滤只对 `--export` 生效，`--apply` 始终按原文定位整表写。标准答案由人工手写，CLI 不调 LLM。
 
 ### 1. convert：素材 → Markdown
 

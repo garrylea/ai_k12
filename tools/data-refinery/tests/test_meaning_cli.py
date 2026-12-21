@@ -437,11 +437,12 @@ class TestExportScope:
         with pytest.raises(SystemExit):
             cli.parse_args(["--export", "--input", "x.md", "--semester", "全册"])
 
-    def test_不填年级学期_导出全部且不丢抽题池条件(self):
+    def test_不填年级学期_导出全部诗词且不丢抽题池条件(self):
         conn = _FakeConn([])
         cli._fetch_passages(conn, export_pool=True)
         sql, params = conn.cur.executed[0]
         assert "verified = 1" in sql and "JSON_LENGTH(sentences)" in sql
+        assert "genre = 'poem'" in sql            # 只导诗词，文言文不出模板
         assert "grade" not in sql and "semester =" not in sql
         assert params == []
 

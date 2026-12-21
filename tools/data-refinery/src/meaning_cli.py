@@ -184,9 +184,10 @@ def _connect(config: RefineryConfig):
 
 #: SELECT 列顺序是下游硬编码的下标（row[0]=id … row[3]=sentence_meanings），勿加列。
 _SELECT_COLS = "SELECT id, work_title, sentences, sentence_meanings FROM chinese_passages"
-#: 出模板的范围 = 抽题池（`chinese-passages.repo.ts` 的 MEANING_GATE）**去掉**「已有含义」这一条。
-#: 于是模板恰好覆盖「把这些空填完就能进含义专项」的篇目，不埋没任何一篇可填的。
-_EXPORT_COND = "verified = 1 AND is_active = 1 AND JSON_LENGTH(sentences) > 0"
+#: 出模板的范围 = 抽题池（`chinese-passages.repo.ts` 的 MEANING_GATE）**去掉**「已有含义」
+#: 这一条，且**只取诗词**（genre='poem'）。文言文不进模板：本专项只做诗词，
+#: 万一被填了反而会让古文进抽题池（该池只查 sentence_meanings IS NOT NULL）。
+_EXPORT_COND = "verified = 1 AND is_active = 1 AND JSON_LENGTH(sentences) > 0 AND genre = 'poem'"
 _ORDER_BY = " ORDER BY semester, sort_order, id"
 
 
@@ -491,9 +492,8 @@ def _merge_group(rows: list[tuple]) -> list[tuple[str, str, str]]:
     """同篇名的多行（九上/九下重复收录）合并成**一份**句子清单，不重复出模板。
 
     以第一行为基准（**保留篇内重复原文**——诗经那种重章叠句不能被合并掉），
-    再按「多重集差」补上兄弟行独有的原文：两行切句方式不同时（《出师表》一类的文言文，
-    一行把「臣不胜受恩感激，今当远离……」切成两句、另一行切成一句），
-    两边原文都要在模板里出现，人工各填一次，`--apply` 再按原文各回各行。
+    再按「多重集差」补上兄弟行独有的原文：两行切句方式不同时（同一首诗一行把两句并成
+    一句、另一行拆开），两边原文都要在模板里出现，人工各填一次，`--apply` 再按原文各回各行。
     """
     base = _sentence_pairs(rows[0])
     remaining: dict[str, int] = {}
