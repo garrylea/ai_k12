@@ -133,4 +133,52 @@ def test_load_defaults_memorize_1_and_skips_existing(tmp_path, monkeypatch):
     assert calls["dict"]["default_memorize_required"] == 1
     assert calls["dict"]["write_genre"] is True
     assert calls["dict"]["skip_existing"] is True
+    assert calls["dict"]["normalize_title_match"] is True
     assert len(calls["interp_items"]) == 1
+
+
+def test_load_filters_normalized_skipped_items_before_interpretation(tmp_path, monkeypatch):
+    _book(tmp_path)
+    out = tmp_path / "out" / "语文" / "下册" / "语文七下"
+    out.mkdir(parents=True)
+    row = {"work_title": "水调歌头（明月几时有）", "author": "苏轼", "dynasty": "宋",
+           "body": "明月几时有。", "genre": "poem", "semester": "下册",
+           "grade_band": "junior", "grade": "七年级", "_sort_order": 1,
+           "source_ref": "语文七下 第一单元", "verified": 1,
+           "key_terms": [], "sentences": [{"text": "明月几时有。", "translation": "x"}],
+           "full_translation": "x"}
+    other = {**row, "work_title": "孙权劝学", "genre": "prose"}
+    (out / "语文七下.jsonl").write_text(
+        "\n".join(json.dumps(x, ensure_ascii=False) for x in (row, other)) + "\n",
+        encoding="utf-8")
+    calls = {}
+
+    class FakeDictLoader:
+        def __init__(self, *a):
+            pass
+
+        def load_passages(self, items, **kw):
+            return {"passages_upserted": 1,
+                    "skipped_existing": [("水调歌头（明月几时有）", "下册")]}
+
+        def close(self):
+            pass
+
+    class FakeInterpLoader:
+        def __init__(self, *a):
+            pass
+
+        def load_passages(self, items):
+            calls["interp_items"] = items
+            return {"updated": len(items), "skipped": [], "warnings": []}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, "DictationLoader", FakeDictLoader)
+    monkeypatch.setattr(cli, "InterpretationLoader", FakeInterpLoader)
+    rc = cli.main(["--load", "--book", "七年级 下册",
+                   "--input-dir", str(tmp_path / "data"),
+                   "--output-dir", str(tmp_path / "out")])
+    assert rc == 0
+    assert [it["work_title"] for it in calls["interp_items"]] == ["孙权劝学"]

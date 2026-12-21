@@ -1241,6 +1241,7 @@ python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --fil
 | `--skip-load` | 跳过入库（停在 JSONL / review / unresolved 产物） |
 | `--overwrite-existing` | 允许更新库里已有同名篇目；默认跳过已有、不覆盖已有行 |
 | `--limit N` | 只处理前 N 篇（打样） |
+| `--offset N` | 手动指定「图片页序号 − 印刷页码」偏移（页码自动校准失败时用；只透传给 extract 阶段） |
 
 - 必须显式给 `--file` 或 `--files`，否则报错退出（非 0）；学科只支持语文。
 - 模型调用 `temperature=0.0` 固定（消除生僻字/异体字漂移）；模型/密钥走 `FLASH_LLM_*`，

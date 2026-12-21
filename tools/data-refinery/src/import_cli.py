@@ -149,6 +149,8 @@ def parse_args(argv=None):
                         help="古诗文导入允许更新数据库已有同名篇目（默认跳过已有）")
     parser.add_argument("--limit", type=int, default=None,
                         help="古诗文导入只处理前 N 篇（打样）")
+    parser.add_argument("--offset", type=int, default=None,
+                        help="古诗文导入手动指定 图片页序号 - 印刷页码（自动校准失败时用）")
     args = parser.parse_args(argv)
     if args.questions_only and args.cards_only:
         parser.error("--questions-only 与 --cards-only 互斥")
@@ -206,6 +208,8 @@ def parse_args(argv=None):
                             (args.skip_load, "--skip-load")):
             if given:
                 parser.error(f"--reload-paper 不能与 {flag} 同用")
+    if args.offset is not None and not args.chinese_passages:
+        parser.error("--offset 只用于 --chinese-passages（古诗文课本导入）")
     if args.chinese_passages:
         conflicts = []
         for given, flag in (
@@ -1279,6 +1283,9 @@ def chinese_stage_specs(args, resolved_rel: str) -> list[tuple[str, list[str]]]:
         argv = ["--extract", "--book", book]
         if args.limit:
             argv += ["--limit", str(args.limit)]
+        offset = getattr(args, "offset", None)
+        if offset is not None:
+            argv += ["--offset", str(offset)]
         specs.append(("extract", argv))
     if not args.skip_load:
         argv = ["--load", "--book", book]

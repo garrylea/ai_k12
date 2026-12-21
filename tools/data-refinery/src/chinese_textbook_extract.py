@@ -253,8 +253,10 @@ def window_for(candidate: dict, next_candidate: dict | None, offset: int,
     initial_end = min(total_pages, start + max_span - 1)
     if next_candidate:
         nxt = int(next_candidate["printed_page"]) + offset
-        if 1 <= nxt <= total_pages:
-            initial_end = min(initial_end, max(start, nxt))
+        # 同页组合标题（词四首、古诗词诵读等）共享 printed_page：nxt == start 时
+        # 不能把窗口压成 1 页，否则非最后一首必找不到正文；只在严格更晚的页才收紧上界。
+        if 1 <= nxt <= total_pages and nxt > start:
+            initial_end = min(initial_end, nxt)
     return list(range(start, initial_end + 1))
 
 

@@ -42,6 +42,23 @@ from pathlib import Path
 
 import pymysql
 
+from interpretation_input import norm_title
+
+
+def _match_row_normalized(rows, work_title: str, semester: str):
+    """按与解释管线同一套规则匹配既有行：归一后完全相等 → 前缀 rule。
+
+    返回 (id, source_ref) 或 None。rows 是 (id, source_ref, work_title, semester)。
+    """
+    target = norm_title(work_title)
+    in_sem = [r for r in rows if r[3] == semester]
+    hits = [r for r in in_sem if norm_title(r[2]) == target]
+    if not hits:
+        hits = [r for r in in_sem if norm_title(r[2]).startswith(target + "(")]
+    if not hits:
+        return None
+    return (hits[0][0], hits[0][1])
+
 
 class DictationLoader:
     def __init__(self, host: str, port: int, user: str, password: str, db: str):
@@ -65,24 +82,59 @@ class DictationLoader:
     # ---- 主流程 ----
 
     def load_passages(self, items: list[dict], *, default_memorize_required: int = 0,
-                      write_genre: bool = False, skip_existing: bool = False) -> dict:
+                      write_genre: bool = False, skip_existing: bool = False,
+                      normalize_title_match: bool = False) -> dict:
         upserted = 0
         skipped_existing: list[tuple[str, str]] = []
+        db_rows = None
+        if normalize_title_match:
+            db_rows = self._query(
+                "SELECT id, source_ref, work_title, semester FROM chinese_passages")
         for it in items:
             work_title = it["work_title"]
             semester = it["semester"]
 
-            existing = self._query(
-                "SELECT id, source_ref FROM chinese_passages "
-                "WHERE work_title=%s AND semester=%s LIMIT 1",
-                (work_title, semester),
-            )
+            matched_by_id = False
+            if normalize_title_match:
+                hit = _match_row_normalized(db_rows or [], work_title, semester)
+                existing = [hit] if hit else []
+                matched_by_id = bool(existing)
+            else:
+                existing = self._query(
+                    "SELECT id, source_ref FROM chinese_passages "
+                    "WHERE work_title=%s AND semester=%s LIMIT 1",
+                    (work_title, semester),
+                )
             if existing and skip_existing:
                 skipped_existing.append((work_title, semester))
                 continue
             if existing and existing[0][1] == "DEV-FIXTURE":
                 print(f"[WARN] 《{work_title}》原为 DEV-FIXTURE（开发假数据），"
                       f"将由真实内容覆盖", flush=True)
+
+            if matched_by_id:
+                # 归一匹配到的既有行：按 id 原地更新，绝不改 work_title/semester，
+                # 也不插入用模型篇名的新行（那会成重复篇目）。
+                sets = [
+                    "author=%s", "dynasty=%s", "body=%s", "grade_band=%s",
+                    "grade=%s", "sort_order=%s", "source_ref=%s", "verified=%s",
+                ]
+                params: list = [
+                    it.get("author") or "", it.get("dynasty") or "", it["body"],
+                    it.get("grade_band"), it.get("grade"),
+                    it.get("_sort_order", 0), it.get("source_ref"),
+                    int(it.get("verified", 1)),
+                ]
+                if write_genre:
+                    sets.append("genre=COALESCE(%s, genre)")
+                    params.append(it.get("genre"))
+                params.append(existing[0][0])
+                self._exec(
+                    f"UPDATE chinese_passages SET {', '.join(sets)} WHERE id=%s",
+                    tuple(params),
+                )
+                upserted += 1
+                continue
 
             cols = [
                 "work_title", "author", "dynasty", "body", "grade_band", "grade",
@@ -106,7 +158,7 @@ class DictationLoader:
                 "verified=VALUES(verified)"
             )
             if write_genre:
-                update += ", genre=VALUES(genre)"
+                update += ", genre=COALESCE(VALUES(genre), genre)"
             self._exec(
                 f"INSERT INTO chinese_passages ({', '.join(cols)}) "
                 f"VALUES ({', '.join(vals)}) ON DUPLICATE KEY UPDATE {update}",

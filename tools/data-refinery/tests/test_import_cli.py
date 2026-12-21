@@ -1649,6 +1649,22 @@ def test_chinese_stage_specs_order_and_dry_run():
     assert "--overwrite-existing" in specs_o[2][1]
 
 
+def test_chinese_passages_forwards_offset_to_extract_only():
+    a = parse_args(["--chinese-passages", "--file", "七年级 下册", "--offset", "7"])
+    assert a.offset == 7
+    specs = import_cli.chinese_stage_specs(a, "语文/初中/统编版/七年级/下册/书")
+    extract = dict(specs)["extract"]
+    assert extract[extract.index("--offset") + 1] == "7"
+    toc = dict(specs)["toc"]
+    assert "--offset" not in toc and "--offset" not in dict(specs)["load"]
+
+
+def test_offset_rejected_without_chinese_passages():
+    import pytest
+    with pytest.raises(SystemExit):
+        parse_args(["--subject", "语文", "--offset", "7"])
+
+
 def test_execute_chinese_passages_calls_sub_cli_in_order(monkeypatch):
     calls = []
     monkeypatch.setattr(import_cli, "chinese_textbook_main",

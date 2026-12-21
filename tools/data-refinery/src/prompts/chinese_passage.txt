@@ -29,3 +29,4 @@
 8. full_translation 给整篇连贯的白话译文。
 9. source_pages 填实际包含正文的图片页序号（整数数组）。
 10. 如果这些页里找不到目标篇目，found=false；如果不确定或图片看不清，uncertain=true 并在 notes 说明，仍尽量输出，不要编造正文。
+11. complete 只在提供的页面完整包含该作品全部正文时为 true。如果正文在给定页之后还没结束、在页末突然中断、或需要后续页才能读到结尾，必须设 complete=false（即 `"complete": false`），并在 notes 里说明缺失部分；不要编造正文。

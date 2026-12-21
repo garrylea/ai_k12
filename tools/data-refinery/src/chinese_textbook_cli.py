@@ -192,6 +192,7 @@ def run_load(args, config) -> int:
         stats = dl.load_passages(
             items, default_memorize_required=args.memorize_required,
             write_genre=True, skip_existing=not args.overwrite_existing,
+            normalize_title_match=True,
         )
     finally:
         dl.close()

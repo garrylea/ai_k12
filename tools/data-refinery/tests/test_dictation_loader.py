@@ -171,7 +171,7 @@ def test_new_flags_write_genre_and_memorize_required_on_insert_only():
     loader.load_passages([item], default_memorize_required=1, write_genre=True)
     upsert, args = [(s, a) for s, a in loader._conn.cur.executed
                     if "INSERT INTO chinese_passages" in s][0]
-    assert "genre" in upsert and "genre=VALUES(genre)" in upsert
+    assert "genre" in upsert and "genre=COALESCE(VALUES(genre), genre)" in upsert
     assert "memorize_required=VALUES" not in upsert.replace(" ", "")
     assert args[9] == 1   # verified
     assert args[10] == 1  # memorize_required insert default
@@ -185,6 +185,40 @@ def test_skip_existing_skips_update_and_reports():
     assert stats["passages_upserted"] == 0
     assert stats["skipped_existing"] == [("岳阳楼记", "上册")]
     assert not any("INSERT INTO chinese_passages" in s for s in _sqls(loader))
+
+
+def test_normalized_title_match_skips_existing_db_row():
+    """库里篇名是全角括号写法，模型标题也带全角括号/空格差异 → 归一命中后跳过。"""
+    rows = [(1, "PIPELINE", "水调歌头(明月几时有)", "上册")]
+    loader = _loader([("FROM chinese_passages", rows)])
+    item = {**ITEM, "work_title": "水调歌头（明月几时有）", "genre": "poem"}
+    stats = loader.load_passages([item], skip_existing=True, write_genre=True,
+                                 normalize_title_match=True)
+    assert stats == {"passages_upserted": 0,
+                     "skipped_existing": [("水调歌头（明月几时有）", "上册")]}
+    assert not any("INSERT INTO chinese_passages" in s for s in _sqls(loader))
+    assert not any("UPDATE chinese_passages" in s for s in _sqls(loader))
+
+
+def test_normalized_title_match_overwrite_updates_by_id_without_duplicate():
+    rows = [(1, "PIPELINE", "水调歌头(明月几时有)", "上册")]
+    loader = _loader([("FROM chinese_passages", rows)])
+    item = {**ITEM, "work_title": "水调歌头（明月几时有）", "genre": "poem"}
+    stats = loader.load_passages([item], skip_existing=False, write_genre=True,
+                                 normalize_title_match=True)
+    assert stats == {"passages_upserted": 1}
+    sqls = _sqls(loader)
+    assert not any("INSERT INTO chinese_passages" in s for s in sqls)
+    updates = [(s, a) for s, a in loader._conn.cur.executed
+               if "UPDATE chinese_passages" in s]
+    assert len(updates) == 1
+    sql, args = updates[0]
+    assert "WHERE id=%s" in sql
+    assert "work_title" not in sql and "semester" not in sql
+    assert "memorize_required" not in sql and "is_active" not in sql
+    assert "genre" in sql
+    assert args[-1] == 1 and args[-2] == "poem"
+    assert "水调歌头(明月几时有)" not in args   # 不会用模型标题覆盖库中标题
 
 
 class TestReadJsonl:

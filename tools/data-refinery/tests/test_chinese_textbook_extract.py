@@ -154,6 +154,13 @@ def test_window_for_respects_next_candidate_and_max_span():
     assert ex.window_for(c, None, 7, 58) == [57, 58]
 
 
+def test_window_for_same_page_next_candidate_uses_full_span():
+    # 组合标题（如 词四首）共享 printed_page：下一篇同页不能把窗口压成 1 页
+    assert ex.window_for({"printed_page": 58}, {"printed_page": 58}, 7, 170) == [
+        65, 66, 67, 68, 69, 70
+    ]
+
+
 def test_extract_passage_retries_with_validation_error_then_succeeds():
     first = _good_payload(sentences=[
         {"text": "庆历四年春，滕子京谪守巴陵郡！", "translation": "x"}])
