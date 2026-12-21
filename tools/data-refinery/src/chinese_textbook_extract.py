@@ -62,18 +62,19 @@ def validate_toc_payload(data: dict, sent_pages: set[int]) -> list[dict]:
         for e in entries:
             if not isinstance(e, dict):
                 raise ValueError("entries 中存在非对象项")
+            if e.get("is_ancient") is not True:
+                continue  # 非古诗文条目不关心/不校验，避免现代文无页码把整批打挂
             title = re.sub(r"^\d+\*?\s*", "", str(e.get("title") or "").strip())
             printed = e.get("printed_page")
             if not title or not isinstance(printed, int) or isinstance(printed, bool) or printed <= 0:
                 raise ValueError(f"目录条目缺合法 title/printed_page：{e!r}")
-            if e.get("is_ancient") is True:
-                out.append({
-                    "title": title,
-                    "author": str(e.get("author") or "").strip(),
-                    "printed_page": printed,
-                    "unit": str(e.get("unit") or "").strip(),
-                    "uncertain": bool(e.get("uncertain", False)),
-                })
+            out.append({
+                "title": title,
+                "author": str(e.get("author") or "").strip(),
+                "printed_page": printed,
+                "unit": str(e.get("unit") or "").strip(),
+                "uncertain": bool(e.get("uncertain", False)),
+            })
     missing = sent_pages - seen
     if missing:
         raise ValueError(f"模型未返回这些图片页的结果：{sorted(missing)}")

@@ -75,6 +75,13 @@ def test_validate_toc_payload_rejects_missing_page():
         ex.validate_toc_payload(data, {4, 5})
 
 
+def test_validate_toc_payload_ignores_malformed_non_ancient_entries():
+    data = {"pages": [{"image_page": 4, "is_toc": True, "entries": [
+        {"title": "写作", "printed_page": None, "is_ancient": False},
+    ]}]}
+    assert ex.validate_toc_payload(data, {4}) == []
+
+
 def test_offset_mode():
     assert ex.offset_mode([(20, 13), (70, 63), (120, 113)]) == 7
     assert ex.offset_mode([(20, 13), (70, 60)]) is None
