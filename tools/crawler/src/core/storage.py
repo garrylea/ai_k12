@@ -206,6 +206,13 @@ class ImageStore(BaseStore):
     ) -> Path:
         raise NotImplementedError("ImageStore does not support generic save; use save_page()")
 
+    @staticmethod
+    def page_relpath(dir_relpath: Path, page: int) -> str:
+        return str(Path(dir_relpath) / f"page_{page:03d}.jpg")
+
+    def page_exists(self, dir_relpath: Path, page: int) -> bool:
+        return (self._abs_dir(dir_relpath) / f"page_{page:03d}.jpg").is_file()
+
     def save_page(
         self,
         dir_relpath: Path,
@@ -232,7 +239,11 @@ class ImageStore(BaseStore):
         source: dict,
         total_pages: int,
     ) -> None:
+        existing = self.read_meta(dir_relpath)
         meta = self._init_meta(classification)
+        if existing:
+            # 续传/跳过已存在页时保留已有 files 记录，否则 meta.json 会被清空成 []
+            meta["files"] = existing.get("files", [])
         meta["source"].update(source)
         meta["total_pages"] = total_pages
         meta["status"] = "in_progress"

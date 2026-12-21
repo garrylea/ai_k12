@@ -11,6 +11,13 @@ def _absolute(base_dir, rel_path: str) -> str:
     return str((Path(base_dir) / rel_path).resolve())
 
 
+def _all_exist(base_dir, locations) -> bool:
+    if not locations:
+        return False
+    root = Path(base_dir)
+    return all((root / rel).exists() for rel in locations)
+
+
 class Crawler:
     def __init__(
         self,
@@ -69,14 +76,18 @@ class Crawler:
 
             if self._checkpoint and self._checkpoint.is_downloaded(item.id) and not self._force:
                 locations = self._checkpoint.files_for_item(item.id)
-                if locations:
+                if locations and _all_exist(base_dir, locations):
                     for rel in locations:
                         print(f"已下载过：{_absolute(base_dir, rel)}（跳过）")
                     result.items_skipped += 1
                     continue
-                # 旧 checkpoint 只有 URL、没有「详情页 → 文件」映射：继续走一次 adapter，
-                # 逐个文件打印「已存在：<绝对路径>」并把映射补进 checkpoint（不重下 PDF）。
-                print(f"补记文件位置：{item.id}（旧记录没有文件路径，仅抓详情页）")
+                if locations:
+                    # 记录还在但文件已被删/移走：checkpoint 不能当真相，重新走 adapter 下载
+                    print(f"断点记录的文件已不存在，重新下载：{_absolute(base_dir, locations[0])}")
+                else:
+                    # 旧 checkpoint 只有 URL、没有「详情页 → 文件」映射：继续走一次 adapter，
+                    # 逐个文件打印「已存在：<绝对路径>」并把映射补进 checkpoint（不重下 PDF）。
+                    print(f"补记文件位置：{item.id}（旧记录没有文件路径，仅抓详情页）")
 
             try:
                 download_result = self._adapter.download_item(item, ctx)

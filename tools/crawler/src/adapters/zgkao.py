@@ -206,13 +206,17 @@ class ZgkaoAdapter(SiteAdapter):
                 or self._path_from_meta(ctx, dir_relpath, link.url)
                 or expected_rel
             )
-            print(f"已存在：{_absolute(ctx.store, existing)}（跳过，--force 可重下）")
-            if ctx.checkpoint:
-                # 旧 checkpoint 只有 URL，这里顺手补上「PDF URL → 文件路径」映射
-                ctx.checkpoint.mark_downloaded(link.url, existing)
-            result.file_locations.append(existing)
-            result.files_skipped += 1
-            return
+            existing_abs = Path(_absolute(ctx.store, existing))
+            if existing_abs.exists():
+                print(f"已存在：{existing_abs}（跳过，--force 可重下）")
+                if ctx.checkpoint:
+                    # 旧 checkpoint 只有 URL，这里顺手补上「PDF URL → 文件路径」映射
+                    ctx.checkpoint.mark_downloaded(link.url, existing)
+                result.file_locations.append(existing)
+                result.files_skipped += 1
+                return
+            # 记录还在但文件被删/移走：不能当已存在，继续往下重新下载
+            print(f"断点记录的文件已不存在，重新下载：{existing_abs}")
 
         try:
             content = ctx.fetcher.fetch_bytes(link.url)

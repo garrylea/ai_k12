@@ -91,8 +91,8 @@ class SmartEduAdapter(SiteAdapter):
                 yield item
 
     def download_item(self, item: Item, ctx: DownloadContext) -> DownloadResult:
-        if not ctx.force and ctx.checkpoint and ctx.checkpoint.is_downloaded(item.id):
-            return DownloadResult(files_skipped=1)
+        # 条目级「是否已下载」由 Crawler 验盘后统一判断；走到这里说明需要补下/补映射，
+        # 不能再按 item id 直接短路（否则旧 checkpoint 无映射时会谎报已存在、实际不下载）。
         return self._download_book(
             ctx.fetcher,
             ctx.store,
@@ -215,9 +215,16 @@ class SmartEduAdapter(SiteAdapter):
         result = DownloadResult()
         failed_pages = []
         consecutive_failures = 0
+        page_paths = []
 
         for page, url in enumerate(slide_urls, 1):
-            if checkpoint and checkpoint.is_downloaded(url) and not force:
+            page_paths.append(store.page_relpath(dir_relpath, page))
+            if (
+                checkpoint
+                and checkpoint.is_downloaded(url)
+                and not force
+                and store.page_exists(dir_relpath, page)
+            ):
                 result.files_skipped += 1
                 consecutive_failures = 0
                 continue
@@ -238,7 +245,7 @@ class SmartEduAdapter(SiteAdapter):
 
         store.finalize_book(dir_relpath, failed_pages)
         if checkpoint and not failed_pages:
-            checkpoint.mark_downloaded(item.id)
+            checkpoint.mark_item(item.id, page_paths)
         return result
 
     def _build_page_urls(self, preview: dict, asset_id: str | None = None, fetcher=None) -> list[str]:

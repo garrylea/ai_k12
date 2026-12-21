@@ -2,6 +2,20 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+
+## 2026-12-21 · crawler 修复：checkpoint 不验盘 + smartedu 按 item id 短路致整本漏下
+
+**现象**：`textbook_cli.py --area 北京 --subject 语文 --grade 七年级` 命中 2 本，汇总报「新下载 186，已存在 1，失败 0」，但磁盘上只有七下，七上目录不存在。
+
+**根因**：① 旧 checkpoint 还留着七上的 item id 与 166 个页 URL（之前下载过、目录后被删），`Crawler.run` 与 smartedu 页级跳过都只信 checkpoint 不验证磁盘；② `Crawler.run` 在无文件映射时打印「补记文件位置」并继续调 adapter，但 `SmartEduAdapter.download_item` 又按 `checkpoint.is_downloaded(item.id)` 提前 `return files_skipped=1`，既没抓详情页也没下载，还把整本虚报成「已存在 1」。
+
+**改动**：
+- `core/crawler.py`：条目级跳过前校验 `files_for_item` 的所有路径在磁盘存在，缺失则打印 `断点记录的文件已不存在，重新下载` 并重新走 adapter；新增 `_all_exist`。
+- `core/storage.py`：`ImageStore` 增加 `page_relpath` / `page_exists`。
+- `adapters/smartedu.py`：删除 `download_item` 的 item id 提前返回；页级跳过同时检查 `store.page_exists`；整本完成后用 `checkpoint.mark_item(item.id, page_paths)` 写入条目→页文件映射。
+- `adapters/zgkao.py`：PDF 跳过前同样检查已有路径存在，缺失则重新下载。
+- 测试：`tests/core/test_crawler.py` 补 checkpoint 失效文件重下用例；`tests/adapters/test_smartedu.py` 补删目录重下、旧记录无映射重下、缺单页只补该页、Crawler+SmartEdu 联合回归；README 同步日志表与断点说明。
+
 ## 2026-12-21 · review nit：题图引用替换为同名标签 + 图片异步读盘/去重
 
 **改动**：

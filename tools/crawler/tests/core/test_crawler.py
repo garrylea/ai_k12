@@ -66,17 +66,27 @@ class TestCrawlerRun:
         assert result.files_downloaded == 0
         assert result.robots_blocked is True
 
-    def test_skips_checkpoint_items(self):
+    def test_skips_checkpoint_items(self, tmp_path):
+        rel = "数学/初中/first/2026/a.pdf"
+        (tmp_path / "数学/初中/first/2026").mkdir(parents=True)
+        (tmp_path / rel).write_bytes(b"pdf")
+
         class FakeCheckpoint:
             def is_downloaded(self, item_id):
                 return item_id == "a"
             def mark_downloaded(self, item_id, path=None):
                 pass
             def files_for_item(self, item_id):
-                return ["数学/初中/first/2026/a.pdf"]
+                return [rel]
+
+        class FakeStore:
+            base_dir = tmp_path
 
         adapter = FakeAdapter()
-        crawler = Crawler(adapter=adapter, fetcher=FakeFetcher(), checkpoint=FakeCheckpoint())
+        crawler = Crawler(
+            adapter=adapter, fetcher=FakeFetcher(), store=FakeStore(),
+            checkpoint=FakeCheckpoint(),
+        )
         result = crawler.run(filters={})
         assert result.files_downloaded == 1
         assert adapter.downloaded == ["b"]
@@ -118,18 +128,25 @@ class _PathCheckpoint:
 
 
 class TestSkipLogging:
-    def test_prints_file_paths_for_skipped_item(self, capsys):
+    def test_prints_file_paths_for_skipped_item(self, capsys, tmp_path):
+        rel = "数学/初中/first/2026/a.pdf"
+        (tmp_path / "数学/初中/first/2026").mkdir(parents=True)
+        (tmp_path / rel).write_bytes(b"pdf")
+
+        class FakeStore:
+            base_dir = tmp_path
+
         adapter = FakeAdapter()
         crawler = Crawler(
-            adapter=adapter, fetcher=FakeFetcher(),
-            checkpoint=_PathCheckpoint(["数学/初中/first/2026/a.pdf"]),
+            adapter=adapter, fetcher=FakeFetcher(), store=FakeStore(),
+            checkpoint=_PathCheckpoint([rel]),
         )
         result = crawler.run(filters={})
 
         out = capsys.readouterr().out
         assert "已下载过：" in out and "a.pdf" in out
         assert "（跳过）" in out
-        assert adapter.downloaded == []  # 有映射就真跳过，不再抓详情页
+        assert adapter.downloaded == []  # 有映射且文件存在才真跳过，不再抓详情页
         assert result.items_skipped == 2
 
     def test_backfills_mapping_when_checkpoint_has_no_paths(self, capsys):
@@ -143,6 +160,23 @@ class TestSkipLogging:
         out = capsys.readouterr().out
         assert out.count("补记文件位置：") == 2
         assert adapter.downloaded == ["a", "b"]
+
+    def test_redownloads_when_checkpoint_files_missing(self, capsys, tmp_path):
+        """checkpoint 有路径映射但文件已被删：不能当已下载，要重新走 adapter。"""
+        class FakeStore:
+            base_dir = tmp_path
+
+        adapter = FakeAdapter()
+        crawler = Crawler(
+            adapter=adapter, fetcher=FakeFetcher(), store=FakeStore(),
+            checkpoint=_PathCheckpoint(["数学/初中/first/2026/gone.pdf"]),
+        )
+        result = crawler.run(filters={})
+
+        out = capsys.readouterr().out
+        assert out.count("断点记录的文件已不存在，重新下载：") == 2
+        assert adapter.downloaded == ["a", "b"]
+        assert result.items_skipped == 0
 
 
 class TestCounterUnits:

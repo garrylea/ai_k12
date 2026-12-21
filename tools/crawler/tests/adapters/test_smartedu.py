@@ -227,42 +227,111 @@ class TestSmartEduCircuitBreaker:
 
 
 class TestSmartEduDownloadItem:
-    def test_download_item_success(self, tmp_path):
+    def _setup(self, tmp_path):
         store = ImageStore(base_dir=str(tmp_path), entry_url="https://basic.smartedu.cn", crawl_time=datetime.now(timezone.utc), site_adapter="smartedu")
         checkpoint = Checkpoint(tmp_path / ".checkpoint.json")
         checkpoint.load()
-        adapter = SmartEduAdapter(fetcher=MagicMock())
+        return store, checkpoint
 
-        class OkFetcher(NoHeadFetcher):
-            def fetch_bytes(self, url: str) -> bytes:
-                return b"\xff\xd8\xffok"
-
-        ctx = DownloadContext(fetcher=OkFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+    def _item(self):
         preview = {f"Slide{i}": f"https://example.com/{i}.jpg" for i in range(1, 4)}
-        item = Item(id="book1", title="书", tags={"subject": "数学", "level": "初中"}, raw={"custom_properties": {"preview": preview}})
+        return Item(id="book1", title="书", tags={"subject": "数学", "level": "初中"}, raw={"custom_properties": {"preview": preview}})
+
+    class _OkFetcher(NoHeadFetcher):
+        def fetch_bytes(self, url: str) -> bytes:
+            return b"\xff\xd8\xffok"
+
+    def test_download_item_success(self, tmp_path):
+        store, checkpoint = self._setup(tmp_path)
+        adapter = SmartEduAdapter(fetcher=MagicMock())
+        ctx = DownloadContext(fetcher=self._OkFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+        item = self._item()
         result = adapter.download_item(item, ctx)
         assert result.files_downloaded == 3
         meta = store.read_meta(Path("数学/初中/其他/其他/其他/书"))
         assert meta["status"] == "complete"
+        # 完成后写入「条目 → 页文件」映射，下次才能快速跳过
+        locations = checkpoint.files_for_item("book1")
+        assert len(locations) == 3
+        assert all((tmp_path / rel).is_file() for rel in locations)
 
     def test_download_item_skips_complete_book(self, tmp_path):
-        store = ImageStore(base_dir=str(tmp_path), entry_url="https://basic.smartedu.cn", crawl_time=datetime.now(timezone.utc), site_adapter="smartedu")
-        checkpoint = Checkpoint(tmp_path / ".checkpoint.json")
-        checkpoint.load()
-        checkpoint.mark_downloaded("book1")
+        store, checkpoint = self._setup(tmp_path)
         adapter = SmartEduAdapter(fetcher=MagicMock())
+        item = self._item()
+        ctx = DownloadContext(fetcher=self._OkFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+        adapter.download_item(item, ctx)
 
-        class NoCallFetcher:
-            def fetch_head(self, url: str):
-                raise AssertionError("should not be called")
-
+        class NoCallFetcher(NoHeadFetcher):
             def fetch_bytes(self, url: str) -> bytes:
                 raise AssertionError("should not be called")
 
-        ctx = DownloadContext(fetcher=NoCallFetcher(), store=store, checkpoint=checkpoint, validator=None)
-        item = Item(id="book1", title="书", tags={}, raw={})
-        result = adapter.download_item(item, ctx)
-        assert result.files_skipped == 1
+        ctx2 = DownloadContext(fetcher=NoCallFetcher(), store=store, checkpoint=checkpoint, validator=None)
+        result = adapter.download_item(item, ctx2)
+        assert result.files_skipped == 3
+        assert result.files_downloaded == 0
+        meta = store.read_meta(Path("数学/初中/其他/其他/其他/书"))
+        assert len(meta["files"]) == 3  # 跳过已存在页时不能清空 meta 里的文件记录
+
+    def test_download_item_redownloads_when_files_deleted(self, tmp_path):
+        """item id 在 checkpoint 但目录已被删：不能再短路成「已存在 1」。"""
+        import shutil
+        store, checkpoint = self._setup(tmp_path)
+        adapter = SmartEduAdapter(fetcher=MagicMock())
+        item = self._item()
+        ctx = DownloadContext(fetcher=self._OkFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+        adapter.download_item(item, ctx)
+        shutil.rmtree(tmp_path / "数学")
+
+        calls = []
+
+        class CountingFetcher(NoHeadFetcher):
+            def fetch_bytes(self, url: str) -> bytes:
+                calls.append(url)
+                return b"\xff\xd8\xffok"
+
+        ctx2 = DownloadContext(fetcher=CountingFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+        result = adapter.download_item(item, ctx2)
+        assert result.files_downloaded == 3
+        assert result.files_skipped == 0
+        assert len(calls) == 3
+        locations = checkpoint.files_for_item("book1")
+        assert len(locations) == 3
+        assert all((tmp_path / rel).is_file() for rel in locations)
+
+    def test_download_item_redownloads_stale_item_without_mapping(self, tmp_path):
+        """旧 checkpoint 只有 item id（无文件路径映射）且文件不存在：必须真下载。"""
+        store, checkpoint = self._setup(tmp_path)
+        checkpoint.mark_downloaded("book1")
+        adapter = SmartEduAdapter(fetcher=MagicMock())
+        ctx = DownloadContext(fetcher=self._OkFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+        result = adapter.download_item(self._item(), ctx)
+        assert result.files_downloaded == 3
+        assert result.files_skipped == 0
+        assert len(checkpoint.files_for_item("book1")) == 3
+
+    def test_download_item_redownloads_only_missing_page(self, tmp_path):
+        store, checkpoint = self._setup(tmp_path)
+        adapter = SmartEduAdapter(fetcher=MagicMock())
+        item = self._item()
+        ctx = DownloadContext(fetcher=self._OkFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+        adapter.download_item(item, ctx)
+        page2 = tmp_path / checkpoint.files_for_item("book1")[1]
+        page2.unlink()
+
+        calls = []
+
+        class CountingFetcher(NoHeadFetcher):
+            def fetch_bytes(self, url: str) -> bytes:
+                calls.append(url)
+                return b"\xff\xd8\xffok"
+
+        ctx2 = DownloadContext(fetcher=CountingFetcher(), store=store, checkpoint=checkpoint, validator=ImageValidator())
+        result = adapter.download_item(item, ctx2)
+        assert result.files_downloaded == 1
+        assert result.files_skipped == 2
+        assert len(calls) == 1
+        assert page2.is_file()
 
 
 class TestSmartEduEndToEnd:
@@ -286,3 +355,57 @@ class TestSmartEduEndToEnd:
         meta = store.read_meta(Path("数学/初中/人教版/九年级/上册/义务教育教科书·数学九年级上册"))
         assert meta["status"] == "complete"
         assert len(meta["files"]) == 3
+
+
+class TestSmartEduCheckpointIntegration:
+    """Crawler + SmartEdu 联合回归：删目录后重跑必须重新下载，不能谎报已存在。"""
+
+    class _ItemAdapter(SmartEduAdapter):
+        def __init__(self, item, **kwargs):
+            super().__init__(**kwargs)
+            self._item = item
+
+        def list_items(self, filters):
+            yield self._item
+
+    def test_rerun_after_deleting_book_dir_redownloads(self, tmp_path):
+        import shutil
+        from core.crawler import Crawler
+
+        preview = {f"Slide{i}": f"https://example.com/{i}.jpg" for i in range(1, 4)}
+        item = Item(
+            id="book1", title="书", tags={"subject": "数学", "level": "初中"},
+            raw={"custom_properties": {"preview": preview}},
+        )
+
+        class OkFetcher(NoHeadFetcher):
+            def fetch_bytes(self, url: str) -> bytes:
+                return b"\xff\xd8\xffok"
+
+        store = ImageStore(
+            base_dir=str(tmp_path), entry_url="https://basic.smartedu.cn",
+            crawl_time=datetime.now(timezone.utc), site_adapter="smartedu",
+        )
+        checkpoint = Checkpoint(tmp_path / ".checkpoint.json")
+        checkpoint.load()
+        adapter = self._ItemAdapter(item, fetcher=OkFetcher())
+
+        first = Crawler(
+            adapter=adapter, fetcher=OkFetcher(), store=store,
+            checkpoint=checkpoint, validator=ImageValidator(),
+        ).run(filters={})
+        assert first.files_downloaded == 3
+        assert first.items_skipped == 0
+
+        shutil.rmtree(tmp_path / "数学")
+
+        second = Crawler(
+            adapter=adapter, fetcher=OkFetcher(), store=store,
+            checkpoint=checkpoint, validator=ImageValidator(),
+        ).run(filters={})
+        assert second.files_downloaded == 3
+        assert second.files_skipped == 0
+        assert second.items_skipped == 0
+        locations = checkpoint.files_for_item("book1")
+        assert len(locations) == 3
+        assert all((tmp_path / rel).is_file() for rel in locations)
