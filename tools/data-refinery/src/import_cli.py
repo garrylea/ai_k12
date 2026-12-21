@@ -80,6 +80,8 @@ def parse_args(argv=None):
   python src/import_cli.py --answers 题解.md --dry-run                # 只看会改哪些题
   python src/import_cli.py --file "自建专项题1" --self-built --preview   # 自建专题卷（手写 md）只看切题
   python src/import_cli.py --file "自建专项题1" --self-built             # 自建专题卷：物化+建卷+入库
+  python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级"            # 语文课本图片直读：目录→正文/字词/译文→入库
+  python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级" --dry-run  # 语文课本：只预览目录候选，不写库
         """,
     )
     parser.add_argument("--source", choices=["all", "zgkao", "smartedu"], default="all",

@@ -173,6 +173,16 @@ python src/import_cli.py --file "自建专项题1" --self-built             # �
   直接复制别卷的 `questions/...` 也可以，`--self-built` 会先拷到本卷 `images/` 再改写。
 - 该参数自动跳过 convert（手工 md 无 PDF）与答案回填（答案已在 md 里）。
 
+### 0.2 语文古诗文课本导入（`--chinese-passages`）
+
+语文课本扫描图不经 MinerU，直接由 deepseek-flash 读出目录、正文、重点字词、逐句译文和整篇译文，并写入 `chinese_passages`。单本课本一条命令：
+
+```bash
+python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级"
+```
+
+默认按 `(篇名, 册次)` 跳过库中已有篇目（保护九上/九下），新导入 `memorize_required=1`、`genre` 由模型给出；加 `--dry-run` 只预览目录候选，不写库。详见使用手册 §4.14。
+
 ### 1. convert：素材 → Markdown
 
 ```bash
