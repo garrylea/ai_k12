@@ -34,13 +34,16 @@ describe('ExplanationCacheService', () => {
     expect(deps.questionsRepo.updateExplanation).not.toHaveBeenCalled();
   });
 
-  it('长答案（≥100 字符）直接直写，不调 LLM', async () => {
+  it('长答案（≥100 字符）也走 LLM 生成，不再把参考答案直接当解析', async () => {
     const longAnswer = 'x'.repeat(100);
+    deps.explanation.explain.mockResolvedValue({ content: '标准题解', mode: 'solution' });
+    deps.questionsRepo.findById.mockResolvedValue(makeQuestion({ answer: longAnswer }));
     const svc = new ExplanationCacheService(deps.questionsRepo as any, deps.explanation as any);
     svc.ensureExplanation(makeQuestion({ answer: longAnswer }));
-    await new Promise((r) => setTimeout(r, 10));
-    expect(deps.explanation.explain).not.toHaveBeenCalled();
-    expect(deps.questionsRepo.updateExplanation).toHaveBeenCalledWith(1, longAnswer);
+    const result = await svc.waitExplanation(1, 5000);
+    expect(result).toBe('标准题解');
+    expect(deps.explanation.explain).toHaveBeenCalledTimes(1);
+    expect(deps.questionsRepo.updateExplanation).toHaveBeenCalledWith(1, '标准题解');
   });
 
   it('短答案 -> 调 LLM 生成并入库', async () => {

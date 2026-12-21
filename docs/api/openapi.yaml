@@ -6457,13 +6457,15 @@ paths:
       description: >-
         训练结果页按需生成解析（student JWT，显式 @HttpCode(200)）。请求体 {mode}。
         校验顺序（均在写 SSE 响应头之前完成）：mode 非法 400/1001（最先，先于题目查询与免费路径）→
-        题目不存在/停用 404/4004 → 无参考答案 400/1001（优先于免费路径）→ 免费路径：已有解析或 answer>=100 字符（长答案直接当解析写库）
-        直接返回一条 done 事件，不调模型、不占在途、不计频控 → 才进入并发/频控检查。
-        语文阅读理解（passage_genre.genre=narrative|non_continuous|argumentative，即记叙文/非连续性文本/议论文）例外：
-        不适用长答案短路（已有解析仍直接 done），必须走大模型与对应专属解析提示词
+        题目不存在/停用 404/4004 → 无参考答案 400/1001（优先于免费路径）→ 免费路径：已有解析直接返回一条 done 事件
+        （不调模型、不占在途、不计频控）→ 才进入并发/频控检查。
+        2026-12-21 起不再有「answer>=100 字符直接当解析」的短路：无论答案长短都调用模型生成标准题解。
+        生成时题干/答案里的本地图会作为 image_url 部件附在 prompt 末尾（题图N/答案图N，最多 12 张，坏图跳过）。
+        语文阅读理解（passage_genre.genre=narrative|non_continuous|argumentative，即记叙文/非连续性文本/议论文）走对应专属解析提示词
         （explanation/chinese-narrative.md / chinese-non-continuous.md / chinese-argumentative.md；
         输入题目、分值、阅读材料、参考答案，按题型公式输出通用解析 Markdown，不含评分或任何用户相关信息），
-        输出照常写回 questions.explanation。其余题目口径不变。
+        输出照常写回 questions.explanation。其余学科走 explanation/solution.md（完整标准题解、最优常规解法、
+        结合题图独立验证；几何题必须内嵌 SVG 示意图）。
         真正进入模型调用前依次检查：同题在途 409/1001
         「该题解析正在生成中，请稍后再试」；每学生同时在途 >=1 409/1001「请先停止当前解析生成」；
         每学生 10 分钟滑动窗口已发起 >=10 次（local/cloud 都计，停止/重新生成也算）429/1001
@@ -6475,7 +6477,7 @@ paths:
         generation_interrupted：已输出内容后上游失败/异常「生成中断，请重试」、
         最终内容为空「生成结果为空，请重试」、控制器兜底捕获的非流式异常「解析生成失败，请重试」）。
         mode=local 固定 modelKey=local；mode=cloud 按 llm_routes.explanation 学科路由
-        （数/物/化 qwen3.8-max→deepseek-flash；语/英/道 deepseek-flash 无 fallback）——
+        （数学 qwen4-max→deepseek-flash，2026-12-21 起；物/化 qwen3.8-max→deepseek-flash；语/英/道 deepseek-flash 无 fallback）——
         主模型未输出任何内容时失败可切 fallback（重发 meta），已输出 reasoning/content 后失败直接
         generation_interrupted 不切模型。客户端停止/断开（res close）中止上游且不写库，
         finally 释放并发名额；思考过程不落库。

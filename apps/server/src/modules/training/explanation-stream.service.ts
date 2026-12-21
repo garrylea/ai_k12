@@ -17,6 +17,7 @@ import type { Subject } from '../../ai-core/types.js';
 import { subjectCodeOf } from '../../common/subject-config.js';
 import { MaterialDocService } from '../practice/material-doc.service.js';
 import { parseQuestionOptions } from '../practice/explanation-cache.service.js';
+import { resolveQuestionImages } from '../../common/utils/answer-image.util.js';
 
 export { ExplanationStreamError };
 
@@ -50,8 +51,6 @@ export const MAX_ACTIVE_PER_STUDENT = 1;
 export const RATE_WINDOW_MS = 10 * 60_000;
 /** 每学生窗口内最多发起次数（local/cloud 都计）。 */
 export const MAX_STARTS_PER_WINDOW = 10;
-/** answer 达到该长度直接当解析直写，不调模型（与缓存路径口径一致）。 */
-export const LONG_ANSWER_MIN_LEN = 100;
 
 const ROUTE_SUBJECTS: Record<string, Subject> = {
   math: 'math',
@@ -118,7 +117,6 @@ export class ExplanationStreamService {
         },
       };
     }
-    // 语文阅读（记叙文 / 非连续性文本 / 议论文）：需要按题型公式生成专属解析，不能用长答案短路把参考答案直接当解析返回。
     const derivedSubject = subjectCodeOf(q.subject_id);
     let explanationTemplate: 'chinese_narrative' | 'chinese_non_continuous' | 'chinese_argumentative' | undefined;
     if (derivedSubject === 'chinese') {
@@ -130,17 +128,6 @@ export class ExplanationStreamService {
       } catch {
         explanationTemplate = undefined;
       }
-    }
-    if (!explanationTemplate && q.answer.length >= LONG_ANSWER_MIN_LEN) {
-      await this.questionsRepo.updateExplanation(q.id, q.answer);
-      return {
-        kind: 'done',
-        payload: {
-          questionId,
-          explanation: q.answer,
-          approach: q.approach?.trim() || null,
-        },
-      };
     }
     if (this.inFlight.has(questionId)) {
       throw new ConflictException({ code: 1001, message: '该题解析正在生成中，请稍后再试' });
@@ -210,6 +197,10 @@ export class ExplanationStreamService {
       const docText = await this.materialDoc?.getText(q.material_url ?? null);
       if (signal?.aborted) throw makeAbortError();
       const material = [docText, q.material_text].filter(Boolean).join('\n\n') || null;
+      const images = resolveQuestionImages([
+        { text: q.content, prefix: '题图' },
+        { text: q.answer, prefix: '答案图' },
+      ]);
 
       const request = {
         mode: 'solution' as const,
@@ -223,6 +214,7 @@ export class ExplanationStreamService {
           material,
           fullScore: q.full_score ?? null,
         },
+        images,
         wrongAnswer: '',
         ...(prepared.explanationTemplate ? { explanationTemplate: prepared.explanationTemplate } : {}),
         knowledgePoint: { id: '', name: '' },

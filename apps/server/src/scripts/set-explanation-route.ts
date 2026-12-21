@@ -1,6 +1,6 @@
 /**
- * 解析路由：`explanation` 场景按学科配置（数/物/化 qwen3.8-max→deepseek-flash；
- * 语/英/道 deepseek-flash 无 fallback）。读 YAML routes.explanation，幂等 upsert 进 llm_routes。
+ * 解析路由：`explanation` 场景按学科配置（数学 qwen4-max→deepseek-flash；
+ * 物/化 qwen3.8-max→deepseek-flash；语/英/道 deepseek-flash 无 fallback）。读 YAML routes.explanation，幂等 upsert 进 llm_routes。
  * 已 seed 的库靠本脚本补/更新路由（seed-llm-config.ts 是 skip-if-exists）。
  *
  * 运行：cd apps/server && npx tsx src/scripts/set-explanation-route.ts

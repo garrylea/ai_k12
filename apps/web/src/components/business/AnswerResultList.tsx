@@ -453,9 +453,12 @@ export function AnswerResultList({
               const showExistingButton = onDemandEnabled
                 ? hasSolutionContent && !unscored && !noAnswer
                 : (!failed && hasSolutionContent && (subjective || objectiveWrong));
+              // 主观题无思路/解析时直接展示参考答案（自评需要对照），不再用单独的「查看参考答案」按钮
+              const referenceAnswerText = subjective && !failed && !hasSolutionContent
+                ? (referenceAnswers?.[q.n] ?? '').trim()
+                : '';
               const showGenerateEntry = canGenerate && !hasSolutionContent;
               const showGenButton = showExistingButton || showGenerateEntry;
-              const showReferenceButton = !failed && subjective && !hasSolutionContent && !!referenceAnswers?.[q.n];
               const explanationExpanded = onDemandEnabled
                 ? expanded && hasSolutionContent && !unscored && !noAnswer
                 : expanded && !failed && hasSolutionContent && (subjective || !correct);
@@ -534,6 +537,17 @@ export function AnswerResultList({
                           </div>
                         </div>
                       )}
+                      {/* 主观题无思路/解析：直接展示参考答案，供自评对照；不再另放「查看参考答案」按钮 */}
+                      {referenceAnswerText && (
+                        <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg" data-testid={`result-reference-answer-${q.n}`}>
+                          <span className="text-xs text-[var(--text-tertiary)]">参考答案：</span>
+                          <div className="text-[13px] font-semibold text-[var(--text-primary)] leading-[1.6]">
+                            <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                              {preprocessMarkdown(normalizeAnswerMath(referenceAnswerText))}
+                            </ReactMarkdown>
+                          </div>
+                        </div>
+                      )}
                       {/* 主观题：无对错状态；自评按钮独立于解析是否存在 */}
                       {subjective && !failed && (
                         <div className="mt-2.5 flex flex-col gap-2">
@@ -585,24 +599,14 @@ export function AnswerResultList({
                         </div>
                       )}
                       {/* 思路/解析：只展示题库中已有内容；按需生成页对无内容题提供生成入口。 */}
-                      {(showGenButton || showReferenceButton) && (
+                      {showGenButton && (
                         <div className="mt-2.5 flex items-center gap-2">
-                          {showGenButton && gen.phase !== 'streaming' && (
+                          {gen.phase !== 'streaming' && (
                             <button
                               onClick={handleGenButtonClick}
                               className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
                             >
                               {showExistingButton && expanded ? '收起解析' : '查看解析'}
-                            </button>
-                          )}
-                          {showReferenceButton && (
-                            <button
-                              onClick={() => setExpandedN(expanded ? null : q.n)}
-                              className="px-4 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--brand-100)] text-[var(--warning)] text-xs font-medium hover:bg-[var(--warning)] hover:text-white transition-colors"
-                            >
-                              {expanded
-                                ? (showExistingButton ? '收起解析' : '收起参考答案')
-                                : (showExistingButton ? '查看解析' : '查看参考答案')}
                             </button>
                           )}
                         </div>
@@ -700,8 +704,8 @@ export function AnswerResultList({
                       )}
                     </div>
                   </div>
-                  {/* 主观题展开：参考答案在上 */}
-                  {expanded && subjective && referenceAnswers?.[q.n] && (
+                  {/* 主观题展开：参考答案在上（无内容时参考答案已在卡片内直接展示，不重复） */}
+                  {expanded && subjective && hasSolutionContent && referenceAnswers?.[q.n] && (
                     <div className="px-4 pb-1 pt-3.5 pl-[50px]">
                       <div className="p-3.5 bg-[var(--bg-base)] rounded-[10px]">
                         <div className="text-xs font-semibold text-[var(--text-tertiary)] mb-1.5">参考答案</div>

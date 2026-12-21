@@ -252,12 +252,42 @@ describe('ExplanationCapability', () => {
     // 冲突时以推导为准，不许反向编理由
     expect(system).toContain('以你的推导为准');
     expect(system).toContain('禁止');
+    // v2.0：必须结合题图、选最优常规解法、几何题必须内嵌 SVG
+    expect(system).toContain('题图');
+    expect(system).toContain('最优常规解法');
+    expect(system).toContain('内嵌 `<svg>` 示意图');
     // 四个选项逐个进提示词（此前一个都不给 → 模型只能顺着「参考答案：D」圆）
     expect(user).toContain('A. 安培(A)');
     expect(user).toContain('B. 伏特(V)');
     expect(user).toContain('C. 欧姆(Ω)');
     expect(user).toContain('D. 库仑(C)');
     expect(user).not.toContain('{{');
+  });
+
+  it('images 按 label 追加到最后一条 user 消息（text + image_url 部件）', async () => {
+    let capturedMessages: any[] = [];
+    const mockModelClient = {
+      chat: async (req: { messages: any[] }): Promise<ChatResponse> => {
+        capturedMessages = req.messages;
+        return {
+          id: 'r-img', model: 'qwen3.8-max', content: '题解',
+          finishReason: 'stop', usage: { inputTokens: 10, outputTokens: 5, cost: 0 }, latencyMs: 5,
+        };
+      },
+    } as unknown as ModelClient;
+    const capability = new ExplanationCapability({ modelClient: mockModelClient });
+    await capability.explain({
+      mode: 'solution', studentId: '', subject: 'math',
+      question: { content: '如图，题', answer: 'B' },
+      images: [{ label: '题图1', dataUrl: 'data:image/png;base64,AAA' }],
+      wrongAnswer: '', knowledgePoint: { id: '', name: '' },
+    });
+    const last = capturedMessages[capturedMessages.length - 1];
+    expect(Array.isArray(last.content)).toBe(true);
+    expect(last.content[0]).toMatchObject({ type: 'text' });
+    expect(last.content[0].text).toContain('如图，题');
+    expect(last.content).toContainEqual({ type: 'text', text: '【题图1】' });
+    expect(last.content).toContainEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } });
   });
 });
 
@@ -301,7 +331,7 @@ describe('ExplanationCapability — 材料随题进 prompt（2026-11-02）', () 
 });
 
 describe('ExplanationCapability — 主备回退（2026-12-16）', () => {
-  it('主模型调用失败时回退到路由 fallback（qwen3.8-max → deepseek-flash）', async () => {
+  it('主模型调用失败时回退到路由 fallback（qwen4-max → deepseek-flash）', async () => {
     const calledModels: Array<{ provider: string; modelKey?: string; modelId: string }> = [];
     const mockModelClient = {
       chat: async (req: { model: { provider: string; modelKey?: string; modelId: string } }): Promise<ChatResponse> => {
@@ -329,7 +359,7 @@ describe('ExplanationCapability — 主备回退（2026-12-16）', () => {
 
     expect(calledModels).toHaveLength(2);
     expect(calledModels[0].provider).toBe('qwen');
-    expect(calledModels[0].modelKey).toBe('qwen3.8-max');
+    expect(calledModels[0].modelKey).toBe('qwen4-max');
     expect(calledModels[1].modelId).toBe('deepseek-flash');
     expect(result.content).toBe('回退模型生成的解析');
   });
@@ -389,6 +419,20 @@ describe('ExplanationCapability — 流式与模型覆盖', () => {
     expect(seenModels[0].modelKey).toBe('local');
   });
 
+  it('streamByMode 本地：下发 LLAMA_CPP_NO_THINKING_BODY 关 thinking（防 reasoning 吃满 max_tokens 正文为空）', async () => {
+    const seenReqs: any[] = [];
+    const client = {
+      streamChat: (req: any) => {
+        seenReqs.push(req);
+        return (async function* () { yield { content: '题解' }; })();
+      },
+      chat: vi.fn(),
+    } as unknown as ModelClient;
+    const cap = new ExplanationCapability({ modelClient: client });
+    for await (const _ev of cap.streamByMode(baseReq, { mode: 'local' })) { /* drain */ }
+    expect(seenReqs[0].extraBody).toEqual({ chat_template_kwargs: { enable_thinking: false } });
+  });
+
   it('streamByMode 云端 math：主失败且未输出时回退 deepseek-flash', async () => {
     const { client, seenModels } = mockStreamClient([
       async function* () { throw new Error('qwen down'); },
@@ -397,8 +441,8 @@ describe('ExplanationCapability — 流式与模型覆盖', () => {
     const cap = new ExplanationCapability({ modelClient: client });
     const events = [];
     for await (const ev of cap.streamByMode(baseReq, { mode: 'cloud' })) events.push(ev);
-    expect(seenModels.map((m) => m.modelKey)).toEqual(['qwen3.8-max', 'deepseek-flash']);
-    expect(events.filter((e) => e.type === 'meta').map((e) => e.modelKey)).toEqual(['qwen3.8-max', 'deepseek-flash']);
+    expect(seenModels.map((m) => m.modelKey)).toEqual(['qwen4-max', 'deepseek-flash']);
+    expect(events.filter((e) => e.type === 'meta').map((e) => e.modelKey)).toEqual(['qwen4-max', 'deepseek-flash']);
     expect(events.at(-1)?.type).toBe('finish');
   });
 
@@ -423,7 +467,7 @@ describe('ExplanationCapability — 流式与模型覆盖', () => {
     await expect((async () => {
       for await (const _ev of cap.streamByMode(baseReq, { mode: 'cloud' })) { /* drain */ }
     })()).rejects.toMatchObject({ code: 'generation_interrupted' });
-    expect(seenModels.map((m) => m.modelKey)).toEqual(['qwen3.8-max']);
+    expect(seenModels.map((m) => m.modelKey)).toEqual(['qwen4-max']);
   });
 
   it('本地失败且未输出 -> local_unavailable，不切云端', async () => {

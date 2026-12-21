@@ -2,7 +2,13 @@ import { Injectable, Logger, HttpException, Optional } from '@nestjs/common';
 import { QuestionsRepository, MainErrorBooksRepository, QuestionSelfAssessmentsRepository, UploadedFilesRepository } from '../../database/repositories/index.js';
 import { QuestionStructuringCapability } from '../../ai-core/capabilities/question-structuring.capability.js';
 import { JudgmentCapability } from '../../ai-core/capabilities/judgment.capability.js';
-import { extractUploadedImageUrls, readUploadedImageDataUrl } from '../../common/utils/answer-image.util.js';
+import {
+  extractUploadedImageUrls,
+  readUploadedImageDataUrl,
+  extractQuestionImageRefs,
+  readQuestionImageDataUrl,
+  MAX_QUESTION_IMAGES,
+} from '../../common/utils/answer-image.util.js';
 import { ExplanationCacheService } from './explanation-cache.service.js';
 import { MaterialDocService } from './material-doc.service.js';
 import { MasteryService } from './mastery.service.js';
@@ -19,6 +25,22 @@ import type { QuestionRow } from '../../database/repositories/types.js';
 /** 仅走 exact 比对的客观题：选项/判断标签形式固定，可靠，不等即判错。
  *  fill_blank 答案形式多样（如 2/3 vs \frac{2}{3}），命中时单独处理：归一化相等走 exact，不等走 AI 复核。 */
 const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
+
+/** 数学题型归类（2026-12-21）：几综/圆综按证明题，代综按代数计算，新定义/简答按简答。 */
+export type JudgmentQuestionType = 'proof' | 'calculation' | 'short_answer';
+export function judgmentQuestionTypeFor(questionType?: string | null): JudgmentQuestionType {
+  switch (questionType) {
+    case 'proof':
+    case 'geometry_synthesis':
+    case 'circle_synthesis':
+      return 'proof';
+    case 'short_answer':
+    case 'new_definition':
+      return 'short_answer';
+    default:
+      return 'calculation';
+  }
+}
 
 /** 主观题（解答/证明/数学四类综合题）：self_assess 模式下不判对错，学生对照参考答案自评。 */
 export const SUBJECTIVE_TYPES = new Set<string>(SUBJECTIVE_QUESTION_TYPES);
@@ -227,6 +249,34 @@ export class JudgeCoreService {
   }
 
   /**
+   * 题干/答案/解析/思路里的本地图片 → data URL，按字段分别标 `题图N` / `答案图N` / `解析图N` / `思路图N`。
+   * 坏图/越界/超限跳过，绝不阻断判题主链路。
+   */
+  private async resolveQuestionImages(
+    q: Pick<QuestionRow, 'content' | 'answer' | 'explanation' | 'approach'> | null | undefined,
+  ): Promise<Array<{ label: string; dataUrl: string }>> {
+    if (!q) return [];
+    const groups: Array<{ text: string | null | undefined; prefix: string }> = [
+      { text: q.content, prefix: '题图' },
+      { text: q.answer, prefix: '答案图' },
+      { text: q.explanation, prefix: '解析图' },
+      { text: q.approach, prefix: '思路图' },
+    ];
+    const images: Array<{ label: string; dataUrl: string }> = [];
+    for (const { text, prefix } of groups) {
+      let n = 0;
+      for (const ref of extractQuestionImageRefs(text)) {
+        if (images.length >= MAX_QUESTION_IMAGES) return images;
+        const dataUrl = readQuestionImageDataUrl(ref);
+        if (!dataUrl) continue;
+        n += 1;
+        images.push({ label: `${prefix}${n}`, dataUrl });
+      }
+    }
+    return images;
+  }
+
+  /**
    * 交给模型的材料：整篇素材（material_url 指向的文件）+ 题内材料拼在一起。
    * `material_url` 自 2026-11-20 起承担整篇文章，`material_text` 只留题内片段；
    * 二者都有时按「先整篇、后题内」拼接，缺失任一段都不影响另一段。
@@ -291,11 +341,15 @@ export class JudgeCoreService {
       questionContent: q.content,
       standardAnswer: q.answer ?? '',
       reference: q.explanation ?? '',
+      approach: q.approach ?? null,
       studentAnswer: input.studentAnswer,
       subject: subjectCodeOf(q.subject_id),
       material: await this.resolveMaterial(q),
-      questionType: (q.type === 'proof' ? 'proof' : 'calculation') as 'proof' | 'calculation',
-      images: await this.resolveAnswerImages(input.studentId, input.studentAnswer),
+      questionType: judgmentQuestionTypeFor(q.type),
+      images: [
+        ...(await this.resolveQuestionImages(q)),
+        ...(await this.resolveAnswerImages(input.studentId, input.studentAnswer)),
+      ],
     };
     const call = (prefer: 'local' | 'cloud') =>
       this.judgment.judge(request, { prefer, allowFallback: false });
@@ -611,7 +665,7 @@ export class JudgeCoreService {
       };
     } else {
       // 路由 2：fill_blank 不等 / short_answer / proof / 未命中 -> AI 判定
-      const questionType = q?.type === 'proof' ? 'proof' : 'calculation';
+      const questionType = judgmentQuestionTypeFor(q?.type);
       // spec §11: AI 判定失败 -> 503，不进错题本，前端可区分处理。
       // 参考 ai.service.ts mapLLMError 的错误风格（code 5001, HTTP 503）。
       try {
@@ -619,6 +673,7 @@ export class JudgeCoreService {
           questionContent: input.questionText,
           standardAnswer: q?.answer ?? '',
           reference: q?.explanation ?? '',
+          approach: q?.approach ?? null,
           studentAnswer: input.studentAnswer,
           // q 可能不存在（孤儿题）——回落 math 档，与无学科信息时的历史口径一致。
           subject: q?.subject_id != null ? subjectCodeOf(q.subject_id) : 'math',
@@ -626,7 +681,10 @@ export class JudgeCoreService {
           // 2026-11-20：整篇文章改由 material_url 指向的素材文件提供（读不到就只有题内材料）。
           material: await this.resolveMaterial(q),
           questionType,
-          images: await this.resolveAnswerImages(input.studentId, input.studentAnswer),
+          images: [
+            ...(await this.resolveQuestionImages(q)),
+            ...(await this.resolveAnswerImages(input.studentId, input.studentAnswer)),
+          ],
         });
         isCorrect = result.isCorrect;
         errorType = result.errorType ?? null;

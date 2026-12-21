@@ -178,7 +178,7 @@ describe('AnswerResultList 解析入口', () => {
     expect(screen.getByRole('button', { name: '查看解析' })).toBeTruthy();
   });
 
-  it('主观题无解析：不显示查看解析，但保留自评入口', () => {
+  it('主观题无解析：不显示查看解析，也不显示查看参考答案按钮，直接展示参考答案并保留自评入口', () => {
     render(
       <AnswerResultList
         questions={[{ n: '1', text: '证明题' }]}
@@ -192,7 +192,8 @@ describe('AnswerResultList 解析入口', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
-    expect(screen.getByRole('button', { name: '查看参考答案' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '查看参考答案' })).toBeNull();
+    expect(screen.getByTestId('result-reference-answer-1')).toHaveTextContent('参考答案');
     expect(screen.getByRole('button', { name: '我做对了' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '我做错了' })).toBeInTheDocument();
     // 主观题由学生手判，不存在「解析生成中」：未自评时不显示，已自评更不显示。

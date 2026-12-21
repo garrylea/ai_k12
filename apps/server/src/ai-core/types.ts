@@ -65,7 +65,7 @@ export interface RouteResult {
 // ========== Prompt Builder Types (§3.2.3) ==========
 
 export type CapabilityType = 'tutoring' | 'grading' | 'judgment' | 'explanation' | 'variation' | 'analysis' | 'fallback' | 'structuring' | 'hint' | 'dictation_feedback' | 'interpretation_judge' | 'english_word_judge' | 'chinese_meaning_judge' | 'freeform_split' | 'freeform_judge' | 'freeform_tutor' | 'freeform_tag';
-export type QuestionType = 'proof' | 'calculation' | 'reading' | 'essay' | 'translation';
+export type QuestionType = 'proof' | 'calculation' | 'short_answer' | 'reading' | 'essay' | 'translation';
 export type ExplanationMode = 'error_analysis' | 'knowledge_retry' | 'solution';
 
 // ========== Question Structuring Types ==========
@@ -121,6 +121,8 @@ export interface PromptContext {
     answer?: string;
     difficulty?: Difficulty;
     rubric?: string;
+    /** 解题思路（数学参考思路）；判题模板用 `{{#question.approach}}` 条件渲染。 */
+    approach?: string | null;
     /** 阅读理解材料 / 物化题内材料；模板用 `{{#question.material}}` 条件渲染。2026-11-02。 */
     material?: string | null;
     /** 选项（explanation 需要，模板逐项渲染）。 */
@@ -548,12 +550,15 @@ export interface JudgmentRequest {
   questionContent: string;
   standardAnswer: string;
   reference: string;
+  /** 解题思路（数学参考思路，仅作参考，不是唯一解法）。 */
+  approach?: string | null;
   studentAnswer: string;
   subject: Subject;
-  questionType: 'proof' | 'calculation';
+  /** 数学题型映射：几综/证明→proof，代综/计算→calculation，新定义/简答→short_answer。 */
+  questionType: 'proof' | 'calculation' | 'short_answer';
   /** 材料（语文/英语阅读材料、物化题内材料）。有值时拼进 prompt，无材料不传。 */
   material?: string | null;
-  /** 学生作答中内嵌的图片（手绘图 / 手写过程截图），按 label 追加为 image_url 部件。 */
+  /** 判题图片：题干/答案/解析/思路里的本地图（题图/答案图/解析图/思路图）及学生作答图（作答图）。 */
   images?: Array<{ label: string; dataUrl: string }>;
 }
 
@@ -591,6 +596,8 @@ export interface ExplanationRequest {
   };
   /** 提示词里的学科角色名（「数学/物理/道德与法治」）。subject 是路由键，2026-11-01 起物化道各自成档。 */
   subjectLabel?: string;
+  /** 题干/答案里的本地图片（题图N/答案图N），以 image_url 部件附在最后一条用户消息后。 */
+  images?: Array<{ label: string; dataUrl: string }>;
   wrongAnswer: string;
   errorHistory?: { question: string; wrongAnswer: string; attempts: number }[];
   knowledgePoint: { id: string; name: string };

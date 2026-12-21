@@ -24,6 +24,20 @@ models:
       output: 0.028
     supportsStreaming: true
 
+  # 数学结果页「查看解析」云端主模型（2026-12-21 用户裁决：数学 explanation 由
+  # qwen3.8-max 换成 qwen4-max，实测几综质量更好且更快）；物/化仍用 qwen3.8-max。
+  qwen4-max:
+    provider: qwen
+    modelId: qwen4-max
+    baseUrl: ${QWEN_BASE_URL}
+    apiKey: ${QWEN_API_KEY}
+    contextWindow: 131072
+    maxOutputTokens: 32768
+    costPer1K:
+      input: 0.007
+      output: 0.028
+    supportsStreaming: true
+
   gemini-3.1-pro:
     provider: gemini
     modelId: gemini-3.1-pro
@@ -128,10 +142,11 @@ routes:
       fallback: kimi
 
   explanation:
-    # 2026-12-16：解析改为按学科走云端 —— 数/物/化 qwen3.8-max 主、deepseek-flash 兜底；
+    # 2026-12-16：解析改为按学科走云端；2026-12-21 数学改为 qwen4-max 主、
+    # deepseek-flash 兜底（几综质量/速度优于 qwen3.8-max）。物/化仍 qwen3.8-max；
     # 语文/英语/道法 deepseek-flash 单模型（无 fallback）。
     - subject: math
-      primary: qwen3.8-max
+      primary: qwen4-max
       fallback: deepseek-flash
     - subject: chinese
       primary: deepseek-flash

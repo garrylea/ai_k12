@@ -382,6 +382,35 @@ describe('PromptBuilder', () => {
     expect((await buildFor('physics', '物理')).messages[0].content).toContain('中学物理老师');
   });
 
+  it('judgment 数学按题型选模板：证明/计算/简答，并渲染参考思路', async () => {
+    const pb = new PromptBuilder(resolve(__dirname, '../prompts'));
+    const buildFor = (questionType: string) => pb.build({
+      capability: 'judgment',
+      subject: 'math',
+      questionType,
+      context: {
+        student: { grade: '', gradeLevel: '' },
+        question: { content: '题 <svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10"/></svg>', answer: '答', rubric: '解析', approach: '思路', material: null },
+        studentAnswer: '学生答',
+        userMessage: '请判断对错',
+      },
+    } as any);
+    const proof = await buildFor('proof');
+    const proofSys = String(proof.messages[0].content);
+    const proofUser = String(proof.messages[1].content);
+    expect(proofSys).toContain('证明或解答是否正确');
+    expect(proofSys).toContain('<svg>...</svg>');
+    expect(proofUser).toContain('<svg viewBox="0 0 10 10">');
+    expect(proofUser).toContain('**参考思路（仅供参考，不是唯一解法）**');
+    expect(proofUser).toContain('思路');
+    expect(proofUser.indexOf('参考思路')).toBeLessThan(proofUser.indexOf('参考解析'));
+    const calc = await buildFor('calculation');
+    expect(String(calc.messages[0].content)).toContain('解答是否正确');
+    const short = await buildFor('short_answer');
+    expect(String(short.messages[0].content)).toContain('简答题/新定义题');
+    expect(String(short.messages[0].content)).toContain('analysis');
+  });
+
   it('freeform_tutor 渲染学习档案变量：多行原文保留、空态有兜底、无残留标签', async () => {
     const full = await builder.build({
       capability: 'freeform_tutor',

@@ -75,6 +75,7 @@ export class PromptBuilder {
       if (subject === 'physics' || subject === 'chemistry' || subject === 'politics') {
         return 'judgment/general.md';
       }
+      if (questionType === 'short_answer') return 'judgment/math-short-answer.md';
       if (questionType === 'proof') return `judgment/math-proof.md`;
       return `judgment/math-calculation.md`;
     }

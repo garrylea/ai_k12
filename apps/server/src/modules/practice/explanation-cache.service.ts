@@ -4,11 +4,10 @@ import { ExplanationCapability, SUBJECT_LABELS } from '../../ai-core/capabilitie
 import { MaterialDocService } from './material-doc.service.js';
 import type { QuestionOption, Subject } from '../../ai-core/types.js';
 import type { QuestionRow } from '../../database/repositories/types.js';
+import { resolveQuestionImages } from '../../common/utils/answer-image.util.js';
 
 /** 解析缓存生成并发上限：防判错风暴打爆强模型。 */
 const QUEUE_CONCURRENCY = 2;
-/** answer 达到该长度视为「过程性题解」，直接直写不入库 LLM（PRD/试卷参考答案常为完整过程）。 */
-const ANSWER_AS_SOLUTION_MIN_LEN = 100;
 
 /** questions.subject 的 code → AI 路由档位。2026-11-01 起物化道各自成档（此前共用 math）。 */
 const ROUTE_SUBJECTS: Record<string, Subject> = {
@@ -70,12 +69,6 @@ export class ExplanationCacheService {
   /** 判错分支调用：fire-and-forget。q 只用 id/answer/explanation 三个字段。 */
   ensureExplanation(q: Pick<QuestionRow, 'id' | 'answer' | 'explanation'>): void {
     if (q.explanation?.trim()) return;
-    if (q.answer && q.answer.length >= ANSWER_AS_SOLUTION_MIN_LEN) {
-      void this.questionsRepo.updateExplanation(q.id, q.answer).catch((err) => {
-        this.logger.error(`explanation persist failed (questionId=${q.id}): ${err}`);
-      });
-      return;
-    }
     this.enqueue(q.id);
   }
 
@@ -145,16 +138,16 @@ export class ExplanationCacheService {
       const q = await this.questionsRepo.findById(id);
       if (!q) return null;
       if (q.explanation?.trim()) return q.explanation;
-      if (q.answer && q.answer.length >= ANSWER_AS_SOLUTION_MIN_LEN) {
-        await this.questionsRepo.updateExplanation(id, q.answer);
-        return q.answer;
-      }
       // 学科从库里查：写死 'math' 会让物理/化学题解顶着「数学老师」生成。
       // 查不到不影响生成（回退数学档位 + 通用角色名）。
       const subjectCode = await this.questionsRepo.findSubjectCode(id).catch(() => null);
       // 2026-11-20：整篇文章改由 material_url 指向的素材文件提供（读不到就只有题内材料）。
       const docText = await this.materialDoc?.getText(q.material_url ?? null);
       const material = [docText, q.material_text].filter(Boolean).join('\n\n') || null;
+      const images = resolveQuestionImages([
+        { text: q.content, prefix: '题图' },
+        { text: q.answer, prefix: '答案图' },
+      ]);
       const result = await this.explanation.explain({
         mode: 'solution',
         studentId: '',
@@ -168,6 +161,7 @@ export class ExplanationCacheService {
           // 2026-11-02：材料随题交给模型（语文/英语阅读、物化题内材料）
           material,
         },
+        images,
         wrongAnswer: '',
         knowledgePoint: { id: '', name: '' },
       }, { modelKey: 'local' });

@@ -38,7 +38,7 @@
 
 | 学科 | 云端主模型 | 云端备选 | 说明 |
 |---|---|---|---|
-| math | qwen3.8-max | deepseek-flash | 主失败回退 deepseek-flash |
+| math | qwen4-max（2026-12-21 起；原 qwen3.8-max） | deepseek-flash | 主失败回退 deepseek-flash |
 | physics | qwen3.8-max | deepseek-flash | 同上 |
 | chemistry | qwen3.8-max | deepseek-flash | 同上 |
 | chinese | deepseek-flash | NULL | 无后续 fallback |
@@ -123,7 +123,7 @@
 - **处理顺序（免费路径优先）**：
   1. 存在性/参数/参考答案校验（返回普通 JSON 错误）：题目不存在或停用 → 404（`code=4004`）；`mode` 非法 → 400；题目无参考答案（`answer` 为空）→ 400，message「该题暂无参考答案」；
   2. 已有解析 → 直接建立 SSE 发 `done` 返回已有内容（含 `approach`），不调模型、**不占 in-flight、不计频控**；
-  3. 长答案短路：`answer` 长度 ≥ 100 字符且 `explanation` 为空时，直接 `updateExplanation(answer)` 并 `done` 返回（与缓存路径口径一致，不调模型、**不占 in-flight、不计频控**）；
+  3. ~~长答案短路~~（**2026-12-21 已移除**）：原先 `answer` 长度 ≥ 100 字符且 `explanation` 为空时直接 `updateExplanation(answer)` 返回 `done`；现改为仍调模型生成标准题解（避免把过程性参考答案原样当解析，未见题图/未生成 SVG）。
   4. 同题/每学生并发检查（409）；
   5. 频控检查（429）；
   6. 进入模型调用并登记 in-flight + 频控计数。
@@ -135,13 +135,13 @@
 - 流式调用：新增 `ExplanationCapability` 流式方法，走 `ModelClient.streamChat`（`scene=explanation`，`meta.studentId=null` 题目级资源归属；HTTP 请求日志仍按学生 JWT 记录触发学生，用于审计云端花费）。超时按流式空闲超时（`retry.yaml` 的 `streaming.firstTokenTimeoutMs` / `interTokenTimeoutMs`，逐字节重置）；`timeout.explanation` 仅在缺流式配置时兜底；**无墙钟上限**，靠停止按钮与并发/频控约束。
 - 客户端断开/停止：通过 `AbortSignal` 取消上游请求；不写库；清理同题 in-flight 标记；不保留悬挂任务。
 - 完成写库：仅当收集到非空最终正文且请求未取消时写 `questions.explanation = 最终正文`；思考链（`reasoningContent`）只用于 SSE 推送，不落库；写前重读若已有解析则不覆盖，直接把已有内容 `done` 返回。
-- `answer` 长度 ≥ 100 的旧规则在未被按需端点覆盖前仍保留于 `ExplanationCacheService`（仅主线 card 路径）；训练/考试结果页走按需端点短路。
+- ~~`answer` 长度 ≥ 100 的旧规则在未被按需端点覆盖前仍保留于 `ExplanationCacheService`（仅主线 card 路径）~~（**2026-12-21 两处均已移除**：结果页与主线缓存都调模型生成标准题解）。
 
 ### 并发与成本守卫（进程内单实例，同现有缓存服务）
 
 - 同题 in-flight 去重：`Map<questionId, { mode, startedAt }>`；仅统计**进入模型调用**的请求，已有在途时新请求返回 409（`in_progress`）。流结束/中断/失败清理。
 - 每学生并发上限 1 条在途解析流（本地/云端均计，仅统计进入模型调用的请求）；超出返回 409（`busy`）。
-- 频率限制：每学生在滑动 10 分钟窗口内最多发起 10 次解析生成（`local`/`cloud` 都计，停止后重新生成也算一次；只统计进入模型调用的请求，读库命中/长答案短路/被 409·429 拒绝的不计）；超出返回 429（`rate_limited`）。常量集中定义、可调。
+- 频率限制：每学生在滑动 10 分钟窗口内最多发起 10 次解析生成（`local`/`cloud` 都计，停止后重新生成也算一次；只统计进入模型调用的请求，读库命中/被 409·429 拒绝的不计；2026-12-21 起长答案也计入）；超出返回 429（`rate_limited`）。常量集中定义、可调。
 - 单实例内存限制与 `ExplanationCacheService` 相同（多实例部署时会退化为各实例独立计数，当前单实例可接受）。
 
 ### `explanation-wait` 旧端点处置
@@ -178,8 +178,8 @@
 - 后端单测：
   - 流式端点 `local` / `cloud` 请求校验、SSE 事件顺序（meta/reasoning/content/done）；
   - `local` 不可用（尚未输出）→ `local_unavailable`，不自动切云端；
-  - `cloud` 按学科路由：math 主 qwen3.8-max 失败回退 deepseek-flash；chinese 直接 deepseek-flash 无 fallback，失败 → `cloud_unavailable`；
-  - 成功只写 `explanation` 不写思考链；已有解析直接 `done` 不调模型；长答案 ≥100 字直接写 `explanation` 不调模型；
+  - `cloud` 按学科路由：math 主 qwen4-max（2026-12-21 起）失败回退 deepseek-flash；chinese 直接 deepseek-flash 无 fallback，失败 → `cloud_unavailable`；
+  - 成功只写 `explanation` 不写思考链；已有解析直接 `done` 不调模型；长答案也走模型生成（2026-12-21 移除 ≥100 字直写）；
   - 已输出 reasoning/content 后失败 → `generation_interrupted` 且不切模型不写库；
   - 客户端 abort 不写库、清理 in-flight；同题并发第二个请求 409；每学生并发 1 限制；频控 429；
   - 无参考答案拒绝；思考区为空（模型无 reasoning）正常完成；

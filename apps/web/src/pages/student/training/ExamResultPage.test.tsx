@@ -609,7 +609,7 @@ describe('ExamResultPage 同题号小问不串数据', () => {
     });
   });
 
-  it('两小问各自显示参考答案，自评只改被点的那一问', async () => {
+  it('两小问各自直接显示参考答案，无查看参考答案按钮，自评只改被点的那一问', async () => {
     const subjective = (id: number, sub: number, answer: string): ExamResultItem => ({
       ...ITEM, questionId: id, questionNo: 26, subNo: sub,
       text: `(${sub}) 题`, type: 'short_answer', options: null,
@@ -621,10 +621,10 @@ describe('ExamResultPage 同题号小问不串数据', () => {
     });
 
     renderResult();
-    const referenceButtons = await screen.findAllByRole('button', { name: '查看参考答案' });
-    fireEvent.click(referenceButtons[0]);
-    expect(screen.getByText('参考答案甲')).toBeTruthy();
-    expect(screen.queryByText('参考答案乙')).toBeNull();
+    await screen.findByText('答题结果');
+    expect(screen.queryByRole('button', { name: '查看参考答案' })).toBeNull();
+    expect(screen.getByTestId('result-reference-answer-26(1)')).toHaveTextContent('参考答案甲');
+    expect(screen.getByTestId('result-reference-answer-26(2)')).toHaveTextContent('参考答案乙');
 
     // 自评前：两问都是「待定」状态，不能先画成错题。
     expect(screen.getByTestId('result-status-26(1)')).toHaveAttribute('data-status', 'pending');

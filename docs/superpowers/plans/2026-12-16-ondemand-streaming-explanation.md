@@ -410,7 +410,7 @@ const repo = {
 测试点（每个 `it` 一条）：
 1. 无参考答案 → `prepare` 抛 400（message「该题暂无参考答案」）。
 2. 已有 explanation → `prepare` 返回 `{kind:'done'}`，不调 capability、不占 inFlight/频控。
-3. 长答案（`answer='x'.repeat(100)`）→ `prepare` 直接 `updateExplanation(id, answer)` 返回 done，不调 capability。
+3. 长答案（`answer='x'.repeat(100)`）→ ~~直接 done~~ **2026-12-21 起仍进入 stream，不直写参考答案**（`prepared.kind==='stream'`）。
 4. `prepare` 后同题再次 `prepare` → 409；release 后可以再次 prepare。
 5. 同学生先 prepare 一道进入 stream 后，再 prepare 另一题 → 409；release 后可。
 6. 同一学生 10 次进入 stream 后第 11 次 → 429；被 409/429 拒绝的请求不占窗口（先 prepare 11 次含 release 再验证计数/超额时间可用 `vi.useFakeTimers()` 推进 10 分钟）。

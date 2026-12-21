@@ -4,7 +4,7 @@ import { timeoutConfig } from '../config.js';
 import { ModelRouter } from '../infra/model-router.js';
 import { getModelConfigRegistry } from '../infra/model-config-registry.js';
 import { PromptBuilder } from '../infra/prompt-builder.js';
-import { ModelClient } from '../infra/model-client/index.js';
+import { ModelClient, LLAMA_CPP_NO_THINKING_BODY } from '../infra/model-client/index.js';
 import { ResponseParser } from '../infra/response-parser.js';
 import { SUBJECT_LABELS } from './explanation.capability.js';
 import { resolve, dirname } from 'path';
@@ -71,6 +71,8 @@ export class JudgmentCapability {
           content: request.questionContent,
           answer: request.standardAnswer,
           rubric: request.reference,
+          // 数学参考思路（仅参考，不是唯一解法）；模板用 {{#question.approach}} 条件渲染
+          approach: request.approach ?? null,
           // 2026-11-02：材料随题进 prompt（模板用 {{#question.material}} 条件渲染，空则不出现）
           material: request.material ?? null,
         },
@@ -162,6 +164,9 @@ export class JudgmentCapability {
       responseFormat: 'json_object',
       thinking: false,
       timeout: timeoutConfig.timeout.judgment ?? timeoutConfig.timeout.default,
+      // 本地 llama.cpp 只认 chat_template_kwargs 关 thinking（thinking:false 对其无效）；
+      // 不关思考时复杂证明题可思考数十秒才出结果。只对本地 provider 下发，云端保持原行为。
+      ...(model.provider === 'local' ? { extraBody: LLAMA_CPP_NO_THINKING_BODY } : {}),
     });
 
     const parseResult = this.responseParser.parse<JudgmentResult>({

@@ -463,17 +463,17 @@ describe('ErrorPracticeRunPage 结果页统一自评', () => {
     return user;
   }
 
-  it('待自评题不先按错 bump（初始收尾不调 bump、不查变式），可查看参考答案', async () => {
-    const user = await submitProofToResult();
+  it('待自评题不先按错 bump（初始收尾不调 bump、不查变式），结果页直接展示参考答案', async () => {
+    await submitProofToResult();
 
     expect(screen.getByTestId('result-status-9002')).toHaveAttribute('data-status', 'pending');
     // 待自评 ≠ 答错：初始 handleFinish 不 bump、也不触发变式查询
     expect(bumpMock).not.toHaveBeenCalled();
     expect(variationsMock).not.toHaveBeenCalled();
 
-    // referenceAnswers 由 finalResults 派生：主观题可展开参考答案
-    await user.click(screen.getByRole('button', { name: '查看参考答案' }));
-    expect(screen.getByText('证明过程')).toBeInTheDocument();
+    // referenceAnswers 由 finalResults 派生：主观题无解析时直接展示参考答案，不再有单独按钮
+    expect(screen.queryByRole('button', { name: '查看参考答案' })).toBeNull();
+    expect(screen.getByTestId('result-reference-answer-9002')).toHaveTextContent('证明过程');
   });
 
   it('「我做错了」→ 自评落库、递增错题级别，并补查变式提示卡', async () => {

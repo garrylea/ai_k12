@@ -41,12 +41,13 @@ describe('applyExplanationRoutes — set-explanation-route 幂等 upsert', () =>
   it('按 YAML 六学科写入云端路由；重复执行只更新不产生重复行', async () => {
     const rules = routeConfig.routes.explanation ?? [];
     expect(rules).toHaveLength(6);
-    const enabled = new Set(['qwen3.8-max', 'deepseek-flash']);
+    const enabled = new Set(['qwen4-max', 'qwen3.8-max', 'deepseek-flash']);
     const { pool, rows, statements } = makeFakePool();
 
     await applyExplanationRoutes(pool, rules, enabled, silentLogger);
     expect(rows.size).toBe(6);
-    for (const subject of ['math', 'physics', 'chemistry']) {
+    expect(rows.get('explanation:math')).toMatchObject({ primary: 'qwen4-max', fallback: 'deepseek-flash' });
+    for (const subject of ['physics', 'chemistry']) {
       expect(rows.get(`explanation:${subject}`)).toMatchObject({ primary: 'qwen3.8-max', fallback: 'deepseek-flash' });
     }
     for (const subject of ['chinese', 'english', 'politics']) {
@@ -61,13 +62,13 @@ describe('applyExplanationRoutes — set-explanation-route 幂等 upsert', () =>
     expect(rows.size).toBe(6);
     expect(statements.filter((s) => s === 'INSERT').length).toBe(6);
     expect(statements.filter((s) => s === 'UPDATE').length).toBe(6);
-    expect(rows.get('explanation:math')).toMatchObject({ primary: 'qwen3.8-max', fallback: 'deepseek-flash' });
+    expect(rows.get('explanation:math')).toMatchObject({ primary: 'qwen4-max', fallback: 'deepseek-flash' });
   });
 
   it('主模型未启用时降级用 fallback；主备都未启用则跳过', async () => {
     const { pool, rows } = makeFakePool();
     await applyExplanationRoutes(pool, [
-      { subject: 'math', primary: 'qwen3.8-max', fallback: 'deepseek-flash' },
+      { subject: 'math', primary: 'qwen4-max', fallback: 'deepseek-flash' },
       { subject: 'chinese', primary: 'kimi', fallback: null },
     ], new Set(['deepseek-flash']), silentLogger);
     expect(rows.size).toBe(1);

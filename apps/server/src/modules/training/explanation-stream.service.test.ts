@@ -4,7 +4,6 @@ import {
   ExplanationStreamError,
   MAX_STARTS_PER_WINDOW,
   RATE_WINDOW_MS,
-  LONG_ANSWER_MIN_LEN,
 } from './explanation-stream.service';
 
 const baseQ: any = {
@@ -88,8 +87,8 @@ describe('ExplanationStreamService.prepare', () => {
     expect(next.kind).toBe('stream');
   });
 
-  it('3. 长答案（>=100）-> 直接写库返回 done，不调 capability、不占并发/频控', async () => {
-    const longAnswer = 'x'.repeat(LONG_ANSWER_MIN_LEN);
+  it('3. 长答案（>=100）不再直写参考答案：仍进入流式生成、不跳过模型', async () => {
+    const longAnswer = 'x'.repeat(200);
     const { service, capability, repo } = makeDeps({
       repo: {
         findById: vi.fn().mockImplementation(async (id: number) =>
@@ -97,13 +96,10 @@ describe('ExplanationStreamService.prepare', () => {
       },
     });
     const prepared = await service.prepare({ questionId: 99, studentId: 7, mode: 'local' });
-    expect(prepared.kind).toBe('done');
-    expect(repo.updateExplanation).toHaveBeenCalledWith(99, longAnswer);
+    expect(prepared.kind).toBe('stream');
+    expect(repo.updateExplanation).not.toHaveBeenCalled();
     expect(capability.streamByMode).not.toHaveBeenCalled();
-
-    // 免费路径不占学生并发/频控
-    const next = await service.prepare({ questionId: 100, studentId: 7, mode: 'local' });
-    expect(next.kind).toBe('stream');
+    if (prepared.kind === 'stream') prepared.release();
   });
 
   it('4. 同题并发第二个 prepare -> 409；release 后可再 prepare（释放幂等）', async () => {

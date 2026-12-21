@@ -561,7 +561,7 @@ class PromptBuilder {
 | 厂商 | 模型 | API 协议 | 流式支持 |
 |------|------|----------|----------|
 | Kimi（月之暗面） | kimi-latest | OpenAI 兼容 | ✅ SSE |
-| Qwen（通义千问） | qwen3.8-max | OpenAI 兼容 | ✅ SSE |
+| Qwen（通义千问） | qwen3.8-max / qwen4-max | OpenAI 兼容 | ✅ SSE |
 | Gemini（Google） | gemini-3.1-pro | Gemini API | ✅ SSE |
 | DeepSeek | deepseek-flash | OpenAI 兼容 | ✅ SSE |
 
@@ -3017,7 +3017,7 @@ routes:
 
   explanation:
     - subject: math
-      primary: qwen3.8-max
+      primary: qwen4-max
       fallback: deepseek-flash
     - subject: chinese
       primary: kimi

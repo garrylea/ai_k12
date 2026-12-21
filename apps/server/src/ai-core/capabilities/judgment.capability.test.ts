@@ -100,6 +100,7 @@ describe('JudgmentCapability', () => {
     expect(mockChat).toHaveBeenCalledTimes(1);
     expect(mockChat.mock.calls[0][0].model.modelId).toBe('Qwen3.8-27B');
     expect(mockChat.mock.calls[0][0].thinking).toBe(false);
+    expect(mockChat.mock.calls[0][0].extraBody).toEqual({ chat_template_kwargs: { enable_thinking: false } });
   });
 
   it('无 fallback 时 primary 失败直接抛错', async () => {
@@ -215,6 +216,34 @@ describe('JudgmentCapability', () => {
     } finally {
       setModelConfigRegistry(original as any);
     }
+  });
+});
+
+describe('JudgmentCapability — 参考思路与 analysis', () => {
+  it('approach 渲染到「参考思路」段并置于解析之前', async () => {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel) });
+    await cap.judge({ ...judgeRequest, approach: '外接圆法：直径所对圆周角为直角' });
+    const user = (mockChat.mock.calls[0][0].messages as Array<{ role: string; content: string }>).find((m) => m.role === 'user')!.content;
+    expect(user).toContain('**参考思路（仅供参考，不是唯一解法）**');
+    expect(user).toContain('外接圆法');
+    expect(user.indexOf('参考思路')).toBeLessThan(user.indexOf('参考解析'));
+  });
+
+  it('不传 approach 时提示词不出现「参考思路」', async () => {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":true}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel) });
+    await cap.judge(judgeRequest);
+    const user = (mockChat.mock.calls[0][0].messages as Array<{ role: string; content: string }>).find((m) => m.role === 'user')!.content;
+    expect(user).not.toContain('参考思路');
+  });
+
+  it('解析 isCorrect=false 时带回 analysis 理由', async () => {
+    mockChat.mockResolvedValueOnce({ content: '{"isCorrect":false,"errorType":"logic","analysis":"第(2)问只写45°未说明理由"}', reasoningContent: '' });
+    const cap = new JudgmentCapability({ modelClient: mockModelClient, modelRouter: routerWith(primaryModel) });
+    const r = await cap.judge({ ...judgeRequest, questionType: 'short_answer' });
+    expect(r.isCorrect).toBe(false);
+    expect(r.analysis).toBe('第(2)问只写45°未说明理由');
   });
 });
 

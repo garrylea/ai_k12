@@ -2,6 +2,38 @@
 
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
+## 2026-12-21 · 数学结果页解析云端主模型改为 qwen4-max（用户裁决）
+
+**改动**：
+- `model-routes.yaml`：新增 `qwen4-max` 模型定义（qwen provider / OpenAI 兼容 / QWEN_* env）；`routes.explanation` 的 `math` 由 `qwen3.8-max→deepseek-flash` 改为 `qwen4-max→deepseek-flash`；物/化仍 `qwen3.8-max→deepseek-flash`，语/英/道不变。
+- 测试：`model-routes.explanation.test.ts` 断言 math=qwen4-max、物化=qwen3.8-max 与 qwen4-max 模型定义；`explanation-route.util.test.ts` 更新。
+- DB（已 seed 库）：`seed-llm-config.ts` 幂等补 `qwen4-max` 模型行（apiKey 走 QWEN_API_KEY 加密落库）；`set-explanation-route.ts` 幂等把 `llm_routes.explanation/math` 更新为 qwen4-max / deepseek-flash。**需重启后端（或后台保存路由）后生效**。
+- 文档同步：`constraints/ai-core.md`、API 文档 v4.65、openapi、AI Agent 中枢设计文档。
+- 测试：服务端全量 3441 条绿、类型检查通过；DB 实测 `llm_routes.explanation/math = qwen4-max / deepseek-flash`、`llm_models` 已含启用的 `qwen4-max`。
+
+## 2026-12-21 · 结果页去重 + 解析提示词重构：送题图 / 最优常规解法 / 几何必须 SVG / 去长答案短路
+
+**改动**：
+- `AnswerResultList`：移除「查看参考答案」按钮（2026-11-28 为考试页自评加的独立入口，12-16 接入按需生成后与「查看解析」同屏重复）；主观题无思路/解析时直接展示参考答案（自评对照），有解析时展开仍按「参考答案 → 思路 → 解析」展示。
+- 结果页按需解析（`ExplanationStreamService`）与主线解析缓存（`ExplanationCacheService`）：移除 `answer>=100` 直接写库当解析的短路——长参考答案（如几综题过程性答案）不再原样充当解析，题库无 `explanation` 时一律调模型生成标准题解。
+- 解析送图：`ExplanationRequest.images` + `resolveQuestionImages`，题干/答案里的本地图（`题图N`/`答案图N`，最多 12 张）以 `image_url` 部件附在最后一条 user 消息后（坏图/越界跳过，不阻断）。
+- `prompts/explanation/solution.md` v2.0：明确结合题图；输出完整直接标准题解（非提示/反问）；优先最简洁常规的初中方法、不堆砌多种方法、不拿「瓜豆原理」等模型名代替推导；独立验证不盲从参考答案并说明最值/等号取到条件；几何题**必须内嵌 `<svg>` 示意图**（标注关键点/辅助线/直角与等长等角标记，禁止只写“如图”或引用原题图）。
+- `ExplanationCapability` 对 `provider=local` 下发 `extraBody: LLAMA_CPP_NO_THINKING_BODY`（`explain` 与 `streamByMode` 都传）：实测几综难度下本地 Qwen3.8-27B 思考可吃满 4096/8192 token、正文为空；关 thinking 后 60s 出完整题解。
+- 测试：服务端全量 3440 条绿（受影响 4 文件 55 条）；学生端全量 2562 条绿（受影响 3 文件 86 条）；文档同步（约束 ai-core/专项子系统、UX §5.14、API 文档 v4.64、openapi）。
+
+## 2026-12-21 · 数学判题提示词重构：题型归类 / 参考思路 / 全字段图片 / 判错理由
+
+**改动**：
+- 数学题型归类（`judge-core.service.ts`）：几综 `geometry_synthesis`、圆综 `circle_synthesis` → 证明题；代综 `algebra_synthesis` → 代数计算；新定义 `new_definition`、简答 `short_answer` → 新增 `judgment/math-short-answer.md` 模板。
+- 判题请求新增 `approach`（参考思路）并渲染到「参考思路（仅供参考，不是唯一解法）」段。
+- 题干/答案/解析/思路里的本地图片也作为 `image_url` 部件传给模型，按 `题图N`/`答案图N`/`解析图N`/`思路图N` 标注（`answer-image.util.ts` 新增题面图片提取与读取）。题面图上限 12 张。
+- 数学三类提示词统一加入：不逐字比对参考答案、不同证法/解法等价即对、多问所有小问对才对、图片必须理解含义、输出 `analysis` 判错理由/依据。
+- 本地 provider 判题下发 `LLAMA_CPP_NO_THINKING_BODY` 关 thinking（原先 `thinking:false` 对 llama.cpp 无效，复杂证明题可能思考数十秒）。
+- 其他学科 judgment 模板同步说明五类图片标签。
+- 题干/答案/解析/思路里的内嵌 `<svg>...</svg>` 不做栅格化，按原文本随提示词传给模型；提示词明确要求按 SVG 中的坐标/形状/线段/标注理解图形（2026-12-21 用户裁决，文本保留精确几何信息且免去浏览器栅格化依赖）。
+
+**测试**：受影响 4 个测试文件 139 条绿；服务端全量 3437 条绿；`npm run build` 通过。
+
 ## 2026-12-20 · 草稿贴图角点选旋转中心失效 / 光标方向 / 删除钮挡住右上角（已修 + 浏览器测试）
 
 **现象（上一版拆层后）**：① 点击四角选旋转中心经常没生效（尤其手指带 1px 抖动时被当成微缩放）；② 右上角（ne）控制点被删除钮完全盖住，点它直接删图；③ 贴图旋转后四角缩放光标方向反了（本地角名与屏幕方位不再对应）。

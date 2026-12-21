@@ -1,9 +1,9 @@
-import type { ExplanationRequest, RoutedModel } from '../types.js';
+import type { ContentPart, ExplanationRequest, RoutedModel } from '../types.js';
 import { timeoutConfig } from '../config.js';
 import { ModelRouter } from '../infra/model-router.js';
 import { getModelConfigRegistry } from '../infra/model-config-registry.js';
 import { PromptBuilder } from '../infra/prompt-builder.js';
-import { ModelClient } from '../infra/model-client/index.js';
+import { ModelClient, LLAMA_CPP_NO_THINKING_BODY } from '../infra/model-client/index.js';
 import { ResponseParser } from '../infra/response-parser.js';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -81,7 +81,7 @@ export class ExplanationCapability {
       customVariables.errorHistory = request.errorHistory;
     }
 
-    return this.promptBuilder.build({
+    const promptResult = await this.promptBuilder.build({
       capability: 'explanation',
       subject: request.subject,
       mode: request.mode,
@@ -95,6 +95,20 @@ export class ExplanationCapability {
         customVariables,
       },
     });
+    const images = request.images ?? [];
+    if (images.length === 0) return promptResult;
+    const messages = promptResult.messages.map((m) => ({ ...m }));
+    const last = messages[messages.length - 1];
+    if (last) {
+      const parts: ContentPart[] = [];
+      if (typeof last.content === 'string' && last.content) parts.push({ type: 'text', text: last.content });
+      for (const img of images) {
+        parts.push({ type: 'text', text: `【${img.label}】` });
+        parts.push({ type: 'image_url', image_url: { url: img.dataUrl } });
+      }
+      last.content = parts;
+    }
+    return { ...promptResult, messages };
   }
 
   async explain(request: ExplanationRequest, opts?: { modelKey?: string }): Promise<ExplanationResponse> {
@@ -125,6 +139,9 @@ export class ExplanationCapability {
         // 别的学生的请求上下文，那样会把这次调用错记到那个学生头上。
         // （scene 由 router 打标为 'explanation'，不必在这里重复。）
         meta: { studentId: null, capability: 'explanation' },
+        // 本地 llama.cpp 只认 chat_template_kwargs 关 thinking；不关时难题思考可吃满
+        // maxOutputTokens（4096）导致正文为空（实测 Q2 几何题）。
+        ...(model.provider === 'local' ? { extraBody: LLAMA_CPP_NO_THINKING_BODY } : {}),
       });
 
       const parsed = this.responseParser.parse({
@@ -190,6 +207,7 @@ export class ExplanationCapability {
           timeout,
           signal: opts.signal,
           meta: { studentId: null, capability: 'explanation' },
+          ...(model.provider === 'local' ? { extraBody: LLAMA_CPP_NO_THINKING_BODY } : {}),
         });
         let content = '';
         let finishReason: string | undefined;

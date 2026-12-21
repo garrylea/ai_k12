@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { JudgeCoreService, compareAnswer, multiChoiceScore, subjectiveJudgeMode } from './judge-core.service';
+import { JudgeCoreService, compareAnswer, multiChoiceScore, subjectiveJudgeMode, judgmentQuestionTypeFor } from './judge-core.service';
 import type { QuestionsRepository } from '../../database/repositories/questions.repo.js';
 import type { MainErrorBooksRepository } from '../../database/repositories/main-error-books.repo.js';
 import type { QuestionSelfAssessmentsRepository } from '../../database/repositories/question-self-assessments.repo.js';
@@ -451,7 +451,7 @@ describe('judgeQuestion 四路由（self_assess 模式）', () => {
     const out = await svc.judgeQuestion({ studentId: 7, subjectId: 1, questionId: 10, studentAnswer: 'ans', source: 'targeted' });
     expect(out).toMatchObject({ isCorrect: true, method: 'ai' });
     expect((svc as any).judgment.judge).toHaveBeenCalledWith(
-      expect.objectContaining({ questionType: 'calculation' }),
+      expect.objectContaining({ questionType: 'short_answer' }),
       { prefer: 'local', allowFallback: false },
     );
   });
@@ -1334,6 +1334,74 @@ describe('JudgeCoreService — 学生作答图片传给判题模型', () => {
   });
 });
 
+
+describe('judgmentQuestionTypeFor 数学题型归类（2026-12-21）', () => {
+  it.each([
+    ['proof', 'proof'],
+    ['geometry_synthesis', 'proof'],
+    ['circle_synthesis', 'proof'],
+    ['calculation', 'calculation'],
+    ['algebra_synthesis', 'calculation'],
+    ['fill_blank', 'calculation'],
+    ['short_answer', 'short_answer'],
+    ['new_definition', 'short_answer'],
+  ] as const)('%s -> %s', (input, expected) => {
+    expect(judgmentQuestionTypeFor(input)).toBe(expected);
+  });
+});
+
+describe('JudgeCoreService — 题干/答案/解析/思路图片与参考思路传给判题模型', () => {
+  let root: string;
+  let prevUpload: string | undefined;
+  let prevAssets: string | undefined;
+  const dataUrl = (s: string, mime = 'image/png') => `data:${mime};base64,${Buffer.from(s).toString('base64')}`;
+
+  beforeEach(() => {
+    prevUpload = process.env.UPLOAD_DIR;
+    prevAssets = process.env.ASSETS_DIR;
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-core-qimg-'));
+    fs.mkdirSync(path.join(root, 'uploads', 'aux'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'assets', 'questions', 'math', 'm'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'uploads', 'aux', 'a.png'), 'A');
+    fs.writeFileSync(path.join(root, 'assets', 'questions', 'math', 'm', 'stem.jpg'), 'S');
+    fs.writeFileSync(path.join(root, 'assets', 'questions', 'math', 'm', 'exp.jpg'), 'E');
+    fs.writeFileSync(path.join(root, 'assets', 'questions', 'math', 'm', 'app.jpg'), 'P');
+    process.env.UPLOAD_DIR = path.join(root, 'uploads');
+    process.env.ASSETS_DIR = path.join(root, 'assets');
+  });
+  afterEach(() => {
+    if (prevUpload === undefined) delete process.env.UPLOAD_DIR; else process.env.UPLOAD_DIR = prevUpload;
+    if (prevAssets === undefined) delete process.env.ASSETS_DIR; else process.env.ASSETS_DIR = prevAssets;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('按题图/答案图/解析图/思路图/作答图顺序组装 images，并传 approach', async () => {
+    const qRow = {
+      id: 10, subject_id: 1, type: 'geometry_synthesis',
+      content: '如图 ![图](questions/math/m/stem.jpg)',
+      answer: '答案 ![图](/uploads/aux/a.png)',
+      explanation: '解析 ![图](questions/math/m/exp.jpg)',
+      approach: '思路 ![图](questions/math/m/app.jpg)',
+      options: null,
+    };
+    const deps = mk({
+      questionsRepo: { findById: vi.fn(async () => qRow) },
+      judgment: { judge: vi.fn(async () => ({ isCorrect: true, errorType: null })) },
+      judgeMode: mkJudgeMode(),
+      filesRepo: { findByUrlAndOwner: vi.fn(async () => null) },
+    });
+    await mkSvc(deps).judgeQuestion({ studentId: 7, subjectId: 1, questionId: 10, studentAnswer: '答案 ![图](/uploads/aux/a.png)', source: 'targeted' });
+    const req = (deps.judgment.judge as any).mock.calls[0][0];
+    expect(req.questionType).toBe('proof');
+    expect(req.approach).toBe(qRow.approach);
+    expect(req.images).toEqual([
+      { label: '题图1', dataUrl: dataUrl('S', 'image/jpeg') },
+      { label: '答案图1', dataUrl: dataUrl('A') },
+      { label: '解析图1', dataUrl: dataUrl('E', 'image/jpeg') },
+      { label: '思路图1', dataUrl: dataUrl('P', 'image/jpeg') },
+    ]);
+  });
+});
 
 describe('compareAnswer 多选（multi_choice）', () => {
   it('顺序无关：BD 与 DB 判等', () => {
