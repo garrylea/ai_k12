@@ -2849,7 +2849,7 @@ export function DraftWhiteboard({
   }, [tool, persist, questionId, updateImages, updateTexts, setSelection, pushHistory, applyNudge, gestureBusy]);
 
   // 工具快捷键：B 手写笔 / A 选中 / X 直线 / T 文本 / C 椭圆 / E 橡皮 / S 三角形 / R 矩形 / D 点。
-  // 属性快捷键：V 实线/虚线切换 / 1 黑 / 2 红 / 3 绿 / 4 蓝。
+  // 属性快捷键：V 实线/虚线切换 / 1 黑 / 2 红 / 3 绿 / 4 蓝 / W 增量、Q 减量（笔线宽 0.5、橡皮 5）。
   // 输入框内不抢按键；带 Ctrl/Cmd/Alt 的组合键不吃（如 Ctrl/Cmd+R 重做、Ctrl+V 粘贴）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2871,6 +2871,18 @@ export function DraftWhiteboard({
       if (key in INK_COLOR_SHORTCUTS) {
         e.preventDefault();
         setInkColor(INK_COLOR_SHORTCUTS[key]);
+        return;
+      }
+      if (key === 'w' || key === 'q') {
+        e.preventDefault();
+        const dir = key === 'w' ? 1 : -1;
+        if (toolRef.current === 'eraser') {
+          setEraserSize((prev) =>
+            Math.min(ERASER_SIZE_MAX, Math.max(ERASER_SIZE_MIN, prev + dir * 5)));
+        } else {
+          setLineWidth((prev) =>
+            Math.min(LINE_WIDTH_MAX, Math.max(LINE_WIDTH_MIN, prev + dir * LINE_WIDTH_STEP)));
+        }
       }
     };
     document.addEventListener('keydown', onKey);

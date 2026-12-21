@@ -1573,6 +1573,41 @@ describe('草稿白板：属性条（墨色 / 线型 / 线宽）', () => {
     expect(solidPressed()).toBe(true);
     input.remove();
   });
+
+  it('W/Q 每次增减线宽 0.5，卡在 1~8', () => {
+    const { container } = setup();
+    const press = (key: string) => fireEvent.keyDown(document.body, { key });
+    const width = () => (container.querySelector('input[aria-label="线宽"]') as HTMLInputElement).value;
+
+    expect(width()).toBe('2');
+    press('w');
+    expect(width()).toBe('2.5');
+    press('q');
+    expect(width()).toBe('2');
+
+    for (let i = 0; i < 20; i++) press('w');
+    expect(width()).toBe('8');
+    for (let i = 0; i < 20; i++) press('q');
+    expect(width()).toBe('1');
+  });
+
+  it('选中橡皮时 W/Q 每次增减橡皮大小 5，卡在 6~60', () => {
+    const { container } = setup();
+    const press = (key: string) => fireEvent.keyDown(document.body, { key });
+    const size = () => (container.querySelector('input[aria-label="橡皮大小"]') as HTMLInputElement).value;
+
+    pickTool(container, '橡皮');
+    expect(size()).toBe('20');
+    press('w');
+    expect(size()).toBe('25');
+    press('q');
+    expect(size()).toBe('20');
+
+    for (let i = 0; i < 20; i++) press('w');
+    expect(size()).toBe('60');
+    for (let i = 0; i < 20; i++) press('q');
+    expect(size()).toBe('6');
+  });
 });
 
 describe('草稿白板：橡皮大小（选中橡皮后滑杆改调橡皮直径）', () => {
