@@ -21,7 +21,7 @@
 
 ## 两条不要破坏的约定
 
-- `memorize_required` 只在 INSERT 时写死 `0`，**`ON DUPLICATE KEY UPDATE` 里绝不出现它**：
+- `memorize_required` 只在 INSERT 时写（默认 `0`，可用 `default_memorize_required` 改），**`ON DUPLICATE KEY UPDATE` 里绝不出现它**：
   否则管线重跑会把用户已标好的「必背」刷回 0。
 - **`is_active` 同理，整条语句从不提及它**：新篇目靠 schema 默认值 `1` 落库，既有篇目则
   **保持人工设定的停用状态**——重跑管线不会把被停用的篇目悄悄复活。
@@ -64,8 +64,10 @@ class DictationLoader:
 
     # ---- 主流程 ----
 
-    def load_passages(self, items: list[dict]) -> dict:
+    def load_passages(self, items: list[dict], *, default_memorize_required: int = 0,
+                      write_genre: bool = False, skip_existing: bool = False) -> dict:
         upserted = 0
+        skipped_existing: list[tuple[str, str]] = []
         for it in items:
             work_title = it["work_title"]
             semester = it["semester"]
@@ -75,27 +77,48 @@ class DictationLoader:
                 "WHERE work_title=%s AND semester=%s LIMIT 1",
                 (work_title, semester),
             )
+            if existing and skip_existing:
+                skipped_existing.append((work_title, semester))
+                continue
             if existing and existing[0][1] == "DEV-FIXTURE":
                 print(f"[WARN] 《{work_title}》原为 DEV-FIXTURE（开发假数据），"
                       f"将由真实内容覆盖", flush=True)
 
-            # memorize_required 只在这里写 0；ON DUPLICATE KEY UPDATE 里不出现它
+            cols = [
+                "work_title", "author", "dynasty", "body", "grade_band", "grade",
+                "semester", "sort_order", "source_ref", "verified", "memorize_required",
+            ]
+            vals = ["%s"] * 11
+            params: list = [
+                work_title, it.get("author") or "", it.get("dynasty") or "", it["body"],
+                it.get("grade_band"), it.get("grade"), semester,
+                it.get("_sort_order", 0), it.get("source_ref"),
+                int(it.get("verified", 1)), int(default_memorize_required),
+            ]
+            if write_genre:
+                cols.append("genre")
+                vals.append("%s")
+                params.append(it.get("genre"))
+            update = (
+                "author=VALUES(author), dynasty=VALUES(dynasty), body=VALUES(body), "
+                "grade_band=VALUES(grade_band), grade=VALUES(grade), "
+                "sort_order=VALUES(sort_order), source_ref=VALUES(source_ref), "
+                "verified=VALUES(verified)"
+            )
+            if write_genre:
+                update += ", genre=VALUES(genre)"
             self._exec(
-                "INSERT INTO chinese_passages (work_title, author, dynasty, body, "
-                "grade_band, grade, semester, sort_order, source_ref, verified, memorize_required) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0) "
-                "ON DUPLICATE KEY UPDATE author=VALUES(author), "
-                "dynasty=VALUES(dynasty), body=VALUES(body), grade_band=VALUES(grade_band), "
-                "grade=VALUES(grade), sort_order=VALUES(sort_order), source_ref=VALUES(source_ref), "
-                "verified=VALUES(verified)",
-                (work_title, it.get("author") or "", it.get("dynasty") or "", it["body"],
-                 it.get("grade_band"), it.get("grade"), semester, it.get("_sort_order", 0),
-                 it.get("source_ref"), int(it.get("verified", 1))),
+                f"INSERT INTO chinese_passages ({', '.join(cols)}) "
+                f"VALUES ({', '.join(vals)}) ON DUPLICATE KEY UPDATE {update}",
+                tuple(params),
             )
             upserted += 1
 
         self._conn.commit()
-        return {"passages_upserted": upserted}
+        stats = {"passages_upserted": upserted}
+        if skip_existing:
+            stats["skipped_existing"] = skipped_existing
+        return stats
 
     @staticmethod
     def read_jsonl(path) -> list[dict]:

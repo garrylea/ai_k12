@@ -157,6 +157,36 @@ class TestIdempotency:
         assert lookup == ("岳阳楼记", "上册")
 
 
+def test_default_behavior_unchanged_without_new_flags():
+    loader = _loader([("FROM chinese_passages", [])])
+    stats = loader.load_passages([ITEM])
+    assert stats == {"passages_upserted": 1}
+    upsert = [s for s in _sqls(loader) if "INSERT INTO chinese_passages" in s][0]
+    assert "genre" not in upsert
+
+
+def test_new_flags_write_genre_and_memorize_required_on_insert_only():
+    loader = _loader([("FROM chinese_passages", [])])
+    item = {**ITEM, "genre": "prose"}
+    loader.load_passages([item], default_memorize_required=1, write_genre=True)
+    upsert, args = [(s, a) for s, a in loader._conn.cur.executed
+                    if "INSERT INTO chinese_passages" in s][0]
+    assert "genre" in upsert and "genre=VALUES(genre)" in upsert
+    assert "memorize_required=VALUES" not in upsert.replace(" ", "")
+    assert args[9] == 1   # verified
+    assert args[10] == 1  # memorize_required insert default
+    assert args[11] == "prose"
+
+
+def test_skip_existing_skips_update_and_reports():
+    loader = _loader([("FROM chinese_passages", [(5036, "PIPELINE")])])
+    stats = loader.load_passages([ITEM], default_memorize_required=1,
+                                 write_genre=True, skip_existing=True)
+    assert stats["passages_upserted"] == 0
+    assert stats["skipped_existing"] == [("岳阳楼记", "上册")]
+    assert not any("INSERT INTO chinese_passages" in s for s in _sqls(loader))
+
+
 class TestReadJsonl:
     def test_reads_rows_and_skips_blank_lines(self, tmp_path):
         p = tmp_path / "a.jsonl"
