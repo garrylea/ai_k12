@@ -1,8 +1,10 @@
 import base64
+import io
 import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from chinese_textbook_images import (
     encode_image_data_url, find_book_dir, list_image_pages, read_book_meta,
@@ -55,12 +57,17 @@ def test_read_book_meta_maps_level_to_grade_band(tmp_path):
                     "grade_band": "junior", "title": "语文七年级下册"}
 
 
-def test_encode_image_data_url(tmp_path):
+def test_encode_image_data_url_downscales_to_jpeg(tmp_path):
     p = tmp_path / "page_001.jpg"
-    p.write_bytes(b"abc")
-    assert encode_image_data_url(p) == (
-        "data:image/jpeg;base64," + base64.b64encode(b"abc").decode()
-    )
+    Image.new("RGB", (1000, 1400), (255, 255, 255)).save(p, format="JPEG", quality=95)
+    raw_size = p.stat().st_size
+
+    url = encode_image_data_url(p)
+    assert url.startswith("data:image/jpeg;base64,")
+    decoded = base64.b64decode(url.split(",", 1)[1])
+    out = Image.open(io.BytesIO(decoded))
+    assert out.size == (600, 840)          # 60% 分辨率
+    assert len(decoded) < raw_size         # 码率下降
 
 
 def test_prompt_files_exist_and_require_json():

@@ -32,6 +32,11 @@ def _page_items(ns):
     return [(n, Path(f"/tmp/page_{n:03d}.jpg")) for n in ns]
 
 
+def test_batch_defaults_allow_five_to_six_images():
+    assert ex.TOC_BATCH_PAGES >= 5
+    assert ex.MAX_SPAN_PAGES >= 6
+
+
 def test_extract_toc_filters_ancient_and_dedupes():
     payload = {"pages": [{"image_page": 4, "is_toc": True, "entries": [
         {"title": "1 岳阳楼记", "author": "范仲淹", "printed_page": 50,

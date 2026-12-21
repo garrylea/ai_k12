@@ -14,7 +14,7 @@ from interpretation_input import InputKeyTerm, norm_title
 from interpretation_split import attribute_terms, join_sentences
 
 TOC_SCAN_PAGES = 12
-TOC_BATCH_PAGES = 4
+TOC_BATCH_PAGES = 6   # deepseek-flash 上下文 1M，一次可放 5–6 张图
 MAX_SPAN_PAGES = 6
 
 

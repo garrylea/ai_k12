@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 from pathlib import Path
+
+from PIL import Image
 
 from scope_filter import match_keyword
 
 _LEVEL_TO_BAND = {"小学": "primary", "初中": "junior", "高中": "senior"}
+#: deepseek-flash 上下文 1M，一次可放 5–6 张图；发图前统一降采样到 60% 并转 JPEG q60，
+#: 降低码率（原图约 1303×1842、几百 KB，缩放后约 780×1105）。
+IMAGE_SCALE = 0.6
+JPEG_QUALITY = 60
 
 
 def find_book_dir(input_root: Path | str, book: str, subject: str = "语文") -> Path:
@@ -60,6 +67,14 @@ def read_book_meta(book_dir: Path) -> dict:
 
 
 def encode_image_data_url(path: Path) -> str:
-    """整页原始 JPEG 编码为 data URL（线上评估使用原图，不做缩放）。"""
-    b64 = base64.b64encode(Path(path).read_bytes()).decode("ascii")
+    """整页图片降采样到 60%、转 JPEG q60 再编码 data URL（降低发给 deepseek-flash 的码率）。"""
+    with Image.open(path) as im:
+        rgb = im.convert("RGB")
+        small = rgb.resize(
+            (max(1, int(rgb.width * IMAGE_SCALE)), max(1, int(rgb.height * IMAGE_SCALE))),
+            Image.LANCZOS,
+        )
+        buf = io.BytesIO()
+        small.save(buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:image/jpeg;base64,{b64}"
