@@ -71,7 +71,8 @@ def split_sentences(body: str) -> list[str]:
     return sentences
 
 
-def attribute_terms(sentences: list[str], terms: list[InputKeyTerm]) -> AttributionResult:
+def attribute_terms(sentences: list[str], terms: list[InputKeyTerm],
+                    *, src: str = "user") -> AttributionResult:
     """把每个字词挂到「首个包含它的句子」上。挂不到的丢弃并记进 `dropped_terms`。
 
     定位用 `term_plain`（去注音）——词本身保留拼音入库/展示，但正文里没有拼音。
@@ -89,7 +90,7 @@ def attribute_terms(sentences: list[str], terms: list[InputKeyTerm]) -> Attribut
         result.key_terms.append({
             "term": t.term,          # 原样（带拼音）——展示用
             "gloss": t.gloss,
-            "src": "user",           # 词由人整理提供（区别于旧的 textbook/llm 抽取）
+            "src": src,              # 默认「user」=词由人整理提供；课本管线传 textbook
             "sentenceIndex": hit,
         })
     return result

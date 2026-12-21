@@ -11,7 +11,7 @@ from chinese_textbook_images import encode_image_data_url
 from extract_cli import _load_prompt
 from interpretation_check import check_passage
 from interpretation_input import InputKeyTerm, norm_title
-from interpretation_split import attribute_terms
+from interpretation_split import attribute_terms, join_sentences
 
 TOC_SCAN_PAGES = 12
 TOC_BATCH_PAGES = 4
@@ -163,3 +163,208 @@ def calibrate_offset(client, page_items: list[tuple[int, Path]]) -> int:
     if offset is None:
         raise ValueError("印刷页码偏移不可靠（样本不足/不一致），请用 --offset 手动指定")
     return offset
+
+
+# ---------- 正文 + 字词 + 译文提取 ----------
+
+_REQUIRED_PASSAGE_KEYS = (
+    "found", "work_title", "author", "dynasty", "genre", "form", "body",
+    "sentences", "key_terms", "full_translation", "source_pages", "complete",
+    "uncertain", "notes",
+)
+
+
+def normalize_body(raw: str) -> str:
+    text = re.sub(r"\$\^\{[^}]*\}\$", "", raw or "")
+    return re.sub(r"\s+", "", text)
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+def build_passage_user_prompt(title: str, author: str, next_title: str,
+                              page_nos: list[int]) -> str:
+    ordered = "；".join(
+        f"第{i + 1}张=page_{n:03d}（图片页序号{n}）" for i, n in enumerate(page_nos)
+    )
+    return (
+        f"请处理目标篇目：《{title}》\n"
+        f"目录作者：{author or '（无）'}\n"
+        f"下一篇标题（边界，不收录其内容）：{next_title or '（无）'}\n"
+        f"图片顺序与图片页序号：{ordered}\n"
+        "请只输出 JSON。"
+    )
+
+
+def validate_passage_payload(data: dict) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["输出不是 JSON 对象"]
+    for key in _REQUIRED_PASSAGE_KEYS:
+        if key not in data:
+            errors.append(f"缺少字段 {key}")
+    if data.get("genre") not in ("poem", "prose"):
+        errors.append(f"genre 非法：{data.get('genre')!r}（只能是 poem 或 prose）")
+    if data.get("form") not in ("shi", "ci", "qu", "wen"):
+        errors.append(f"form 非法：{data.get('form')!r}")
+    body = normalize_body(str(data.get("body") or ""))
+    if not body:
+        errors.append("body 为空")
+    sents = data.get("sentences")
+    if not isinstance(sents, list) or not sents:
+        errors.append("sentences 必须是非空数组")
+    else:
+        joined = ""
+        for i, s in enumerate(sents):
+            if not isinstance(s, dict):
+                errors.append(f"sentences[{i}] 不是对象")
+                continue
+            text = _squash(str(s.get("text") or ""))
+            trans = str(s.get("translation") or "").strip()
+            if not text:
+                errors.append(f"sentences[{i}].text 为空")
+            if not trans:
+                errors.append(f"sentences[{i}].translation 为空")
+            joined += text
+        if body and joined != body:
+            errors.append("sentences 拼接与 body 不一致（含标点/引号必须逐字相等）")
+    terms = data.get("key_terms")
+    if not isinstance(terms, list):
+        errors.append("key_terms 必须是数组")
+    else:
+        for i, t in enumerate(terms):
+            if not isinstance(t, dict) or not str(t.get("term") or "").strip():
+                errors.append(f"key_terms[{i}].term 为空或不是对象")
+            elif not str(t.get("gloss") or "").strip():
+                errors.append(f"key_terms[{i}].gloss 为空")
+    if not str(data.get("full_translation") or "").strip():
+        errors.append("full_translation 为空")
+    if not isinstance(data.get("source_pages"), list):
+        errors.append("source_pages 必须是数组")
+    return errors
+
+
+def window_for(candidate: dict, next_candidate: dict | None, offset: int,
+               total_pages: int, max_span: int = MAX_SPAN_PAGES) -> list[int]:
+    start = int(candidate["printed_page"]) + offset
+    if start < 1 or start > total_pages:
+        return []
+    initial_end = min(total_pages, start + max_span - 1)
+    if next_candidate:
+        nxt = int(next_candidate["printed_page"]) + offset
+        if 1 <= nxt <= total_pages:
+            initial_end = min(initial_end, max(start, nxt))
+    return list(range(start, initial_end + 1))
+
+
+def extract_passage(client, *, candidate: dict, next_candidate: dict | None,
+                    offset: int, pages_by_no: dict[int, Path], total_pages: int,
+                    max_span: int = MAX_SPAN_PAGES, max_retries: int = 1
+                    ) -> tuple[dict | None, list[str], list[str]]:
+    prompt = _load_prompt("chinese_passage")
+    window = window_for(candidate, next_candidate, offset, total_pages, max_span)
+    if not window:
+        return None, [f"目标起始页不在课本图片范围内（printed_page={candidate.get('printed_page')}，offset={offset}）"], []
+    hard_end = min(total_pages, int(candidate["printed_page"]) + offset + max_span - 1)
+    title = str(candidate.get("title") or "")
+    author = str(candidate.get("author") or "")
+    next_title = str(next_candidate.get("title") or "") if next_candidate else ""
+    retries = 0
+    last_errors: list[str] = []
+    while True:
+        user = build_passage_user_prompt(title, author, next_title, window)
+        if last_errors:
+            user += "\n上次输出未通过校验，请修正以下问题后重新输出完整 JSON：\n- " + "\n- ".join(last_errors)
+        try:
+            resp = client.complete_with_images(
+                prompt, user,
+                [encode_image_data_url(pages_by_no[n]) for n in window],
+            )
+            data = parse_json_object(resp.content)
+        except Exception as exc:
+            last_errors = [f"调用或解析失败：{exc}"]
+            if retries < max_retries:
+                retries += 1
+                continue
+            return None, last_errors, []
+        if not data.get("found"):
+            return None, ["模型未在给定页中找到目标篇目"], []
+        if data.get("uncertain"):
+            note = str(data.get("notes") or "无说明")
+            return None, [f"模型标记不确定：{note}"], []
+        if data.get("complete") is not True:
+            if window[-1] < hard_end:
+                window.append(window[-1] + 1)
+                last_errors = []
+                continue
+            return None, ["正文未完整且已达最大页数"], []
+        errors = validate_passage_payload(data)
+        if not errors:
+            return data, [], []
+        last_errors = errors
+        if retries < max_retries:
+            retries += 1
+            continue
+        return None, errors, []
+
+
+def assemble_item(payload: dict, *, meta: dict, book_name: str, sort_order: int,
+                  candidate: dict) -> tuple[dict | None, list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    body = normalize_body(str(payload.get("body") or ""))
+    sents_raw = payload.get("sentences") or []
+    sentences = [
+        {"text": _squash(str(s.get("text") or "")),
+         "translation": str(s.get("translation") or "").strip()}
+        for s in sents_raw if isinstance(s, dict)
+    ]
+    if join_sentences([s["text"] for s in sentences]) != body:
+        return None, ["切句拼不回正文"], warnings
+    input_terms: list[InputKeyTerm] = []
+    for t in payload.get("key_terms") or []:
+        if isinstance(t, dict):
+            input_terms.append(InputKeyTerm(
+                term=str(t.get("term") or ""), gloss=str(t.get("gloss") or "")))
+    attr = attribute_terms([s["text"] for s in sentences], input_terms, src="textbook")
+    for dropped in attr.dropped_terms:
+        warnings.append(f"丢弃字词「{dropped}」：在正文里定位不到（挂不到句子）")
+    key_terms = attr.key_terms
+    full_translation = str(payload.get("full_translation") or "").strip()
+    check = check_passage(
+        body=body, sentences=[s["text"] for s in sentences],
+        translations=[s["translation"] for s in sentences],
+        key_terms=key_terms, full_translation=full_translation,
+    )
+    if not check.ok:
+        return None, check.errors, warnings + check.warnings
+    warnings.extend(check.warnings)
+    cand_author = str(candidate.get("author") or "").strip()
+    model_author = str(payload.get("author") or "").strip()
+    author = cand_author or model_author
+    if cand_author and model_author and cand_author != model_author:
+        warnings.append(f"作者分歧：目录作「{cand_author}」，模型作「{model_author}」，已采用目录")
+    item = {
+        "subject_id": "chinese",
+        "work_title": str(candidate["title"]),
+        "author": author,
+        "dynasty": str(payload.get("dynasty") or "").strip(),
+        "body": body,
+        "genre": payload["genre"],
+        "semester": meta["semester"],
+        "grade_band": meta["grade_band"],
+        "grade": meta["grade"],
+        "_sort_order": sort_order,
+        "source_ref": f"{book_name} {candidate.get('unit') or ''}".strip(),
+        "verified": 1,
+        "key_terms": key_terms,
+        "sentences": sentences,
+        "full_translation": full_translation,
+        "_form": payload["form"],
+        "_source_pages": payload.get("source_pages") or [],
+        "_needs_review": bool(candidate.get("uncertain") or payload.get("uncertain") or warnings),
+        "_review_reasons": list(warnings),
+        "_notes": str(payload.get("notes") or "").strip(),
+    }
+    return item, errors, warnings

@@ -111,3 +111,108 @@ def test_calibrate_offset_unreliable_requires_manual_offset():
     client = _FakeFlash([raw])
     with pytest.raises(ValueError, match="--offset"):
         ex.calibrate_offset(client, _page_items(list(range(1, 187))))
+
+
+def _good_payload(**over):
+    p = {
+        "found": True, "work_title": "岳阳楼记", "author": "范仲淹", "dynasty": "宋",
+        "genre": "prose", "form": "wen",
+        "body": "庆历四年春，滕子京谪守巴陵郡。越明年，政通人和。",
+        "sentences": [
+            {"text": "庆历四年春，滕子京谪守巴陵郡。", "translation": "庆历四年的春天，滕子京被贬到巴陵郡做太守。"},
+            {"text": "越明年，政通人和。", "translation": "到了第二年，政事顺利，百姓和乐。"},
+        ],
+        "key_terms": [{"term": "谪守", "gloss": "因罪贬谪流放，出任外官。"}],
+        "full_translation": "庆历四年的春天，滕子京被贬到巴陵郡做太守。到了第二年，政事顺利，百姓和乐。",
+        "source_pages": [57], "complete": True, "uncertain": False, "notes": "",
+    }
+    p.update(over)
+    return p
+
+
+def test_validate_passage_payload_accepts_complete_payload():
+    assert ex.validate_passage_payload(_good_payload()) == []
+
+
+def test_validate_passage_payload_detects_sentence_join_mismatch():
+    bad = _good_payload(sentences=[{"text": "庆历四年春，滕子京谪守巴陵郡！", "translation": "x"}])
+    assert any("拼接" in e for e in ex.validate_passage_payload(bad))
+
+
+def test_validate_passage_payload_rejects_bad_genre_and_missing_translation():
+    bad = _good_payload(genre="shi")
+    bad["sentences"][0]["translation"] = ""
+    errs = ex.validate_passage_payload(bad)
+    assert any("genre" in e for e in errs) and any("translation" in e or "译文" in e for e in errs)
+
+
+def test_window_for_respects_next_candidate_and_max_span():
+    c = {"printed_page": 50}
+    nxt = {"printed_page": 53}
+    assert ex.window_for(c, nxt, 7, 170) == [57, 58, 59, 60]
+    assert ex.window_for(c, None, 7, 170, max_span=3) == [57, 58, 59]
+    assert ex.window_for(c, None, 7, 58) == [57, 58]
+
+
+def test_extract_passage_retries_with_validation_error_then_succeeds():
+    first = _good_payload(sentences=[
+        {"text": "庆历四年春，滕子京谪守巴陵郡！", "translation": "x"}])
+    client = _FakeFlash([
+        json.dumps(first, ensure_ascii=False),
+        json.dumps(_good_payload(), ensure_ascii=False),
+    ])
+    payload, errs, warns = ex.extract_passage(
+        client, candidate={"title": "岳阳楼记", "author": "范仲淹", "printed_page": 50},
+        next_candidate=None, offset=7, pages_by_no={57: Path("/tmp/57.jpg")},
+        total_pages=170, max_span=1,
+    )
+    assert payload is not None and not errs
+    assert len(client.calls) == 2
+    assert "未通过校验" in client.calls[1][1]
+
+
+def test_extract_passage_extends_window_when_incomplete():
+    incomplete = _good_payload(complete=False)
+    client = _FakeFlash([
+        json.dumps(incomplete, ensure_ascii=False),
+        json.dumps(_good_payload(), ensure_ascii=False),
+    ])
+    payload, errs, _ = ex.extract_passage(
+        client, candidate={"title": "岳阳楼记", "author": "范仲淹", "printed_page": 50},
+        next_candidate={"title": "醉翁亭记", "printed_page": 53}, offset=7,
+        pages_by_no={n: Path(f"/tmp/{n}.jpg") for n in (57, 58, 59, 60, 61)},
+        total_pages=170, max_span=6,
+    )
+    assert payload is not None and not errs
+    assert len(client.calls) == 2
+    assert len(client.calls[0][2]) == 4   # 首次按下一篇边界发 57-60
+    assert len(client.calls[1][2]) == 5   # complete=false 后扩到 61
+
+
+def test_extract_passage_fails_closed_when_uncertain():
+    client = _FakeFlash([json.dumps(_good_payload(uncertain=True, notes="字迹模糊"), ensure_ascii=False)])
+    payload, errs, _ = ex.extract_passage(
+        client, candidate={"title": "岳阳楼记", "printed_page": 50},
+        next_candidate=None, offset=7, pages_by_no={57: Path("/tmp/57.jpg")},
+        total_pages=170, max_span=1,
+    )
+    assert payload is None and any("不确定" in e or "字迹模糊" in e for e in errs)
+
+
+def test_assemble_item_attributes_terms_and_builds_loader_shape():
+    item, errs, warns = ex.assemble_item(
+        _good_payload(),
+        meta={"grade": "九年级", "semester": "上册", "grade_band": "junior", "title": "统编版语文九年级上册"},
+        book_name="统编版语文九年级上册", sort_order=1,
+        candidate={"title": "岳阳楼记", "author": "范仲淹", "printed_page": 50,
+                   "unit": "第三单元", "uncertain": False},
+    )
+    assert not errs, errs
+    assert item["genre"] == "prose"
+    assert "memorize_required" not in item  # 默认值由 loader 负责，JSONL 不写
+    assert item["key_terms"] == [
+        {"term": "谪守", "gloss": "因罪贬谪流放，出任外官。", "src": "textbook", "sentenceIndex": 0}
+    ]
+    assert len(item["sentences"]) == 2 and item["full_translation"]
+    assert item["source_ref"] == "统编版语文九年级上册 第三单元"
+    assert item["semester"] == "上册" and item["grade"] == "九年级"

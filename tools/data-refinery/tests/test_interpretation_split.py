@@ -143,3 +143,9 @@ class TestPlainAndPinyin:
         ])
         # 归属层不去重（去重在解析层按 term 归一），两条都能挂上
         assert len(res.key_terms) == 2
+
+
+def test_attribute_terms_supports_src_override():
+    from interpretation_input import InputKeyTerm
+    got = attribute_terms(["谪守巴陵郡。"], [InputKeyTerm("谪守", "贬官")], src="textbook")
+    assert got.key_terms[0]["src"] == "textbook"
