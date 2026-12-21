@@ -6,6 +6,10 @@ import type { Stroke, DraftImage } from './draft-store';
 /** 圆心标记点半径（CSS px）：与圆规参考层的圆心锚点同尺寸，保持「画的圆心」和「预览的圆心」观感一致 */
 const CENTER_DOT_R = 3;
 
+/** 中心/中点标记点颜色：浅灰（对齐 --text-tertiary），刻意区别于墨色，
+ *  避免黑点在画布上过于抢眼，但仍能辨认出中点位置。快照为脱离 DOM 的画板，取不到主题 token，故用定值。 */
+const CENTER_DOT_COLOR = '#9C8D80';
+
 /** 快照墨色。白板重绘由调用方按主题设色；快照固定白底，故必须显式设回墨色 ——
  *  否则 fillStyle 仍是铺底用的 '#fff'，单点笔迹与圆心点会被「白底画白点」吞掉（stroke 不受影响）。 */
 const INK = '#000';
@@ -54,10 +58,13 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void 
   ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
   ctx.stroke();
   if (stroke.center) {
-    // 中心/中点标记：实心点（颜色取调用方设的 fillStyle，与笔迹同色）
+    // 中心/中点标记：浅灰实心点（与笔迹色解耦，避免黑点抢眼）；画完还原 fillStyle 不外溢
+    const prevFill = ctx.fillStyle;
+    ctx.fillStyle = CENTER_DOT_COLOR;
     ctx.beginPath();
     ctx.arc(stroke.center.x, stroke.center.y, CENTER_DOT_R, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = prevFill;
   }
 }
 

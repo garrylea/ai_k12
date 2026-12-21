@@ -113,6 +113,21 @@ describe('drawStrokes', () => {
     expect(rec.calls.filter((c) => c.op === 'arc').map((c) => c.args)).toEqual([[5, 5, 3, 0, Math.PI * 2]]);
   });
 
+  it('圆心/中点标记用浅灰填充，不与笔迹同色，且画完还原 fillStyle', () => {
+    const { ctx, rec } = makeCtx();
+    ctx.fillStyle = '#333'; // 调用方按主题设的墨色
+    drawStrokes(ctx, [{
+      points: [{ x: 0, y: 0, pressure: 1 }, { x: 10, y: 0, pressure: 1 }],
+      size: 2,
+      color: '#dc2626', // 彩色笔迹也不该把圆心点染红
+      center: { x: 5, y: 5, pressure: 0.5 },
+    }]);
+    // 唯一一次 fill 是圆心点，固定浅灰（不被彩色笔迹染红）
+    expect(rec.fillStylesAtFill).toEqual(['#9C8D80']);
+    // 浅灰画完后 drawStrokes 收尾把 fillStyle 还原到底色，不外溢
+    expect(ctx.fillStyle).toBe('#333');
+  });
+
   it('空笔画数组什么都不画', () => {
     const { ctx, rec } = makeCtx();
     drawStrokes(ctx, []);
@@ -237,7 +252,7 @@ describe('renderDraftSnapshot', () => {
     expect(rec.fillStylesAtFill).toEqual(['#000']);
   });
 
-  it('正圆的圆心点同样用墨色填充（不是白底残留）', async () => {
+  it('正圆的圆心点用浅灰填充（不是白底残留，也不抢眼）', async () => {
     await renderDraftSnapshot({
       strokes: [{
         points: [{ x: 0, y: 0, pressure: 1 }, { x: 10, y: 0, pressure: 1 }],
@@ -246,8 +261,8 @@ describe('renderDraftSnapshot', () => {
       }],
       images: [], width: 100, height: 100,
     });
-    // 唯一一次 fill 是圆心点（轮廓走 stroke）
-    expect(rec.fillStylesAtFill).toEqual(['#000']);
+    // 唯一一次 fill 是圆心点（轮廓走 stroke），固定浅灰
+    expect(rec.fillStylesAtFill).toEqual(['#9C8D80']);
   });
 
   it('画板尺寸为 0 时返回 null（不产出 1×1 白图）', async () => {

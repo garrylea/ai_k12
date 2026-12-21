@@ -58,6 +58,22 @@ def test_preflight_raises_when_model_misses_red():
     client = _FakeClient(content='{"color":"白色"}')
     with pytest.raises(RuntimeError, match="多模态|预检|红色"):
         mod.preflight_flash(client)
+    assert len(client.calls) == 3  # 连续多次误判才拒绝，避免单次抖动误拦导入
+
+
+def test_preflight_retries_transient_miss():
+    class _FlakyClient(_FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.contents = ['{"color":"白色"}', '{"color":"红色"}']
+
+        def complete_with_images(self, system, user, urls):
+            self.calls.append((system, user, urls))
+            return SimpleNamespace(content=self.contents.pop(0))
+
+    client = _FlakyClient()
+    mod.preflight_flash(client)  # 第一次误判、第二次识别成功 -> 不抛
+    assert len(client.calls) == 2
 
 
 def test_preflight_wraps_exception():

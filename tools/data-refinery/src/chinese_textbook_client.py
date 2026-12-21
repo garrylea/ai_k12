@@ -38,19 +38,27 @@ def _red_png_data_url() -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def preflight_flash(client) -> None:
-    """启动预检：用红色小图确认 deepseek-flash 能真正看到图片。"""
-    try:
-        resp = client.complete_with_images(
-            "你是图片识别助手。",
-            '这张图是什么颜色？只输出 JSON：{"color":"..."}',
-            [_red_png_data_url()],
-        )
-    except Exception as exc:
-        raise RuntimeError(f"deepseek-flash 预检失败：{exc}") from exc
-    text = (resp.content or "").lower()
-    if not any(k in text for k in ("红", "red", "255")):
-        raise RuntimeError(f"deepseek-flash 多模态预检失败：模型没识别出红色（{resp.content!r}）")
+def preflight_flash(client, attempts: int = 3) -> None:
+    """启动预检：用红色小图确认 deepseek-flash 能真正看到图片。
+
+    小尺寸纯色图偶发被误判（线上出现过一次返回「白色」），单次判定会误拦整本
+    导入，故允许重试几次；连续多次都识别不出才拒绝。
+    """
+    last = ""
+    for _ in range(attempts):
+        try:
+            resp = client.complete_with_images(
+                "你是图片识别助手。",
+                '这张图是什么颜色？只输出 JSON：{"color":"..."}',
+                [_red_png_data_url()],
+            )
+        except Exception as exc:
+            raise RuntimeError(f"deepseek-flash 预检失败：{exc}") from exc
+        last = (resp.content or "").lower()
+        if any(k in last for k in ("红", "red", "255")):
+            return
+    raise RuntimeError(
+        f"deepseek-flash 多模态预检失败：连续 {attempts} 次没识别出红色（最后：{last!r}）")
 
 
 def parse_json_object(raw: str) -> dict:

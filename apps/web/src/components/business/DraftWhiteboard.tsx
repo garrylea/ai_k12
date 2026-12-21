@@ -677,10 +677,12 @@ function drawCompassOverlay(
   ctx.lineTo(h.x, h.y);
   ctx.stroke();
   ctx.setLineDash([]);
-  // 圆心与半径手柄锚点（ink 色实心点）；圆心点尺寸与提交后笔迹上的圆心标记一致
+  // 圆心锚点用浅灰（与提交后笔迹上的圆心标记同色同尺寸，预览与落地一致）；半径手柄保持 ink 色
+  ctx.fillStyle = guide;
   ctx.beginPath();
   ctx.arc(c.cx, c.cy, CENTER_DOT_R, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = ink;
   ctx.beginPath();
   ctx.arc(h.x, h.y, 4.5, 0, Math.PI * 2);
   ctx.fill();
