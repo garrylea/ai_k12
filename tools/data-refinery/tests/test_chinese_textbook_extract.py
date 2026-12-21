@@ -84,7 +84,8 @@ def test_validate_toc_payload_ignores_malformed_non_ancient_entries():
 
 def test_offset_mode():
     assert ex.offset_mode([(20, 13), (70, 63), (120, 113)]) == 7
-    assert ex.offset_mode([(20, 13), (70, 60)]) is None
+    assert ex.offset_mode([(20, 13)]) == 7          # 一个可读样本即可
+    assert ex.offset_mode([(20, 13), (70, 60)]) is None  # 多个样本冲突时仍拒绝
 
 
 def test_select_offset_sample_pages_distinct_and_inside():
@@ -102,10 +103,21 @@ def test_calibrate_offset_reads_footer_page_numbers():
     assert ex.calibrate_offset(client, pages) == 7
 
 
-def test_calibrate_offset_unreliable_requires_manual_offset():
+def test_calibrate_offset_single_readable_page_is_enough():
     raw = json.dumps({"pages": [
         {"image_page": 47, "printed_page": 40, "readable": True},
         {"image_page": 94, "printed_page": None, "readable": False},
+        {"image_page": 140, "printed_page": None, "readable": False},
+    ]})
+    client = _FakeFlash([raw])
+    pages = _page_items(list(range(1, 187)))
+    assert ex.calibrate_offset(client, pages) == 7
+
+
+def test_calibrate_offset_unreliable_requires_manual_offset():
+    raw = json.dumps({"pages": [
+        {"image_page": 47, "printed_page": 40, "readable": True},
+        {"image_page": 94, "printed_page": 90, "readable": True},
         {"image_page": 140, "printed_page": None, "readable": False},
     ]})
     client = _FakeFlash([raw])

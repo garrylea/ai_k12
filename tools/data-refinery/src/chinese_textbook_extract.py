@@ -102,8 +102,9 @@ def extract_toc(client, page_items: list[tuple[int, Path]], *,
 
 # ---------- 印刷页码偏移 ----------
 
-def offset_mode(pairs: list[tuple[int, int]], min_samples: int = 3,
+def offset_mode(pairs: list[tuple[int, int]], min_samples: int = 1,
                 min_share: float = 0.5) -> int | None:
+    """取页码偏移；只要有一个可读样本就能定偏移，多个样本仍要求过半一致。"""
     if len(pairs) < min_samples:
         return None
     counts: dict[int, int] = {}
@@ -111,7 +112,9 @@ def offset_mode(pairs: list[tuple[int, int]], min_samples: int = 3,
         diff = img - printed
         counts[diff] = counts.get(diff, 0) + 1
     offset, n = max(counts.items(), key=lambda kv: kv[1])
-    return offset if n / len(pairs) >= min_share else None
+    if len(pairs) == 1:
+        return offset
+    return offset if n / len(pairs) > min_share else None
 
 
 def select_offset_sample_pages(page_nos: list[int]) -> list[int]:
