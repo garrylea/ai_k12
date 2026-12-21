@@ -24,6 +24,9 @@ import { parseJudgeConsent } from '../../common/utils/judge-consent.util.js';
 import { ExplanationStreamService, ExplanationStreamError, isAbortError } from './explanation-stream.service.js';
 import type { PreparedExplanationStream } from './explanation-stream.service.js';
 
+/** 初中三个年级是当前内容管线的口径；不在白名单的值一律 400（与含义专项同口径）。 */
+const CHINESE_GRADES = new Set(['七年级', '八年级', '九年级']);
+
 @Controller('api/training')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('student')
@@ -667,15 +670,24 @@ export class TrainingController {
     return this.trainingService.listDictationPassages();
   }
 
-  /** 语文默写开练：count 限 1-20；semester 限 上册|下册|null；
-   *  passageIds 非空时按指定篇目出题（忽略 semester）。 */
+  /** 语文默写开练：count 限 1-20；grade 限 七年级|八年级|九年级|null；
+   *  semester 限 上册|下册|null；passageIds 非空时按指定篇目出题（忽略 grade/semester）。 */
   @Post('dictation/start')
   async startDictation(
-    @Body() dto: { semester: string | null; passageIds: number[] | null; count: number },
+    @Body() dto: {
+      grade?: string | null;
+      semester: string | null;
+      passageIds: number[] | null;
+      count: number;
+    },
   ) {
     const { count } = dto;
     if (!Number.isInteger(count) || count < 1 || count > 20) {
       throw new BadRequestException('count 仅允许 1-20 的整数');
+    }
+    const grade = dto.grade ?? null;
+    if (grade !== null && !CHINESE_GRADES.has(grade)) {
+      throw new BadRequestException('grade 仅允许 七年级 | 八年级 | 九年级 | null');
     }
     const semester = dto.semester ?? null;
     if (semester !== null && semester !== '上册' && semester !== '下册') {
@@ -686,7 +698,7 @@ export class TrainingController {
         (!Array.isArray(passageIds) || passageIds.some((id) => !Number.isInteger(id) || id < 1))) {
       throw new BadRequestException('passageIds 须为正整数数组或 null');
     }
-    return this.trainingService.startDictation({ semester, passageIds, count });
+    return this.trainingService.startDictation({ grade, semester, passageIds, count });
   }
 
   /** 语文默写判题：三字段作答；**纯程序判对错、不等 LLM**（~25ms），
@@ -751,14 +763,24 @@ export class TrainingController {
   }
 
   /** 解释专项开练：count 限 1-3（每篇逐句判，3 篇已是长会话）；
-   *  semester 限 上册|下册|null；passageIds 非空时按指定篇目出题（忽略 semester）。 */
+   *  grade 限 七年级|八年级|九年级|null，semester 限 上册|下册|null；
+   *  passageIds 非空时按指定篇目出题（忽略 grade/semester）。 */
   @Post('interpretation/start')
   async startInterpretation(
-    @Body() dto: { semester: string | null; passageIds: number[] | null; count: number },
+    @Body() dto: {
+      grade?: string | null;
+      semester: string | null;
+      passageIds: number[] | null;
+      count: number;
+    },
   ) {
     const { count } = dto;
     if (!Number.isInteger(count) || count < 1 || count > 3) {
       throw new BadRequestException('count 仅允许 1-3 的整数');
+    }
+    const grade = dto.grade ?? null;
+    if (grade !== null && !CHINESE_GRADES.has(grade)) {
+      throw new BadRequestException('grade 仅允许 七年级 | 八年级 | 九年级 | null');
     }
     const semester = dto.semester ?? null;
     if (semester !== null && semester !== '上册' && semester !== '下册') {
@@ -769,7 +791,7 @@ export class TrainingController {
         (!Array.isArray(passageIds) || passageIds.some((id) => !Number.isInteger(id) || id < 1))) {
       throw new BadRequestException('passageIds 须为正整数数组或 null');
     }
-    return this.trainingService.startInterpretation({ semester, passageIds, count });
+    return this.trainingService.startInterpretation({ grade, semester, passageIds, count });
   }
 
   /** 解释专项判题：**逐句**判（该句的字词 + 整句翻译），**不写任何学生状态**。

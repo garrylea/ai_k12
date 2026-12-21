@@ -69,11 +69,11 @@ describe('renderBodyDiff', () => {
 });
 
 describe('TrainingService.listDictationPassages', () => {
-  it('只返回篇名 + 册次，不泄露作者/朝代/正文', async () => {
+  it('只返回篇名 + 年级 + 册次，不泄露作者/朝代/正文', async () => {
     const { service } = makeService();
     const res = await service.listDictationPassages();
     expect(res.passages).toEqual([
-      { passageId: 1, workTitle: '静夜思', semester: '上册' },
+      { passageId: 1, workTitle: '静夜思', grade: '九年级', semester: '上册' },
     ]);
     expect(JSON.stringify(res)).not.toContain('床前明月光');
     expect(JSON.stringify(res)).not.toContain('李白');
@@ -83,8 +83,8 @@ describe('TrainingService.listDictationPassages', () => {
 describe('TrainingService.startDictation', () => {
   it('未指定篇目 → 随机抽，题项不含答案字段；题面由篇名生成', async () => {
     const { service, dictationRepo } = makeService();
-    const res = await service.startDictation({ semester: '上册', passageIds: null, count: 5 });
-    expect(dictationRepo.findRandomVerified).toHaveBeenCalledWith('上册', 5);
+    const res = await service.startDictation({ grade: null, semester: '上册', passageIds: null, count: 5 });
+    expect(dictationRepo.findRandomVerified).toHaveBeenCalledWith('上册', null, 5);
     expect(res.questions).toEqual([
       { passageId: 1, prompt: '请默写《静夜思》', workTitle: '静夜思', semester: '上册' },
     ]);
@@ -94,9 +94,16 @@ describe('TrainingService.startDictation', () => {
 
   it('指定篇目 → 走 findVerifiedByIds，并按 count 截断', async () => {
     const { service, dictationRepo } = makeService();
-    const res = await service.startDictation({ semester: null, passageIds: [1, 2], count: 1 });
+    const res = await service.startDictation({ grade: '九年级', semester: '上册', passageIds: [1, 2], count: 1 });
     expect(dictationRepo.findVerifiedByIds).toHaveBeenCalledWith([1, 2]);
+    expect(dictationRepo.findRandomVerified).not.toHaveBeenCalled();
     expect(res.questions).toHaveLength(1);
+  });
+
+  it('只给年级不给册次 → 随机抽时 grade/semester 原样透传', async () => {
+    const { service, dictationRepo } = makeService();
+    await service.startDictation({ grade: '九年级', semester: null, passageIds: null, count: 5 });
+    expect(dictationRepo.findRandomVerified).toHaveBeenCalledWith(null, '九年级', 5);
   });
 });
 

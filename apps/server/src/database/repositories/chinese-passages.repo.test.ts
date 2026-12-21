@@ -37,7 +37,7 @@ describe('ChinesePassagesRepository', () => {
   it('findRandomVerified：带册次过滤与 LIMIT，且抽题池守卫齐全', async () => {
     const pool = mockPool([]);
     const repo = new ChinesePassagesRepository(pool as any);
-    await repo.findRandomVerified('上册', 5);
+    await repo.findRandomVerified('上册', null, 5);
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).not.toContain('questions');
     expect(sql).not.toContain('student_hidden_questions');
@@ -53,7 +53,7 @@ describe('ChinesePassagesRepository', () => {
   it('findRandomVerified：semester=null 时不含册次过滤，参数只有 count', async () => {
     const pool = mockPool([]);
     const repo = new ChinesePassagesRepository(pool as any);
-    await repo.findRandomVerified(null, 5);
+    await repo.findRandomVerified(null, null, 5);
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).not.toContain('dp.semester = ?');
     expect(params).toEqual([5]);
@@ -64,7 +64,7 @@ describe('ChinesePassagesRepository', () => {
     // 不过滤册次时同一篇会被抽到两次，故必须按 work_title 去重。
     const pool = mockPool([]);
     const repo = new ChinesePassagesRepository(pool as any);
-    await repo.findRandomVerified(null, 5);
+    await repo.findRandomVerified(null, null, 5);
     const [sql] = pool.query.mock.calls[0];
     expect(sql).toContain('MIN(dp2.id)');
     expect(sql).toContain('dp2.work_title = dp.work_title');
@@ -79,9 +79,32 @@ describe('ChinesePassagesRepository', () => {
     // （上册行 id 更小 → 下册行 != 它）。单册内不会同名重复，无需去重。
     const pool = mockPool([]);
     const repo = new ChinesePassagesRepository(pool as any);
-    await repo.findRandomVerified('下册', 5);
+    await repo.findRandomVerified('下册', null, 5);
     const [sql] = pool.query.mock.calls[0];
     expect(sql).not.toContain('MIN(dp2.id)');
+  });
+
+  it('findRandomVerified：只指定年级时仍按篇名去重，且子查询同步限该年级', async () => {
+    const pool = mockPool([]);
+    const repo = new ChinesePassagesRepository(pool as any);
+    await repo.findRandomVerified(null, '九年级', 2);
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('dp.grade = ?');
+    expect(sql).toContain('dp2.grade = ?');
+    expect(sql).toContain('MIN(dp2.id)');
+    // 外层 1 个 grade + 子查询 1 个 grade + LIMIT
+    expect(params).toEqual(['九年级', '九年级', 2]);
+  });
+
+  it('findRandomVerified：年级 + 册次同时过滤，不走去重子查询', async () => {
+    const pool = mockPool([]);
+    const repo = new ChinesePassagesRepository(pool as any);
+    await repo.findRandomVerified('下册', '九年级', 1);
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).not.toContain('MIN(dp2.id)');
+    expect(sql).toContain('dp.grade = ?');
+    expect(sql).toContain('dp.semester = ?');
+    expect(params).toEqual(['九年级', '下册', 1]);
   });
 
   it('findVerifiedByIds：空数组直接返回空，不查库', async () => {
@@ -158,7 +181,7 @@ describe('ChinesePassagesRepository — 解释专项抽题池', () => {
   it('findRandomVerifiedForInterpretation：带册次过滤 + LIMIT + 解释门禁', async () => {
     const pool = mockPool([]);
     const repo = new ChinesePassagesRepository(pool as any);
-    await repo.findRandomVerifiedForInterpretation('上册', 3);
+    await repo.findRandomVerifiedForInterpretation('上册', null, 3);
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).toContain('dp.verified = 1');
     expect(sql).toContain('dp.is_active = 1');
@@ -173,7 +196,7 @@ describe('ChinesePassagesRepository — 解释专项抽题池', () => {
   it('findRandomVerifiedForInterpretation：semester=null 时按篇名去重，子查询同样守解释门禁', async () => {
     const pool = mockPool([]);
     const repo = new ChinesePassagesRepository(pool as any);
-    await repo.findRandomVerifiedForInterpretation(null, 3);
+    await repo.findRandomVerifiedForInterpretation(null, null, 3);
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).not.toContain('dp.semester = ?');
     expect(sql).toContain('MIN(dp2.id)');
@@ -186,9 +209,33 @@ describe('ChinesePassagesRepository — 解释专项抽题池', () => {
   it('findRandomVerifiedForInterpretation：指定册次时**不**加去重子查询', async () => {
     const pool = mockPool([]);
     const repo = new ChinesePassagesRepository(pool as any);
-    await repo.findRandomVerifiedForInterpretation('下册', 3);
+    await repo.findRandomVerifiedForInterpretation('下册', null, 3);
     const [sql] = pool.query.mock.calls[0];
     expect(sql).not.toContain('MIN(dp2.id)');
+  });
+
+  it('findRandomVerifiedForInterpretation：只指定年级时仍按篇名去重，且子查询同步限该年级', async () => {
+    const pool = mockPool([]);
+    const repo = new ChinesePassagesRepository(pool as any);
+    await repo.findRandomVerifiedForInterpretation(null, '八年级', 2);
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('dp.grade = ?');
+    expect(sql).toContain('dp2.grade = ?');
+    // 子查询仍守解释门禁（不含 memorize_required）
+    expect(sql).toContain('JSON_LENGTH(dp2.sentences) > 0');
+    expect(sql).not.toContain('memorize_required = 1');
+    expect(params).toEqual(['八年级', '八年级', 2]);
+  });
+
+  it('findRandomVerifiedForInterpretation：年级 + 册次同时过滤，不走去重子查询', async () => {
+    const pool = mockPool([]);
+    const repo = new ChinesePassagesRepository(pool as any);
+    await repo.findRandomVerifiedForInterpretation('上册', '八年级', 1);
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).not.toContain('MIN(dp2.id)');
+    expect(sql).toContain('dp.grade = ?');
+    expect(sql).toContain('dp.semester = ?');
+    expect(params).toEqual(['八年级', '上册', 1]);
   });
 
   it('findVerifiedByIdsForInterpretation：空数组直接返回空，不查库', async () => {

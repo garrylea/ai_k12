@@ -3,11 +3,13 @@ import type { PointsAwardReason } from '../../points/dto/points.dto.js';
 
 /**
  * 配置页篇目清单项。
- * 只出篇名 + 册次：作者/朝代/正文是学生要作答的三个字段，故意不下发（防答案泄露）。
+ * 只出篇名 + 年级 + 册次：作者/朝代/正文是学生要作答的三个字段，故意不下发（防答案泄露）。
  */
 export interface DictationPassageListItem {
   passageId: number;
   workTitle: string;
+  /** 七年级 / 八年级 / 九年级；NULL = 内容管线没给年级（前端只显示册次）。 */
+  grade: string | null;
   semester: string;
 }
 

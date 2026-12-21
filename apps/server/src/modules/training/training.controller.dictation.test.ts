@@ -40,6 +40,13 @@ describe('TrainingController dictation 端点', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('POST dictation/start：grade 非法 → 400', async () => {
+    const { controller } = makeController();
+    await expect(
+      controller.startDictation({ grade: '高一', semester: null, passageIds: null, count: 5 }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('POST dictation/start：passageIds 含非法值 → 400', async () => {
     const { controller } = makeController();
     await expect(
@@ -47,12 +54,20 @@ describe('TrainingController dictation 端点', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('POST dictation/start：合法入参 → 透传 semester/passageIds/count（不再传 studentId）', async () => {
+  it('POST dictation/start：合法入参 → 透传 grade/semester/passageIds/count（不再传 studentId）', async () => {
     // 独立化后「不再展示」join 已移除，studentId 不再参与抽题——传了就是死参数
+    const { controller, service } = makeController();
+    await controller.startDictation({ grade: '九年级', semester: '上册', passageIds: null, count: 5 });
+    expect(service.startDictation).toHaveBeenCalledWith({
+      grade: '九年级', semester: '上册', passageIds: null, count: 5,
+    });
+  });
+
+  it('POST dictation/start：省略 grade 时按 null 透传（向后兼容旧客户端）', async () => {
     const { controller, service } = makeController();
     await controller.startDictation({ semester: '上册', passageIds: null, count: 5 });
     expect(service.startDictation).toHaveBeenCalledWith({
-      semester: '上册', passageIds: null, count: 5,
+      grade: null, semester: '上册', passageIds: null, count: 5,
     });
   });
 
@@ -63,7 +78,7 @@ describe('TrainingController dictation 端点', () => {
     const { controller, service } = makeController();
     await controller.startDictation({ semester: null, passageIds: [3, 5], count: 5 });
     expect(service.startDictation).toHaveBeenCalledWith({
-      semester: null, passageIds: [3, 5], count: 5,
+      grade: null, semester: null, passageIds: [3, 5], count: 5,
     });
   });
 

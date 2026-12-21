@@ -99,10 +99,10 @@ function makeService(overrides: {
 }
 
 describe('TrainingService — 解释专项 listInterpretationPassages', () => {
-  it('只出 passageId/workTitle/semester，释义与译文一律不下发', async () => {
+  it('只出 passageId/workTitle/grade/semester，释义与译文一律不下发', async () => {
     const { service } = makeService();
     const res = await service.listInterpretationPassages();
-    expect(res.passages).toEqual([{ passageId: 12, workTitle: '岳阳楼记', semester: '上册' }]);
+    expect(res.passages).toEqual([{ passageId: 12, workTitle: '岳阳楼记', grade: '九年级', semester: '上册' }]);
     const json = JSON.stringify(res);
     expect(json).not.toContain('因罪贬谪流放');
     expect(json).not.toContain('庆历四年的春天');
@@ -111,18 +111,24 @@ describe('TrainingService — 解释专项 listInterpretationPassages', () => {
 });
 
 describe('TrainingService — 解释专项 startInterpretation', () => {
-  it('随机路径：调 findRandomVerifiedForInterpretation(semester, count)', async () => {
+  it('随机路径：调 findRandomVerifiedForInterpretation(semester, grade, count)', async () => {
     const { service, dictationRepo } = makeService();
-    await service.startInterpretation({ semester: '下册', passageIds: null, count: 3 });
-    expect(dictationRepo.findRandomVerifiedForInterpretation).toHaveBeenCalledWith('下册', 3);
+    await service.startInterpretation({ grade: null, semester: '下册', passageIds: null, count: 3 });
+    expect(dictationRepo.findRandomVerifiedForInterpretation).toHaveBeenCalledWith('下册', null, 3);
     expect(dictationRepo.findVerifiedByIdsForInterpretation).not.toHaveBeenCalled();
   });
 
-  it('指定篇目路径：调 findVerifiedByIdsForInterpretation，忽略 semester', async () => {
+  it('指定篇目路径：调 findVerifiedByIdsForInterpretation，忽略 grade/semester', async () => {
     const { service, dictationRepo } = makeService();
-    await service.startInterpretation({ semester: '上册', passageIds: [12, 13], count: 2 });
+    await service.startInterpretation({ grade: '九年级', semester: '上册', passageIds: [12, 13], count: 2 });
     expect(dictationRepo.findVerifiedByIdsForInterpretation).toHaveBeenCalledWith([12, 13]);
     expect(dictationRepo.findRandomVerifiedForInterpretation).not.toHaveBeenCalled();
+  });
+
+  it('只给年级不给册次 → 随机抽时 grade/semester 原样透传', async () => {
+    const { service, dictationRepo } = makeService();
+    await service.startInterpretation({ grade: '八年级', semester: null, passageIds: null, count: 1 });
+    expect(dictationRepo.findRandomVerifiedForInterpretation).toHaveBeenCalledWith(null, '八年级', 1);
   });
 
   it('字词按 sentenceIndex 挂到正确的句子，越界的字词不出现在任何句子上', async () => {
@@ -136,7 +142,7 @@ describe('TrainingService — 解释专项 startInterpretation', () => {
         ],
       }],
     });
-    const res = await service.startInterpretation({ semester: null, passageIds: null, count: 1 });
+    const res = await service.startInterpretation({ grade: null, semester: null, passageIds: null, count: 1 });
     expect(res.passages[0].sentences.map((s) => s.terms.map((t) => t.term)))
       .toEqual([['谪守'], ['越明年']]);
   });
@@ -150,7 +156,7 @@ describe('TrainingService — 解释专项 startInterpretation', () => {
         key_terms: [{ term: '滕子京谪（zhé）守巴陵郡', gloss: 'g', sentenceIndex: 0 }],
       }],
     });
-    const res = await service.startInterpretation({ semester: null, passageIds: null, count: 1 });
+    const res = await service.startInterpretation({ grade: null, semester: null, passageIds: null, count: 1 });
     expect(res.passages[0].sentences[0].terms).toEqual([
       { term: '滕子京谪（zhé）守巴陵郡', plain: '滕子京谪守巴陵郡' },
     ]);
@@ -162,7 +168,7 @@ describe('TrainingService — 解释专项 startInterpretation', () => {
 
   it('响应是白名单序列化：不含 gloss / translation / full_translation / author / dynasty', async () => {
     const { service } = makeService();
-    const res = await service.startInterpretation({ semester: null, passageIds: null, count: 1 });
+    const res = await service.startInterpretation({ grade: null, semester: null, passageIds: null, count: 1 });
     expect(res.passages[0].sentences[0].text).toBe('庆历四年春，滕子京谪守巴陵郡。');
     const json = JSON.stringify(res);
     expect(json).not.toContain('因罪贬谪流放');
@@ -180,7 +186,7 @@ describe('TrainingService — 解释专项 startInterpretation', () => {
         { ...PASSAGE, id: 4 },
       ],
     });
-    const res = await service.startInterpretation({ semester: null, passageIds: null, count: 5 });
+    const res = await service.startInterpretation({ grade: null, semester: null, passageIds: null, count: 5 });
     expect(res.passages.map((p) => p.passageId)).toEqual([4]);
   });
 
@@ -188,13 +194,13 @@ describe('TrainingService — 解释专项 startInterpretation', () => {
     const { service } = makeService({
       byIds: [{ ...PASSAGE, id: 1 }, { ...PASSAGE, id: 2 }, { ...PASSAGE, id: 3 }],
     });
-    const res = await service.startInterpretation({ semester: null, passageIds: [1, 2, 3], count: 2 });
+    const res = await service.startInterpretation({ grade: null, semester: null, passageIds: [1, 2, 3], count: 2 });
     expect(res.passages.map((p) => p.passageId)).toEqual([1, 2]);
   });
 
   it('sentenceIndex 用数组下标重新编号（不依赖存储值）', async () => {
     const { service } = makeService();
-    const res = await service.startInterpretation({ semester: null, passageIds: null, count: 1 });
+    const res = await service.startInterpretation({ grade: null, semester: null, passageIds: null, count: 1 });
     expect(res.passages[0].sentences.map((s) => s.index)).toEqual([0, 1]);
   });
 });

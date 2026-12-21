@@ -170,12 +170,20 @@ export class ChinesePassagesRepository {
     return rows;
   }
 
-  /** 随机抽篇（semester=null 即「全部册次」） */
-  async findRandomVerified(semester: string | null, count: number): Promise<ChinesePassageRow[]> {
+  /** 随机抽篇（semester=null 即「全部册次」，grade=null 即「全部年级」） */
+  async findRandomVerified(
+    semester: string | null,
+    grade: string | null,
+    count: number,
+  ): Promise<ChinesePassageRow[]> {
     const params: unknown[] = [];
     // 抽题池 = 已校验 且 必背：verified 只说内容对，memorize_required 才是教学上要背的。
     let sql = `SELECT ${SELECT_COLS} FROM chinese_passages dp
        WHERE dp.verified = 1 AND dp.memorize_required = 1 AND dp.is_active = 1`;
+    if (grade != null) {
+      sql += ' AND dp.grade = ?';
+      params.push(grade);
+    }
     if (semester != null) {
       sql += ' AND dp.semester = ?';
       params.push(semester);
@@ -186,11 +194,14 @@ export class ChinesePassagesRepository {
       // 重导数据可能再产生重复，靠它兜底。
       // ⚠️ 只在无册次过滤时加：子查询跨册取 MIN(id)，若外层已按册过滤会把该册的行
       // 整体排除掉（上册行 id 更小 → 下册行不等于它）。
+      // 子查询必须带同一个 grade 条件，否则指定年级时会选中另一年级的同名行。
       sql += ` AND dp.id = (
         SELECT MIN(dp2.id) FROM chinese_passages dp2
           WHERE dp2.work_title = dp.work_title
             AND dp2.verified = 1 AND dp2.memorize_required = 1 AND dp2.is_active = 1
+            ${grade != null ? 'AND dp2.grade = ?' : ''}
       )`;
+      if (grade != null) params.push(grade);
     }
     sql += ' ORDER BY RAND() LIMIT ?';
     params.push(count);
@@ -228,14 +239,19 @@ export class ChinesePassagesRepository {
     return rows;
   }
 
-  /** 解释专项随机抽篇（semester=null 即「全部册次」） */
+  /** 解释专项随机抽篇（semester=null 即「全部册次」，grade=null 即「全部年级」） */
   async findRandomVerifiedForInterpretation(
     semester: string | null,
+    grade: string | null,
     count: number,
   ): Promise<ChinesePassageRow[]> {
     const params: unknown[] = [];
     let sql = `SELECT ${SELECT_COLS} FROM chinese_passages dp
        WHERE ${INTERPRETATION_GATE}`;
+    if (grade != null) {
+      sql += ' AND dp.grade = ?';
+      params.push(grade);
+    }
     if (semester != null) {
       sql += ' AND dp.semester = ?';
       params.push(semester);
@@ -243,12 +259,15 @@ export class ChinesePassagesRepository {
       // 「全部册次」按**篇名**去重（同 findRandomVerified）：九上/九下有 9 篇重复收录
       // （同一篇两册各印一次，业务键含 semester 故各存一行），不过滤册次时同一篇会被抽到两次。
       // ⚠️ 只在无册次过滤时加：子查询跨册取 MIN(id)，外层若已按册过滤会把该册的行整体排除掉。
+      // 子查询必须带同一个 grade 条件，否则指定年级时会选中另一年级的同名行。
       sql += ` AND dp.id = (
         SELECT MIN(dp2.id) FROM chinese_passages dp2
           WHERE dp2.work_title = dp.work_title
             AND dp2.verified = 1 AND dp2.is_active = 1
             AND JSON_LENGTH(dp2.sentences) > 0
+            ${grade != null ? 'AND dp2.grade = ?' : ''}
       )`;
+      if (grade != null) params.push(grade);
     }
     sql += ' ORDER BY RAND() LIMIT ?';
     params.push(count);

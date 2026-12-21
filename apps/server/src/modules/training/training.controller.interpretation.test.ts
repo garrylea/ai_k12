@@ -36,7 +36,24 @@ describe('TrainingController interpretation 端点', () => {
   it('POST interpretation/start：count 1-3 合法', async () => {
     const { controller, service } = makeController();
     await controller.startInterpretation({ semester: null, passageIds: null, count: 3 });
-    expect(service.startInterpretation).toHaveBeenCalledWith({ semester: null, passageIds: null, count: 3 });
+    expect(service.startInterpretation).toHaveBeenCalledWith({
+      grade: null, semester: null, passageIds: null, count: 3,
+    });
+  });
+
+  it('POST interpretation/start：grade 非法 → 400', async () => {
+    const { controller } = makeController();
+    await expect(
+      controller.startInterpretation({ grade: '高一', semester: null, passageIds: null, count: 1 }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('POST interpretation/start：grade 合法 → 透传', async () => {
+    const { controller, service } = makeController();
+    await controller.startInterpretation({ grade: '八年级', semester: '上册', passageIds: null, count: 1 });
+    expect(service.startInterpretation).toHaveBeenCalledWith({
+      grade: '八年级', semester: '上册', passageIds: null, count: 1,
+    });
   });
 
   it('POST interpretation/start：semester 非法 → 400', async () => {
@@ -63,7 +80,7 @@ describe('TrainingController interpretation 端点', () => {
     const { controller, service } = makeController();
     await controller.startInterpretation({ semester: null, passageIds: [3, 5], count: 2 });
     expect(service.startInterpretation).toHaveBeenCalledWith({
-      semester: null, passageIds: [3, 5], count: 2,
+      grade: null, semester: null, passageIds: [3, 5], count: 2,
     });
   });
 

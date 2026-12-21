@@ -3,6 +3,17 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-21 新增（语文默写/解释补年级维度，与古诗含义口径统一）
+
+**背景**：三模块共用 `chinese_passages` 表且表内已有 `grade` 列并有数据，但只有「古诗含义」抽题按年级筛选；默写/解释只按上/下册。
+
+**改动**：
+- 抽题 repo `chinese-passages.repo.ts`：`findRandomVerified` / `findRandomVerifiedForInterpretation` 加 `grade` 参数与 `AND dp.grade = ?`；「全部册次」去重子查询同步带 `grade`（防跨年级同名行误取），各自保留原门禁（默写 memorize_required / 解释内容就绪）。
+- service / DTO / controller：两个 list 清单加 `grade` 字段；两个 start 入参加 `grade`（白名单 七年级|八年级|九年级|null，省略按 null）；passageIds 指定篇目路径忽略 grade/semester。
+- 前端 `DictationConfigPage` / `InterpretationConfigPage`：范围按钮由「全部/上册/下册」改为照含义模块的「年级+册次」动态组合（全部/七上/七下/八上/八下/九上/九下），默认「全部」；清单每行显示年级册次标签。
+- 测试：repo/service/controller 断言加 grade 并新增非法 grade 400 用例；前端新建两个配置页渲染测试。
+- 文档：API 设计文档 §5.20/§5.21 与端点表、openapi.yaml 的 Passage/StartRequest schema 与端点描述同步。
+
 ## 2026-12-21 新增（语文古诗文课本图片直读 deepseek-flash：import_cli --chinese-passages）
 
 **背景**：旧语文古诗文默写走 MinerU 转 MD + 版面规则切正文（`dictation_cli.py` 旁路），新增课本要先爬虫/convert/toc_parse/人工候选清单，低年级版面易失配。新链路改为 deepseek-flash 直读课本扫描图片，一次提取正文+字词+逐句译文/整篇译文。

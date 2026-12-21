@@ -13,10 +13,12 @@ import type { PointsAwardReason } from '../../points/dto/points.dto.js';
 /** 判定方式。`undetermined` 的 `correct` 为 `null`（模型没判出来，前端显示「未判定」）。 */
 export type InterpretationMethod = 'exact' | 'ai' | 'unanswered' | 'undetermined';
 
-/** 配置页篇目清单项（供「指定篇目」勾选）。只有名字，没有内容。 */
+/** 配置页篇目清单项（供「指定篇目」勾选）。只有名字与年级/册次，没有内容。 */
 export interface InterpretationPassageListItem {
   passageId: number;
   workTitle: string;
+  /** 七年级 / 八年级 / 九年级；NULL = 内容管线没给年级（前端只显示册次）。 */
+  grade: string | null;
   semester: string;
 }
 

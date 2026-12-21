@@ -7388,14 +7388,16 @@ paths:
   /training/dictation/start:
     post:
       tags: [Training]
-      summary: 语文默写开练（按册次随机抽题或按指定篇目出题）
+      summary: 语文默写开练（按年级+册次随机抽题或按指定篇目出题）
       description: >-
         语文默写开练（student JWT）。count 限 1-20 整数（越界/非整数 400）；
+        grade 限 七年级|八年级|九年级|null（null=全部年级，省略按 null，非法 400）；
         semester 限 上册|下册|null（null=全部册次，非法 400）；passageIds 为正整数
-        数组或 null——非空时按指定篇目出题（忽略 semester，仅保留抽题池内篇目），
-        否则按册次随机抽题。两条路径都**只从抽题池取题**：verified=1 且
+        数组或 null——非空时按指定篇目出题（忽略 grade/semester，仅保留抽题池内篇目），
+        否则按年级+册次随机抽题。两条路径都**只从抽题池取题**：verified=1 且
         memorize_required=1 且 is_active=1（三道闸门）；「全部册次」随机抽时按
-        篇名去重（九上/九下有 9 篇重复收录，跨册取 MIN(id)）。题面由篇名服务端
+        篇名去重（九上/九下有 9 篇重复收录，跨册取 MIN(id)），只给年级时去重子查询
+        同步限该年级（防跨年级同名行误取）。题面由篇名服务端
         生成（请默写《X》，不落库）。题项白名单序列化：只出
         passageId/prompt/workTitle/semester，author/dynasty/正文一律剥离
         （防答案泄露，与 targeted/start 同规矩）。题池为空返回 { questions: [] }。
@@ -7530,13 +7532,14 @@ paths:
   /training/interpretation/start:
     post:
       tags: [Training]
-      summary: 语文解释开练（按册次随机抽或按指定篇目出题）
+      summary: 语文解释开练（按年级+册次随机抽或按指定篇目出题）
       description: >-
         语文解释专项开练（student JWT）。count 限 **1-3** 整数（每篇逐句判，
-        3 篇已是长会话；越界/非整数 400）；semester 限 上册|下册|null（非法 400）；
-        passageIds 为正整数数组或 null——非空时按指定篇目出题（忽略 semester，
-        仅保留抽题池内篇目），否则按册次随机抽题；「全部册次」随机抽时按篇名去重
-        （九上/九下有 9 篇重复收录，跨册取 MIN(id)）。
+        3 篇已是长会话；越界/非整数 400）；grade 限 七年级|八年级|九年级|null
+        （null=全部年级，省略按 null，非法 400）；semester 限 上册|下册|null（非法 400）；
+        passageIds 为正整数数组或 null——非空时按指定篇目出题（忽略 grade/semester，
+        仅保留抽题池内篇目），否则按年级+册次随机抽题；「全部册次」随机抽时按篇名去重
+        （九上/九下有 9 篇重复收录，跨册取 MIN(id)），只给年级时去重子查询同步限该年级。
         **一次下发整篇所有句子**——前端才能把整篇铺出来、让学生看见上下文
         （三行对译不换页）。白名单序列化：只出
         passageId/workTitle/semester/sentences[].{index,text,terms}，
@@ -14376,7 +14379,7 @@ components:
     DictationPassage:
       type: object
       description: >-
-        默写篇目元数据（配置页选篇用）。只含篇名与册次；作者/朝代/正文是学生要
+        默写篇目元数据（配置页选篇用）。只含篇名、年级与册次；作者/朝代/正文是学生要
         作答的三个判题字段，故意不下发。
       properties:
         passageId:
@@ -14385,15 +14388,25 @@ components:
         workTitle:
           type: string
           description: 篇名（如「静夜思」）
+        grade:
+          type: string
+          nullable: true
+          enum: ['七年级', '八年级', '九年级', null]
+          description: 内容管线没给年级时为 null，前端只显示册次
         semester:
           type: string
           description: 册次（上册/下册）
-      required: [passageId, workTitle, semester]
+      required: [passageId, workTitle, grade, semester]
 
     DictationStartRequest:
       type: object
       required: [semester, passageIds, count]
       properties:
+        grade:
+          type: string
+          nullable: true
+          enum: ['七年级', '八年级', '九年级', null]
+          description: 年级范围；null=全部年级（省略按 null，白名单外取值 400）
         semester:
           type: string
           nullable: true
@@ -14405,7 +14418,7 @@ components:
           items:
             type: integer
             minimum: 1
-          description: 指定篇目 id 列表；非空时按指定篇目出题并忽略 semester；null=按册次随机抽题
+          description: 指定篇目 id 列表；非空时按指定篇目出题并忽略 grade/semester；null=按年级+册次随机抽题
         count:
           type: integer
           minimum: 1
@@ -14570,12 +14583,22 @@ components:
       properties:
         passageId: { type: integer, format: int64 }
         workTitle: { type: string }
+        grade:
+          type: string
+          nullable: true
+          enum: ['七年级', '八年级', '九年级', null]
+          description: 内容管线没给年级时为 null，前端只显示册次
         semester: { type: string, enum: ['上册', '下册'] }
-      required: [passageId, workTitle, semester]
+      required: [passageId, workTitle, grade, semester]
 
     InterpretationStartRequest:
       type: object
       properties:
+        grade:
+          type: string
+          nullable: true
+          enum: ['七年级', '八年级', '九年级', null]
+          description: null=全部年级（省略按 null，白名单外取值 400）
         semester:
           type: string
           nullable: true
@@ -14585,7 +14608,7 @@ components:
           type: array
           nullable: true
           items: { type: integer, format: int64 }
-          description: 非空时按指定篇目出题（忽略 semester）
+          description: 非空时按指定篇目出题（忽略 grade 与 semester）
         count:
           type: integer
           minimum: 1

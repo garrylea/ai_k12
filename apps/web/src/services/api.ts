@@ -2210,6 +2210,8 @@ export function selfAssessVariation(payload: {
 export interface DictationPassageItem {
   passageId: number;
   workTitle: string;
+  /** 七/八/九年级；null = 内容缺年级，只按册次展示。 */
+  grade: string | null;
   semester: string;
 }
 
@@ -2251,6 +2253,7 @@ export function fetchDictationPassages(): Promise<{ passages: DictationPassageIt
 }
 
 export function startDictation(payload: {
+  grade?: string | null;
   semester: string | null;
   passageIds: number[] | null;
   count: number;
@@ -2316,6 +2319,8 @@ export function fetchDictationFeedback(payload: {
 export interface InterpretationPassageItem {
   passageId: number;
   workTitle: string;
+  /** 七/八/九年级；null = 内容缺年级，只按册次展示。 */
+  grade: string | null;
   semester: string;
 }
 
@@ -2386,6 +2391,7 @@ export function fetchInterpretationPassages(): Promise<{ passages: Interpretatio
 }
 
 export function startInterpretation(payload: {
+  grade?: string | null;
   semester: string | null;
   passageIds: number[] | null;
   count: number;

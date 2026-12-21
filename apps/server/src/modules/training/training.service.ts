@@ -336,32 +336,34 @@ export class TrainingService {
   }
 
   /** 语文默写：配置页篇目清单（抽题池 = verified=1 且 memorize_required=1 且 is_active=1）。
-   *  只出篇名 + 册次——作者/朝代/正文都是判题答案字段，一律不下发。 */
+   *  只出篇名 + 年级 + 册次——作者/朝代/正文都是判题答案字段，一律不下发。 */
   async listDictationPassages(): Promise<{ passages: DictationPassageListItem[] }> {
     const rows = await this.dictationRepo.findVerifiedForDictation();
     return {
       passages: rows.map((r) => ({
         passageId: r.id,
         workTitle: r.work_title,
+        grade: r.grade ?? null,
         semester: r.semester,
       })),
     };
   }
 
   /**
-   * 语文默写开练：指定篇目则按篇目出题（忽略册次），否则按册次（null=全部）随机抽。
+   * 语文默写开练：指定篇目则按篇目出题（忽略年级/册次），否则按年级+册次（null=全部）随机抽。
    * 题项做白名单序列化——只出 passageId/prompt/workTitle/semester，作者/朝代/正文
    * 一律剥离（防答案泄露，与 startTargetedPractice 同规矩）。
    * 题面由篇名生成（`buildDictationPrompt`），**不再从 questions.content 取**。
    */
   async startDictation(input: {
+    grade: string | null;
     semester: string | null;
     passageIds: number[] | null;
     count: number;
   }): Promise<{ questions: DictationQuestionItem[] }> {
     const rows = input.passageIds && input.passageIds.length > 0
       ? await this.dictationRepo.findVerifiedByIds(input.passageIds)
-      : await this.dictationRepo.findRandomVerified(input.semester, input.count);
+      : await this.dictationRepo.findRandomVerified(input.semester, input.grade, input.count);
     return {
       questions: rows.slice(0, input.count).map((r) => ({
         passageId: r.id,
@@ -531,33 +533,37 @@ export class TrainingService {
   // ==================== 语文古诗文专项：解释（翻译）（2026-09-16） ====================
 
   /** 解释专项配置页篇目清单（抽题池 = verified=1 且 is_active=1 且**内容就绪**）。
-   *  只出篇名 + 册次——释义/译文都是判题答案，一律不下发。 */
+   *  只出篇名 + 年级 + 册次——释义/译文都是判题答案，一律不下发。 */
   async listInterpretationPassages(): Promise<{ passages: InterpretationPassageListItem[] }> {
     const rows = await this.dictationRepo.findVerifiedForInterpretation();
     return {
       passages: rows.map((r) => ({
         passageId: r.id,
         workTitle: r.work_title,
+        grade: r.grade ?? null,
         semester: r.semester,
       })),
     };
   }
 
   /**
-   * 解释专项开练：指定篇目则按篇目出题（忽略册次），否则按册次（null=全部）随机抽。
+   * 解释专项开练：指定篇目则按篇目出题（忽略年级/册次），否则按年级+册次（null=全部）随机抽。
    *
    * **整篇所有句子一次下发**——前端才能把整篇铺出来、让学生看见上下文（三行对译不换页）。
    * 题项做白名单序列化：只出 passageId/workTitle/semester/sentences[].{index,text,terms}，
    * `gloss`（释义）/`translation`（译文）/`full_translation` 全部剥离（防答案泄露）。
    */
   async startInterpretation(input: {
+    grade: string | null;
     semester: string | null;
     passageIds: number[] | null;
     count: number;
   }): Promise<{ passages: InterpretationPassageItem[] }> {
     const rows = input.passageIds && input.passageIds.length > 0
       ? await this.dictationRepo.findVerifiedByIdsForInterpretation(input.passageIds)
-      : await this.dictationRepo.findRandomVerifiedForInterpretation(input.semester, input.count);
+      : await this.dictationRepo.findRandomVerifiedForInterpretation(
+          input.semester, input.grade, input.count,
+        );
 
     const passages: InterpretationPassageItem[] = [];
     for (const r of rows) {
