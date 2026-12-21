@@ -200,6 +200,14 @@ const INK_COLORS: ReadonlyArray<{ key: string; label: string; value: string | nu
   { key: 'blue', label: '蓝色', value: '#2563eb', swatch: '#2563eb' },
 ];
 
+/** 颜色快捷键 1/2/3/4 → 黑/红/绿/蓝；值直接取 INK_COLORS，避免两处颜色漂移 */
+const INK_COLOR_SHORTCUTS: Readonly<Record<string, string | null>> = {
+  '1': INK_COLORS[0].value,
+  '2': INK_COLORS[1].value,
+  '3': INK_COLORS[2].value,
+  '4': INK_COLORS[3].value,
+};
+
 /** 绘笔属性（颜色 / 线宽 / 线型）：属性条写入、手势与重绘读取，只影响之后新画的笔迹 */
 interface InkStyle {
   color: string | null;
@@ -2839,15 +2847,29 @@ export function DraftWhiteboard({
   }, [tool, persist, questionId, updateImages, updateTexts, setSelection, pushHistory, applyNudge, gestureBusy]);
 
   // 工具快捷键：B 手写笔 / A 选中 / X 直线 / T 文本 / C 椭圆 / E 橡皮 / S 三角形 / R 矩形 / D 点。
-  // 输入框内不抢按键；带 Ctrl/Cmd/Alt 的组合键不吃（如 Ctrl/Cmd+R 重做）。
+  // 属性快捷键：V 实线/虚线切换 / 1 黑 / 2 红 / 3 绿 / 4 蓝。
+  // 输入框内不抢按键；带 Ctrl/Cmd/Alt 的组合键不吃（如 Ctrl/Cmd+R 重做、Ctrl+V 粘贴）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const next = TOOL_SHORTCUTS[e.key.toLowerCase()];
-      if (!next) return;
-      e.preventDefault();
-      setTool(next);
+      const key = e.key.toLowerCase();
+      const next = TOOL_SHORTCUTS[key];
+      if (next) {
+        e.preventDefault();
+        setTool(next);
+        return;
+      }
+      if (key === 'v') {
+        if (e.repeat) return;              // 长按不反复切换
+        e.preventDefault();
+        setLineDashed((prev) => !prev);
+        return;
+      }
+      if (key in INK_COLOR_SHORTCUTS) {
+        e.preventDefault();
+        setInkColor(INK_COLOR_SHORTCUTS[key]);
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

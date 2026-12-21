@@ -1521,6 +1521,58 @@ describe('草稿白板：属性条（墨色 / 线型 / 线宽）', () => {
     expect(second.color).toBeUndefined();
     expect(second.dash).toBeUndefined();
   });
+
+  it('V 快捷键在实线/虚线间切换，落笔按当前线型', () => {
+    const { canvas } = setup();
+    const pressV = () => fireEvent.keyDown(document.body, { key: 'v' });
+
+    pressV();
+    penLine(canvas, 100);
+    expect(getDraft('q1')[0].dash).toBe(true);
+
+    pressV();
+    penLine(canvas, 160);
+    expect(getDraft('q1')[1].dash).toBeUndefined();
+  });
+
+  it('1/2/3/4 快捷键设黑/红/绿/蓝，落笔按当前颜色', () => {
+    const { canvas } = setup();
+    const press = (key: string) => fireEvent.keyDown(document.body, { key });
+
+    press('2');
+    penLine(canvas, 100);
+    press('3');
+    penLine(canvas, 130);
+    press('4');
+    penLine(canvas, 160);
+    press('1');
+    penLine(canvas, 190);
+
+    expect(getDraft('q1').map((s) => s.color)).toEqual([
+      '#dc2626', '#16a34a', '#2563eb', undefined,
+    ]);
+  });
+
+  it('属性快捷键在输入框内不抢、带修饰键不吃（Ctrl+V 仍粘贴）', () => {
+    const { container } = setup();
+    const press = (key: string, init: Record<string, unknown> = {}) =>
+      fireEvent.keyDown(document.body, { key, ...init });
+    const solidPressed = () =>
+      container.querySelector('button[aria-label="实线"]')!.getAttribute('aria-pressed') === 'true';
+
+    expect(solidPressed()).toBe(true);
+    press('v', { ctrlKey: true });
+    expect(solidPressed()).toBe(true);
+    press('v', { metaKey: true });
+    expect(solidPressed()).toBe(true);
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: 'v' });
+    fireEvent.keyDown(input, { key: '2' });
+    expect(solidPressed()).toBe(true);
+    input.remove();
+  });
 });
 
 describe('草稿白板：橡皮大小（选中橡皮后滑杆改调橡皮直径）', () => {
