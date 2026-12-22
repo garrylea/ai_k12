@@ -102,66 +102,6 @@ function CompletionSummary({
   );
 }
 
-interface LastAnswerResult {
-  questionNo: number | null;
-  subNo: number | null;
-  isCorrect: boolean | null;
-  noStandardAnswer: boolean;
-  referenceAnswer: string | null;
-}
-
-function LastResultNotice({
-  result,
-  onClose,
-  floating = false,
-}: {
-  result: LastAnswerResult;
-  onClose?: () => void;
-  floating?: boolean;
-}) {
-  return (
-    <div
-      className={floating
-        ? 'fixed bottom-5 left-1/2 z-40 w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border bg-[var(--bg-card)] p-4 shadow-xl'
-        : 'rounded-xl border border-[var(--learn-card-border)] bg-[var(--bg-base)] p-4'}
-      role="status"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className={`text-sm font-semibold ${
-            result.noStandardAnswer
-              ? 'text-[var(--text-secondary)]'
-              : result.isCorrect
-                ? 'text-[var(--success)]'
-                : 'text-[var(--error)]'
-          }`}>
-            {result.questionNo != null ? `第 ${result.questionNo} 题 · ` : ''}
-            {result.noStandardAnswer
-              ? '该题暂无标准答案'
-              : result.isCorrect
-                ? '回答正确'
-                : '回答错误'}
-          </p>
-          {!result.noStandardAnswer && result.referenceAnswer && (
-            <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--text-secondary)]">
-              正确答案：{result.referenceAnswer}
-            </p>
-          )}
-        </div>
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-sm text-[var(--text-tertiary)]"
-          >
-            关闭
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export default function PaperPracticeRunPage() {
   const { sessionId } = useParams();
   const sid = Number(sessionId);
@@ -176,7 +116,6 @@ export default function PaperPracticeRunPage() {
   const [explanations, setExplanations] = useState<Record<string, string | null>>({});
   const [approaches, setApproaches] = useState<Record<string, string | null>>({});
   const [completion, setCompletion] = useState<PaperPracticeCompletion | null>(null);
-  const [lastResult, setLastResult] = useState<LastAnswerResult | null>(null);
   const [hints, setHints] = useState<Record<string, string>>({});
   const [currentQ, setCurrentQ] = useState<RunnerQuestion | null>(null);
   const [draftOpen, setDraftOpen] = useState(false);
@@ -336,8 +275,7 @@ export default function PaperPracticeRunPage() {
   const handleSubmit = useCallback(async (q: RunnerQuestion, answer: string) => {
     const source = questionById.get(Number(q.n));
     if (!source || !session) throw new Error('题目数据异常');
-    setLastResult(null);
-    const result = await judgeTraining({
+    return judgeTraining({
       questionId: source.questionId,
       subjectId: session.subjectId,
       studentAnswer: answer,
@@ -346,16 +284,6 @@ export default function PaperPracticeRunPage() {
       sessionUid: session.sessionUid,
       questionOrder: source.questionNo,
     });
-    if (!result.needsSelfAssessment) {
-      setLastResult({
-        questionNo: source.questionNo,
-        subNo: source.subNo ?? null,
-        isCorrect: result.isCorrect ?? null,
-        noStandardAnswer: result.noStandardAnswer === true,
-        referenceAnswer: result.referenceAnswer ?? null,
-      });
-    }
-    return result;
   }, [questionById, session]);
 
   const handleSelfAssess = useCallback(async (
@@ -417,7 +345,6 @@ export default function PaperPracticeRunPage() {
     const completedBatch = questions;
     setBatchQuestions(completedBatch);
     setBatchResults(results);
-    setLastResult(null);
     setExplanations({});
     setApproaches({});
     setError(null);
@@ -462,7 +389,6 @@ export default function PaperPracticeRunPage() {
     setBatchQuestions([]);
     setExplanations({});
     setApproaches({});
-    setLastResult(null);
     setError(null);
     setRecordError(false);
     setRunnerKey((key) => key + 1);
@@ -602,7 +528,6 @@ export default function PaperPracticeRunPage() {
                 </div>
               </div>
             )}
-            {lastResult && <LastResultNotice result={lastResult} />}
             {completion?.pointsAwardFailed && (
               <p className="text-sm text-[var(--text-secondary)]">
                 整卷已完成，积分暂未到账。
@@ -799,10 +724,6 @@ export default function PaperPracticeRunPage() {
             />
           )}
         </div>
-
-        {lastResult && (
-          <LastResultNotice result={lastResult} onClose={() => setLastResult(null)} floating />
-        )}
 
         <RunExitGuard
           guardRef={guardRef}

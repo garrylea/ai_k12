@@ -253,6 +253,27 @@ describe('PaperPracticeRunPage', () => {
     await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101, 102]));
   });
 
+  it('作答期间不弹即时对错浮层，结果统一在本组完成后展示', async () => {
+    getSessionMock.mockResolvedValue(session({
+      batchSize: 2,
+      questions: [
+        question({ questionId: 101, questionNo: 1 }),
+        question({ questionId: 102, questionNo: 2, text: '2 + 2 = ?' }),
+      ],
+    }));
+    renderPage();
+
+    expect(await screen.findByText('第 1 题')).toBeInTheDocument();
+    await submitCurrentChoice();
+    expect(await screen.findByText('2 + 2 = ?')).toBeInTheDocument();
+    expect(judgeMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/回答正确|回答错误/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/正确答案：/)).not.toBeInTheDocument();
+
+    await submitCurrentChoice();
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+  });
+
   it('答对题题库已有解析：预取包含全部题，点击查看解析直接展开不出现模型选择', async () => {
     explanationsMock.mockResolvedValue({
       explanations: { 101: '分段页已有解析' },
