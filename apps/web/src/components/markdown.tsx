@@ -451,6 +451,39 @@ function rehypeSvgAttrNames() {
   };
 }
 
+/**
+ * 给内嵌几何示意 <svg> 打标（md-svg-figure），供 CSS 限制在容器内等比缩放。
+ * 题库里的插图 SVG 常带固定像素尺寸（如 width="800" height="450"），在教研明细表的
+ * 窄题干列会横向溢出、跨过后面好几列。
+ * 必须在 rehype-katex 之后按祖先 .katex 排除：KaTeX 公式内部也用 <svg> 画根号/分数线，
+ * 给它们加 max-width/height:auto 会破坏公式尺寸计算（根号横线缺失、公式错位）。
+ */
+function rehypeTagSvgFigures() {
+  return (tree: Root) => {
+    const walk = (node: HastLike, insideKatex: boolean) => {
+      const isKatex =
+        insideKatex ||
+        (node.type === 'element' &&
+          Array.isArray(node.properties?.className) &&
+          (node.properties.className as string[]).includes('katex'));
+      for (const child of node.children ?? []) {
+        if (child.type === 'element' && child.tagName === 'svg' && !isKatex) {
+          const cls = child.properties?.className;
+          const list = Array.isArray(cls)
+            ? cls.map(String)
+            : typeof cls === 'string'
+              ? cls.split(/\s+/).filter(Boolean)
+              : [];
+          if (!list.includes('md-svg-figure')) list.push('md-svg-figure');
+          child.properties = { ...child.properties, className: list };
+        }
+        walk(child, isKatex);
+      }
+    };
+    walk(tree as unknown as HastLike, false);
+  };
+}
+
 // ── 原生 HTML 里的 $…$ 公式 ────────────────────────────────────────────────
 // remark-math 只处理 markdown 文本节点，**不解析 raw HTML 内部**。LLM/题库生成的
 // 标准答案常把公式写进 HTML 表格单元格（如 `<td> $S/mm^{2}$ </td>`），rehype-raw
@@ -528,6 +561,7 @@ export const markdownRehypePlugins: NonNullable<Options['rehypePlugins']> = [
   rehypeMathInHtml,
   [rehypeKatex, { output: 'html' }],
   rehypeSvgAttrNames,
+  rehypeTagSvgFigures,
 ];
 
 /** 草稿文本专用 rehype 管线：raw → 清洗 → 公式 → KaTeX → SVG 属性名。
@@ -538,6 +572,7 @@ export const draftMarkdownRehypePlugins: NonNullable<Options['rehypePlugins']> =
   rehypeMathInHtml,
   [rehypeKatex, { output: 'html' }],
   rehypeSvgAttrNames,
+  rehypeTagSvgFigures,
 ];
 
 export interface MarkdownImgProps {
@@ -976,7 +1011,8 @@ export function MarkdownParagraph({ children, className }: { children?: ReactNod
  *
  * ⚠️ 不覆盖 <svg>：KaTeX 数学公式（\sqrt{}、分数线等）内部使用 SVG 绘制符号，
  * 若全局覆盖 svg 的 className（如加 h-auto/w-auto），会破坏 KaTeX 的 SVG 尺寸
- * 计算，导致根号横线缺失、公式错位。几何插图 SVG 的缩放问题后续另行处理。
+ * 计算，导致根号横线缺失、公式错位。几何插图的自适应缩放由 rehypeTagSvgFigures
+ * 按祖先 .katex 排除后打标 md-svg-figure，再由 CSS 限制在容器内。
  */
 export const markdownComponents = {
   img: MarkdownImg,

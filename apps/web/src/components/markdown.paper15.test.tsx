@@ -79,4 +79,19 @@ describe('归一化：$$ 与内嵌 SVG 的渲染', () => {
     expect(html).toContain('<code');
     expect(html).not.toContain('<svg');
   });
+
+  it('内嵌几何示意 SVG 带固定像素尺寸时打标 md-svg-figure（供 CSS 限宽）', () => {
+    const html = render(
+      '题干\n\n<svg width="800" height="450" viewBox="0 0 800 450"><line x1="0" y1="0" x2="10" y2="10"/></svg>',
+    );
+    expect(html).toContain('class="md-svg-figure"');
+    expect(html).toContain('width="800"');
+    expect(html).toContain('viewBox="0 0 800 450"');
+  });
+
+  it('KaTeX 根元素内的 SVG 不打标，避免破坏公式尺寸计算', () => {
+    const html = render('<span class="katex"><svg width="10" height="10"><path/></svg></span>');
+    expect(html).toContain('<svg');
+    expect(html).not.toContain('md-svg-figure');
+  });
 });

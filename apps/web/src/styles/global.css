@@ -341,6 +341,17 @@ body {
 .md-prose pre code { padding: 0; background: transparent; }
 .md-prose .katex { font-size: 1.05em; }
 
+/* ===== 内嵌几何示意 SVG：限制在容器内等比缩放 =====
+   题库插图 SVG 常带固定像素 width/height（如 800×450），在教研明细表的窄题干列
+   会横向溢出、跨过后面好几列。md-svg-figure 由 rehypeTagSvgFigures 打在
+   非 KaTeX 的 <svg> 上，因此 KaTeX 公式内部 SVG 的尺寸计算不受影响。 */
+.md-svg-figure {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.5rem auto;
+}
+
 /* ===== 长公式：横向滚动（全局，不依赖 md-prose） =====
    KaTeX 的块级公式固定 `white-space: nowrap`（不许换行），宽度超过容器就整条溢出。
    外层卡片/弹层多为 overflow-hidden，溢出的右半截会被永久裁掉看不到（2026-12-07
