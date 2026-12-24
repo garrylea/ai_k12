@@ -26,13 +26,15 @@ function errMessage(err: unknown): string {
 /** 与题干 / 编辑抽屉 / 学生端同一套富文本管线（Markdown + LaTeX + 原生 HTML + SVG）。 */
 function MarkdownBody({ text }: { text: string }) {
   return (
-    <ReactMarkdown
-      remarkPlugins={markdownRemarkPluginsWithBreaks}
-      rehypePlugins={markdownRehypePlugins}
-      components={markdownComponents}
-    >
-      {preprocessMarkdown(text)}
-    </ReactMarkdown>
+    <div className="md-prose">
+      <ReactMarkdown
+        remarkPlugins={markdownRemarkPluginsWithBreaks}
+        rehypePlugins={markdownRehypePlugins}
+        components={markdownComponents}
+      >
+        {preprocessMarkdown(text)}
+      </ReactMarkdown>
+    </div>
   );
 }
 

@@ -27,13 +27,15 @@ function errMessage(err: unknown): string {
 
 function MarkdownBody({ text }: { text: string }) {
   return (
-    <ReactMarkdown
-      remarkPlugins={markdownRemarkPluginsWithBreaks}
-      rehypePlugins={markdownRehypePlugins}
-      components={markdownComponents}
-    >
-      {preprocessMarkdown(text)}
-    </ReactMarkdown>
+    <div className="md-prose">
+      <ReactMarkdown
+        remarkPlugins={markdownRemarkPluginsWithBreaks}
+        rehypePlugins={markdownRehypePlugins}
+        components={markdownComponents}
+      >
+        {preprocessMarkdown(text)}
+      </ReactMarkdown>
+    </div>
   );
 }
 

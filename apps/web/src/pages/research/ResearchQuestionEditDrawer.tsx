@@ -400,7 +400,7 @@ function EditField({
         style={{ color: 'var(--text-primary)' }}
       />
       {markdown && (
-        <div data-testid={`preview-${fieldKey}`} className="mt-1 rounded-lg border border-gray-100 p-2 text-sm">
+        <div data-testid={`preview-${fieldKey}`} className="md-prose mt-1 rounded-lg border border-gray-100 p-2 text-sm">
           {/* 教研编辑用：题干/私有资料/答案/解析/思路里的图与内嵌 SVG 都可拖进右侧草稿 */}
           <MarkdownBlock text={value} dragToDraft />
         </div>

@@ -121,11 +121,29 @@ const unwrapSvgFences = (s: string): string =>
     /^\s*<svg[\s>]/i.test(body) ? `\n${body.trim()}\n` : m,
   );
 
-/** 把 $$ 规整为独占一行（跳过行内 code）。函数 replacer 避免 `$$` 被当替换模式。 */
+/**
+ * 把 $$ 规整为独占一行（跳过行内 code），并保留原行的行首缩进。
+ *
+ * 函数 replacer 避免 `$$` 被当替换模式；缩进必须保留，否则列表项里的
+ * `   $$AM = AC.$$` 会被顶到行首（第 0 列），CommonMark 认定列表结束、
+ * 公式块与后续缩进文字脱离列表，导致下一行 `6. …` 不再是列表项而是字面文本
+ * （2026-12-24 教研试卷 1877 标准答案：1–5 项正常、6. 单独露出裸数字）。
+ */
 const normalizeMathDelimiters = (s: string): string =>
   s
     .split(INLINE_CODE_RE)
-    .map((seg, i) => (i % 2 === 1 ? seg : seg.replace(/\$\$/g, () => '\n$$\n')))
+    .map((seg, i) =>
+      i % 2 === 1
+        ? seg
+        : seg
+            .split('\n')
+            .map((line) => {
+              if (!line.includes('$$')) return line;
+              const indent = line.match(/^[ \t]*/)?.[0] ?? '';
+              return line.replace(/\$\$/g, () => `\n${indent}$$\n${indent}`);
+            })
+            .join('\n'),
+    )
     .join('');
 
 /**

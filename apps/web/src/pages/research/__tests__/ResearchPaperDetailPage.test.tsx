@@ -228,6 +228,17 @@ describe('ResearchPaperDetailPage 加载与表格', () => {
     expect(answerCell.textContent).not.toContain('<svg');
   });
 
+  it('题干/答案/解析/思路都挂 md-prose，恢复被 Tailwind preflight 清掉的列表序号与标题层级', async () => {
+    detailMock.mockResolvedValueOnce(detail({ questions: [question()] }));
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    const row = within(table).getAllByRole('row')[1] as HTMLTableRowElement;
+
+    for (const idx of [2, 3, 4, 5]) {
+      expect(row.cells[idx].querySelector('.md-prose')).not.toBeNull();
+    }
+  });
+
   it('来源列单行截断，悬停浮层展示完整来源', async () => {
     detailMock.mockResolvedValueOnce(detail({ questions: [question({ source: '北京市海淀区教师进修学校', sourceYear: 2026 })] }));
     // jsdom 不做布局：手动造「内容宽 > 可视宽」，否则不会弹浮层

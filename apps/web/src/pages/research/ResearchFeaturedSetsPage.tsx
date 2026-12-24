@@ -433,7 +433,7 @@ export default function ResearchFeaturedSetsPage() {
                   {detail.questions.map((q, i) => (
                     <div key={q.questionId} className="rounded-xl border border-gray-200 p-4 space-y-2 text-sm">
                       <div className="font-semibold">{`第 ${i + 1} 题`}</div>
-                      <div className="leading-[1.7]" style={{ color: 'var(--text-primary)' }}>
+                      <div className="md-prose leading-[1.7]" style={{ color: 'var(--text-primary)' }}>
                         <ReactMarkdown
                           remarkPlugins={markdownRemarkPlugins}
                           rehypePlugins={markdownRehypePlugins}
@@ -448,7 +448,7 @@ export default function ResearchFeaturedSetsPage() {
                           {q.approach && (
                             <div data-testid={`featured-approach-${q.questionId}`}>
                               <div className="mb-1 text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>思路</div>
-                              <div className="leading-[1.7]" style={{ color: 'var(--text-primary)' }}>
+                              <div className="md-prose leading-[1.7]" style={{ color: 'var(--text-primary)' }}>
                                 <ReactMarkdown
                                   remarkPlugins={markdownRemarkPluginsWithBreaks}
                                   rehypePlugins={markdownRehypePlugins}
@@ -462,7 +462,7 @@ export default function ResearchFeaturedSetsPage() {
                           {q.explanation && (
                             <div data-testid={`featured-explanation-${q.questionId}`}>
                               <div className="mb-1 text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>详解</div>
-                              <div className="leading-[1.7]" style={{ color: 'var(--text-primary)' }}>
+                              <div className="md-prose leading-[1.7]" style={{ color: 'var(--text-primary)' }}>
                                 <ReactMarkdown
                                   remarkPlugins={markdownRemarkPluginsWithBreaks}
                                   rehypePlugins={markdownRehypePlugins}

@@ -633,3 +633,28 @@ describe('材料段落化（preprocessMaterialMarkdown）', () => {
     },
   );
 });
+
+describe('缩进的块级公式与有序列表', () => {
+  // 2026-12-24 教研试卷 1877 标准答案：列表项内写 `   $$...$$`，
+  // normalizeMathDelimiters 若把 $$ 顶到行首会打断列表，导致下一项 `6. …` 变成字面文本。
+  it('列表项内的缩进 $$ 不打断有序列表，第 6 项仍是列表项', () => {
+    const src = [
+      '1. 因为 $N$ 是中点，所以：',
+      '   $$CN = \\frac{1}{2}CM = AB.$$',
+      '2. 因为 $AB \\perp BC$，所以平行。',
+      '3. 可知是**矩形**。',
+      '4. 从而有 $AN \\perp CM$。',
+      '5. 因为 $N$ 是中点且 $AN \\perp CM$，故：',
+      '   $$AM = AC.$$',
+      '   由三线合一得 $\\angle MAN = \\angle CAN$。',
+      '6. 因为 $\\angle BAN = 90^\\circ$，所以：',
+      '   $$\\angle CAN = 90^\\circ - a.$$',
+    ].join('\n');
+    const html = render(src, { breaks: true });
+
+    expect(html.match(/<ol/g)).toHaveLength(1);
+    expect(html.match(/<li/g)).toHaveLength(6);
+    expect(html).not.toContain('6. 因为');
+    expect(html.match(/katex-display/g)).toHaveLength(3);
+  });
+});
