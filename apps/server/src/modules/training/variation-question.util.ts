@@ -20,9 +20,9 @@ export function toDifficulty(value: number): Difficulty {
  *  ⚠️ 已知限制：`true_false` **未**做同类归一（本函数只处理 choice / multi_choice，
  *  variationRejectionReason 的校验也仅对这两类生效）。前端 true_false 走默认选项 `对`/`错`
  *  （见 apps/web/src/components/business/answer/QuestionRunner.tsx 的 `q.type === 'true_false'`
- *  分支），若 AI 把 answer 写成「正确」/「T」之类，学生提交 `对`/`错` 同样会恒判错。
- *  当前**不可达**：套题/变式的题型只能来自原错题题型，而数学/物理题库均无 true_false 题。
- *  若将来题库引入判断题，**必须**同样把 answer 归一到 `对`/`错` 并强制 `options=null`。 */
+ *  分支）；compareAnswer 现已在比对时对 true_false 做真假写法归一（normalizeTrueFalseAnswer），
+ *  故 AI 写成「正确」/「T」之类不会恒判错，但入库仍建议统一到 `对`/`错` 并强制 `options=null`。
+ *  当前**不可达**：套题/变式的题型只能来自原错题题型，而数学/物理题库均无 true_false 题。 */
 export function toStoredAnswer(v: VariationQuestion, type: string): string {
   // 多选：答案必须是「正确项 label 排序拼接」（BD），与 judge-core 的多选集合比对同口径；
   // 顺序无关，故入库前统一排序，避免 DB 里出现 DB / BD 两种写法。label 重复时先 Set 去重，

@@ -160,6 +160,18 @@ describe('ExamListPage 真题卷入口', () => {
     });
   });
 
+  it('道法进入试卷准备页并显示分段练习进度', async () => {
+    const user = userEvent.setup();
+    const router = renderAtRouter(9);
+    expect(await screen.findByText('分段练习 · 已完成 12/43')).toBeInTheDocument();
+    expect(getPaperPracticeStatusesMock).toHaveBeenCalledWith(9);
+    await user.click(await screen.findByText('2025 海淀一模'));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/student/training/exam/setup/12');
+      expect(router.state.location.search).toBe('?subjectId=9');
+    });
+  });
+
   it('数学/物理列表仍显示分段练习进度', async () => {
     renderAtRouter(1);
     expect(await screen.findByText('分段练习 · 已完成 12/43')).toBeInTheDocument();

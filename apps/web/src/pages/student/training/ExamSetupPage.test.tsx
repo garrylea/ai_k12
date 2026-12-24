@@ -137,6 +137,20 @@ describe('ExamSetupPage', () => {
     await waitFor(() => expect(createExamSession).toHaveBeenCalledWith(12, 90, undefined));
   });
 
+  it('道法：显示全卷模拟与分段练习，不显示选题测试', async () => {
+    vi.mocked(getExamPaperDetail).mockResolvedValue({ ...detail, subjectId: 9 } as unknown as ExamPaperDetail);
+    const user = userEvent.setup();
+    renderPage('subjectId=9');
+    await screen.findByText('2025 海淀一模');
+    await waitFor(() => expect(getPaperPracticeStatuses).toHaveBeenCalledWith(9));
+    expect(screen.getByRole('radio', { name: /分段练习/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: /全卷模拟/ })).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /选题测试/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '开始分段练习' }));
+    await waitFor(() => expect(startPaperPractice).toHaveBeenCalledWith(12, 2));
+    expect(await screen.findByText('分段练习页')).toBeTruthy();
+  });
+
   it('学科以试卷详情的 subjectId 为准，忽略 query 回退', async () => {
     vi.mocked(getExamPaperDetail).mockResolvedValue({ ...detail, subjectId: 4 } as unknown as ExamPaperDetail);
     renderPage('subjectId=1');

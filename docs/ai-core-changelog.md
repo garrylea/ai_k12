@@ -3,6 +3,33 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-24 · 道法真题考试开放分段模式
+
+**用户要求**：为道法真题考试增加分段模式，参考数学中的分段模式实现。
+
+**改动**：
+- 后端 `subject-config` 新增 `PaperPracticeModule` / `isPaperPracticeSubject` / `paperPracticeModuleFor`，分段练习学科扩为 1/4/9（module 新增 `politics_paper_practice`）；`paper-practice` service/controller、`paper-practice.repo`、`special-practice-sessions.repo` 的学科校验与 `module IN/NOT IN` 同步放开道法；`practice-history` 分段批次 module 改由同一 helper 推导，不再只识别物理/数学。
+- 前端 `subjectConfig` 为道法打开 `supportsPaperPractice`，新增 `supportsSelectedExam`（仅数学/物理）；`ExamSetupPage` 按配置渲染模式卡——道法显示「全卷模拟 + 分段练习」两列、不显示选题测试（默认仍分段练习）；`ExamListPage` 道法卡片随配置进入准备页并显示分段进度。
+- 测试：后端新增道法创建会话 module、controller 学科放行、helper 映射断言，更新 repo SQL 断言；前端新增道法准备页两模式与列表跳转测试。
+- 文档：PRD、API 设计文档 §4.18.1/§5.16.2/§5.17、openapi、UX §5.16、约束文档、DB 设计文档及 schema.sql 注释同步；API 设计文档加 v4.68。
+
+**未做**：选题测试仍仅数学/物理；未新增表或迁移（`module` 为 VARCHAR，仅注释同步）。
+
+
+## 2026-12-24 · 道法简答题按标准答案采分点逐点核对（仅 politics + short_answer）
+
+**用户裁决**：判对不需看分析（保持判对 analysis=null）；只对道法主观题（简答题）做结构化逐点扩展，其它学科/题型不改；模型暂不切换（仍 `judgment/politics` = local→qwen3.8-max，先看效果）。
+
+**改动**：
+- 新增提示词 `apps/server/src/ai-core/prompts/judgment/politics.md`（道法专用，按标准答案采分点逐点判定答对/缺少/错误，输出 `analysis` + `hitPoints`/`missingPoints`/`wrongPoints`；判对时均为 null）；`prompt-builder.ts` 仅 `subject==='politics' && questionType==='short_answer'` 指向它，其它道法题型与物化仍走 `judgment/general.md`。
+- `JudgmentResult`（ai-core/types.ts）与 `JudgmentResultSchema`（judgment.capability.ts）新增可选 `hitPoints`/`missingPoints`/`wrongPoints`；`judge-core.service.ts` 新增 `JudgePointFields` + `politicsPointFields()` 门控，仅 politics+short_answer 且判错时透传到 `JudgeOutput`（judgeQuestion 与 judgeForPractice 两处），其它学科/题型/判对不产生这些字段。
+- 前端：`JudgeResult`/`RunnerJudgeOutcome`/`RunnerAnswerRecord`/`AnswerRecord` 加可选字段；`QuestionRunner` 从判题响应落进结果记录；`AnswerResultList` 判错且有字段时渲染「采分点核对：答对/缺少/错误」三组（无字段仍走原 analysis 文本；判对不展示）。
+- 测试：judge-core 新增 4 条（道法简答判错透传、判对不带、其它学科不透传、judgeForPractice 同口径）；prompt-builder 新增路由用例；AnswerResultList 新增结构化展示/判对不展示用例。
+- 文档：API 设计文档 §4.18/§9 与 openapi.yaml 的 `JudgeResult` 同步新增字段（v4.67）。
+
+**未做**：DB 落库字段（练习记录详情/考试结果页仍展示 prompt 产出的 `analysis` 文本，其中同样逐点列出）；模型路由未改；未加数值 score（库内 full_score 不一致）。
+
+
 ## 2026-12-21 新增（语文默写/解释补年级维度，与古诗含义口径统一）
 
 **背景**：三模块共用 `chinese_passages` 表且表内已有 `grade` 列并有数据，但只有「古诗含义」抽题按年级筛选；默写/解释只按上/下册。

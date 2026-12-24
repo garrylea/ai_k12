@@ -16,6 +16,10 @@ const JudgmentResultSchema = z.object({
   isCorrect: z.boolean(),
   analysis: z.string().nullable().optional(),
   errorType: z.enum(['logic', 'calculation', 'format', 'missing']).nullable().optional(),
+  // 道法简答题按标准答案采分点逐点核对（仅 politics+short_answer 模板输出；其它学科/题型为 undefined）
+  hitPoints: z.array(z.string()).nullable().optional(),
+  missingPoints: z.array(z.string()).nullable().optional(),
+  wrongPoints: z.array(z.string()).nullable().optional(),
 });
 
 export interface JudgmentCapabilityDeps {

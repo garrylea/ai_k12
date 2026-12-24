@@ -1780,7 +1780,7 @@ CREATE TABLE IF NOT EXISTS special_practice_sessions (
   session_uid    VARCHAR(64)  NOT NULL,
   student_id     BIGINT       NOT NULL,
   subject_id     BIGINT       NOT NULL,
-  module         VARCHAR(32)  NOT NULL COMMENT 'chinese_dictation|chinese_interpretation|chinese_meaning|en_vocabulary|math_targeted|cn_targeted|en_targeted|physics_targeted|chemistry_targeted|politics_targeted|math_paper_practice|physics_paper_practice',
+  module         VARCHAR(32)  NOT NULL COMMENT 'chinese_dictation|chinese_interpretation|chinese_meaning|en_vocabulary|math_targeted|cn_targeted|en_targeted|physics_targeted|chemistry_targeted|politics_targeted|math_paper_practice|physics_paper_practice|politics_paper_practice',
   title          VARCHAR(120) DEFAULT NULL,
   question_count SMALLINT     NOT NULL DEFAULT 0,
   paper_id       BIGINT       DEFAULT NULL COMMENT '分段练习对应 exam_papers.id；普通专项为 NULL（有意不建外键）',

@@ -4,6 +4,8 @@ import {
   isExplicitSelfAssessType,
   isSelfAssessSubject,
   materialPositionFor,
+  isPaperPracticeSubject,
+  paperPracticeModuleFor,
   paperTaskCode,
   selfAssessSkipsJudging,
   subjectCodeOf,
@@ -56,6 +58,16 @@ describe('subject-config AI 路由档位（2026-11-01）', () => {
     for (const id of [6, 7, 8, Number.NaN, null, undefined]) {
       expect(subjectCodeOf(id as never)).toBe('math');
     }
+  });
+});
+
+describe('试卷分段练习学科与 module（数学/物理/道法）', () => {
+  it('仅 1/4/9 开放，module 与学科一一对应', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9].filter(isPaperPracticeSubject)).toEqual([1, 4, 9]);
+    expect([1, 4, 9].map(paperPracticeModuleFor)).toEqual([
+      'math_paper_practice', 'physics_paper_practice', 'politics_paper_practice',
+    ]);
+    expect(paperPracticeModuleFor(2)).toBeNull();
   });
 });
 

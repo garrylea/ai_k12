@@ -67,8 +67,10 @@ export interface TrainingSubjectConfig {
   errorPracticeTitle?: string;
   /** 是否显示相似题补偿入口；缺省 false（只有数学 true）。 */
   supportsRemediation?: boolean;
-  /** 是否支持真题卷分段练习；仅数学、物理。 */
+  /** 是否支持真题卷分段练习；数学、物理、道法。 */
   supportsPaperPractice?: boolean;
+  /** 是否支持真题卷选题测试；仅数学、物理。 */
+  supportsSelectedExam?: boolean;
 }
 
 const ALL: SubjectTypeOption = { value: '', label: '全部' };
@@ -135,6 +137,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     targetedModes: ['kp', 'model', 'paper', 'type'],
     supportsRemediation: true,
     supportsPaperPractice: true,
+    supportsSelectedExam: true,
   },
   {
     id: SUBJECT_CHINESE, name: '语文', icon: 'chinese', desc: '真题考试 / 专项练习 / 古诗文专项',
@@ -162,6 +165,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     typeOptions: PHYSICS_TYPE_OPTIONS, targetedTaskCode: 'physics_targeted', isMathLike: true,
     targetedModes: ['kp', 'paper', 'type'],
     supportsPaperPractice: true,
+    supportsSelectedExam: true,
   },
   {
     id: SUBJECT_CHEMISTRY, name: '化学', icon: 'chemistry', desc: '考试 / 专项练习 / 错题练习',
@@ -174,6 +178,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     enabled: true, homePath: '/student/training/home?subjectId=9',
     typeOptions: HUMANITIES_TYPE_OPTIONS, targetedTaskCode: 'politics_targeted', isMathLike: false,
     targetedModes: ['kp', 'paper', 'type'],
+    supportsPaperPractice: true,
   },
 ];
 

@@ -39,7 +39,7 @@ describe('PaperPracticeRepository', () => {
     await repo.findLatestSession(7, 12);
 
     const [sql, params] = pool.execute.mock.calls[0];
-    expect(String(sql)).toContain("module IN ('math_paper_practice', 'physics_paper_practice')");
+    expect(String(sql)).toContain("module IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
     expect(String(sql)).toContain('ORDER BY (completed_at IS NULL) DESC, started_at DESC, id DESC');
     expect(String(sql)).toContain('LIMIT 1');
     expect(params).toEqual([7, 12]);
@@ -106,7 +106,7 @@ describe('PaperPracticeRepository', () => {
     await repo.listPaperPracticeSessions(7, 1);
 
     const [sql, params] = pool.execute.mock.calls[0];
-    expect(String(sql)).toContain("module IN ('math_paper_practice', 'physics_paper_practice')");
+    expect(String(sql)).toContain("module IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
     expect(String(sql)).toContain('ORDER BY started_at DESC, id DESC');
     expect(params).toEqual([7, 1]);
   });

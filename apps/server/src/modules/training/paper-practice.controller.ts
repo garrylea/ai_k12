@@ -15,7 +15,7 @@ import { JwtAuthGuard, type JwtUser } from '../../common/guards/jwt-auth.guard.j
 import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { Roles } from '../../common/decorators/roles.js';
 import { CurrentUser } from '../../common/decorators/current-user.js';
-import { SUBJECT_MATH, SUBJECT_PHYSICS } from '../../common/subject-config.js';
+import { isPaperPracticeSubject } from '../../common/subject-config.js';
 import { PaperPracticeService } from './paper-practice.service.js';
 import type {
   PaperPracticeStartDto,
@@ -23,11 +23,9 @@ import type {
   PaperPracticeBatchCompleteDto,
 } from './dto/paper-practice.dto.js';
 
-const SUPPORTED_SUBJECTS = new Set([SUBJECT_MATH, SUBJECT_PHYSICS]);
-
 function assertSubject(subjectId: number): void {
-  if (!SUPPORTED_SUBJECTS.has(Number(subjectId))) {
-    throw new BadRequestException('分段练习仅支持数学和物理');
+  if (!isPaperPracticeSubject(subjectId)) {
+    throw new BadRequestException('分段练习仅支持数学、物理和道法');
   }
 }
 

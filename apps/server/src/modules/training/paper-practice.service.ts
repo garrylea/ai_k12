@@ -7,10 +7,11 @@ import type {
 } from '../../database/repositories/paper-practice.repo.js';
 import { SpecialPracticeSessionsRepository } from '../../database/repositories/special-practice-sessions.repo.js';
 import {
+  isPaperPracticeSubject,
   materialPositionFor,
+  paperPracticeModuleFor,
   paperTaskCode,
-  SUBJECT_MATH,
-  SUBJECT_PHYSICS,
+  type PaperPracticeModule,
 } from '../../common/subject-config.js';
 import { parseOptions } from '../../common/utils/parse-options.util.js';
 import { PointsService } from '../points/points.service.js';
@@ -33,18 +34,12 @@ import type {
   PaperPracticeBatchCompleteResponseDto,
 } from './dto/paper-practice.dto.js';
 
-const PAPER_PRACTICE_SUBJECTS = new Set([SUBJECT_MATH, SUBJECT_PHYSICS]);
-
 function isBatchSize(value: unknown): value is PaperPracticeBatchSize {
   return value === 1 || value === 2 || value === 3;
 }
 
 function normalizeBatchSize(value: number | null | undefined): PaperPracticeBatchSize {
   return isBatchSize(value) ? value : 2;
-}
-
-function moduleForSubject(subjectId: number): 'math_paper_practice' | 'physics_paper_practice' {
-  return subjectId === SUBJECT_PHYSICS ? 'physics_paper_practice' : 'math_paper_practice';
 }
 
 function practiceTitle(title: string): string {
@@ -89,8 +84,8 @@ export class PaperPracticeService {
   ) {}
 
   private assertSubject(subjectId: number): void {
-    if (!PAPER_PRACTICE_SUBJECTS.has(Number(subjectId))) {
-      throw new BadRequestException('分段练习仅支持数学和物理');
+    if (!isPaperPracticeSubject(subjectId)) {
+      throw new BadRequestException('分段练习仅支持数学、物理和道法');
     }
   }
 
@@ -118,7 +113,7 @@ export class PaperPracticeService {
       sessionUid: `paper-practice:${studentId}:${input.paperId}:${attemptNo}`,
       studentId,
       subjectId: Number(paper.subject_id),
-      module: moduleForSubject(Number(paper.subject_id)),
+      module: paperPracticeModuleFor(Number(paper.subject_id))!,
       title: practiceTitle(paper.title),
       questionCount: groups.length,
       paperId: input.paperId,
@@ -152,7 +147,7 @@ export class PaperPracticeService {
   ): Promise<{
     sessionId: number;
     subjectId: number;
-    module: 'math_paper_practice' | 'physics_paper_practice';
+    module: PaperPracticeModule;
     title: string;
     questionCount: number;
   }> {

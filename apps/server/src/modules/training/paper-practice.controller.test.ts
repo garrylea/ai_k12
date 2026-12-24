@@ -24,6 +24,13 @@ describe('PaperPracticeController', () => {
     expect(service.statuses).not.toHaveBeenCalled();
   });
 
+  it('accepts politics subjectId=9 for paper practice statuses', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.statuses(9, user)).resolves.toEqual({ items: [] });
+    expect(service.statuses).toHaveBeenCalledWith(7, 9);
+  });
+
   it('rejects batch sizes outside 1, 2, 3', async () => {
     const { controller, service } = makeController();
 

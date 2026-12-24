@@ -867,6 +867,10 @@ export interface JudgeResult {
   errorType?: 'logic' | 'calculation' | 'format' | 'missing' | null;
   /** 模型判错时的出错原因（简答/证明等非客观题） */
   analysis?: string | null;
+  /** 道法简答题按采分点逐点核对（仅 politics + short_answer 判错时有值） */
+  hitPoints?: string[] | null;
+  missingPoints?: string[] | null;
+  wrongPoints?: string[] | null;
   errorBookId?: number;
   /** 主观题 self_assess 模式：渲染自评 UI，参考答案/解析随判题返回 */
   needsSelfAssessment?: boolean;

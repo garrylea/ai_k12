@@ -257,6 +257,40 @@ describe('AnswerResultList 解析入口', () => {
     expect(screen.queryByTestId('result-analysis-1')).toBeNull();
   });
 
+  it('道法简答题判错：按采分点逐点展示答对/缺少/错误（优先于纯文本分析），判对不展示', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '道法简答题' }]}
+        answers={{ '1': {
+          isCorrect: false, method: 'ai', studentAnswer: '只写了党的领导',
+          referenceAnswer: '参考答案',
+          analysis: '答对：①坚持党的领导；缺少：②创新驱动发展；错误：③绿色发展。',
+          hitPoints: ['①坚持党的领导'], missingPoints: ['②创新驱动发展'], wrongPoints: ['③绿色发展'],
+        } }}
+        onClose={() => {}}
+      />,
+    );
+    const block = screen.getByTestId('result-analysis-1');
+    expect(block).toHaveTextContent('采分点核对');
+    expect(block).toHaveTextContent('答对：①坚持党的领导');
+    expect(block).toHaveTextContent('缺少：②创新驱动发展');
+    expect(block).toHaveTextContent('错误：③绿色发展');
+    expect(block).not.toHaveTextContent('出错原因');
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '道法简答题' }]}
+        answers={{ '1': {
+          isCorrect: true, method: 'ai', studentAnswer: '完整作答', referenceAnswer: '参考答案',
+          hitPoints: ['①'], missingPoints: [], wrongPoints: [],
+        } }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId('result-analysis-1')).toBeNull();
+  });
+
   it('主观题有解析：显示查看解析并可展开', async () => {
     render(
       <AnswerResultList

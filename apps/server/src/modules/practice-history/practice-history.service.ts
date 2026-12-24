@@ -9,7 +9,10 @@ import {
   type PassageSentence,
 } from '../../database/repositories/chinese-passages.repo.js';
 import { QuestionsRepository } from '../../database/repositories/questions.repo.js';
-import { SUBJECT_CHINESE, SUBJECT_MATH, SUBJECT_PHYSICS, materialPositionFor } from '../../common/subject-config.js';
+import {
+  SUBJECT_CHINESE, SUBJECT_MATH, SUBJECT_PHYSICS, materialPositionFor,
+  paperPracticeModuleFor,
+} from '../../common/subject-config.js';
 import { chineseSimilarKpId } from '../../common/chinese-similar.util.js';
 import { examPracticeTitle, examScopeOf } from '../../common/exam-scope.util.js';
 import type { HistoryRunQuestion, SimilarPracticeResult } from '../training/history-practice.service.js';
@@ -155,9 +158,7 @@ export class PracticeHistoryService {
       sessionId: Number(record.id),
       subjectId: Number(record.subject_id),
       title: record.title,
-      module: Number(record.subject_id) === SUBJECT_PHYSICS
-        ? 'physics_paper_practice'
-        : 'math_paper_practice',
+      module: paperPracticeModuleFor(Number(record.subject_id)) ?? 'math_paper_practice',
       startedAt: record.completed_at,
       completedAt: record.completed_at,
       totalCount: Number(record.total_count),

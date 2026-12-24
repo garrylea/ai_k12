@@ -566,6 +566,10 @@ export interface JudgmentResult {
   isCorrect: boolean;
   analysis?: string | null;
   errorType?: 'logic' | 'calculation' | 'format' | 'missing' | null;
+  /** 道法简答题按标准答案采分点逐点核对（仅 politics+short_answer 提示词输出，判错时有值）。 */
+  hitPoints?: string[] | null;
+  missingPoints?: string[] | null;
+  wrongPoints?: string[] | null;
   reasoning?: string;
 }
 

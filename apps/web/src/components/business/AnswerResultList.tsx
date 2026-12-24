@@ -23,6 +23,10 @@ interface AnswerRecord {
   method: string;
   analysis?: string | null;
   errorType?: string | null;
+  /** 道法简答题按标准答案采分点逐点核对（仅 politics + short_answer 判错时有值） */
+  hitPoints?: string[] | null;
+  missingPoints?: string[] | null;
+  wrongPoints?: string[] | null;
   studentAnswer: string;
   /** 题目标答（客观题=选项字母，主观题=参考答案）；结果页「正确答案」用 */
   referenceAnswer?: string | null;
@@ -461,6 +465,15 @@ export function AnswerResultList({
               const errorAnalysis = !correct && !failed && !unscored && !noAnswer
                 ? (rec?.analysis ?? '').trim()
                 : '';
+              // 道法简答题：按标准答案采分点逐点核对（答对/缺少/错误）。判错时优先展示结构化三组，
+              // 其它学科/题型无该字段、或旧记录无字段时仍走 analysis 文本（判对不展示）。
+              const pointGroups: Array<{ label: string; items: string[] }> = !correct && !failed && !unscored && !noAnswer
+                ? [
+                    { label: '答对', items: (rec?.hitPoints ?? []).filter((s) => s.trim()) },
+                    { label: '缺少', items: (rec?.missingPoints ?? []).filter((s) => s.trim()) },
+                    { label: '错误', items: (rec?.wrongPoints ?? []).filter((s) => s.trim()) },
+                  ].filter((g) => g.items.length > 0)
+                : [];
               const showGenerateEntry = canGenerate && !hasSolutionContent;
               const showGenButton = showExistingButton || showGenerateEntry;
               const explanationExpanded = onDemandEnabled
@@ -541,8 +554,22 @@ export function AnswerResultList({
                           </div>
                         </div>
                       )}
+                      {/* 道法简答题判错：按标准答案采分点逐点核对（答对/缺少/错误） */}
+                      {pointGroups.length > 0 && (
+                        <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg border-l-[3px] border-[var(--error)]" data-testid={`result-analysis-${q.n}`}>
+                          <span className="text-xs font-semibold text-[var(--error)]">采分点核对：</span>
+                          <ul className="mt-1 space-y-1 text-[13px] text-[var(--text-primary)] leading-[1.7]">
+                            {pointGroups.map((g) => (
+                              <li key={g.label}>
+                                <span className="font-semibold">{g.label}：</span>
+                                {g.items.join('；')}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                       {/* 模型判错：直接展示出错原因（简答/证明等非客观题） */}
-                      {errorAnalysis && (
+                      {pointGroups.length === 0 && errorAnalysis && (
                         <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg border-l-[3px] border-[var(--error)]" data-testid={`result-analysis-${q.n}`}>
                           <span className="text-xs font-semibold text-[var(--error)]">出错原因：</span>
                           <div className="mt-1 text-[13px] text-[var(--text-primary)] leading-[1.7]">

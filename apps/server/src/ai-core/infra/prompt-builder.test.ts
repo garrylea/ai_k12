@@ -382,6 +382,27 @@ describe('PromptBuilder', () => {
     expect((await buildFor('physics', '物理')).messages[0].content).toContain('中学物理老师');
   });
 
+  it('judgment 道法仅简答题走逐点核对模板，其它题型仍走通用模板', async () => {
+    const pb = new PromptBuilder(resolve(__dirname, '../prompts'));
+    const buildFor = (questionType: string) => pb.build({
+      capability: 'judgment',
+      subject: 'politics',
+      questionType,
+      context: {
+        student: { grade: '', gradeLevel: '' },
+        question: { content: 'q', answer: 'a', rubric: '', material: null },
+        studentAnswer: 's',
+        userMessage: '请判断对错',
+        customVariables: { subjectLabel: '道法' },
+      },
+    } as any);
+    const shortAnswer = await buildFor('short_answer');
+    expect(shortAnswer.messages[0].content).toContain('采分点');
+    expect(shortAnswer.messages[0].content).toContain('hitPoints');
+    const calculation = await buildFor('calculation');
+    expect(calculation.messages[0].content).toContain('只判对错，不打分');
+  });
+
   it('judgment 数学按题型选模板：证明/计算/简答，并渲染参考思路', async () => {
     const pb = new PromptBuilder(resolve(__dirname, '../prompts'));
     const buildFor = (questionType: string) => pb.build({

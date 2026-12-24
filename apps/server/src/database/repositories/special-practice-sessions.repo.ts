@@ -1,5 +1,6 @@
 import { HttpException, Injectable, Inject, Logger } from '@nestjs/common';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { PaperPracticeModule } from '../../common/subject-config.js';
 
 function isMissingFeaturedColumnError(err: unknown): boolean {
   const e = err as { code?: unknown; message?: unknown };
@@ -13,14 +14,14 @@ export type SpecialSessionModule =
   | 'chinese_dictation' | 'chinese_interpretation' | 'chinese_meaning'
   | 'en_vocabulary' | 'cn_targeted' | 'en_targeted'
   | 'math_targeted' | 'physics_targeted' | 'chemistry_targeted' | 'politics_targeted'
-  | 'math_paper_practice' | 'physics_paper_practice'
+  | PaperPracticeModule
   | 'freeform';
 
 export interface CreatePaperPracticeSessionInput {
   sessionUid: string;
   studentId: number;
   subjectId: number;
-  module: 'math_paper_practice' | 'physics_paper_practice';
+  module: PaperPracticeModule;
   title: string;
   questionCount: number;
   paperId: number;
@@ -185,7 +186,7 @@ export class SpecialPracticeSessionsRepository {
       params.push(opts.subjectId);
     }
     if (opts.excludePaperPractice) {
-      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice')");
+      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
     }
     params.push(limit, offset);
     // 走 db.query（客户端转义）：mysql2 对 execute 的 LIMIT ? 占位符会直接报 ER_WRONG_ARGUMENTS。
@@ -212,7 +213,7 @@ export class SpecialPracticeSessionsRepository {
       params.push(opts.subjectId);
     }
     if (opts?.excludePaperPractice) {
-      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice')");
+      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
     }
     const [rows] = await db.execute<RowDataPacket[]>(
       `SELECT COUNT(*) AS cnt FROM special_practice_sessions

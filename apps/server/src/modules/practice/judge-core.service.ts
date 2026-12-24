@@ -61,6 +61,15 @@ export function normalizeAnswer(s: string): string {
   return r.toLowerCase();
 }
 
+/** 判断题答案归一：题库里「对/错」「正确/错误」「√/×」「T/F」「true/false」等多种写法并存，
+ *  且 DB answer 不变，只在比对时把真假值统一到「对」/「错」；非真假值原样返回，避免误伤。 */
+export function normalizeTrueFalseAnswer(s: string): string {
+  const r = normalizeAnswer(s);
+  if (['对', '正确', '√', '✓', '✔', 't', 'true'].includes(r)) return '对';
+  if (['错', '错误', '×', '✕', '✗', '✘', 'x', 'f', 'false'].includes(r)) return '错';
+  return r;
+}
+
 /**
  * 客观题答案比对。
  * 优先按 options 中的 isCorrect 标记判定（选择题）；
@@ -68,18 +77,19 @@ export function normalizeAnswer(s: string): string {
  */
 export function compareAnswer(studentAnswer: string, correctAnswer: string,
                               options: string | null, type?: string): boolean {
-  const a = normalizeAnswer(studentAnswer);
+  const norm = type === 'true_false' ? normalizeTrueFalseAnswer : normalizeAnswer;
+  const a = norm(studentAnswer);
   if (!a) return false;
   // 多选题（multi_choice）：答案是一组选项字母，顺序无关，"BD" 与 "DB" 等价。
   // 只对多选生效——单选/填空仍走严格相等，避免把 "ab" 这种填空答案误判成集合。
   if (type === 'multi_choice') {
     const set = (s: string) => [...new Set(s.split(''))].sort().join('');
-    return set(a) === set(normalizeAnswer(correctAnswer));
+    return set(a) === set(norm(correctAnswer));
   }
   if (options) {
     try {
       const opts = JSON.parse(options) as Array<{ label: string; isCorrect?: boolean }>;
-      const picked = opts.find(o => normalizeAnswer(o.label) === a);
+      const picked = opts.find(o => norm(o.label) === a);
       // 仅当 options 显式标注 isCorrect 时用它判定；否则退化为与 correctAnswer 标签比对
       // （题库 choice 题常只存 answer="A" 而 options 无 isCorrect 标记）
       if (picked && typeof picked.isCorrect === 'boolean') return picked.isCorrect;
@@ -87,7 +97,7 @@ export function compareAnswer(studentAnswer: string, correctAnswer: string,
       /* fallthrough to string compare */
     }
   }
-  return a === normalizeAnswer(correctAnswer);
+  return a === norm(correctAnswer);
 }
 
 /**
@@ -115,7 +125,44 @@ export interface JudgeInput {
   studentAnswer: string;
 }
 
-export interface JudgeOutput {
+/** 道法简答题按标准答案采分点逐点核对的结果（只在该学科该题型判错时带出）。 */
+export interface JudgePointFields {
+  /** 学生答对的采分点 */
+  hitPoints?: string[] | null;
+  /** 学生缺少（未答到）的采分点 */
+  missingPoints?: string[] | null;
+  /** 学生答错的采分点 */
+  wrongPoints?: string[] | null;
+}
+
+/**
+ * 道法简答题逐点核对字段门控：只对 politics + short_answer 且判错时透传预测字段，
+ * 其它学科/题型/判对一律返回空对象（不改变既有判题响应形状）。
+ */
+function politicsPointFields(
+  subject: string,
+  questionType: string | null | undefined,
+  isCorrect: boolean,
+  r: JudgePointFields,
+): JudgePointFields {
+  if (subject !== 'politics' || questionType !== 'short_answer' || isCorrect) return {};
+  return {
+    hitPoints: r.hitPoints ?? null,
+    missingPoints: r.missingPoints ?? null,
+    wrongPoints: r.wrongPoints ?? null,
+  };
+}
+
+/** 提取判定结果里已带出的逐点字段（未带出的学科/题型不产生 key，避免污染响应形状）。 */
+function pickPointFields(r: JudgePointFields): JudgePointFields {
+  const out: JudgePointFields = {};
+  if (r.hitPoints !== undefined) out.hitPoints = r.hitPoints;
+  if (r.missingPoints !== undefined) out.missingPoints = r.missingPoints;
+  if (r.wrongPoints !== undefined) out.wrongPoints = r.wrongPoints;
+  return out;
+}
+
+export interface JudgeOutput extends JudgePointFields {
   questionId: number | null;
   /** null = 未判定（主观题 self_assess 待自评 / 客观题空答案不计对错） */
   isCorrect: boolean | null;
@@ -320,7 +367,9 @@ export class JudgeCoreService {
     q: QuestionRow,
     input: JudgeCoreQuestionInput,
     mode: JudgeMode,
-  ): Promise<{ isCorrect: boolean; errorType: JudgeOutput['errorType']; analysis: string | null } | null> {
+  ): Promise<
+    ({ isCorrect: boolean; errorType: JudgeOutput['errorType']; analysis: string | null } & JudgePointFields) | null
+  > {
     if (!this.judgeMode || mode === 'self_assess') return null;
     const media = await resolveQuestionImages([
       { text: q.content, prefix: '题图' },
@@ -346,11 +395,13 @@ export class JudgeCoreService {
     };
     const call = (prefer: 'local' | 'cloud') =>
       this.judgment.judge(request, { prefer, allowFallback: false });
-    const normalize = (r: { isCorrect: boolean; errorType?: string | null; analysis?: string | null }) => ({
+    const normalize = (r: JudgePointFields & { isCorrect: boolean; errorType?: string | null; analysis?: string | null }) => ({
       isCorrect: r.isCorrect,
       errorType: (r.errorType ?? null) as JudgeOutput['errorType'],
       // 只有判错才把出错原因带给学生（判对不展示 analysis；模型偶尔仍回 analysis 也忽略）
       analysis: r.isCorrect ? null : (r.analysis?.trim() || null),
+      // 道法简答题逐点核对：仅 politics+short_answer 且判错时透传，其它学科/题型无字段
+      ...politicsPointFields(request.subject, request.questionType, r.isCorrect, r),
     });
 
     try {
@@ -482,6 +533,8 @@ export class JudgeCoreService {
     let method: JudgeOutput['method'];
     let errorType: 'logic' | 'calculation' | 'format' | 'missing' | null = null;
     let analysis: string | null = null;
+    /** 道法简答题逐点核对字段（仅该学科该题型模型判错时有值）。 */
+    let pointFields: JudgePointFields = {};
     // 甲类逐目标发分（error_fix）：默认 0，仅清零确实命中未清行且非考试来源时改变。
     let pointsAwarded = 0;
     let awardReason: JudgeOutput['awardReason'];
@@ -534,6 +587,7 @@ export class JudgeCoreService {
       isCorrect = judged.isCorrect;
       errorType = judged.errorType;
       analysis = judged.analysis;
+      pointFields = pickPointFields(judged);
       method = 'ai';
     }
 
@@ -542,7 +596,7 @@ export class JudgeCoreService {
     // 补偿套题（2026-09-21，spec §6/§8）：套题自清零——不入错题本、不清零原错题、不发 error_fix
     //（原错题已按 §7.4 入本，套题内做错不重复记账）。掌握度回写保留（finishJudge，派生数据与判题来源无关）。
     if (input.source === 'remediation') {
-      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
+      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, ...pointFields, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
@@ -550,7 +604,7 @@ export class JudgeCoreService {
     // 错题升级变式（PRD §7.10，2026-10-11）：纯加练完全隔离——不入错题本、不清零原错题、
     // 不发 error_fix（用户裁决，与补偿套题同口径）。掌握度回写保留（finishJudge）。
     if (input.source === 'variation') {
-      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
+      const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, ...pointFields, errorBookId: undefined, pointsAwarded: 0, score, referenceAnswer: q.answer };
       this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
       return this.finishJudge(input.studentId, out);
     }
@@ -586,7 +640,7 @@ export class JudgeCoreService {
     // referenceAnswer 对所有题型都下发（2026-12-01）：结果页要给客观错题直接显示
     // 「正确答案：C」。原先只有 self_assess 分支带它，客观题结果页只剩对错，
     // 而库里 88% 的客观题没有解析可展开 —— 学生永远看不到正确答案。
-    const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, errorBookId, pointsAwarded, awardReason, score, referenceAnswer: q.answer };
+    const out: JudgeOutput = { questionId: q.id, isCorrect, method, errorType, analysis, ...pointFields, errorBookId, pointsAwarded, awardReason, score, referenceAnswer: q.answer };
     this.trackAnswer(input.studentId, moduleName, out, q.id, streakKey);
     return this.finishJudge(input.studentId, out);
   }
@@ -618,6 +672,8 @@ export class JudgeCoreService {
     let method: JudgeOutput['method'];
     let errorType: 'logic' | 'calculation' | 'format' | 'missing' | null = null;
     let analysis: string | null = null;
+    /** 道法简答题逐点核对字段（仅该学科该题型模型判错时有值）。 */
+    let pointFields: JudgePointFields = {};
     // 甲类逐目标发分（error_fix）：card 路径同样参与（spec §6.5 明确「无论入口是错题专项
     // 还是主线清零阶段都走这一个函数」，主线清零 UI 正是这条 judgePractice 路径）。
     let pointsAwarded = 0;
@@ -669,6 +725,8 @@ export class JudgeCoreService {
     } else {
       // 路由 2：fill_blank 不等 / short_answer / proof / 未命中 -> AI 判定
       const questionType = judgmentQuestionTypeFor(q?.type);
+      // q 可能不存在（孤儿题）——回落 math 档，与无学科信息时的历史口径一致。
+      const subject = q?.subject_id != null ? subjectCodeOf(q.subject_id) : 'math';
       // spec §11: AI 判定失败 -> 503，不进错题本，前端可区分处理。
       // 参考 ai.service.ts mapLLMError 的错误风格（code 5001, HTTP 503）。
       try {
@@ -687,8 +745,7 @@ export class JudgeCoreService {
           reference: q?.explanation != null ? (media.texts[2] ?? q.explanation) : '',
           approach: q?.approach ? (media.texts[3] || null) : null,
           studentAnswer: answerMedia.text,
-          // q 可能不存在（孤儿题）——回落 math 档，与无学科信息时的历史口径一致。
-          subject: q?.subject_id != null ? subjectCodeOf(q.subject_id) : 'math',
+          subject,
           // 2026-11-02：阅读理解/题内材料随题交给模型
           // 2026-11-20：整篇文章改由 material_url 指向的素材文件提供（读不到就只有题内材料）。
           material: await this.resolveMaterial(q),
@@ -701,6 +758,8 @@ export class JudgeCoreService {
         isCorrect = result.isCorrect;
         errorType = result.errorType ?? null;
         analysis = result.isCorrect ? null : (result.analysis?.trim() || null);
+        // 道法简答题逐点核对：仅 politics+short_answer 且判错时带出
+        pointFields = politicsPointFields(subject, questionType, result.isCorrect, result);
       } catch (err) {
         this.logger.error(`judgment.judge failed: ${err}`);
         throw new HttpException(
@@ -813,7 +872,7 @@ export class JudgeCoreService {
       }
     }
 
-    const out: JudgeOutput = { questionId, isCorrect, method, errorType, analysis, errorBookId, pointsAwarded, awardReason };
+    const out: JudgeOutput = { questionId, isCorrect, method, errorType, analysis, ...pointFields, errorBookId, pointsAwarded, awardReason };
     this.trackAnswer(input.studentId, 'mainline', out, questionId, streakKey);
     return out;
   }

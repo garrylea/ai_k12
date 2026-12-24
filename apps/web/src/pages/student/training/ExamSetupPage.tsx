@@ -94,6 +94,7 @@ export default function ExamSetupPage() {
   const subjectId = detail?.subjectId ?? querySubjectId;
   const subject = getTrainingSubject(subjectId);
   const supported = subject?.supportsPaperPractice === true;
+  const supportsSelectedExam = subject?.supportsSelectedExam === true;
   const activeFull = inProgress.find((x) => x.scope === 'full') ?? null;
   const activeSelected = inProgress.filter((x) => x.scope === 'selected');
 
@@ -198,7 +199,9 @@ export default function ExamSetupPage() {
   const modes: Array<{ key: SetupMode; title: string; desc: string; badge?: string }> = [
     { key: 'full', title: '全卷模拟', desc: '整卷限时，交卷出分', badge: activeFull ? `进行中 · 剩余 ${remainingMinutes(activeFull)} 分钟` : undefined },
     { key: 'segment', title: '分段练习', desc: '每次 1–3 题，随做随判', badge: practiceStatus?.status === 'in_progress' ? `已完成 ${practiceStatus.completedQuestionCount}/${practiceStatus.totalQuestionCount}` : practiceStatus?.status === 'completed' ? '已完成' : undefined },
-    { key: 'selected', title: '选题测试', desc: '自选题目，限时小卷', badge: activeSelected.length > 0 ? (activeSelected.length === 1 ? `进行中 · 剩余 ${remainingMinutes(activeSelected[0])} 分钟` : `进行中 ${activeSelected.length} 场`) : undefined },
+    ...(supportsSelectedExam
+      ? [{ key: 'selected' as const, title: '选题测试', desc: '自选题目，限时小卷', badge: activeSelected.length > 0 ? (activeSelected.length === 1 ? `进行中 · 剩余 ${remainingMinutes(activeSelected[0])} 分钟` : `进行中 ${activeSelected.length} 场`) : undefined }]
+      : []),
   ];
 
   return (
@@ -217,7 +220,11 @@ export default function ExamSetupPage() {
             <span>推荐时长 {detail.durationMinutes} 分钟</span>
           </div>
 
-          <div className="mt-6 grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="考试模式">
+          <div
+            className={`mt-6 grid gap-3 ${supportsSelectedExam ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}
+            role="radiogroup"
+            aria-label="考试模式"
+          >
             {modes.map((m) => {
               const active = mode === m.key;
               return (

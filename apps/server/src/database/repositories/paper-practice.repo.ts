@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { PaperPracticeModule } from '../../common/subject-config.js';
 import type { PaperPracticeQuestionRow } from '../../modules/training/paper-practice.logic.js';
 
 export interface PaperPracticePaperRow {
@@ -13,7 +14,7 @@ export interface PaperPracticeSessionRow {
   session_uid: string;
   student_id: number;
   subject_id: number;
-  module: 'math_paper_practice' | 'physics_paper_practice';
+  module: PaperPracticeModule;
   title: string | null;
   question_count: number;
   paper_id: number;
@@ -74,7 +75,7 @@ export class PaperPracticeRepository {
          FROM special_practice_sessions
         WHERE student_id = ?
           AND paper_id = ?
-          AND module IN ('math_paper_practice', 'physics_paper_practice')
+          AND module IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')
         ORDER BY (completed_at IS NULL) DESC, started_at DESC, id DESC
         LIMIT 1`,
       [studentId, paperId],
@@ -89,7 +90,7 @@ export class PaperPracticeRepository {
         WHERE student_id = ?
           AND subject_id = ?
           AND paper_id IS NOT NULL
-          AND module IN ('math_paper_practice', 'physics_paper_practice')
+          AND module IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')
         ORDER BY started_at DESC, id DESC`,
       [studentId, subjectId],
     );
@@ -103,7 +104,7 @@ export class PaperPracticeRepository {
         WHERE id = ?
           AND student_id = ?
           AND paper_id IS NOT NULL
-          AND module IN ('math_paper_practice', 'physics_paper_practice')`,
+          AND module IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')`,
       [sessionId, studentId],
     );
     return (rows[0] as PaperPracticeSessionRow | undefined) ?? null;
@@ -116,7 +117,7 @@ export class PaperPracticeRepository {
         WHERE session_uid = ?
           AND student_id = ?
           AND paper_id IS NOT NULL
-          AND module IN ('math_paper_practice', 'physics_paper_practice')`,
+          AND module IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')`,
       [sessionUid, studentId],
     );
     return (rows[0] as PaperPracticeSessionRow | undefined) ?? null;
@@ -128,7 +129,7 @@ export class PaperPracticeRepository {
          FROM special_practice_sessions
         WHERE student_id = ?
           AND paper_id = ?
-          AND module IN ('math_paper_practice', 'physics_paper_practice')`,
+          AND module IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')`,
       [studentId, paperId],
     );
     return Number((rows[0] as { count?: number | string } | undefined)?.count ?? 0);

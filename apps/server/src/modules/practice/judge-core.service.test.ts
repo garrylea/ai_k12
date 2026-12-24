@@ -525,6 +525,89 @@ describe('judgeQuestion 路由 1c defaultIncorrect（默认错交事务结算）
   });
 });
 
+describe('道法简答题逐点核对（politics + short_answer，仅该学科该题型）', () => {
+  const politicsQ = () => ({
+    id: 10, type: 'short_answer', answer: '①坚持党的领导；②创新驱动发展；③绿色发展',
+    explanation: null, options: null, content: '结合材料谈做法', subject_id: 9,
+  });
+  const judged = () => ({
+    isCorrect: false, errorType: 'missing',
+    analysis: '答对：①坚持党的领导。缺少：②创新驱动发展。错误：无。',
+    hitPoints: ['坚持党的领导'], missingPoints: ['创新驱动发展'], wrongPoints: [],
+  });
+  const input = (subjectId: number) => ({
+    studentId: 7, subjectId, questionId: 10, studentAnswer: '只写了党的领导', source: 'targeted' as const,
+  });
+
+  it('道法简答题判错：hitPoints/missingPoints/wrongPoints 透传到 JudgeOutput', async () => {
+    const { svc } = makeService({
+      questions: { findById: vi.fn(async () => politicsQ()) },
+      judgeMode: mkJudgeMode(),
+    });
+    (svc as any).judgment = { judge: vi.fn(async () => judged()) };
+    const out = await svc.judgeQuestion(input(9));
+    expect(out).toMatchObject({
+      isCorrect: false, method: 'ai', errorType: 'missing',
+      hitPoints: ['坚持党的领导'], missingPoints: ['创新驱动发展'], wrongPoints: [],
+    });
+  });
+
+  it('道法简答题判对：不带逐点字段（判对不展示分析）', async () => {
+    const { svc } = makeService({
+      questions: { findById: vi.fn(async () => politicsQ()) },
+      judgeMode: mkJudgeMode(),
+    });
+    (svc as any).judgment = {
+      judge: vi.fn(async () => ({
+        isCorrect: true, errorType: null, analysis: null,
+        hitPoints: ['坚持党的领导', '创新驱动发展', '绿色发展'], missingPoints: [], wrongPoints: [],
+      })),
+    };
+    const out = await svc.judgeQuestion(input(9));
+    expect(out.isCorrect).toBe(true);
+    expect(out.hitPoints).toBeUndefined();
+    expect(out.missingPoints).toBeUndefined();
+    expect(out.wrongPoints).toBeUndefined();
+    expect(out.analysis ?? null).toBeNull();
+  });
+
+  it('其它学科即使模型返回逐点字段也不透传（行为零变化）', async () => {
+    const { svc } = makeService({
+      questions: { findById: vi.fn(async () => ({ ...politicsQ(), subject_id: 1 })) },
+      judgeMode: mkJudgeMode(),
+    });
+    (svc as any).judgment = { judge: vi.fn(async () => judged()) };
+    const out = await svc.judgeQuestion(input(1));
+    expect(out.isCorrect).toBe(false);
+    expect(out.hitPoints).toBeUndefined();
+    expect(out.missingPoints).toBeUndefined();
+    expect(out.wrongPoints).toBeUndefined();
+  });
+
+  it('judgeForPractice 同样仅道法简答题判错透传', async () => {
+    process.env.JUDGE_SUBJECTIVE_MODE = 'ai';
+    const { svc } = makeService({
+      mainError: {
+        findUnclearedByStudentQuestion: vi.fn(async () => null),
+        findUnclearedByStudentQuestionId: vi.fn(async () => null),
+        create: vi.fn(async () => 101),
+        clearUnclearedByStudentQuestion: vi.fn(async () => 0),
+        clearUnclearedByStudentQuestionId: vi.fn(async () => 0),
+      },
+    });
+    (svc as any).judgment = { judge: vi.fn(async () => judged()) };
+    const inp = {
+      studentId: 7, subjectId: 9, cardId: 1, lessonId: 1, questionN: '0-1',
+      questionText: '结合材料谈做法', studentAnswer: '只写了党的领导',
+    };
+    const out = await svc.judgeForPractice(inp, politicsQ() as any);
+    expect(out).toMatchObject({
+      isCorrect: false, method: 'ai',
+      hitPoints: ['坚持党的领导'], missingPoints: ['创新驱动发展'], wrongPoints: [],
+    });
+  });
+});
+
 describe('judgeQuestion 语文（subject_id=2）模式为 self_assess', () => {
   const cn = (type: string, answer = '示例：写出一个即可') => ({ ...q(type, answer), subject_id: 2 });
 
@@ -1472,6 +1555,38 @@ describe('compareAnswer 多选（multi_choice）', () => {
   });
 });
 
+
+describe('compareAnswer 判断题（true_false）真假写法归一', () => {
+  const TRUE_FORMS = ['对', '√', '正确', 't', 'T', 'true', 'True', 'TRUE'];
+  const FALSE_FORMS = ['错', 'x', 'X', '错误', 'false', 'f', 'F', 'False', 'FALSE', '×'];
+
+  it('各种「真」写法与「对」判等', () => {
+    for (const form of TRUE_FORMS) {
+      expect(compareAnswer(form, '对', null, 'true_false')).toBe(true);
+      expect(compareAnswer('对', form, null, 'true_false')).toBe(true);
+    }
+  });
+
+  it('各种「假」写法与「错」判等', () => {
+    for (const form of FALSE_FORMS) {
+      expect(compareAnswer(form, '错', null, 'true_false')).toBe(true);
+      expect(compareAnswer('错', form, null, 'true_false')).toBe(true);
+    }
+  });
+
+  it('真与假互相比对判错', () => {
+    for (const t of TRUE_FORMS) {
+      for (const f of FALSE_FORMS) {
+        expect(compareAnswer(t, f, null, 'true_false')).toBe(false);
+      }
+    }
+  });
+
+  it('归一仅对 true_false 生效，不误伤其它题型', () => {
+    expect(compareAnswer('T', 'true', null, 'choice')).toBe(false);
+    expect(compareAnswer('x', '错', null, 'fill_blank')).toBe(false);
+  });
+});
 
 describe('multiChoiceScore（多选部分得分）', () => {
   it('全对 1 分、选对不全 0.5、有错选 0、空答 0', () => {

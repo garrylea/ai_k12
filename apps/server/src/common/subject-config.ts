@@ -68,6 +68,26 @@ export function targetedSessionModule(subjectId: number): string {
   return TARGETED_SESSION_MODULE[Number(subjectId)] ?? 'math_targeted';
 }
 
+export type PaperPracticeModule =
+  | 'math_paper_practice'
+  | 'physics_paper_practice'
+  | 'politics_paper_practice';
+
+/** 试卷分段练习开放的学科：数学、物理、道法。 */
+const PAPER_PRACTICE_MODULE: Readonly<Record<number, PaperPracticeModule>> = {
+  [SUBJECT_MATH]: 'math_paper_practice',
+  [SUBJECT_PHYSICS]: 'physics_paper_practice',
+  [SUBJECT_POLITICS]: 'politics_paper_practice',
+};
+
+export function isPaperPracticeSubject(subjectId: number): boolean {
+  return PAPER_PRACTICE_MODULE[Number(subjectId)] != null;
+}
+
+export function paperPracticeModuleFor(subjectId: number): PaperPracticeModule | null {
+  return PAPER_PRACTICE_MODULE[Number(subjectId)] ?? null;
+}
+
 export function isSelfAssessSubject(subjectId: number): boolean {
   return SELF_ASSESS_SUBJECTS.has(Number(subjectId));
 }
