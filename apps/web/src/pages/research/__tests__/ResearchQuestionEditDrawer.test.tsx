@@ -1224,3 +1224,83 @@ describe('ResearchQuestionEditDrawer 知识点与中考模型', () => {
     expect(screen.queryByText('中考模型')).toBeNull();
   });
 });
+
+describe('ResearchQuestionEditDrawer 题干粘贴自动拆选项', () => {
+  const FULL = '下列说法正确的是（ ）\nA. 选项甲\nB. 选项乙\nC. 选项丙\nD. 选项丁';
+  const PARSED_OPTIONS = [
+    { label: 'A', text: '选项甲' },
+    { label: 'B', text: '选项乙' },
+    { label: 'C', text: '选项丙' },
+    { label: 'D', text: '选项丁' },
+  ];
+
+  function renderCreate() {
+    return render(
+      <ResearchQuestionEditDrawer
+        question={null}
+        createQuestionNo={5}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        paperId={7}
+        subjectId={1}
+        subjectName="数学"
+      />,
+    );
+  }
+
+  it('新增题选择题：题干粘贴整段 → 拆出题干与选项，卡片出现并可保存', async () => {
+    renderCreate();
+    const content = field('题干');
+    fireEvent.paste(content, { clipboardData: { getData: () => FULL } });
+
+    expect(field('题干').value).toBe('下列说法正确的是（ ）');
+    expect(JSON.parse(field('选项').value)).toEqual(PARSED_OPTIONS);
+    expect(screen.getByTestId('choice-options')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '将A设为正确答案' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '将B设为正确答案' }));
+    const createButton = screen.getByRole('button', { name: '创建' });
+    expect(createButton).toBeEnabled();
+    fireEvent.click(createButton);
+    await waitFor(() => expect(createMock).toHaveBeenCalledWith(7, expect.objectContaining({
+      questionNo: 5,
+      type: 'choice',
+      content: '下列说法正确的是（ ）',
+      options: PARSED_OPTIONS,
+      answer: 'B',
+    })));
+  });
+
+  it('手打进题干后失焦也会拆；A–C 等不完整序列保持原文不动', () => {
+    renderCreate();
+    const content = field('题干');
+    fireEvent.change(content, { target: { value: FULL } });
+    expect(field('选项').value).toBe('');
+    fireEvent.blur(content);
+
+    expect(field('题干').value).toBe('下列说法正确的是（ ）');
+    expect(JSON.parse(field('选项').value)).toEqual(PARSED_OPTIONS);
+
+    cleanup();
+    renderCreate();
+    fireEvent.change(field('题干'), { target: { value: '题干 A. 甲 B. 乙 C. 丙' } });
+    fireEvent.blur(field('题干'));
+    expect(field('题干').value).toBe('题干 A. 甲 B. 乙 C. 丙');
+    expect(field('选项').value).toBe('');
+  });
+
+  it('已有选项不覆盖；非选择题不拆', () => {
+    const existing = [{ label: 'A', text: '旧甲' }, { label: 'B', text: '旧乙' }];
+    renderDrawer(q({ options: existing }));
+    fireEvent.paste(field('题干'), { clipboardData: { getData: () => FULL } });
+    expect(JSON.parse(field('选项').value)).toEqual(existing);
+    expect(field('题干').value).toBe('题干原文');
+
+    cleanup();
+    renderDrawer(q({ type: 'fill_blank', options: null, answer: '答案' }));
+    fireEvent.change(field('题干'), { target: { value: FULL } });
+    fireEvent.blur(field('题干'));
+    expect(field('题干').value).toBe(FULL);
+    expect(field('选项').value).toBe('');
+  });
+});

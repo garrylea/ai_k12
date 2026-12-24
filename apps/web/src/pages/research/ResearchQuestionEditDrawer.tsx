@@ -11,6 +11,7 @@ import {
   preprocessMaterialMarkdown,
 } from '@/components/markdown';
 import { invalidateMaterialDoc, useMaterialDoc } from '@/hooks/useMaterialDoc';
+import { splitOptionsFromContent } from './splitOptionsFromContent';
 import { ConfirmDialog } from '@/components/base/ConfirmDialog';
 import { toast } from '@/components/base/Toast';
 import { DraftWhiteboard } from '@/components/business/DraftWhiteboard';
@@ -299,11 +300,14 @@ interface EditFieldProps {
   onFiles: (files: File[], caret: number | null) => void;
   /** 把 textarea 元素交给父组件，供插入后回填光标、异步替换占位时平移光标。 */
   registerTextarea: (el: HTMLTextAreaElement | null) => void;
+  /** 纯文本粘贴（无图片）时回调；返回 true 表示已消费，阻止浏览器默认粘贴。 */
+  onPlainPaste?: (el: HTMLTextAreaElement, text: string) => boolean;
+  onBlur?: () => void;
 }
 
 /** 每个字段一个实例：上传控件、token 桶、draft 写入都由 fieldKey 路由，互不串字段。 */
 function EditField({
-  fieldKey, value, markdown, busy, onChange, onFiles, registerTextarea,
+  fieldKey, value, markdown, busy, onChange, onFiles, registerTextarea, onPlainPaste, onBlur,
 }: EditFieldProps) {
   const label = FIELD_LABEL[fieldKey];
   const id = `research-field-${fieldKey}`;
@@ -362,6 +366,7 @@ function EditField({
         value={value}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={() => onBlur?.()}
         onFocus={(e) => rememberCaret(e.currentTarget)}
         onClick={(e) => rememberCaret(e.currentTarget)}
         onKeyUp={(e) => rememberCaret(e.currentTarget)}
@@ -374,7 +379,12 @@ function EditField({
             const file = item.getAsFile();
             if (file) files.push(file);
           }
-          if (files.length === 0) return; // 纯文本走浏览器原生粘贴
+          if (files.length === 0) {
+            // 纯文本粘贴：题干可先尝试把 A–D 选项拆回选项字段
+            const text = e.clipboardData?.getData('text/plain') ?? '';
+            if (text && onPlainPaste?.(e.currentTarget, text)) e.preventDefault();
+            return;
+          }
           e.preventDefault();
           onFiles(files, e.currentTarget.selectionStart ?? null);
         }}
@@ -565,6 +575,33 @@ export default function ResearchQuestionEditDrawer({
     draftsRef.current = { ...draftsRef.current, [key]: value };
     setDrafts(draftsRef.current);
   }, []);
+
+  /** 题型为单选/多选且尚未填选项时，从题干里拆出连续 A–D 选项并写回两个字段。 */
+  const extractOptionsFromStem = useCallback((content: string): boolean => {
+    if (typeDraft !== 'choice' && typeDraft !== 'multi_choice') return false;
+    if (draftsRef.current.options.trim() !== '') return false;
+    const split = splitOptionsFromContent(content);
+    if (!split) return false;
+    draftsRef.current = {
+      ...draftsRef.current,
+      content: split.stem,
+      options: JSON.stringify(split.options, null, 2),
+    };
+    setDrafts(draftsRef.current);
+    return true;
+  }, [typeDraft]);
+
+  const handleContentPaste = useCallback((el: HTMLTextAreaElement, text: string): boolean => {
+    const current = draftsRef.current.content;
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? current.length;
+    const pasted = text.replace(/\r\n?/g, '\n');
+    return extractOptionsFromStem(current.slice(0, start) + pasted + current.slice(end));
+  }, [extractOptionsFromStem]);
+
+  const handleContentBlur = useCallback(() => {
+    extractOptionsFromStem(draftsRef.current.content);
+  }, [extractOptionsFromStem]);
 
   /** 精确替换「指定字段」的占位串；找不到（老师已删掉占位）就丢弃结果，绝不追加。 */
   const replaceToken = useCallback((key: FieldKey, token: string, replacement: string) => {
@@ -864,6 +901,8 @@ export default function ResearchQuestionEditDrawer({
       busy={busy}
       onChange={(v) => setField(key, v)}
       onFiles={(files, caret) => handleFiles(key, files, caret)}
+      onPlainPaste={key === 'content' ? handleContentPaste : undefined}
+      onBlur={key === 'content' ? handleContentBlur : undefined}
       registerTextarea={(el) => {
         if (el) textareaRefs.current.set(key, el);
         else textareaRefs.current.delete(key);
