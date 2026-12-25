@@ -3,6 +3,20 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-25 · 语文两段题干夹私有材料（大兴 2026 期末 Q15）修复
+
+**现象**：大兴 2026 期末语文 Q15（「根据《岳阳楼记》和下面的材料，在后面语段中的横线上填写恰当的内容。(3分)」+ 材料一/材料二 + 「先忧后乐…」语段）解析错位：先忧后乐语段跑进 Q14 选项 D，材料一/材料二混进 Q15 题干与材料，Q17-19 的「材料一」被插到 Q15 里。MinerU JSON 文本本身正确，但第 3 页底部（注/语段/Q16/四、现代文阅读/材料一/乡村振兴）被整批判成 `page_footnote`，md writer 丢弃后由 `md_block_repair` 补回。
+
+**根因与改动**：
+- `md_block_repair.py`：旧实现用「全文子串」判块是否存在、「第一处子串」定插入锚点，短标题「材料一/材料二」被题干行尾的「材料一」和 Q15 的「材料二」劫持，缺块整串插到 Q15 之前。改为按 JSON 阅读序单调对齐（游标推进、命中区间不复用），短标题只认当前位置之后的命中；全库实测仅大兴 1 份多补 1 块、4 份锚点纠正。
+- `material_after_stem.attach_fill_paragraph`：剥离题干行尾粘着的「材料N」小标题；按行集合把误并进 content 的材料行剥掉、把末尾带空语段并回题干；私有材料写入 `post_material_appended`（写 JSONL 拆 `_post_material_text`，publish 在共享文章外置后再注回 `material_text`，避免与共享文章混组）。
+- `chinese_inline_material.split_inline_material`：新增最高优先级「两段题干夹私有材料」case——首段做题要求 + 末段带空语段拼成 `content`，中间材料/注释作 `material_text`；只在**中间确有材料**时切（仅要求+语段仍走旧规则，避免波及无材料题）。`publish_cli` 对有 `_post_material_text` 且两段式题干的题跳过 inline 重切，防止 publish 把语段再切进 material_text（大兴 Q15 实测）。`material_after_stem` 增加真题干两段式守卫，避免「在文段横线处填写…恰当的一项是」选择题误入（东城模拟一 Q3）。
+- 影响面核查：全库 63 份语文卷 1596 题旧/新 preview 对比，48 题构成变化（集中在本同类语段填空题 + 4 份 md 修复卷）；大兴本卷仅 Q14/Q15/Q17/Q18/Q19 变化，Q16、Q20-27 不变；publish 的 split_inline 新规则对存量 extracted 仅 9 行命中（均为中间夹材料的同型题）。
+- 测试：`test_md_block_repair.py`（短标题冲突 + 大兴真实卷）、`test_post_stem_semantics.py`（题干行尾粘「材料一」+ 大兴整卷 Q14-27 构成回归）、`test_chinese_inline_material.py`（两段题干 case 及同型用例按新口径更新）、`test_publish_cli.py`（publish 保留语段回归）；data-refinery 全量 2707 passed（仅既有 page_marker_corpus 数据行分类失败与本次无关）。
+
+**未做**：存量 extracted/published 与库内数据未重跑，需按用户确认后重新提取/发布。
+
+
 ## 2026-12-24 · 教研新增/编辑题：题干粘贴整段自动拆 A–D 选项
 
 **用户要求**：在试卷新增题目时，选择题可以把题干和选项一起放进题干，自动识别选项并放到正确位置。

@@ -614,3 +614,39 @@ def test_publish_drops_article_duplicate_when_question_has_no_url(tmp_path):
     assert got[1]["material_url"] is None
     assert got[1]["material_text"] is None, "与文章同段的 _post 素材必须被丢弃"
     assert "duplicate_of_doc" in (out / "material_duplicate_healed.jsonl").read_text(encoding="utf-8")
+
+
+def test_publish_keeps_fill_tail_in_stem_with_private_post_material(tmp_path):
+    """两段题干夹私有材料（大兴 2026 Q15）：publish 不能把语段切到 material_text。"""
+    out = tmp_path / "out"
+    ext = out / "extracted" / "语文" / "试卷"
+    ext.mkdir(parents=True)
+    article = "## 岳阳楼记\n范仲淹\n庆历四年春，滕子京谪守巴陵郡。" * 10
+    lead = "根据《岳阳楼记》和下面的材料，在后面语段中的横线上填写恰当的内容。(3分)"
+    tail = "先忧后乐，是中国志士仁人的精神底色。是对孟子“①”的继承；②，免除苛税；③，治理水患。"
+    private = "材料一\n齐宣王见孟子于雪宫。乐以天下，忧以天下。\n材料二\n岁大蝗旱，仲淹开仓振之。"
+    rows = [
+        {"subject_id": "chinese", "type": "choice", "difficulty": 2,
+         "group_order": 13, "content": "第一题", "options": [{"label": "A", "text": "甲"}],
+         "answer": "A", "material_text": article},
+        {"subject_id": "chinese", "type": "fill_blank", "difficulty": 2,
+         "group_order": 15, "content": lead + "\n\n" + tail, "answer": "①天下 ②开仓 ③疏河",
+         "material_text": article, "_post_material_text": private},
+    ]
+    (ext / "试卷.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+        encoding="utf-8",
+    )
+    (out / "md" / "语文" / "试卷").mkdir(parents=True)
+
+    with patch("publish_cli.RefineryConfig") as mock_config:
+        mock_config.from_env.return_value = MagicMock(output_dir=out)
+        main(["--input-dir", str(out / "extracted"), "--output-dir", str(out / "published")])
+
+    got = [
+        json.loads(l) for l in
+        (out / "published" / "语文" / "试卷" / "试卷.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert got[0]["material_url"] and got[0]["material_url"] == got[1]["material_url"]
+    assert got[1]["content"] == lead + "\n\n" + tail
+    assert got[1]["material_text"] == private

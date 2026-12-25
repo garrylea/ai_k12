@@ -296,6 +296,13 @@ def main(argv=None):
                 }
                 items = [ExamQuestion(**raw) for raw in raw_items]
                 if subject_code == "chinese":
+                    from subject_strategies.chinese_inline_material import (
+                        is_fill_two_part_stem,
+                    )
+                    preserve_inline_ids = {
+                        id(items[idx]) for idx in post_materials
+                        if is_fill_two_part_stem(items[idx].content or "")
+                    }
                     paper_scope = rel_file.as_posix()
                     externalize_chinese_materials(
                         items,
@@ -304,6 +311,7 @@ def main(argv=None):
                         store=store,
                         subject_code=subject_code,
                         paper_scope=paper_scope,
+                        preserve_inline_ids=preserve_inline_ids,
                     )
 
                     doc_cache: dict[str | None, str | None] = {}

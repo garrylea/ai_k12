@@ -234,15 +234,86 @@ def _split_stem_then_material(content: str) -> tuple[str, str] | None:
     return stem, passage
 
 
+# 题干两段夹私有材料（2026 大兴期末 Q15）：
+#   「根据…和下面的材料，在后面语段中的横线上填写…(3分)」+ 材料一/材料二 + 注
+#   + 填充语段（带①②③或横线）。做题要求与填充语段拼成题干，中间材料是私有素材。
+_TWO_PART_LEAD_RE = re.compile(
+    r"^(?:根据|联系|结合|阅读|参考|依据)[^\n]*(?:填写|补写)[^\n]*"
+    r"[（(]\s*\d+\s*分\s*[）)]\s*$"
+)
+_TWO_PART_TAIL_SKIP = ("#", "注", "[注", "【注", "（取材", "(取材", "材料", "答", "答案", "示例")
+_TAIL_QUOTED_BLANK_RE = re.compile(
+    r"[“\"][^”\"\n]{0,4}[①-⑳]|[①-⑳][^。！？\n]{0,4}[”\"]|_{2,}|＿{2,}|<u>"
+)
+
+
+def _two_part_parts(content: str) -> tuple[str, list[str], str] | None:
+    """拆出 (首段要求, 中间材料行, 末段带空语段)；不属该形态返回 None。"""
+    nonempty = [ln.strip() for ln in (content or "").split("\n") if ln.strip()]
+    if len(nonempty) < 3:
+        return None
+    lead, tail = nonempty[0], nonempty[-1]
+    if not _TWO_PART_LEAD_RE.match(lead):
+        return None
+    if tail.startswith(_TWO_PART_TAIL_SKIP):
+        return None
+    if "语段" not in lead and "横线" not in lead:
+        return None
+    has_blank = (bool(_TAIL_QUOTED_BLANK_RE.search(tail))
+                 or len(_CIRCLED_RE.findall(tail)) >= 2)
+    if not has_blank:
+        return None
+    middle = nonempty[1:-1]
+    if not middle:
+        return None
+    return lead, middle, tail
+
+
+def is_fill_two_part_stem(content: str) -> bool:
+    """是否「做题要求 + 语段填空」两段式题干（中间有无材料都算）。"""
+    nonempty = [ln.strip() for ln in (content or "").split("\n") if ln.strip()]
+    if len(nonempty) < 2:
+        return False
+    lead, tail = nonempty[0], nonempty[-1]
+    if not _TWO_PART_LEAD_RE.match(lead):
+        return False
+    if tail.startswith(_TWO_PART_TAIL_SKIP):
+        return False
+    return (bool(_TAIL_QUOTED_BLANK_RE.search(tail))
+            or len(_CIRCLED_RE.findall(tail)) >= 2)
+
+
+def _split_two_part_stem(content: str) -> tuple[str, str] | None:
+    """两段题干夹私有材料：返回 (私有材料, 题干=首段+末段)；不属此形态返回 None。
+
+    只在中间确有私有材料时切；首段+语段（无中间材料）的题保持原样，不走这条规则。
+    """
+    parts = _two_part_parts(content)
+    if parts is None:
+        return None
+    lead, middle, tail = parts
+    material = "\n".join(middle).strip()
+    rest = lead + "\n\n" + tail
+    # 顺序校验：首段 + 材料 + 语段 == 原文（空白归一）
+    if _norm(lead) + _norm(material) + _norm(tail) != _norm(content):
+        return None
+    return material, rest
+
+
 def split_inline_material(content: str) -> tuple[str | None, str]:
     """返回 (material_text, rest)；不切返回 (None, content)。
 
-    顺序：做题要求首段（题干）→ 注释块 → 链接材料标记 → 题干在前材料在后。
+    顺序：两段题干夹材料（最高优先级）→ 做题要求首段（题干）→ 注释块 →
+    链接材料标记 → 题干在前材料在后。
     第一种切点 material=其余全文、rest=首段（拼回顺序 rest+material，单独校验）；
     第二/三种切点在「材料之后」，末者材料在「题干之后」，后两者 material/rest 需对调。
     """
     if not content or len(content) < MIN_CONTENT_LEN:
         return None, content
+
+    two_part = _split_two_part_stem(content)
+    if two_part is not None:
+        return two_part
 
     # 做题要求首段：material=其余全文、rest=首段，拼回去是 rest + material，
     # 与下面几种切点的 material + rest 相反，故单独按该顺序自校验。

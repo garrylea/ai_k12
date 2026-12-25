@@ -174,15 +174,17 @@ Q15_XICHENG = (
 )
 
 
-def test_q15_lead_becomes_stem_with_bracket_note_in_material():
-    """`[注释]` 体例：做题要求作题干，注释与填充语段都留在 material_text。"""
+def test_q15_two_part_stem_tail_with_requirement_materials_in_middle():
+    """两段题干夹材料：做题要求 + 末尾填充语段作题干，中间材料+注释进 material_text。"""
     material, rest = split_inline_material(Q15_XICHENG)
-    assert rest == "根据《曹刿论战》及下面的材料，在后面语段中的横线上填写恰当的内容。(3分)"
+    lead = "根据《曹刿论战》及下面的材料，在后面语段中的横线上填写恰当的内容。(3分)"
+    tail = "要在对外作战中取胜，修明内政是关键。曹刿“ ① ”的话语，让鲁庄公意识到诚心断案、赢得百姓信任是作战可凭借的条件。"
+    assert rest == lead + "\n\n" + tail
     assert material is not None
     assert material.startswith("晋侯")
     assert "[注释]" in material
-    assert material.rstrip().endswith("诚心断案、赢得百姓信任是作战可凭借的条件。")
-    assert _norm(rest + material) == _norm(Q15_XICHENG)
+    assert material.rstrip().endswith("⑧听不惑：听到事情后能明辨是非。")
+    assert _norm(lead + material + tail) == _norm(Q15_XICHENG)
 
 
 Q15_CHENJINGLUN = (
@@ -197,15 +199,18 @@ Q15_CHENJINGLUN = (
 )
 
 
-def test_chenjinglun_lead_becomes_stem_material_keeps_full_text():
-    """`【注释】` 末条无句号：做题要求作题干，材料连同末条注释与语段保留在 material_text。"""
+def test_chenjinglun_two_part_stem_tail_moves_to_stem_and_note_stays_material():
+    """`【注释】` 末条无句号：要求+语段作题干，材料与【注释】作 material_text。"""
     material, rest = split_inline_material(Q15_CHENJINGLUN)
     assert rest.startswith("根据《醉翁亭记》及下面的材料")
+    assert rest.rstrip().endswith("直接肯定了裴君③的治理方式。")
     assert material is not None
     assert material.startswith("尚书司门员外郎")
     assert "④数：多次" in material
-    assert material.rstrip().endswith("直接肯定了裴君③的治理方式。")
-    assert _norm(rest + material) == _norm(Q15_CHENJINGLUN)
+    assert material.rstrip().endswith("④数：多次")
+    assert "直接肯定了裴君③的治理方式" not in material
+    lead, tail = rest.split("\n\n", 1)
+    assert _norm(lead + material + tail) == _norm(Q15_CHENJINGLUN)
 
 
 Q15_35ZHONG = (
@@ -221,12 +226,15 @@ Q15_35ZHONG = (
 
 
 def test_35zhong_comment_then_paragraph_starting_with_quote_not_blocked():
-    """语段以「“X”指…」开头时，不能误判成注释续写而不切。"""
+    """语段以「“X”指…」开头时，不能误判成注释续写；要求+语段作题干。"""
     material, rest = split_inline_material(Q15_35ZHONG)
     assert material is not None
     assert material.rstrip().endswith("⑦适：往，去。")
-    assert rest.startswith("“内核稳定”指")
-    assert _norm(material + rest) == _norm(Q15_35ZHONG)
+    assert rest.startswith("阅读链接材料，在后面语段中的横线上填写恰当的内容。(4 分)")
+    assert rest.rstrip().endswith("表现为古仁人的“①”。")
+    assert "“内核稳定”指" not in material
+    lead, tail = rest.split("\n\n", 1)
+    assert _norm(lead + material + tail) == _norm(Q15_35ZHONG)
 
 
 Q15_HAIDIAN_SINGLE_NOTE = (
@@ -282,8 +290,8 @@ def test_note_definition_continuation_not_split():
     assert rest == content
 
 
-def test_leaded_instruction_first_paragraph_becomes_stem():
-    """新规则（最高优先级）：首段做题要求 → content；其余（材料+注释+语段）→ material_text。"""
+def test_leaded_instruction_two_part_stem_keeps_middle_material_only():
+    """最高优先级：要求+末尾语段 → content；中间材料+注释 → material_text。"""
     content = (
         "根据《曹刿论战》及下面的材料，在后面语段中的横线上填写恰当的内容。(3分)\n"
         "晋侯始入而教其民，二年，欲用之。子犯曰：“民未知义，未安其居。”于是乎出定襄王，"
@@ -293,12 +301,15 @@ def test_leaded_instruction_first_paragraph_becomes_stem():
         "诚心断案、赢得百姓信任是作战可凭借的条件。\n"
     )
     material, rest = split_inline_material(content)
-    assert rest == "根据《曹刿论战》及下面的材料，在后面语段中的横线上填写恰当的内容。(3分)"
+    assert rest.startswith("根据《曹刿论战》及下面的材料，在后面语段中的横线上填写恰当的内容。(3分)")
+    assert rest.rstrip().endswith("诚心断案、赢得百姓信任是作战可凭借的条件。")
     assert material is not None
     assert material.startswith("晋侯始入")
     assert "[注释]" in material
-    assert material.rstrip().endswith("诚心断案、赢得百姓信任是作战可凭借的条件。")
-    assert _norm(rest + material) == _norm(content)
+    assert material.rstrip().endswith("③出定襄王：帮周襄王稳固王位。")
+    assert "要在对外作战中取胜" not in material
+    lead, tail = rest.split("\n\n", 1)
+    assert _norm(lead + material + tail) == _norm(content)
 
 
 def test_leaded_para_without_score_falls_through():
@@ -344,7 +355,7 @@ Q11_JIANDJIA = (
 
 
 def test_lead_para_ending_with_neirong_splits():
-    """做题要求末词是「内容」而非「材料/语段」时，同样切成「要求作题干 + 语段进材料」。"""
+    """只有要求+语段（中间无私有材料）仍按旧规则：要求作题干、语段进 material_text。"""
     material, rest = split_inline_material(Q11_JIANDJIA)
     assert rest == "根据你的理解，在下面横线处填写恰当的内容。(2分)"
     assert material is not None
@@ -364,3 +375,36 @@ def test_sorting_stem_without_below_marker_not_split():
     material, rest = split_inline_material(content)
     assert material is None
     assert rest == content
+
+
+# ── 2026-12-25 专用 case：题干两段夹私有材料（大兴 2026 期末 Q15）────────────
+Q15_DAXING = (
+    "根据《岳阳楼记》和下面的材料，在后面语段中的横线上填写恰当的内容。(3分)\n"
+    "齐宣王见孟子于雪宫①。王曰：“贤者亦有此乐乎？”孟子对曰：“有。人不得②，"
+    "则非其上③矣。不得而非其上者，非也；为民上而不与民同乐者，亦非也。"
+    "乐民之乐者，民亦乐其乐；忧民之忧者，民亦忧其忧。乐以天下，忧以天下，"
+    "然而不王者，未之有也。\n"
+    "(节选自《孟子·梁惠王章句下》)\n"
+    "【注】①雪宫：齐宣王的离宫，相当于别墅。②不得：得不到这种(居住大别墅的)快乐。"
+    "③上：指国君。④为：作为。\n"
+    "材料二\n"
+    "岁大蝗旱，江、淮、京东滋甚。仲淹请遣使循行①，未报②。寻徙⑥明州，"
+    "转运使奏留仲淹以毕其役，许之。\n"
+    "【注】①循行：巡视、巡行。②未报：没有得到答复。\n"
+    "先忧后乐，是中国志士仁人的精神底色。范仲淹在《岳阳楼记》中提出的政治理想，"
+    "是对孟子“①”的为君思想的继承与发展。他亦躬身践行此志。江淮大旱蝗灾时，"
+    "他得命安抚百姓，②，奏请朝廷免除地方供品、苛税；任苏州时遇大水，他③”，"
+    "治理水患，心系家国。"
+)
+
+
+def test_daxing_two_part_stem_keeps_materials_private_and_tail_in_stem():
+    material, rest = split_inline_material(Q15_DAXING)
+    lead = "根据《岳阳楼记》和下面的材料，在后面语段中的横线上填写恰当的内容。(3分)"
+    assert rest.startswith(lead + "\n\n先忧后乐")
+    assert rest.rstrip().endswith("治理水患，心系家国。")
+    assert material is not None
+    assert material.startswith("齐宣王见孟子于雪宫") or material.startswith("材料一")
+    assert "材料二" in material and "【注】①循行" in material
+    assert "先忧后乐" not in material
+    assert "岳阳楼记" not in material

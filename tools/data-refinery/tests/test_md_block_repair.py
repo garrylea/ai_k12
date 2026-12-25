@@ -118,3 +118,68 @@ def test_real_haidi_paper_recovers_q15_paragraph_and_q16_stem():
     assert "16. 学校将举办读书会" in fixed
     assert "三、名著阅读" in fixed
     assert report, "应报告被插回的块"
+
+
+def test_duplicate_short_heading_anchors_in_order_not_first_substring():
+    """短标题「材料一/材料二」不能被前面题干行里的同名文字劫持。
+
+    大兴 2026 Q15 实测：题干行尾粘着「材料一」、以及前面另有「材料二」，
+    旧实现把缺失块插到 Q15 之前（先忧后乐跑进 Q14 选项 D），这里钉住正确位置。
+    """
+    md = (
+        "14. 下列理解正确的一项是(2分)选项D末尾\n"
+        "15. 根据材料填写恰当的内容。(3分)材料一\n"
+        "材料一正文。\n"
+        "材料二\n"
+        "材料二正文（节选自《宋史》）。\n"
+        "## 材料二\n"
+        "现代文材料二正文。\n"
+    )
+    blocks = [
+        _blk("14. 下列理解正确的一项是(2分)选项D末尾"),
+        _blk("15. 根据材料填写恰当的内容。(3分)材料一"),
+        _blk("材料一正文。"),
+        _blk("材料二"),
+        _blk("材料二正文（节选自《宋史》）。"),
+        _blk("注：①循行：巡视。", "page_footnote"),
+        _blk("先忧后乐，是中国志士仁人的精神底色。① ② ③", "page_footnote"),
+        _blk("三、整本书阅读（5分）", "page_footnote"),
+        _blk("材料一", "page_footnote"),
+        _blk("现代文材料一正文。", "page_footnote"),
+        _blk("材料二"),
+        _blk("现代文材料二正文。"),
+    ]
+    fixed, report = repair_text(md, blocks)
+    assert fixed.index("14.") < fixed.index("15.") < fixed.index("先忧后乐")
+    # 缺块插在宋史节选之后、下一页材料二之前（而不是 Q15 题干之前）
+    i_shi = fixed.index("材料二正文（节选自《宋史》）。")
+    i_note = fixed.index("注：①循行：巡视。")
+    i_xian = fixed.index("先忧后乐")
+    i_head3 = fixed.index("三、整本书阅读（5分）")
+    i_ng = fixed.index("材料一\n现代文材料一正文。")
+    i_p4 = fixed.index("## 材料二")
+    i_ng_body = fixed.index("现代文材料二正文。", i_p4)
+    assert i_shi < i_note < i_xian < i_head3 < i_ng < i_p4 < i_ng_body
+    assert len(report) == 5
+
+
+def test_real_daxing_2026_q15_blocks_repaired_in_place():
+    md_path = (ROOT / "output/md/语文/初中/first/2026"
+               / "语文-初三(上)-202607-大兴-期末-试卷及答案"
+               / "语文-初三(上)-202607-大兴-期末-试卷及答案.md")
+    json_path = md_path.with_suffix(".json")
+    if not md_path.exists() or not json_path.exists():
+        pytest.skip("真实卷素材不在本机")
+    import json
+    blocks = json.loads(json_path.read_text(encoding="utf-8"))
+    fixed, report = repair_text(md_path.read_text(encoding="utf-8"), blocks)
+    assert len(report) == 8
+    # 先忧后乐在宋史材料之后、整本书阅读之前；材料一/乡村振兴在现代文阅读材料二之前
+    i_shi = fixed.index("(节选自《宋史·范仲淹传》，有删改)")
+    i_xian = fixed.index("先忧后乐，是中国志士仁人的精神底色")
+    i_head3 = fixed.index("三、整本书阅读(5分)")
+    i_modern = fixed.index("四、现代文阅读(共25分)")
+    i_mat1 = fixed.index("材料一\n乡村振兴是中华民族伟大复兴的重大任务")
+    i_mat2 = fixed.index("## 材料二")
+    i_mat2_body = fixed.index("乡村振兴离不开全社会的共同参与", i_mat2)
+    assert i_shi < i_xian < i_head3 < i_modern < i_mat1 < i_mat2 < i_mat2_body

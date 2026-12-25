@@ -359,6 +359,7 @@ def externalize_chinese_materials(
     store,
     subject_code: str = "chinese",
     paper_scope: str | None = None,
+    preserve_inline_ids: set[int] | None = None,
 ) -> None:
     """publish 阶段：文章 → md + material_url；题中素材 → material_text。
 
@@ -423,11 +424,16 @@ def externalize_chinese_materials(
             item.material_text = None
 
     # 题中素材（必须在文章分组之后，否则会覆盖 material_text）
+    preserve_ids = preserve_inline_ids or set()
     review: list[dict] = []
     for item in items:
         if id(item) in skipped_items:
             # 被判定「不像文章」的行里，material_text 就是这段可疑文本；
             # 再切题中素材会把它覆盖掉、又没留 URL（数据丢失）。
+            continue
+        if id(item) in preserve_ids:
+            # 做题要求+填充语段已经在 extracted 阶段拼好，私有材料走题后材料通道，
+            # publish 不能再按旧规则把语段切到 material_text。
             continue
         material, rest = split_inline_material(item.content)
         if material:
