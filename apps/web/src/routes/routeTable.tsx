@@ -24,6 +24,7 @@ import TargetedRunPage from '@/pages/student/training/TargetedRunPage';
 import WeakPointGraphPage from '@/pages/student/training/WeakPointGraphPage';
 import StudentLockedPage from '@/pages/student/StudentLockedPage';
 import HandwritingDemoPage from '@/pages/dev/HandwritingDemoPage';
+import AnswerLayoutPreviewPage from '@/pages/dev/AnswerLayoutPreviewPage';
 import HiddenQuestionsPage from '@/pages/student/training/HiddenQuestionsPage';
 import RemediationRunPage from '@/pages/student/training/RemediationRunPage';
 import VariationRunPage from '@/pages/student/training/VariationRunPage';
@@ -340,6 +341,11 @@ export const routes: RouteObject[] = [
   {
     path: '/dev/handwriting-demo',
     element: <HandwritingDemoPage />,
+  },
+  // 答题页左右布局预览（dev-only：不进导航；仅用于确认界面，不改动真实答题组件）
+  {
+    path: '/dev/answer-layout-preview',
+    element: <AnswerLayoutPreviewPage />,
   },
   // 语文专项页（全屏沉浸层，独立于任何 Layout；仅「古诗文默写」开放）
   {

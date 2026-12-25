@@ -1688,3 +1688,143 @@ describe('判题等待态回调 onJudgingChange', () => {
     expect(onJudgingChange).toHaveBeenLastCalledWith(false);
   });
 });
+
+describe('QuestionRunner 自动左右模式（题干 + 材料超 7 行，卡片够宽）', () => {
+  class MockResizeObserver {
+    static instances: MockResizeObserver[] = [];
+    cb: ResizeObserverCallback;
+    targets: Element[] = [];
+    constructor(cb: ResizeObserverCallback) {
+      this.cb = cb;
+      MockResizeObserver.instances.push(this);
+    }
+    observe(el: Element) { this.targets.push(el); }
+    unobserve(el: Element) { this.targets = this.targets.filter((t) => t !== el); }
+    disconnect() { this.targets = []; }
+  }
+
+  beforeEach(() => {
+    MockResizeObserver.instances = [];
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+  });
+
+  function setRect(el: Element, width: number, height: number) {
+    (el as HTMLElement).getBoundingClientRect = () => ({
+      width, height, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+  }
+
+  function triggerResizeObservers() {
+    act(() => {
+      for (const o of [...MockResizeObserver.instances]) o.cb([], o as unknown as ResizeObserver);
+    });
+  }
+
+  const baseProps = {
+    variant: 'embedded' as const,
+    draftKeyPrefix: 'split-preview',
+    onSubmit: async (): Promise<RunnerJudgeOutcome> => ({ isCorrect: true, method: 'exact' }),
+    onFinish: async () => {},
+  };
+
+  function renderWithGeometry(q: RunnerQuestion, opts?: { subjectId?: number; draftDisabled?: boolean; contentHeight?: number; cardWidth?: number }) {
+    render(
+      <QuestionRunner
+        {...baseProps}
+        questions={[q]}
+        subjectId={opts?.subjectId ?? 2}
+        draftDisabled={opts?.draftDisabled ?? true}
+      />,
+    );
+    setRect(screen.getByTestId('question-card'), opts?.cardWidth ?? 900, 600);
+    setRect(screen.getByTestId('question-stem-content'), 832, opts?.contentHeight ?? 300);
+    triggerResizeObservers();
+  }
+
+  it('题干 + 材料超过 7 行：切成左右布局，题面与作答区左右并排，隐藏上下分隔条', () => {
+    renderWithGeometry({ n: '1', text: '长材料题', type: 'short_answer' });
+    const split = screen.getByTestId('question-split');
+    expect(split.className).toContain('flex-row');
+    expect(screen.getByTestId('question-stem').parentElement).toBe(split);
+    expect(screen.getByTestId('question-answer').parentElement).toBe(split);
+    expect(screen.getByTestId('question-stem').className).not.toContain('max-h-');
+    expect(screen.queryByRole('separator', { name: /调整题干高度/ })).toBeNull();
+    const textarea = screen.getByLabelText('作答区') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '我的作答' } });
+    expect(textarea.value).toBe('我的作答');
+  });
+
+  it('题干 + 材料 7 行以内：保持上下布局不变', () => {
+    renderWithGeometry({ n: '1', text: '短题干', type: 'short_answer' }, { contentHeight: 120 });
+    expect(screen.queryByTestId('question-split')).toBeNull();
+    expect(screen.getByTestId('question-stem').className).toContain('max-h-[66.67%]');
+    expect(screen.getByRole('separator', { name: /调整题干高度/ })).toBeTruthy();
+  });
+
+  it('初始 7 行以内、后续内容变高（材料异步加载/图片加载）后自动切到左右模式', () => {
+    renderWithGeometry({ n: '1', text: '等待材料的题', type: 'short_answer' }, { contentHeight: 120 });
+    expect(screen.queryByTestId('question-split')).toBeNull();
+    setRect(screen.getByTestId('question-stem-content'), 832, 300);
+    triggerResizeObservers();
+    expect(screen.getByTestId('question-split')).toBeTruthy();
+  });
+
+  it('选择题超 7 行：右侧显示点选选项区，点选仍可作答', () => {
+    renderWithGeometry({
+      n: '1', text: '长选择题', type: 'choice',
+      options: [{ label: 'A', text: '选项A' }, { label: 'B', text: '选项B' }],
+    });
+    expect(screen.getByTestId('question-split')).toBeTruthy();
+    const answer = screen.getByTestId('question-answer');
+    expect(answer.textContent).toContain('选项A');
+    const radios = screen.getAllByRole('radio');
+    fireEvent.click(radios[1]);
+    expect(radios[1].getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('卡片过窄（草稿面板展开挤窄/窄屏）：即使超 7 行也退回上下布局', () => {
+    renderWithGeometry({ n: '1', text: '长材料题', type: 'short_answer' }, { cardWidth: 500 });
+    expect(screen.queryByTestId('question-split')).toBeNull();
+    expect(screen.getByLabelText('作答区')).toBeTruthy();
+  });
+
+  it('草稿面板开合（卡片宽度变化）：窄时退回上下保持可用，恢复宽度后自动回到左右', () => {
+    renderWithGeometry({ n: '1', text: '长材料题', type: 'short_answer' });
+    expect(screen.getByTestId('question-split')).toBeTruthy();
+
+    const card = screen.getByTestId('question-card');
+    setRect(card, 500, 600);
+    triggerResizeObservers();
+    expect(screen.queryByTestId('question-split')).toBeNull();
+    expect(screen.getByLabelText('作答区')).toBeTruthy();
+
+    setRect(card, 900, 600);
+    triggerResizeObservers();
+    expect(screen.getByTestId('question-split')).toBeTruthy();
+  });
+
+  it('理科文本作答（数学）：左右模式下右侧改为「作答 / 预览 / 草稿」切换', () => {
+    renderWithGeometry({ n: '1', text: '长计算题', type: 'calculation' }, { subjectId: 1, draftDisabled: false });
+    expect(screen.getByTestId('split-latex-answer')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '作答' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '预览' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '草稿' })).toBeTruthy();
+    expect(screen.queryByTestId('latex-preview-scroll')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '预览' }));
+    expect(screen.getByTestId('latex-preview-scroll')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '预览' }).getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '作答' }));
+    expect(screen.getByRole('button', { name: '作答' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByPlaceholderText(/LaTeX 作答/)).toBeTruthy();
+  });
+
+  it('训练轨（draftDisabled）物理：右侧只有「作答 / 预览」，无「草稿」tab', () => {
+    renderWithGeometry({ n: '1', text: '长物理题', type: 'calculation' }, { subjectId: 4, draftDisabled: true });
+    expect(screen.getByTestId('split-latex-answer')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '作答' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '预览' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+  });
+});

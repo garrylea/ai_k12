@@ -21,8 +21,9 @@ import {
 import { MaterialBlock } from './MaterialBlock';
 import { materialSlots } from './materialPlacement';
 import { LatexEditor } from '../LatexEditor';
-import { autoWrapMath, normalizeAnswerMath } from '../LatexPreview';
+import { LatexPreview, autoWrapMath, normalizeAnswerMath } from '../LatexPreview';
 import { PreviewDraftPanel } from '../PreviewDraftPanel';
+import { DraftWhiteboard } from '../DraftWhiteboard';
 import type { PreviewScrollSync } from '../preview-scroll-sync';
 import { clearDraft } from '../draft-store';
 import { trackEvent } from '@/analytics/tracker';
@@ -37,6 +38,18 @@ const MATH_SUBJECT_ID = 1;
 const STEM_MIN_PX = 72;
 const STEM_ANSWER_MIN_PX_NON_SCIENCE = 80;
 const STEM_ANSWER_MIN_PX_SCIENCE = 140;
+
+/**
+ * 自动左右模式（用户 2026-12-25 确认）：
+ * 题干 + 材料渲染高度超过 7 行 → 左题面 / 右作答区；7 行以内保持上下布局。
+ * 行高折算：embedded 题干 18px×1.7≈31px、材料 14px×1.7≈24px，取折中 28px → 7 行 ≈ 196px；
+ * modal 题干 20px×1.7≈34px，按 32px 折算。
+ */
+const LONG_STEM_LINE_COUNT = 7;
+const EMBEDDED_LINE_HEIGHT_PX = 28;
+const MODAL_LINE_HEIGHT_PX = 32;
+/** 卡片宽度下限：草稿面板展开/窄屏时卡片被挤窄，低于该值退回上下布局，保证题面与作答区都可用 */
+const SPLIT_MIN_CARD_WIDTH = 640;
 
 /**
  * 学生作答专用 components（作答大图）：手绘/拍照的图按题面小图会被压成细线。
@@ -184,6 +197,13 @@ export function QuestionRunner({
   const [stemDragging, setStemDragging] = useState(false);
   const stemRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const stemContentRef = useRef<HTMLDivElement>(null);
+  // 自动左右模式：卡片实际宽度（草稿面板展开会把卡片挤窄）+ 当前题题干内容高度是否超 7 行
+  const [cardWidth, setCardWidth] = useState<number | null>(null);
+  const [stemMeasure, setStemMeasure] = useState<{ n: string; tooLong: boolean } | null>(null);
+  // 左右模式下理科文本作答右侧的「作答 / 预览 / 草稿」切换（草稿仅数学且未禁用内嵌草稿时出现）
+  const [latexRightTab, setLatexRightTab] = useState<'write' | 'preview' | 'draft'>('write');
   const stemResizeRef = useRef<{ startY: number; startStemPx: number; maxStemPx: number } | null>(null);
   // 有作答图正在上传（LatexEditor 回传）。上传期间禁提交：此时文本里只有
   // ［图N 上传中…］占位，提上去会把占位标记当答案落库。
@@ -249,6 +269,51 @@ export function QuestionRunner({
   const total = questions.length;
   const q = questions[idx];
   const slots = materialSlots(q);
+
+  // 自动左右模式：题干 + 材料超过 7 行且卡片宽度足够时启用。
+  // 决策按题号记：换题后旧题的判定立刻失效（先以全宽上下布局测量，再决定是否切左右）。
+  const stemTooLong = !!q && stemMeasure?.n === q.n && stemMeasure.tooLong;
+  const cardWideEnough = cardWidth !== null && cardWidth >= SPLIT_MIN_CARD_WIDTH;
+  const splitLayout = stemTooLong && cardWideEnough;
+  const longStemHeightPx =
+    LONG_STEM_LINE_COUNT * (variant === 'modal' ? MODAL_LINE_HEIGHT_PX : EMBEDDED_LINE_HEIGHT_PX);
+
+  // 观察卡片宽度（草稿面板开合/拖拽、窗口缩放都会改变它）：宽度不足时退回上下布局，
+  // 避免左右两栏都被挤窄导致题面与作答区不可用。
+  useLayoutEffect(() => {
+    if (phase !== 'answering') return;
+    const card = cardRef.current;
+    if (!card) return;
+    const update = () => {
+      const w = card.getBoundingClientRect().width;
+      if (w > 0) setCardWidth((prev) => (prev !== null && Math.abs(prev - w) < 1 ? prev : w));
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(card);
+    return () => ro.disconnect();
+  }, [phase, q?.n]);
+
+  // 测量题干 + 材料的内容高度（含异步加载的材料文档、图片）：仅在上下布局（全宽）时测量；
+  // 左右模式的左栏只有半宽，按半宽测会把原本不超过 7 行的题也判成超长。
+  useLayoutEffect(() => {
+    if (phase !== 'answering' || !cardWideEnough || splitLayout) return;
+    const n = q?.n;
+    const el = stemContentRef.current;
+    if (!n || !el) return;
+    const measure = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h <= 0) return; // jsdom / 尚未布局：按 7 行以内处理，保持上下布局
+      const tooLong = h > longStemHeightPx;
+      setStemMeasure((prev) => (prev && prev.n === n && prev.tooLong === tooLong ? prev : { n, tooLong }));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [phase, q?.n, q?.materialUrl, q?.text, slots.above, slots.below, cardWideEnough, splitLayout, longStemHeightPx]);
 
   // 当前题变化通知父层（页面级草稿抽屉依赖它拿 key 触发清空）；父层应 useCallback 稳定引用避免重跑
   const onQuestionChangeRef = useRef(onQuestionChange);
@@ -327,6 +392,7 @@ export function QuestionRunner({
     // 上传归属上一题的文本，切题后必须归零：切到选择题时 LatexEditor 会卸载，它不再回传 false；
     // 旧题里残留的「上传中…」由 hasPendingUpload 兜底，两者各管一段。
     setAnswerUploading(false);
+    setLatexRightTab('write');
   }, [idx, questions]);
 
   // 提交后切下一题；末题进入等待态，等所有后台判题完成后交结果给父层。
@@ -760,6 +826,216 @@ export function QuestionRunner({
   const typeLabel = QUESTION_TYPE_LABEL[q.type ?? ''] ?? '';
   const isMultiType = q.type === 'multi_choice';
 
+  // 内嵌草稿（右侧草稿 tab）启用条件：数学且未被页面级草稿面板替代（同 PreviewDraftPanel 原口径）
+  const latexDraftEnabled = !draftDisabled && subjectId === MATH_SUBJECT_ID;
+
+  // 题面内容：题干 + 材料（测量高度用于自动左右模式）；来源行与提示抽屉不参与判定，
+  // 避免展开提示后把本不超过 7 行的题顶成左右布局。
+  const stemBody = (
+    <>
+      <div ref={stemContentRef} data-testid="question-stem-content" className="flow-root">
+        {/* 材料位置固定规则（用户 2026-11-21）：material_url 文章 → 题干上方；material_text 题中素材 → 题干下方。
+            理科保留独立滚动区（题目短路，避免材料把题面推出可视区）；
+            非理科去掉独立上限，交给上面这层统一滚动 —— 否则 38vh 会先卡住，题干区多出的空间白给 */}
+        <MaterialBlock
+          url={q.materialUrl}
+          text={slots.above}
+          variant="answer"
+          draggable
+          testId="question-material"
+          className={nonScienceSubject ? '' : 'max-h-[38vh] overflow-y-auto'}
+        />
+        <div className="flex gap-3">
+          <div className="flex-1 min-w-0">
+            <div
+              className={`${variant === 'embedded' ? 'text-lg' : 'text-xl'} text-[var(--text-primary)] [&>*]:font-bold leading-[1.7]`}
+            >
+              <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={draggableQuestionMarkdownComponents}>
+                {preprocessMarkdown(q.text)}
+              </ReactMarkdown>
+            </div>
+          </div>
+          {(requestHint || headerActions || questionMetaActions) && (
+            <div className="flex flex-col gap-2 shrink-0">
+              {/* 元动作（始终可见，不 gate）：如「不再展示」按钮 */}
+              {questionMetaActions && questionMetaActions(q)}
+              {requestHint && (
+                <button
+                  onClick={handleHintClick}
+                  className="w-[38px] h-[38px] rounded-xl border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] flex items-center justify-center text-[var(--warning)] shadow-sm hover:bg-[var(--brand-100)] transition-colors"
+                  title="提示"
+                  aria-label="提示"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                  </svg>
+                </button>
+              )}
+              {/* 渐进式：提示开启时，「讲一讲」等 headerActions 仅在看过提示后出现（hints 有缓存即视为看过）；提示未开启时不 gate（向后兼容） */}
+              {headerActions && (!requestHint || hints?.[q.n]) && headerActions(q)}
+            </div>
+          )}
+        </div>
+        {/* 题中素材（material_text）：固定显示在题干下方（用户 2026-11-21 规则），如「题干在前、材料在后」的文段题 */}
+        <MaterialBlock
+          url={null}
+          text={slots.below}
+          variant="answer"
+          draggable
+          testId="question-material-text"
+          className={`mt-3 ${nonScienceSubject ? '' : 'max-h-[38vh] overflow-y-auto'}`}
+        />
+      </div>
+      {/* 题目来源 + 卷内题号：专项练习传 questions.source / question_no；出问题时可据此溯源（2026-11-15 / 2026-11-16） */}
+      {formatQuestionSource(q.source) && (
+        <p
+          data-testid="question-source"
+          title={q.source ?? ''}
+          className="mt-3 truncate text-xs text-[var(--text-tertiary)]"
+        >
+          来源：{formatQuestionSource(q.source)}
+          {formatPaperQuestionNo(q.questionNo, q.subNo) ? ` · ${formatPaperQuestionNo(q.questionNo, q.subNo)}` : ''}
+        </p>
+      )}
+      {/* 提示抽屉 */}
+      {hintState.show && (
+        <div className="mt-3 p-3 rounded-lg bg-[var(--brand-100)] border-l-[3px] border-[var(--warning)]">
+          {hintState.loading ? (
+            <div className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+              <svg className="animate-spin text-[var(--warning)]" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+              <span>正在生成提示…</span>
+            </div>
+          ) : hints?.[q.n] ? (
+            <div className="text-sm text-[var(--text-primary)] leading-relaxed">
+              <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={questionMarkdownComponents}>
+                {preprocessMarkdown(hints[q.n])}
+              </ReactMarkdown>
+            </div>
+          ) : (
+            <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+              {hintState.error ? '提示生成失败，请稍后再试。' : '暂无提示'}
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  // 作答区内容：选择题点选 / 理科文本作答 / 非理科文本作答。
+  // 理科文本作答在左右模式下右栏只有半宽，原本「输入 + 预览」两栏再对半分太窄 →
+  // 改为右栏内「作答 / 预览 / 草稿」切换（草稿仅数学且未禁用内嵌草稿时出现）。
+  const answerBody = choiceOptions ? (
+    <div className="flex-1 min-h-0 overflow-auto">
+      <ChoiceOptionList
+        options={choiceOptions}
+        value={answer}
+        onChange={isMultiChoice ? toggleMulti : updateAnswer}
+        disabled={saving}
+        multiple={isMultiChoice}
+        trueFalse={q.type === 'true_false'}
+      />
+    </div>
+  ) : latexInput ? (
+    splitLayout ? (
+      <div data-testid="split-latex-answer" className="flex-1 min-h-0 min-w-0 flex flex-col">
+        <div className="shrink-0 flex items-center gap-1 px-3 pt-2 border-b border-[var(--bg-subtle)]">
+          {([
+            { key: 'write', label: '作答' },
+            { key: 'preview', label: '预览' },
+            ...(latexDraftEnabled ? [{ key: 'draft', label: '草稿' }] : []),
+          ] as Array<{ key: 'write' | 'preview' | 'draft'; label: string }>).map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setLatexRightTab(t.key)}
+              aria-pressed={latexRightTab === t.key}
+              className={`px-3 h-9 text-sm rounded-lg transition-colors ${
+                latexRightTab === t.key
+                  ? 'bg-[var(--brand-100)] text-[var(--brand-500)] font-medium'
+                  : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {/* 编辑器常驻（切到预览/草稿时仅隐藏）：切走时若卸载，进行中的图片上传回调会丢，
+            占位符永远结算不掉（见下方 key={q.n} 注释） */}
+        <div className={latexRightTab === 'write' ? 'flex-1 min-h-0 min-w-0 flex flex-col' : 'hidden'}>
+          <LatexEditor
+            key={q.n}
+            value={answer}
+            disabled={saving}
+            onChange={(next) => updateAnswerFor(q.n, next)}
+            onReplaceToken={(token, replacement) => replaceAnswerTokenFor(q.n, token, replacement)}
+            scrollSync={previewScrollSync}
+            onUploadingChange={setAnswerUploading}
+          />
+        </div>
+        {latexRightTab === 'preview' && (
+          <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+            <LatexPreview value={answer} scrollSync={previewScrollSync} imgClassName={ANSWER_IMG_CLASS} />
+          </div>
+        )}
+        {latexRightTab === 'draft' && latexDraftEnabled && (
+          <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+            <DraftWhiteboard questionId={`${draftKeyPrefix}-${q.n}`} />
+          </div>
+        )}
+      </div>
+    ) : (
+      <>
+        {/* min-w-0：训练轨草稿面板并排占位后答题列会窄到 ~440px，两个 50% 分栏默认
+            min-width:auto 会被内容撑破、把面板顶出可视区。
+            key={q.n}：编辑器实例随题重建。切到另一道 LaTeX 题时若不重建，实例会被复用，
+            它的 valueRef 跟着换成新题文本 —— 迟到的 replaceToken 精确匹配落空，图片结果
+            被静默丢弃、原题占位永远结算不掉。重建后旧实例的 valueRef 冻在原题文本上，
+            迟到的替换仍然命中，再经 onReplaceToken → replaceAnswerTokenFor(原题号) 补丁写回。
+            onChange / onReplaceToken 都捕获渲染时的题号（不是写入时的 currentNRef）：上传结果
+            可能在切题后才回来，写哪题由发起时决定（见 updateAnswerFor / replaceAnswerTokenFor）。 */}
+        <div className="w-1/2 min-w-0 border-r border-[var(--bg-subtle)] flex flex-col">
+          <LatexEditor
+            key={q.n}
+            value={answer}
+            disabled={saving}
+            onChange={(next) => updateAnswerFor(q.n, next)}
+            onReplaceToken={(token, replacement) => replaceAnswerTokenFor(q.n, token, replacement)}
+            scrollSync={previewScrollSync}
+            onUploadingChange={setAnswerUploading}
+          />
+        </div>
+        {/* 右半区：预览 / 草稿 tab。主线保留数学草稿（PRD §7.12）；训练轨答题页传 draftDisabled
+            关闭——页面级 DraftPanel 取代内嵌草稿，其余上下文（AnswerModal 弹窗 / CleanupPhase
+            错题巩固）不受影响，仍按 subjectId === MATH_SUBJECT_ID 启用 */}
+        <div className="w-1/2 min-w-0">
+          <PreviewDraftPanel
+            answer={answer}
+            questionId={`${draftKeyPrefix}-${q.n}`}
+            enabled={latexDraftEnabled}
+            scrollSync={previewScrollSync}
+            imgClassName={ANSWER_IMG_CLASS}
+          />
+        </div>
+      </>
+    )
+  ) : (
+    /* 语文/英语等文字学科：整宽纯文本，不渲染 LaTeX 符号面板与右侧预览（2026-10-28） */
+    <div className="flex-1 min-w-0 flex flex-col">
+      <textarea
+        value={answer}
+        onChange={(e) => updateAnswer(e.target.value)}
+        disabled={saving}
+        placeholder="请在此作答"
+        aria-label="作答区"
+        className="flex-1 w-full p-4 resize-none outline-none bg-transparent text-[var(--text-primary)] text-base leading-[1.8]"
+      />
+    </div>
+  );
+
   // ========== ANSWERING 态 ==========
   const answeringView = (
     <div className="flex-1 min-h-0 flex flex-col gap-3">
@@ -785,204 +1061,82 @@ export function QuestionRunner({
       </div>
 
       <div
+        ref={cardRef}
+        data-testid="question-card"
         className={`flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden border border-[var(--learn-card-border)] shadow-sm ${
           stemDragging ? 'select-none' : ''
         }`}
         style={{ backgroundColor: 'var(--learn-card-bg)' }}
       >
-        {/* 题面 + 提示按钮 + 提示抽屉：超出滚动。非理科（语文/英语）阅读量大 → 上限 2/3，
-            够短则按内容完整显示、剩下的全给作答区；理科维持原比例（选择题 60% 靠选项区可压缩，
-            其它题型 1/3，给演算作答留 2/3）。 */}
-        <div
-          ref={stemRef}
-          data-testid="question-stem"
-          className={`shrink-0 overflow-y-auto p-4 border-b border-[var(--bg-subtle)] ${
-            stemResized
-              ? ''
-              : nonScienceSubject
-                ? 'max-h-[66.67%]'
-                : choiceOptions
-                  ? 'max-h-[60%]'
-                  : 'max-h-[33%]'
-          }`}
-          style={stemResized ? { height: stemHeightPx } : undefined}
-        >
-          {/* 材料位置固定规则（用户 2026-11-21）：material_url 文章 → 题干上方；material_text 题中素材 → 题干下方。
-              理科保留独立滚动区（题目短路，避免材料把题面推出可视区）；
-              非理科去掉独立上限，交给上面这层统一滚动 —— 否则 38vh 会先卡住，题干区多出的空间白给 */}
-          <MaterialBlock
-            url={q.materialUrl}
-            text={slots.above}
-            variant="answer"
-            draggable
-            testId="question-material"
-            className={nonScienceSubject ? '' : 'max-h-[38vh] overflow-y-auto'}
-          />
-          <div className="flex gap-3">
-            <div className="flex-1 min-w-0">
-              <div
-                className={`${variant === 'embedded' ? 'text-lg' : 'text-xl'} text-[var(--text-primary)] [&>*]:font-bold leading-[1.7]`}
-              >
-                <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={draggableQuestionMarkdownComponents}>
-                  {preprocessMarkdown(q.text)}
-                </ReactMarkdown>
-              </div>
+        {splitLayout ? (
+          /* 左右模式（题干 + 材料超过 7 行且卡片够宽）：左题面独立滚动，右作答/选项独立滚动；
+             底栏（上一题 / 提交）仍横跨整卡。窄屏或草稿面板挤窄卡片时自动退回上下布局。 */
+          <div data-testid="question-split" className="flex-1 min-h-0 flex flex-row">
+            <div
+              ref={stemRef}
+              data-testid="question-stem"
+              className="w-1/2 min-w-0 overflow-y-auto p-4 border-r border-[var(--bg-subtle)]"
+            >
+              {stemBody}
             </div>
-            {(requestHint || headerActions || questionMetaActions) && (
-              <div className="flex flex-col gap-2 shrink-0">
-                {/* 元动作（始终可见，不 gate）：如「不再展示」按钮 */}
-                {questionMetaActions && questionMetaActions(q)}
-                {requestHint && (
-                  <button
-                    onClick={handleHintClick}
-                    className="w-[38px] h-[38px] rounded-xl border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] flex items-center justify-center text-[var(--warning)] shadow-sm hover:bg-[var(--brand-100)] transition-colors"
-                    title="提示"
-                    aria-label="提示"
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="10" />
-                      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-                      <line x1="12" y1="17" x2="12.01" y2="17" />
-                    </svg>
-                  </button>
-                )}
-                {/* 渐进式：提示开启时，「讲一讲」等 headerActions 仅在看过提示后出现（hints 有缓存即视为看过）；提示未开启时不 gate（向后兼容） */}
-                {headerActions && (!requestHint || hints?.[q.n]) && headerActions(q)}
+            <div data-testid="question-answer" className="w-1/2 min-w-0 flex flex-col">
+              {answerBody}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* 题面 + 提示按钮 + 提示抽屉：超出滚动。非理科（语文/英语）阅读量大 → 上限 2/3，
+                够短则按内容完整显示、剩下的全给作答区；理科维持原比例（选择题 60% 靠选项区可压缩，
+                其它题型 1/3，给演算作答留 2/3）。 */}
+            <div
+              ref={stemRef}
+              data-testid="question-stem"
+              className={`shrink-0 overflow-y-auto p-4 border-b border-[var(--bg-subtle)] ${
+                stemResized
+                  ? ''
+                  : nonScienceSubject
+                    ? 'max-h-[66.67%]'
+                    : choiceOptions
+                      ? 'max-h-[60%]'
+                      : 'max-h-[33%]'
+              }`}
+              style={stemResized ? { height: stemHeightPx } : undefined}
+            >
+              {stemBody}
+            </div>
+
+            {/* 题干/作答分隔条：仅文本作答题显示，上下拖拽调题干高度，双击恢复默认比例 */}
+            {!choiceOptions && (
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="调整题干高度（双击恢复默认）"
+                draggable={false}
+                className="shrink-0 h-[10px] cursor-row-resize touch-none select-none flex items-center justify-center group"
+                onPointerDown={handleStemResizePointerDown}
+                onPointerMove={handleStemResizePointerMove}
+                onPointerUp={endStemResize}
+                onPointerCancel={endStemResize}
+                onLostPointerCapture={endStemResize}
+                onDoubleClick={resetStemHeight}
+              >
+                <span className="w-10 h-[3px] rounded-full bg-[var(--text-tertiary)] opacity-30 group-hover:opacity-70 group-hover:bg-[var(--brand-500)] group-active:opacity-100 group-active:bg-[var(--brand-500)] transition-all" />
               </div>
             )}
-          </div>
-          {/* 题中素材（material_text）：固定显示在题干下方（用户 2026-11-21 规则），如「题干在前、材料在后」的文段题 */}
-          <MaterialBlock
-            url={null}
-            text={slots.below}
-            variant="answer"
-            draggable
-            testId="question-material-text"
-            className={`mt-3 ${nonScienceSubject ? '' : 'max-h-[38vh] overflow-y-auto'}`}
-          />
-          {/* 题目来源 + 卷内题号：专项练习传 questions.source / question_no；出问题时可据此溯源（2026-11-15 / 2026-11-16） */}
-          {formatQuestionSource(q.source) && (
-            <p
-              data-testid="question-source"
-              title={q.source ?? ''}
-              className="mt-3 truncate text-xs text-[var(--text-tertiary)]"
+
+            {/* 作答区：选择题点选（flex-1 吃剩余空间、无保底——题干可占 60%，选项靠内部滚动兜底，
+                避免 140px 保底把底部提交按钮顶出可视区）/ 理科文本作答（左编辑右预览草稿，占卡片 2/3：
+                flex-[2] + 保底高度，题面限高 1/3 时不被挤没）/ 非理科文本作答（单栏 textarea，题干可占
+                2/3，故无保底：带保底会与 66.67% 的题干相加溢出卡片、把提交按钮裁掉） */}
+            <div
+              ref={answerRef}
+              data-testid="question-answer"
+              className={choiceOptions || nonScienceSubject ? 'flex-1 min-h-0 flex' : 'flex-[2] min-h-[140px] flex'}
             >
-              来源：{formatQuestionSource(q.source)}
-              {formatPaperQuestionNo(q.questionNo, q.subNo) ? ` · ${formatPaperQuestionNo(q.questionNo, q.subNo)}` : ''}
-            </p>
-          )}
-          {/* 提示抽屉 */}
-          {hintState.show && (
-            <div className="mt-3 p-3 rounded-lg bg-[var(--brand-100)] border-l-[3px] border-[var(--warning)]">
-              {hintState.loading ? (
-                <div className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
-                  <svg className="animate-spin text-[var(--warning)]" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                  </svg>
-                  <span>正在生成提示…</span>
-                </div>
-              ) : hints?.[q.n] ? (
-                <div className="text-sm text-[var(--text-primary)] leading-relaxed">
-                  <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={questionMarkdownComponents}>
-                    {preprocessMarkdown(hints[q.n])}
-                  </ReactMarkdown>
-                </div>
-              ) : (
-                <p className="text-sm text-[var(--text-primary)] leading-relaxed">
-                  {hintState.error ? '提示生成失败，请稍后再试。' : '暂无提示'}
-                </p>
-              )}
+              {answerBody}
             </div>
-          )}
-        </div>
-
-        {/* 题干/作答分隔条：仅文本作答题显示，上下拖拽调题干高度，双击恢复默认比例 */}
-        {!choiceOptions && (
-          <div
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="调整题干高度（双击恢复默认）"
-            draggable={false}
-            className="shrink-0 h-[10px] cursor-row-resize touch-none select-none flex items-center justify-center group"
-            onPointerDown={handleStemResizePointerDown}
-            onPointerMove={handleStemResizePointerMove}
-            onPointerUp={endStemResize}
-            onPointerCancel={endStemResize}
-            onLostPointerCapture={endStemResize}
-            onDoubleClick={resetStemHeight}
-          >
-            <span className="w-10 h-[3px] rounded-full bg-[var(--text-tertiary)] opacity-30 group-hover:opacity-70 group-hover:bg-[var(--brand-500)] group-active:opacity-100 group-active:bg-[var(--brand-500)] transition-all" />
-          </div>
+          </>
         )}
-
-        {/* 作答区：选择题点选（flex-1 吃剩余空间、无保底——题干可占 60%，选项靠内部滚动兜底，
-            避免 140px 保底把底部提交按钮顶出可视区）/ 理科文本作答（左编辑右预览草稿，占卡片 2/3：
-            flex-[2] + 保底高度，题面限高 1/3 时不被挤没）/ 非理科文本作答（单栏 textarea，题干可占
-            2/3，故无保底：带保底会与 66.67% 的题干相加溢出卡片、把提交按钮裁掉） */}
-        <div
-          ref={answerRef}
-          data-testid="question-answer"
-          className={choiceOptions || nonScienceSubject ? 'flex-1 min-h-0 flex' : 'flex-[2] min-h-[140px] flex'}
-        >
-          {choiceOptions ? (
-            <div className="flex-1 min-h-0 overflow-auto">
-              <ChoiceOptionList
-                options={choiceOptions}
-                value={answer}
-                onChange={isMultiChoice ? toggleMulti : updateAnswer}
-                disabled={saving}
-                multiple={isMultiChoice}
-                trueFalse={q.type === 'true_false'}
-              />
-            </div>
-          ) : latexInput ? (
-            <>
-              {/* min-w-0：训练轨草稿面板并排占位后答题列会窄到 ~440px，两个 50% 分栏默认
-                  min-width:auto 会被内容撑破、把面板顶出可视区。
-                  key={q.n}：编辑器实例随题重建。切到另一道 LaTeX 题时若不重建，实例会被复用，
-                  它的 valueRef 跟着换成新题文本 —— 迟到的 replaceToken 精确匹配落空，图片结果
-                  被静默丢弃、原题占位永远结算不掉。重建后旧实例的 valueRef 冻在原题文本上，
-                  迟到的替换仍然命中，再经 onReplaceToken → replaceAnswerTokenFor(原题号) 补丁写回。
-                  onChange / onReplaceToken 都捕获渲染时的题号（不是写入时的 currentNRef）：上传结果
-                  可能在切题后才回来，写哪题由发起时决定（见 updateAnswerFor / replaceAnswerTokenFor）。 */}
-              <div className="w-1/2 min-w-0 border-r border-[var(--bg-subtle)] flex flex-col">
-                <LatexEditor
-                  key={q.n}
-                  value={answer}
-                  disabled={saving}
-                  onChange={(next) => updateAnswerFor(q.n, next)}
-                  onReplaceToken={(token, replacement) => replaceAnswerTokenFor(q.n, token, replacement)}
-                  scrollSync={previewScrollSync}
-                  onUploadingChange={setAnswerUploading}
-                />
-              </div>
-              {/* 右半区：预览 / 草稿 tab。主线保留数学草稿（PRD §7.12）；训练轨答题页传 draftDisabled
-                  关闭——页面级 DraftPanel 取代内嵌草稿，其余上下文（AnswerModal 弹窗 / CleanupPhase
-                  错题巩固）不受影响，仍按 subjectId === MATH_SUBJECT_ID 启用 */}
-              <div className="w-1/2 min-w-0">
-                <PreviewDraftPanel
-                  answer={answer}
-                  questionId={`${draftKeyPrefix}-${q.n}`}
-                  enabled={!draftDisabled && subjectId === MATH_SUBJECT_ID}
-                  scrollSync={previewScrollSync}
-                  imgClassName={ANSWER_IMG_CLASS}
-                />
-              </div>
-            </>
-          ) : (
-            /* 语文/英语等文字学科：整宽纯文本，不渲染 LaTeX 符号面板与右侧预览（2026-10-28） */
-            <div className="flex-1 min-w-0 flex flex-col">
-              <textarea
-                value={answer}
-                onChange={(e) => updateAnswer(e.target.value)}
-                disabled={saving}
-                placeholder="请在此作答"
-                aria-label="作答区"
-                className="flex-1 w-full p-4 resize-none outline-none bg-transparent text-[var(--text-primary)] text-base leading-[1.8]"
-              />
-            </div>
-          )}
-        </div>
 
         {/* P1 拦截提示（已作答的自评题 / 判题 409）：停留当前题，不重发请求 */}
         {submitBlocked && (
