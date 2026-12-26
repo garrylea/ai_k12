@@ -104,6 +104,17 @@ export class PaperPracticeBatchRecordsRepository {
     return Number((rows[0] as { cnt: number | string }).cnt ?? 0);
   }
 
+  async listBySession(sessionId: number): Promise<PaperPracticeBatchRecordRow[]> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT *
+         FROM paper_practice_batch_records
+        WHERE session_id = ?
+        ORDER BY id ASC`,
+      [sessionId],
+    );
+    return rows as unknown as PaperPracticeBatchRecordRow[];
+  }
+
   async findByIdOwned(
     recordId: number,
     studentId: number,

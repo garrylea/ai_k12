@@ -50,6 +50,12 @@ function questionTitle(q: RunnerQuestion): string {
   return formatPaperQuestionNo(q.questionNo, q.subNo)?.replace('试卷', '') ?? `第 ${q.n} 题`;
 }
 
+function questionIdsOf(batch: RunnerQuestion[]): number[] {
+  return batch
+    .map((q) => Number(q.n))
+    .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
+}
+
 function BatchRecordNotice({
   recording,
   onRetry,
@@ -322,9 +328,7 @@ export default function PaperPracticeRunPage() {
   }, [session]);
 
   const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]): Promise<boolean> => {
-    const questionIds = batch
-      .map((q) => Number(q.n))
-      .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
+    const questionIds = questionIdsOf(batch);
     // 没有可上报的题目时视为已保存，避免挡住“继续下一组”。
     if (questionIds.length === 0) return true;
     setRecordingBatch(true);
@@ -420,6 +424,18 @@ export default function PaperPracticeRunPage() {
 
   const exitToList = () => {
     guardRef.current = false;
+    // 结果页直接点“今天到这里”/返回：也要把刚做完的这一组写进练习记录，
+    // 不能只在“继续下一组”时才保存。自评未确认或有题判题失败的本组不算完成，跳过。
+    if (phase === 'batch_result' && batchQuestions.length > 0) {
+      const records = Object.values(batchResults ?? {});
+      const canSave = !records.some((r) => r.failed || r.needsSelfAssess === true);
+      const questionIds = questionIdsOf(batchQuestions);
+      if (canSave && questionIds.length > 0) {
+        void recordPaperPracticeGroup(sid, questionIds).catch(() => {
+          // 退出时保存失败不阻断离开；下次进入会话由服务端补齐批次记录。
+        });
+      }
+    }
     navigate(`/student/training/exam?subjectId=${subjectId}`);
   };
 

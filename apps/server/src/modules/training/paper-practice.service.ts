@@ -57,6 +57,17 @@ function answerMap(rows: PaperPracticeAnswerRow[]): Map<number, PaperPracticeAns
   ]));
 }
 
+function parseRecordQuestionIds(raw: number[] | string): number[] {
+  try {
+    const parsed = Array.isArray(raw) ? raw : JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is number => Number.isInteger(id) && id > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function questionDto(groupQuestions: PaperQuestionGroup['questions']): PaperPracticeQuestionDto[] {
   return groupQuestions.map((q) => ({
     questionId: Number(q.questionId),
@@ -221,15 +232,28 @@ export class PaperPracticeService {
     const session = await this.repo.findSessionByIdOwned(sessionId, studentId);
     if (!session) throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
 
-    const [questions, answers] = await Promise.all([
+    const [questions, answers, paper] = await Promise.all([
       this.repo.findPaperQuestions(Number(session.paper_id)),
       this.repo.findAnswers(sessionId),
+      this.repo.findPaper(Number(session.paper_id)),
     ]);
     const groups = groupPaperQuestions(questions);
     const states = answerMap(answers);
     const progress = calculatePaperPracticeProgress(groups, states);
     if (groups.length === 0 || progress.completedQuestionCount !== progress.totalQuestionCount) {
       throw new ConflictException({ code: 1001, message: '整卷尚未完成，不能结算' });
+    }
+    try {
+      await this.backfillMissingBatchRecords(
+        session,
+        paper?.title ?? session.title ?? '',
+        questions,
+        answers,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `paper practice batch backfill failed (student=${studentId}, session=${sessionId}): ${err}`,
+      );
     }
 
     const summary = this.buildSummary(questions, answers, progress);
@@ -303,6 +327,22 @@ export class PaperPracticeService {
       throw new ConflictException({ code: 1001, message: '本组尚未完成，不能生成练习记录' });
     }
 
+    const recorded = await this.createBatchRecord(
+      session,
+      paper.title,
+      batchGroups,
+      answers,
+    );
+    return { recordId: recorded.id, created: recorded.created };
+  }
+
+  /** 同一批题目（已按原卷题号组补齐）生成一条幂等批次记录。 */
+  private async createBatchRecord(
+    session: PaperPracticeSessionRow,
+    paperTitle: string,
+    batchGroups: PaperQuestionGroup[],
+    answers: PaperPracticeAnswerRow[],
+  ): Promise<{ id: number; created: boolean }> {
     const batchQuestionIds = batchGroups
       .flatMap((group) => group.questions.map((q) => Number(q.questionId)))
       .sort((a, b) => a - b);
@@ -318,11 +358,11 @@ export class PaperPracticeService {
     const startNo = batchGroups[0]!.questionNo;
     const endNo = batchGroups[batchGroups.length - 1]!.questionNo;
     const range = startNo === endNo ? `第 ${startNo} 题` : `第 ${startNo}–${endNo} 题`;
-    const title = `分段练习：${paper.title} · ${range}`.slice(0, 120);
+    const title = `分段练习：${paperTitle} · ${range}`.slice(0, 120);
 
-    const recorded = await this.batchRecordsRepo.createOrGet({
-      sessionId,
-      studentId,
+    return this.batchRecordsRepo.createOrGet({
+      sessionId: Number(session.id),
+      studentId: Number(session.student_id),
       subjectId: Number(session.subject_id),
       paperId: Number(session.paper_id),
       batchKey: batchQuestionIds.join(','),
@@ -332,7 +372,54 @@ export class PaperPracticeService {
       correctCount,
       unscoredCount,
     });
-    return { recordId: recorded.id, created: recorded.created };
+  }
+
+  /**
+   * 补齐已完成后未落库的批次记录（2026-12-26）。
+   *
+   * 批次记录原本只靠结果页「继续下一组」上报；学生点「今天到这里」、直接离开或
+   * 关闭页面时该批永远不会写入，练习记录里就少了这几题。读取会话 / 结算整卷时
+   * 按原卷题号顺序把已完成且未被任何批次覆盖的题组补写成批次记录（幂等）。
+   */
+  private async backfillMissingBatchRecords(
+    session: PaperPracticeSessionRow,
+    paperTitle: string,
+    rows: PaperPracticeQuestionRow[],
+    answers: PaperPracticeAnswerRow[],
+  ): Promise<void> {
+    const groups = groupPaperQuestions(rows);
+    const states = answerMap(answers);
+    const existing = await this.batchRecordsRepo.listBySession(Number(session.id));
+    const recordedIds = new Set<number>();
+    for (const record of existing) {
+      for (const id of parseRecordQuestionIds(record.question_ids)) recordedIds.add(Number(id));
+    }
+
+    const batchSize = normalizeBatchSize(session.paper_batch_size);
+    const chunks: PaperQuestionGroup[][] = [];
+    let current: PaperQuestionGroup[] = [];
+    let prevIndex = -2;
+    groups.forEach((group, index) => {
+      const complete = isPaperQuestionGroupComplete(group, states);
+      const uncovered = group.questions.some((q) => !recordedIds.has(Number(q.questionId)));
+      if (!complete || !uncovered) {
+        if (current.length > 0) chunks.push(current);
+        current = [];
+        prevIndex = -2;
+        return;
+      }
+      if (current.length >= batchSize || prevIndex !== index - 1) {
+        if (current.length > 0) chunks.push(current);
+        current = [];
+      }
+      current.push(group);
+      prevIndex = index;
+    });
+    if (current.length > 0) chunks.push(current);
+
+    for (const chunk of chunks) {
+      await this.createBatchRecord(session, paperTitle, chunk, answers);
+    }
   }
 
   private async toSessionDto(session: PaperPracticeSessionRow): Promise<PaperPracticeSessionDto> {
@@ -343,6 +430,18 @@ export class PaperPracticeService {
     ]);
     if (rows.length === 0) {
       throw new BadRequestException('试卷暂无可练习题目');
+    }
+    try {
+      await this.backfillMissingBatchRecords(
+        session,
+        paper?.title ?? session.title ?? '',
+        rows,
+        answers,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `paper practice batch backfill failed (student=${session.student_id}, session=${session.id}): ${err}`,
+      );
     }
     const groups = groupPaperQuestions(rows);
     const answerStates = answerMap(answers);

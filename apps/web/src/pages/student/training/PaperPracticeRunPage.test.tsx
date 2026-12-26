@@ -339,6 +339,20 @@ describe('PaperPracticeRunPage', () => {
     ).toBeTruthy();
   });
 
+  it('今天到这里退出前也保存本组记录', async () => {
+    getSessionMock.mockResolvedValue(session());
+    renderPage();
+
+    await screen.findByText('第 1 题');
+    await submitCurrentChoice();
+    expect(await screen.findByText('答题结果')).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: '今天到这里' }));
+
+    await waitFor(() => expect(recordGroupMock).toHaveBeenCalledWith(88, [101]));
+    expect(await screen.findByText('考试列表')).toBeInTheDocument();
+  });
+
   it('keeps the result usable when the group record save fails and can retry', async () => {
     getSessionMock.mockResolvedValue(session());
     recordGroupMock
