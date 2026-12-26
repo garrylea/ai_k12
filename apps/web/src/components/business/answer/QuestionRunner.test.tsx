@@ -1737,7 +1737,9 @@ describe('QuestionRunner 自动左右模式（题干 + 材料超 7 行，卡片�
       />,
     );
     setRect(screen.getByTestId('question-card'), opts?.cardWidth ?? 900, 600);
-    setRect(screen.getByTestId('question-stem-content'), 832, opts?.contentHeight ?? 300);
+    // 理科不渲染测量容器（与原实现 DOM 一致），此时跳过内容测量
+    const stemContent = screen.queryByTestId('question-stem-content');
+    if (stemContent) setRect(stemContent, 832, opts?.contentHeight ?? 300);
     triggerResizeObservers();
   }
 
@@ -1803,28 +1805,20 @@ describe('QuestionRunner 自动左右模式（题干 + 材料超 7 行，卡片�
     expect(screen.getByTestId('question-split')).toBeTruthy();
   });
 
-  it('理科文本作答（数学）：左右模式下右侧改为「作答 / 预览 / 草稿」切换', () => {
+  it('理科（数学）超 7 行：保持原上下布局 + 左输入 / 右预览草稿双栏，不切左右', () => {
     renderWithGeometry({ n: '1', text: '长计算题', type: 'calculation' }, { subjectId: 1, draftDisabled: false });
-    expect(screen.getByTestId('split-latex-answer')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '作答' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: '预览' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '草稿' })).toBeTruthy();
-    expect(screen.queryByTestId('latex-preview-scroll')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: '预览' }));
+    expect(screen.queryByTestId('question-split')).toBeNull();
+    expect(screen.queryByTestId('split-latex-answer')).toBeNull();
+    expect(screen.getByRole('separator', { name: /调整题干高度/ })).toBeTruthy();
+    // 原有「输入 + 预览/草稿」双栏仍在：预览 pane 与 LaTeX 输入框同屏
     expect(screen.getByTestId('latex-preview-scroll')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '预览' }).getAttribute('aria-pressed')).toBe('true');
-
-    fireEvent.click(screen.getByRole('button', { name: '作答' }));
-    expect(screen.getByRole('button', { name: '作答' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByPlaceholderText(/LaTeX 作答/)).toBeTruthy();
   });
 
-  it('训练轨（draftDisabled）物理：右侧只有「作答 / 预览」，无「草稿」tab', () => {
+  it('理科（物理，训练轨 draftDisabled）超 7 行：同样保持上下布局与右预览', () => {
     renderWithGeometry({ n: '1', text: '长物理题', type: 'calculation' }, { subjectId: 4, draftDisabled: true });
-    expect(screen.getByTestId('split-latex-answer')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '作答' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '预览' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '草稿' })).toBeNull();
+    expect(screen.queryByTestId('question-split')).toBeNull();
+    expect(screen.queryByTestId('split-latex-answer')).toBeNull();
+    expect(screen.getByTestId('latex-preview-scroll')).toBeTruthy();
   });
 });

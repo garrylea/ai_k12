@@ -202,7 +202,7 @@ export default function AnswerLayoutPreviewPage() {
   const sample = SAMPLES.find((s) => s.id === sampleId) ?? SAMPLES[0];
   const isChoice = sample.answerKind === 'choice';
   const isLatex = sample.answerKind === 'latex';
-  const autoHorizontal = sample.approxLines > 7;
+  const autoHorizontal = sample.approxLines > 7 && !isLatex;
   const horizontal = layoutMode === 'horizontal' || (layoutMode === 'auto' && autoHorizontal);
 
   const switchSample = (id: string) => {
@@ -365,7 +365,8 @@ export default function AnswerLayoutPreviewPage() {
             ))}
           </div>
           <span data-testid="layout-verdict" className="text-sm text-[var(--text-secondary)]">
-            题干 + 材料约 {sample.approxLines} 行 · {autoHorizontal ? '超过 7 行 → 左右模式' : '7 行以内 → 保持上下'}
+            题干 + 材料约 {sample.approxLines} 行 ·{' '}
+            {isLatex ? '理科保持上下 + 输入/预览' : autoHorizontal ? '超过 7 行 → 左右模式' : '7 行以内 → 保持上下'}
             {layoutMode !== 'auto' && '（当前为手动预览模式）'}
           </span>
         </div>
@@ -457,11 +458,11 @@ export default function AnswerLayoutPreviewPage() {
         <div className="mx-auto w-full text-sm leading-relaxed text-[var(--text-secondary)]" style={{ maxWidth: 'var(--learn-card-max-w)' }}>
           <p className="mb-2 text-xs font-semibold text-[var(--text-tertiary)]">布局规则</p>
           <ul className="list-disc pl-5 space-y-1">
-            <li>自动判定：题干 + 材料（含异步加载的文章与图片/表格）实际渲染超过 7 行 → 左右模式；7 行以内保持现在的上下布局，不做任何改动。</li>
+            <li>左右模式仅用于语文 / 英语 / 道法（非理科）：题干 + 材料实际渲染超过 7 行 → 左右模式；7 行以内保持上下布局。</li>
+            <li>理科（数学 / 物理 / 化学）保持原来的上下布局 + 「输入 / 预览（草稿）」双栏，不切左右。</li>
             <li>左右模式：左栏固定显示材料、题干、提示按钮与来源；右栏固定显示答题区（选择题为点选区）。两栏各占一半、各自独立滚动。</li>
             <li>底部「上一题 / 提交」栏横跨整张卡片，位置不变。</li>
             <li>仅宽屏启用（卡片宽度足够时），窄屏自动退回上下布局。</li>
-            <li>数学 / 物理 / 化学的文本作答题：现有答题区本身是「输入 + 预览」两栏，放进右半区会过窄，改为右侧内「作答 / 预览」切换；数学的草稿也并入该切换（「作答 / 预览 / 草稿」）。</li>
             <li>草稿面板：页面级草稿面板展开时卡片会被挤窄——宽度仍足够（≥640px）时保持左右布局、两栏各自滚动；过窄时自动退回上下布局，题面与作答区始终完整可用。</li>
           </ul>
         </div>
