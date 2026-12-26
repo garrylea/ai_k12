@@ -1512,4 +1512,23 @@ describe('ResearchQuestionEditDrawer 写时复制编辑与共享资料 fork', ()
     await waitFor(() => expect(materialMock).toHaveBeenCalledTimes(2));
     expect(forkMock).toHaveBeenCalledTimes(1);
   });
+
+  it('当前题独占且无共享兄弟：保存共享资料不 fork；材料接口 404 → onStale 且留编辑态', async () => {
+    stubMaterialFetch();
+    const URL = 'materials/chinese/mat-404/content.md';
+    materialMock.mockRejectedValueOnce(new ApiError(1001, '题目不在本卷', false, 404));
+    const onStale = vi.fn();
+    renderDrawer(
+      q({ materialUrl: URL }), vi.fn(), vi.fn(), undefined, vi.fn(), { onStale },
+    );
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith('error', '题目不在本卷'));
+    expect(forkMock).not.toHaveBeenCalled();
+    expect(onStale).toHaveBeenCalledTimes(1);
+    expect((screen.getByLabelText('共享资料源码') as HTMLTextAreaElement).value).toBe(EDITED_MD);
+  });
 });

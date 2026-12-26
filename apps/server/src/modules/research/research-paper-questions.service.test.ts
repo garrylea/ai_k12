@@ -271,6 +271,53 @@ describe('ResearchPaperQuestionsService.update（写时复制编辑）', () => {
     });
   });
 
+  it.each([
+    ['题干', { content: '新题干' }, { content: '新题干' }],
+    ['选项', { options: [{ label: 'A', text: '乙' }] }, { options: '[{"label":"A","text":"乙"}]' }],
+    ['答案', { answer: 'A' }, { answer: 'A' }],
+    ['解析', { explanation: '新解析' }, { explanation: '新解析' }],
+    ['思路', { approach: '新思路' }, { approach: '新思路' }],
+    ['题型', { type: 'short_answer' }, { type: 'short_answer' }],
+    ['私有资料', { materialText: '新私有资料' }, { material_text: '新私有资料' }],
+  ] as Array<[string, Record<string, unknown>, Record<string, string | null>]>)(
+    '共享题只改%s → 对应字段进 changes，cloned=true 且返回副本 id',
+    async (_label, patch, expectedFields) => {
+      const { svc, repo } = mkSvc();
+      const res = await svc.update(42, 9, { ...patch, confirmedSource: true }, USER);
+
+      expect(repo.updateQuestionInPaperWithAudit).toHaveBeenCalledWith(expect.objectContaining({
+        fields: expectedFields,
+      }));
+      expect(res.cloned).toBe(true);
+      expect(res.questionId).toBe(201);
+    },
+  );
+
+  it('共享题只改模型标签 → tagChanges 写 manual 标签、cloned=true', async () => {
+    const { svc, repo } = mkSvc();
+    const res = await svc.update(42, 9, {
+      modelTags: [{ category: 'geometry_synthesis', model: 'median_doubling' }],
+      confirmedSource: true,
+    }, USER);
+
+    expect(repo.updateQuestionInPaperWithAudit).toHaveBeenCalledWith(expect.objectContaining({
+      fields: {},
+      tagChanges: {
+        modelTags: [{
+          category: 'geometry_synthesis',
+          categoryName: '几何综合',
+          model: 'median_doubling',
+          modelName: '倍长中线',
+        }],
+      },
+    }));
+    expect(res.cloned).toBe(true);
+    expect(res.questionId).toBe(201);
+    expect(res.question.modelTags).toEqual([
+      { category: 'geometry_synthesis', model: 'median_doubling' },
+    ]);
+  });
+
   it('独占保存：cloned=false、id 不变，answerVerified 按旧值/是否改 answer', async () => {
     const { svc, repo } = mkSvc(mkRepo({
       updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({
@@ -307,7 +354,6 @@ describe('ResearchPaperQuestionsService.update（写时复制编辑）', () => {
     expect(res.changedFields).toEqual(['knowledgePointIds']);
     expect(res.question.knowledgePointIds).toEqual([3, 5]);
   });
-
   it('无变更字段 / 知识点重复 / confirmedSource 非 true → 400，且不进仓储事务', async () => {
     const { svc, repo } = mkSvc();
     await expect(svc.update(42, 9, { confirmedSource: true }, USER))

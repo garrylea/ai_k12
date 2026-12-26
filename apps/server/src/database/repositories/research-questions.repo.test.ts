@@ -534,6 +534,55 @@ describe('ResearchQuestionsRepository.updateQuestionInPaperWithAudit / forkQuest
     expect(conn.commit).toHaveBeenCalledTimes(1);
   });
 
+  it('共享分支支持全字段变更 + 标签重写：UPDATE 副本所有字段、知识点写新值、模型写 manual 并锁人工决定', async () => {
+    const conn = sharedConn();
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    const fields = {
+      content: '新题干',
+      options: '[{"label":"A","text":"乙"}]',
+      answer: 'A',
+      explanation: '新解析',
+      approach: '新思路',
+      material_text: '新私有资料',
+    };
+    const res = await repo.updateQuestionInPaperWithAudit({
+      paperId: 42,
+      questionId: 9,
+      fields,
+      markVerified: true,
+      tagChanges: {
+        knowledgePointIds: [5, 3],
+        modelTags: [{
+          category: 'geometry_synthesis', categoryName: '几何综合',
+          model: 'median_doubling', modelName: '倍长中线',
+        }],
+      },
+      audit: { actor: ACTOR, note: null, beforeJson: { content: '旧题干' }, afterJson: { content: '新题干' } },
+    });
+
+    expect(res).toEqual({ ok: true, questionId: 901, cloned: true });
+    const insert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO questions'))!;
+    expect((insert[1] as unknown[])[3])
+      .toBe(computeQuestionContentHash('新题干', fields.options, '新私有资料', null));
+    const upd = conn.execute.mock.calls.find((c) =>
+      String(c[0]) === 'UPDATE questions SET content = ?, options = ?, answer = ?, explanation = ?, approach = ?, material_text = ? WHERE id = ?')!;
+    expect(upd[1]).toEqual([
+      '新题干', fields.options, 'A', '新解析', '新思路', '新私有资料', 901,
+    ]);
+    const kpInserts = conn.execute.mock.calls.filter((c) =>
+      String(c[0]).startsWith("INSERT INTO question_knowledge_points (question_id, knowledge_point_id, role) VALUES (?, ?, 'primary')"));
+    expect(kpInserts.map((c) => c[1])).toEqual([[901, 5], [901, 3]]);
+    expect(conn.execute.mock.calls.some((c) =>
+      String(c[0]).includes('INSERT INTO question_knowledge_points (question_id, knowledge_point_id, role, weight)'))).toBe(false);
+    const tagInsert = conn.execute.mock.calls.find((c) =>
+      String(c[0]).includes("VALUES (?, ?, ?, ?, ?, 1.00, '人工标注', 'manual')"));
+    expect(tagInsert?.[1]).toEqual([901, 'geometry_synthesis', '几何综合', 'median_doubling', '倍长中线']);
+    const lock = conn.execute.mock.calls.find((c) =>
+      String(c[0]).includes("model_tag_source = 'manual'") && String(c[0]).includes('CURRENT_TIMESTAMP'));
+    expect(lock?.[1]).toEqual([901]);
+  });
+
   it.each(['examInFlight', 'practiceInFlight'] as const)('在途会话门禁（%s）→ 回滚、不克隆不切关联不写审计', async (flag) => {
     const conn = sharedConn({ [flag]: true });
     const audit = mockAudit();
