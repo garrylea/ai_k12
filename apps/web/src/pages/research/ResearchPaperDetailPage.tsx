@@ -330,6 +330,36 @@ export default function ResearchPaperDetailPage() {
 
   const nextQuestionNo = Math.max(0, ...(data?.questions ?? []).map((q) => q.questionNo)) + 1;
 
+  /** 新增 / 引用两个入口：顶栏与列表右下角各一处（题多时不用滚回顶部）。 */
+  const renderEntryButtons = (where: 'top' | 'bottom') => {
+    const suffix = where === 'top' ? '' : '-bottom';
+    return (
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          data-testid={`paper-add-question${suffix}`}
+          aria-label="新增题目"
+          title="新增题目"
+          onClick={() => setCreatingQuestion(true)}
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-500)] text-white hover:opacity-90"
+        >
+          新增
+        </button>
+        <button
+          type="button"
+          data-testid={`paper-reference-questions${suffix}`}
+          aria-label="引用其它试卷题目"
+          title="引用其它试卷题目"
+          onClick={() => setReferenceOpen(true)}
+          className="px-3 py-1.5 rounded-lg border border-gray-200 text-xs hover:bg-gray-50"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          引用
+        </button>
+      </div>
+    );
+  };
+
   const confirmDeleteQuestion = async () => {
     if (!deleteTarget || deletingRef.current) return;
     deletingRef.current = true;
@@ -372,23 +402,7 @@ export default function ResearchPaperDetailPage() {
         )}
         {data && (
           <div className="ml-auto flex items-center gap-2">
-            <button
-              type="button"
-              data-testid="paper-add-question"
-              onClick={() => setCreatingQuestion(true)}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-500)] text-white hover:opacity-90"
-            >
-              新增题目
-            </button>
-            <button
-              type="button"
-              data-testid="paper-reference-questions"
-              onClick={() => setReferenceOpen(true)}
-              className="px-3 py-1.5 rounded-lg border border-gray-200 text-xs hover:bg-gray-50"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              引用其它试卷题目
-            </button>
+            {renderEntryButtons('top')}
           </div>
         )}
       </div>
@@ -518,6 +532,12 @@ export default function ResearchPaperDetailPage() {
               ))}
             </tbody>
           </table>
+          <div
+            data-testid="detail-actions-bottom"
+            className="flex justify-end border-t border-gray-100 px-4 py-3"
+          >
+            {renderEntryButtons('bottom')}
+          </div>
         </div>
       )}
 

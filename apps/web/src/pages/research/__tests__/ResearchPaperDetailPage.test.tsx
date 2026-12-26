@@ -545,11 +545,37 @@ describe('ResearchPaperDetailPage 修改试卷名称', () => {
 });
 
 describe('ResearchPaperDetailPage 新增 / 引用 / 删除题目', () => {
-  it('顶部有新增题目与引用其它试卷题目按钮', async () => {
+  it('顶部与列表右下角都有新增与引用文字按钮', async () => {
     renderDetail();
     await screen.findByTestId('detail-table');
-    expect(screen.getByTestId('paper-add-question')).toHaveTextContent('新增题目');
-    expect(screen.getByTestId('paper-reference-questions')).toHaveTextContent('引用其它试卷题目');
+    const table = screen.getByTestId('detail-table');
+    const footer = within(table).getByTestId('detail-actions-bottom');
+
+    for (const [testId, label, text, container] of [
+      ['paper-add-question', '新增题目', '新增', null],
+      ['paper-reference-questions', '引用其它试卷题目', '引用', null],
+      ['paper-add-question-bottom', '新增题目', '新增', footer],
+      ['paper-reference-questions-bottom', '引用其它试卷题目', '引用', footer],
+    ] as const) {
+      const btn = container ? within(container).getByTestId(testId) : screen.getByTestId(testId);
+      expect(btn).toHaveAttribute('aria-label', label);
+      expect(btn).toHaveAttribute('title', label);
+      expect(btn).toHaveTextContent(text);
+    }
+  });
+
+  it('列表右下角新增按钮可打开新增抽屉', async () => {
+    renderDetail();
+    await screen.findByTestId('detail-table');
+    fireEvent.click(screen.getByTestId('paper-add-question-bottom'));
+    expect(await screen.findByTestId('drawer-create-stub')).toBeInTheDocument();
+  });
+
+  it('列表右下角引用按钮可打开引用弹窗', async () => {
+    renderDetail();
+    await screen.findByTestId('detail-table');
+    fireEvent.click(screen.getByTestId('paper-reference-questions-bottom'));
+    expect(await screen.findByTestId('reference-stub')).toBeInTheDocument();
   });
 
   it('点新增题目 → 打开抽屉新增模式，默认题号=当前最大题号+1；创建完成重拉详情', async () => {
