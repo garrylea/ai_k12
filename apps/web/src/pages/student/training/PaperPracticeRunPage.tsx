@@ -495,6 +495,8 @@ export default function PaperPracticeRunPage() {
             )}
             onClose={exitToList}
             primaryLabel="返回试卷列表"
+            primaryIcon={<CloseIcon />}
+            primaryIconOnly
           />
           <CelebrationOverlay {...celebrationProps} />
         </div>
@@ -539,7 +541,15 @@ export default function PaperPracticeRunPage() {
                   重试发分
                 </Button>
               )}
-              <Button variant="primary" onClick={exitToList}>返回试卷列表</Button>
+              <button
+                type="button"
+                aria-label="返回试卷列表"
+                title="返回试卷列表"
+                onClick={exitToList}
+                className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[var(--bg-subtle)] bg-[var(--learn-card-bg)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)] hover:text-[var(--text-primary)]"
+              >
+                <CloseIcon />
+              </button>
             </div>
           </Card>
         </div>

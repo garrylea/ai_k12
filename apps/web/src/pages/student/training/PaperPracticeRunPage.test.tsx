@@ -402,7 +402,9 @@ describe('PaperPracticeRunPage', () => {
     expect(screen.getAllByText('3/3').length).toBeGreaterThan(0);
     // 整单结果页同样收到按需解析映射（整卷完成后会话 questions 已清空，仍由本组题单兜底）
     expect(resultListProps.latest?.explanationQuestionIdByN).toEqual({ '101': 101 });
-    expect(screen.getByRole('button', { name: '返回试卷列表' })).toBeInTheDocument();
+    const back = screen.getByRole('button', { name: '返回试卷列表' });
+    expect(back.textContent).toBe('');
+    expect(back.querySelector('[data-icon="close"]')).toBeTruthy();
   });
 
   /**

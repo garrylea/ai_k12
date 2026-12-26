@@ -513,6 +513,23 @@ describe('ExamResultPage 选题测试展示', () => {
     getMyPointsMock.mockResolvedValue(myPoints('铸铁'));
   });
 
+  it('整卷考试结果：返回按钮为 X 图标并回真题列表', async () => {
+    sessionMock.mockResolvedValue({ ...SESSION });
+    resultsMock.mockResolvedValue({ ...SUMMARY, items: [ITEM] });
+    const router = createMemoryRouter([
+      { path: '/student/training/exam/result/:sessionId', element: <ExamResultPage /> },
+      { path: '/student/training/exam', element: <div>真题列表占位</div> },
+    ], { initialEntries: ['/student/training/exam/result/77?subjectId=1'] });
+    render(<RouterProvider router={router} />);
+    const back = await screen.findByRole('button', { name: '返回考试列表' });
+    expect(back.textContent).toBe('');
+    expect(back.querySelector('[data-icon="close"]')).toBeTruthy();
+    fireEvent.click(back);
+    expect(await screen.findByText('真题列表占位')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/student/training/exam');
+    expect(router.state.location.search).toBe('?subjectId=1');
+  });
+
   it('选题测试结果：返回按钮回本卷准备页', async () => {
     const router = createMemoryRouter([
       { path: '/student/training/exam/result/:sessionId', element: <ExamResultPage /> },

@@ -432,8 +432,8 @@ export default function ExamResultPage() {
             )
           }
           primaryLabel={backLabel}
-          primaryIcon={isSelectedExam ? <CloseIcon /> : undefined}
-          primaryIconOnly={isSelectedExam}
+          primaryIcon={<CloseIcon />}
+          primaryIconOnly
           onClose={() => navigate(backPath)}
         />
       </div>
