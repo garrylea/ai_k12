@@ -129,9 +129,9 @@ describe('学科配置驱动页面差异', () => {
     expect(getTrainingSubject(SUBJECT_MATH)!.supportsRemediation).toBe(true);
   });
 
-  it('分段练习开放数学/物理/道法，选题测试仅数学/物理', () => {
+  it('分段练习开放数学/语文/物理/道法，选题测试仅数学/物理', () => {
     expect([1, 2, 3, 4, 5, 9].filter((id) => getTrainingSubject(id)?.supportsPaperPractice === true))
-      .toEqual([1, 4, 9]);
+      .toEqual([1, 2, 4, 9]);
     expect([1, 2, 3, 4, 5, 9].filter((id) => getTrainingSubject(id)?.supportsSelectedExam === true))
       .toEqual([1, 4]);
   });

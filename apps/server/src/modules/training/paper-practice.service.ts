@@ -39,7 +39,7 @@ function isBatchSize(value: unknown): value is PaperPracticeBatchSize {
 }
 
 function normalizeBatchSize(value: number | null | undefined): PaperPracticeBatchSize {
-  return isBatchSize(value) ? value : 2;
+  return isBatchSize(value) ? value : 1;
 }
 
 function practiceTitle(title: string): string {
@@ -85,7 +85,7 @@ export class PaperPracticeService {
 
   private assertSubject(subjectId: number): void {
     if (!isPaperPracticeSubject(subjectId)) {
-      throw new BadRequestException('分段练习仅支持数学、物理和道法');
+      throw new BadRequestException('分段练习仅支持数学、物理、道法和语文');
     }
   }
 

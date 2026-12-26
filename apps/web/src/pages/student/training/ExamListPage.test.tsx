@@ -160,6 +160,18 @@ describe('ExamListPage 真题卷入口', () => {
     });
   });
 
+  it('语文进入试卷准备页并显示分段练习进度', async () => {
+    const user = userEvent.setup();
+    const router = renderAtRouter(2);
+    expect(await screen.findByText('分段练习 · 已完成 12/43')).toBeInTheDocument();
+    expect(getPaperPracticeStatusesMock).toHaveBeenCalledWith(2);
+    await user.click(await screen.findByText('2025 海淀一模'));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/student/training/exam/setup/12');
+      expect(router.state.location.search).toBe('?subjectId=2');
+    });
+  });
+
   it('道法进入试卷准备页并显示分段练习进度', async () => {
     const user = userEvent.setup();
     const router = renderAtRouter(9);
@@ -177,7 +189,7 @@ describe('ExamListPage 真题卷入口', () => {
     expect(await screen.findByText('分段练习 · 已完成 12/43')).toBeInTheDocument();
   });
 
-  it.each([2, 3])('subjectId=%i 非数学/物理点击卡片仍打开时长选择弹窗', async (subjectId) => {
+  it.each([3, 5])('subjectId=%i 非分段练习学科点击卡片仍打开时长选择弹窗', async (subjectId) => {
     const user = userEvent.setup();
     renderAtRouter(subjectId);
     await user.click(await screen.findByText('2025 海淀一模'));
@@ -186,9 +198,9 @@ describe('ExamListPage 真题卷入口', () => {
     expect(screen.getByRole('button', { name: '开始考试' })).toBeInTheDocument();
   });
 
-  it('语文不显示分段练习入口，保留整卷时长档', async () => {
+  it('英语不显示分段练习入口，保留整卷时长档', async () => {
     const user = userEvent.setup();
-    renderAtRouter(2);
+    renderAtRouter(3);
     await user.click(await screen.findByText('2025 海淀一模'));
     expect(screen.queryByRole('button', { name: '分段练习' })).toBeNull();
     expect(screen.getByText('考试时长')).toBeInTheDocument();

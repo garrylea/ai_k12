@@ -70,12 +70,14 @@ export function targetedSessionModule(subjectId: number): string {
 
 export type PaperPracticeModule =
   | 'math_paper_practice'
+  | 'chinese_paper_practice'
   | 'physics_paper_practice'
   | 'politics_paper_practice';
 
-/** 试卷分段练习开放的学科：数学、物理、道法。 */
+/** 试卷分段练习开放的学科：数学、语文、物理、道法。 */
 const PAPER_PRACTICE_MODULE: Readonly<Record<number, PaperPracticeModule>> = {
   [SUBJECT_MATH]: 'math_paper_practice',
+  [SUBJECT_CHINESE]: 'chinese_paper_practice',
   [SUBJECT_PHYSICS]: 'physics_paper_practice',
   [SUBJECT_POLITICS]: 'politics_paper_practice',
 };

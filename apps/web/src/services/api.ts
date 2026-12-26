@@ -2938,7 +2938,7 @@ export function getExamResults(sessionId: number): Promise<ExamSummary & { items
   return fetchApi<ExamSummary & { items: ExamResultItem[] }>(`/exams/sessions/${sessionId}/results`);
 }
 
-// --- Paper practice（数学 / 物理真题卷分段练习） ---
+// --- Paper practice（数学 / 语文 / 物理 / 道法真题卷分段练习） ---
 
 export type PaperPracticeBatchSize = 1 | 2 | 3;
 export type PaperPracticeStatus = 'not_started' | 'in_progress' | 'completed';

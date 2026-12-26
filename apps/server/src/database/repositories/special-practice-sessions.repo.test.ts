@@ -249,7 +249,7 @@ describe('SpecialPracticeSessionsRepository', () => {
     });
 
     const [sql, params] = pool.query.mock.calls[0];
-    expect(sql).toContain("module NOT IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
+    expect(sql).toContain("module NOT IN ('math_paper_practice', 'chinese_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
     expect(params).toEqual([7, 1, 20, 0]);
   });
 });

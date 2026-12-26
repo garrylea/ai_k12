@@ -564,18 +564,18 @@
 | POST | `/api/training/variations/answers` | 变式逐题提交。请求体：`{questionId, studentAnswer, judgeConsent?}`；`questionId` 须正整数、`studentAnswer` 须 string（否则 400）。`judgeConsent?`（2026-12-14 会话级）：`'allowed'\|'denied'`，非法值 400；本地离线时只有 `allowed` 才走云端，缺省/`denied` 一律自评；随请求携带、不落库。判题复用 `JudgeCoreService`（`source='variation'`，**纯加练完全隔离：不入错题本、不清零原错题、不发 error_fix**）。**一次作答即落定**（2026-10-11 用户裁决）：判对判错都写 `variation_questions.is_correct` + `answered_at`（CAS，affectedRows=0 = 并发已答 → 400），**答错不重出**；主观题（`isCorrect=null`）不落定、原样带回等自评。400：不在待练清单/已作答/参数非法。**201**。响应：`{isCorrect(nullable), method, errorType(nullable), needsSelfAssessment, referenceAnswer(nullable), explanation(nullable), remainingCount}` —— **无 `points`/`setCompleted` 字段**（不发分，与补偿套题返回形状的差异点）。 | MVP |
 | POST | `/api/training/variations/self-assess` | 变式内主观题自评。请求体：`{questionId, assessment}`；`assessment` 枚举 `correct\|incorrect`（非法 400）。**刻意不经 `judgeCore`**（镜像补偿套题裁决：`recordSelfAssessment` 无 variation 分支且会碰错题本），只做变式行落定；不写 `question_self_assessments` 留痕、不校验题型；但**回写掌握度**（2026-11-07，走 `MasteryService.recordFromSelfAssessment`）。400：不在待练清单/已作答/CAS 竞态/参数非法。**201**。响应：`{isCorrect, method:'self_assess', errorType:null, needsSelfAssessment:false, referenceAnswer:null, explanation:null, remainingCount}`。 | MVP |
 
-#### 4.18.1 数学 / 物理 / 道法真题卷分段练习（2026-12-02；2026-12-24 起开放道法）
+#### 4.18.1 数学 / 语文 / 物理 / 道法真题卷分段练习（2026-12-02；2026-12-24 起开放道法；2026-12-26 起开放语文）
 
-仅 `subjectId=1|4|9`。一次分段练习对应 `special_practice_sessions` 一行，module 为
-`math_paper_practice|physics_paper_practice|politics_paper_practice`；题目按原卷 `question_no` 分组，同题小问不拆批。
+仅 `subjectId=1|2|4|9`。一次分段练习对应 `special_practice_sessions` 一行，module 为
+`math_paper_practice|chinese_paper_practice|physics_paper_practice|politics_paper_practice`；题目按原卷 `question_no` 分组，同题小问不拆批。
 
 | 方法 | 路径 | 说明 | 阶段 |
 |---|---|---|---|
-| GET | `/api/training/paper-practice/status?subjectId={1\|4\|9}` | 批量返回该生各卷最近一次分段练习状态：`{items:[{paperId,status:'not_started'\|'in_progress'\|'completed',sessionId?,completedQuestionCount,totalQuestionCount}]}`。存在未完成会话时优先返回未完成会话。非法学科 400。 | MVP |
+| GET | `/api/training/paper-practice/status?subjectId={1\|2\|4\|9}` | 批量返回该生各卷最近一次分段练习状态：`{items:[{paperId,status:'not_started'\|'in_progress'\|'completed',sessionId?,completedQuestionCount,totalQuestionCount}]}`。存在未完成会话时优先返回未完成会话。非法学科 400。 | MVP |
 | POST | `/api/training/paper-practice/start` | 请求 `{paperId,batchSize}`；`batchSize` 仅 1/2/3。有未完成会话则复用并更新题量，否则创建新尝试。返回 `{sessionId}`。试卷不存在 404，学科不支持 400。 | MVP |
 | GET | `/api/training/paper-practice/sessions/{id}` | 读取本人会话与下一组：`{sessionId,sessionUid,paperId,paperTitle,subjectId,status,batchSize,completedQuestionCount,totalQuestionCount,questions,needsCompletion,summary?}`。`questions` 只含下一组未完成原卷题号组的小问行，不含答案/解析，每行带 `source`（题目出处 `questions.source`，可为 null，2026-12-14）；全部答完但未结算时 `needsCompletion=true`；已完成时返回 `summary`。非本人/不存在 404。 | MVP |
 | PATCH | `/api/training/paper-practice/sessions/{id}` | 请求 `{batchSize:1\|2\|3}`，只影响后续未下发题组；返回更新后的会话。状态迁移类请求显式 200。 | MVP |
-| POST | `/api/training/paper-practice/sessions/{id}/complete` | 显式 200。校验全部题组完成（含主观题已确认自评）；未完成 409/1001。所有题组完成后置 `completed_at`，按学科 `math_paper/physics_paper/politics_paper` 发一次分，幂等键 `paper-practice:<studentId>:<paperId>`。返回 `{completed:true,summary,points?,pointsAwardFailed?}`；重复调用本次 `pointsAwarded=0`；发分故障时完成状态保留并带 `pointsAwardFailed:true`，再次调用可补发。 | MVP |
+| POST | `/api/training/paper-practice/sessions/{id}/complete` | 显式 200。校验全部题组完成（含主观题已确认自评）；未完成 409/1001。所有题组完成后置 `completed_at`，按学科 `math_paper/cn_paper/physics_paper/politics_paper` 发一次分，幂等键 `paper-practice:<studentId>:<paperId>`。返回 `{completed:true,summary,points?,pointsAwardFailed?}`；重复调用本次 `pointsAwarded=0`；发分故障时完成状态保留并带 `pointsAwardFailed:true`，再次调用可补发。 | MVP |
 | POST | `/api/training/paper-practice/sessions/{id}/groups/complete` | 显式 200。请求 `{questionIds:number[]}`；自动补齐同原卷题号下的全部小问，校验本批题组均已完成，再写一条 `paper_practice_batch_records`。返回 `{recordId,created}`；同会话同批重复上报幂等。该调用失败不阻断答题，结果页可重试。 | MVP |
 
 `paper_practice` 是新增错题来源，归家长端训练轨；判题与自评的 source 扩展同样见 §4.18。
@@ -1833,16 +1833,16 @@ TargetedRunPage 逐题作答 -> POST /api/training/judge（source='targeted'）
 
 **约束**：仅 `targeted/start` 选题路径受影响；**主线练习/错题重做/考试不动**（不复用此排除逻辑）。标记维度是 `student_id + question_id` 全局排除，不分知识点——同题挂多 KP 时，标记一次即对所有 KP 的专项抽题都排除。
 
-### 5.16.2 数学 / 物理 / 道法真题卷分段练习（2026-12-02；2026-12-24 起开放道法）
+### 5.16.2 数学 / 语文 / 物理 / 道法真题卷分段练习（2026-12-02；2026-12-24 起开放道法；2026-12-26 起开放语文）
 
 ```text
-数学/物理/道法试卷列表 -> GET /api/training/paper-practice/status?subjectId={1|4|9}
+数学/语文/物理/道法试卷列表 -> GET /api/training/paper-practice/status?subjectId={1|2|4|9}
   └─ 返回各卷最近一次分段练习状态，列表显示「已完成 12/43」或「已完成」
   ▼
 试卷准备页/弹层选「分段练习」+ 每次 1/2/3 题
   -> POST /api/training/paper-practice/start {paperId,batchSize}
   ├─ 有未完成会话：复用并更新 paper_batch_size
-  └─ 无未完成会话：创建 math_paper_practice / physics_paper_practice / politics_paper_practice 会话
+  └─ 无未完成会话：创建 math_paper_practice / chinese_paper_practice / physics_paper_practice / politics_paper_practice 会话
   ▼
 PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   ├─ 加载当前可考题（paper_questions.in_exam=1 + questions.is_active=1）
@@ -1853,7 +1853,7 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
 逐题提交 -> POST /api/training/judge
   ├─ source='paper_practice' + sessionUid
   ├─ 服务端校验会话归属 / module / paper_id / subjectId / questionId 属于该卷
-  ├─ 客观题 exact；物理/道法主观题沿用 self_assess 默认错 + 确认状态机
+  ├─ 客观题 exact；物理/道法/语文主观题沿用 self_assess 默认错 + 确认状态机
   ├─ 答错写 main_error_books(source='paper_practice', source_ref_id=会话 id)
   └─ 无参考答案题提交后 method='unanswered'，不计对错、不入错题本，但算已提交
   ▼
@@ -1864,7 +1864,7 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   ▼
 所有题号组完成 -> POST /api/training/paper-practice/sessions/{id}/complete
   ├─ 未全部完成 409/1001
-  ├─ 置 completed_at，按 subject 发 math_paper / physics_paper / politics_paper
+  ├─ 置 completed_at，按 subject 发 math_paper / cn_paper / physics_paper / politics_paper
   └─ dedupeKey=paper-practice:<studentId>:<paperId>，同一学生同一张卷只发一次
 ```
 
@@ -1887,7 +1887,7 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   └─ 题目元数据 + 推荐时长 durationMinutes + subjectId（白名单：无 answer/explanation）
      只含 paper_questions.in_exam=1 的题；每题带 materialText（题中素材）与 materialUrl（语文文章 Markdown 相对地址，无文章为 null）
      2026-12-20 起题项带 hasAnswer（仅详情下发，供选题列表标「不计分」）
-     数学/物理进入试卷准备页（全卷模拟 / 分段练习 / 选题测试）；道法进入准备页（全卷模拟 / 分段练习，无选题测试）；其他学科保持时长弹层
+     数学/物理进入试卷准备页（全卷模拟 / 分段练习 / 选题测试）；语文/道法进入准备页（全卷模拟 / 分段练习，无选题测试）；其他学科保持时长弹层
   ▼
 准备页并行/续做发现 -> GET /api/exams/sessions/in-progress?paperId={id}
   └─ 返回未过期进行中会话（整卷在前、选题按 started_at DESC）；已过期不返回、不触发收卷
@@ -2966,6 +2966,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.70 | 2026-12-26 | **语文真题开放分段练习**：`GET /api/training/paper-practice/status`、`POST /api/training/paper-practice/start` 与判题/自评的 `paper_practice` 上下文放开 `subjectId=2`（module 新增 `chinese_paper_practice`）；试卷准备页语文仅展示全卷模拟 + 分段练习（`supportsSelectedExam` 仍仅数学/物理）；成绩发放走 `cn_paper`（幂等键不变）；练习记录/家长端/错题来源沿用既有 `paper_practice` 口径。openapi.yaml 同步 subjectId 枚举与说明。 |
 | v4.69 | 2026-12-26 | **教研手动创建空白试卷**：新增 `POST /api/research/papers`（201；`title`/`subjectId`/`gradeBand` 必填，`grade`/`semester`/`year`/`district`/`examType` 可选；事务内校验学科存在 → INSERT `exam_papers`（`question_count=0`、`source_key='manual/<uuid>'`）→ 写 `paper.create` 审计；返回 `{id, title}`）。审计查询 `action` 枚举同步加 `paper.create`；教研试卷管理页新增「创建试卷」弹窗，创建后跳转详情页引用其它试卷题目；openapi.yaml 同步 POST /research/papers 与 `CreatePaperBody`/`CreatePaperResult`。无表结构变更。 |
 | v4.68 | 2026-12-24 | **道法真题开放分段练习**：`GET /api/training/paper-practice/status`、`POST /api/training/paper-practice/start` 与判题/自评的 `paper_practice` 上下文放开 `subjectId=9`（与 1/2 同口径，module 新增 `politics_paper_practice`）；试卷准备页道法仅展示全卷模拟 + 分段练习（`supportsSelectedExam` 仍仅数学/物理）；成绩发放走 `politics_paper`（幂等键不变）；练习记录/家长端/错题来源沿用既有 `paper_practice` 口径。openapi.yaml 同步 subjectId 枚举与说明。 |
 | v4.67 | 2026-12-24 | **道法简答题按采分点逐点核对（仅 politics + short_answer）**：新增道法专用 judgment 提示词 `judgment/politics.md`（按标准答案采分点判定答对/缺少/错误）；`JudgmentResult`/`JudgmentResultSchema`/`JudgeOutput` 新增可选 `hitPoints`/`missingPoints`/`wrongPoints`（仅道法简答题且 method='ai' 判错时有值，其它学科/题型/判对无这些字段）；结果页优先按「答对/缺少/错误」三组展示采分点核对。新提示词仍由 `judgment/politics` 现有模型路由（local→qwen3.8-max）判定，模型未切换；端点路径不变，响应新增可选字段（openapi 同步）。 |

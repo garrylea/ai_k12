@@ -133,12 +133,27 @@ describe('PaperPracticeService', () => {
     expect(sessions.createPaperPracticeSession).not.toHaveBeenCalled();
   });
 
-  it('rejects a paper whose subject is outside math, physics and politics', async () => {
+  it('rejects a paper whose subject is outside math, chinese, physics and politics', async () => {
     const { service, repo } = makeService();
-    repo.findPaper.mockResolvedValue({ id: 55, subject_id: 2, title: '语文卷' });
+    repo.findPaper.mockResolvedValue({ id: 55, subject_id: 3, title: '英语卷' });
 
     await expect(service.start(7, { paperId: 55, batchSize: 2 }))
       .rejects.toMatchObject({ status: 400 });
+  });
+
+  it('creates a chinese paper-practice session with module chinese_paper_practice', async () => {
+    const { service, repo, sessions } = makeService();
+    repo.findPaper.mockResolvedValue({ id: 55, subject_id: 2, title: '语文卷' });
+    repo.findPaperQuestions.mockResolvedValue([
+      question({ questionId: 1, questionNo: 1, subjectId: 2, type: 'short_answer' }),
+    ]);
+
+    await expect(service.start(7, { paperId: 55, batchSize: 2 })).resolves.toEqual({ sessionId: 88 });
+    expect(sessions.createPaperPracticeSession).toHaveBeenCalledWith(expect.objectContaining({
+      subjectId: 2,
+      module: 'chinese_paper_practice',
+      title: '分段练习：语文卷',
+    }));
   });
 
   it('creates a politics paper-practice session with module politics_paper_practice', async () => {

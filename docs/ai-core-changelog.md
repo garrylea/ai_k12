@@ -3,6 +3,20 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-26 · 语文真题考试开放分段模式
+
+**用户要求**：为语文试卷增加分段考试模式，参考道法真题考试中的分段。
+
+**改动**：
+- 后端 `subject-config` 新增 `chinese_paper_practice`（分段练习学科扩为 1/2/4/9）；`paper-practice` service/controller 校验文案、`paper-practice.repo`、`special-practice-sessions.repo` 的 `module IN/NOT IN` 同步放开语文。
+- 前端 `subjectConfig` 为语文打开 `supportsPaperPractice`，`ExamListPage` 语文试卷卡片进入准备页并显示分段进度，`ExamSetupPage` 显示「全卷模拟 + 分段练习」两列、不显示选题测试。
+- 所有分段练习默认每次题量由 2 改为 1（准备页/弹层初始值 + 后端 `normalizeBatchSize` 兜底）；未开始按钮文案「开始分段练习」改为「开始」。
+- 测试：后端新增语文创建会话 module、controller 学科放行、helper 映射断言，更新 repo SQL 断言；前端新增语文准备页两模式与列表跳转测试。
+- 文档：PRD、API 设计文档 §4.18.1/§5.16.2、openapi、UX §5.16、约束文档、DB 设计文档及 schema.sql 注释同步；API 设计文档加 v4.70。
+
+**未做**：选题测试仍仅数学/物理；未新增表或迁移（`module` 为 VARCHAR，仅注释同步）。
+
+
 ## 2026-12-26 · 教研试卷管理支持手动创建空白试卷
 
 **用户要求**：教研要给孩子组一套完全从其它试卷引用题目的卷子，之前必须先用自建题导入建出卷才能进入详情页引用，不合理。在 `/research/papers` 增加「创建试卷」。

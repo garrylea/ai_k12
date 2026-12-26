@@ -67,7 +67,7 @@ export interface TrainingSubjectConfig {
   errorPracticeTitle?: string;
   /** 是否显示相似题补偿入口；缺省 false（只有数学 true）。 */
   supportsRemediation?: boolean;
-  /** 是否支持真题卷分段练习；数学、物理、道法。 */
+  /** 是否支持真题卷分段练习；数学、语文、物理、道法。 */
   supportsPaperPractice?: boolean;
   /** 是否支持真题卷选题测试；仅数学、物理。 */
   supportsSelectedExam?: boolean;
@@ -145,6 +145,7 @@ export const TRAINING_SUBJECTS: readonly TrainingSubjectConfig[] = [
     typeOptions: CN_TYPE_OPTIONS, targetedTaskCode: 'cn_targeted', isMathLike: false,
     targetedModes: ['kp', 'paper', 'type', 'section'],
     examListTitle: '语文 · 真题', errorPracticeTitle: '语文 · 错题',
+    supportsPaperPractice: true,
   },
   {
     id: SUBJECT_ENGLISH, name: '英语', icon: 'english',

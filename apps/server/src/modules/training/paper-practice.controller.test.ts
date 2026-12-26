@@ -19,9 +19,16 @@ describe('PaperPracticeController', () => {
   it('rejects unsupported subjects before calling the service', async () => {
     const { controller, service } = makeController();
 
-    await expect(controller.statuses(2, user)).rejects.toMatchObject({ status: 400 });
+    await expect(controller.statuses(3, user)).rejects.toMatchObject({ status: 400 });
 
     expect(service.statuses).not.toHaveBeenCalled();
+  });
+
+  it('accepts chinese subjectId=2 for paper practice statuses', async () => {
+    const { controller, service } = makeController();
+
+    await expect(controller.statuses(2, user)).resolves.toEqual({ items: [] });
+    expect(service.statuses).toHaveBeenCalledWith(7, 2);
   });
 
   it('accepts politics subjectId=9 for paper practice statuses', async () => {

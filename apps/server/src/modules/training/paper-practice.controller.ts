@@ -25,7 +25,7 @@ import type {
 
 function assertSubject(subjectId: number): void {
   if (!isPaperPracticeSubject(subjectId)) {
-    throw new BadRequestException('分段练习仅支持数学、物理和道法');
+    throw new BadRequestException('分段练习仅支持数学、物理、道法和语文');
   }
 }
 

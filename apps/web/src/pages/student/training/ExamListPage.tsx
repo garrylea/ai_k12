@@ -188,7 +188,7 @@ export default function ExamListPage() {
   const [selectedPaper, setSelectedPaper] = useState<SelectedPaper | null>(null);
   const [duration, setDuration] = useState<number>(DURATION_OPTIONS[0]);
   const [paperMode, setPaperMode] = useState<PaperMode>('choose');
-  const [practiceBatchSize, setPracticeBatchSize] = useState<PaperPracticeBatchSize>(2);
+  const [practiceBatchSize, setPracticeBatchSize] = useState<PaperPracticeBatchSize>(1);
 
   // 开考状态
   const [starting, setStarting] = useState(false);
@@ -486,7 +486,7 @@ export default function ExamListPage() {
                     loading={starting}
                     onClick={() => void startPractice()}
                   >
-                    开始分段练习
+                    开始
                   </Button>
                 </div>
               </>

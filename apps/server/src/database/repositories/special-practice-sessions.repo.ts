@@ -186,7 +186,7 @@ export class SpecialPracticeSessionsRepository {
       params.push(opts.subjectId);
     }
     if (opts.excludePaperPractice) {
-      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
+      whereParts.push("module NOT IN ('math_paper_practice', 'chinese_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
     }
     params.push(limit, offset);
     // 走 db.query（客户端转义）：mysql2 对 execute 的 LIMIT ? 占位符会直接报 ER_WRONG_ARGUMENTS。
@@ -213,7 +213,7 @@ export class SpecialPracticeSessionsRepository {
       params.push(opts.subjectId);
     }
     if (opts?.excludePaperPractice) {
-      whereParts.push("module NOT IN ('math_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
+      whereParts.push("module NOT IN ('math_paper_practice', 'chinese_paper_practice', 'physics_paper_practice', 'politics_paper_practice')");
     }
     const [rows] = await db.execute<RowDataPacket[]>(
       `SELECT COUNT(*) AS cnt FROM special_practice_sessions

@@ -7153,17 +7153,17 @@ paths:
   /training/paper-practice/status:
     get:
       tags: [Training]
-      summary: 数学 / 物理 / 道法真题卷分段练习状态
+      summary: 数学 / 语文 / 物理 / 道法真题卷分段练习状态
       description: >-
         返回该生指定学科各试卷最近一次分段练习状态（student JWT）。
-        仅支持 subjectId=1 数学、4 物理、9 道法；其他学科 400。
+        仅支持 subjectId=1 数学、2 语文、4 物理、9 道法；其他学科 400。
       operationId: listPaperPracticeStatuses
       security: [{ bearerAuth: [] }]
       parameters:
         - in: query
           name: subjectId
           required: true
-          schema: { type: integer, enum: [1, 4, 9] }
+          schema: { type: integer, enum: [1, 2, 4, 9] }
       responses:
         '200':
           description: 各卷最近一次分段练习状态
@@ -7177,7 +7177,7 @@ paths:
                       data:
                         $ref: '#/components/schemas/PaperPracticeStatusResult'
         '400':
-          description: subjectId 不是数学、物理或道法
+          description: subjectId 不是数学、语文、物理或道法
 
   /training/paper-practice/start:
     post:
@@ -7185,7 +7185,7 @@ paths:
       summary: 开始或续做试卷分段练习
       description: >-
         有未完成会话时复用并更新后续题量；否则创建新的分段练习尝试。
-        仅支持数学、物理、道法试卷。
+        仅支持数学、语文、物理、道法试卷。
       operationId: startPaperPractice
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -13790,7 +13790,7 @@ components:
         sessionUid: { type: string }
         paperId: { type: integer }
         paperTitle: { type: string }
-        subjectId: { type: integer, enum: [1, 4, 9] }
+        subjectId: { type: integer, enum: [1, 2, 4, 9] }
         status: { type: string, enum: [in_progress, completed] }
         batchSize: { type: integer, enum: [1, 2, 3] }
         completedQuestionCount: { type: integer }

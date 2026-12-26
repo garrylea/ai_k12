@@ -57,7 +57,7 @@ export default function ExamSetupPage() {
 
   const [mode, setMode] = useState<SetupMode>('segment');
   const [duration, setDuration] = useState<number>(DURATION_OPTIONS[0]);
-  const [batchSize, setBatchSize] = useState<PaperPracticeBatchSize>(2);
+  const [batchSize, setBatchSize] = useState<PaperPracticeBatchSize>(1);
   const [selectedNos, setSelectedNos] = useState<Set<number>>(() => new Set());
   const [presetDuration, setPresetDuration] = useState<number>(15);
   const [customDuration, setCustomDuration] = useState('');
@@ -341,7 +341,7 @@ export default function ExamSetupPage() {
                 {startError && <p className="text-sm text-[var(--error)]">{startError}</p>}
                 <div className="flex justify-end">
                   <Button variant="primary" size="md" loading={starting} onClick={() => void startSegment()}>
-                    {practiceStatus?.status === 'in_progress' ? '继续分段练习' : practiceStatus?.status === 'completed' ? '重新分段练习' : '开始分段练习'}
+                    {practiceStatus?.status === 'in_progress' ? '继续分段练习' : practiceStatus?.status === 'completed' ? '重新分段练习' : '开始'}
                   </Button>
                 </div>
               </div>
