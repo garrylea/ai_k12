@@ -3,6 +3,21 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-26 · 语文无标题答案区识别 + 重导残留清理 + 扫描件画线标点容错
+
+**现象**：燕山 2026 期末语文卷（有答案版 PDF，答案区无「参考答案」字样，直接以「一、基础与运用15分」开头）被 `looks_like_compilation` 误判为汇编，整卷 28 题+答案 27 段被重编号成 54 题，阅读材料丢失、原 Q21 被重复题号跳过；重抽 54→28 题后库里仍残留 24 道同 source 孤儿题，旧 issue 记录也一直挂 pending。
+
+**根因与改动**：
+- `question_splitter._find_answer_boundary`：关键字识别失败时增加兜底——题号已到 25+ 且出现写作/作文标记后，出现重复大题标题+小号单调递增重排（允许吞号）、或直接 1. 重排（排除作文「要求：」编号块）、或区间答案行/题号-答案表格，即判为答案区起点；语文 `_split_answer_section` 复用同一判据。
+- `pdf_emphasis`：扫描件 OCR 常把下划线文本里的「、」识别成「，」，精确匹配 not_found；增加去标签/空白/标点的骨架匹配并映射回原文区间（燕山 Q16 画线句 `<u>` 注入，幂等）。
+- `db_loader.load_questions`：增量重导后按 source 清理未挂任何试卷的孤儿题（有业务表引用则保留并告警），不再只摘 `paper_questions` 关联。
+- `recognition_scan._auto_close_stale`：题号在当前切题结果中已不存在时自动收口旧 pending 记录（missing/punct_stem 除外）；`import_cli._scan_entry` 对 `--redo/--reconvert/--re-extract/--re-publish` 均传 `redo=True` 清旧 issue 记录，`scan_recognition_issues.py` 补 `--redo`。
+
+**验证**：新增/更新切题、语文答案、pdf_emphasis、db_loader、recognition_scan、import_cli 回归用例；data-refinery 全量 2713 passed / 10 skipped（排除既有 `page_marker_corpus` 数据行分类失败）。燕山卷实测切出 28 题、答案 1–28 全部对齐；库内 24 道孤儿题已备份并删除，剩余 28 题/0 孤儿。
+
+**未做**：Q16 的 `<u>` 需重跑一次 extract（当前 extracted 仍为修复前产物）。
+
+
 ## 2026-12-25 · 语文两段题干夹私有材料（大兴 2026 期末 Q15）修复
 
 **现象**：大兴 2026 期末语文 Q15（「根据《岳阳楼记》和下面的材料，在后面语段中的横线上填写恰当的内容。(3分)」+ 材料一/材料二 + 「先忧后乐…」语段）解析错位：先忧后乐语段跑进 Q14 选项 D，材料一/材料二混进 Q15 题干与材料，Q17-19 的「材料一」被插到 Q15 里。MinerU JSON 文本本身正确，但第 3 页底部（注/语段/Q16/四、现代文阅读/材料一/乡村振兴）被整批判成 `page_footnote`，md writer 丢弃后由 `md_block_repair` 补回。

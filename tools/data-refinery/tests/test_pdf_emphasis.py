@@ -72,6 +72,22 @@ def test_decorate_skips_ambiguous_match():
     assert log[0][1] == "ambiguous"
 
 
+def test_decorate_tolerates_ocr_punctuation_difference():
+    """扫描件 OCR 把「、」识别成「，」时，下划线仍要按原文区间注入。"""
+    material = (
+        "……不得志，独行其道。富贵不能淫、贫贱不能移、威武不能屈。此之谓大丈夫。"
+    )
+    line = "行天下之大道。得志，与民由之；不得志，独行其道。富贵不能淫，贫贱不能移、威武不能屈。"
+    d = dec("underline", line, "富贵不能淫，贫贱不能移、威武不能屈")
+    out, log = decorate_text(material, [d])
+    assert log[0][1] == "applied"
+    assert "<u>富贵不能淫、贫贱不能移、威武不能屈</u>" in out
+    # 幂等：再次注入不重复包裹
+    again, log2 = decorate_text(out, [d])
+    assert again == out
+    assert log2[0][1] == "already_marked"
+
+
 def test_decorate_option_uses_cjk_context_only():
     # PDF 选项行带 A. 前缀和着重号「．」，选项文本没有；按汉字上下文匹配
     line = "A.为四方．行测者所用"

@@ -1332,7 +1332,14 @@ def test_scan_entry_passes_redo_to_scan_run(monkeypatch):
     import_cli._scan_entry(args)([])
     assert seen["redo"] is True
 
-    # 不带 --redo 时默认为 False
+    # --re-extract / --re-publish / --reconvert 同样会重写产物，必须清旧 issue 记录
+    for flag in ("--re-extract", "--re-publish", "--reconvert"):
+        seen.clear()
+        args_flag = _args(["--subject", "数学", "--file", "海淀数学(9)", flag])
+        import_cli._scan_entry(args_flag)([])
+        assert seen["redo"] is True, flag
+
+    # 不带重建参数时默认为 False
     seen.clear()
     args2 = _args(["--subject", "数学", "--file", "海淀数学(9)"])
     import_cli._scan_entry(args2)([])

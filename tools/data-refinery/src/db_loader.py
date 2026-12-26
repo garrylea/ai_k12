@@ -1624,6 +1624,12 @@ class DbLoader:
                 # 否则会出现「第一题编号是 2」这种错位。小问共用一个卷面题号，
                 # 排序时用 sub_no 保证 26(1) 在 26(2) 前。
                 self._exec(PAPER_QUESTION_RENUMBER_SQL, (paper[1], paper[1]))
+                # 只摘关联不删题会留下 source 相同的孤儿行：题库/识别扫描按 source
+                # 仍能扫到它们（燕山 2026 重抽 54→28 题后残留 24 行答案碎片）。
+                # 删掉同 source 且未挂任何卷的孤儿题（跨卷共享的仍挂着别的卷，保留）。
+                source = questions[0].get("source") if questions else None
+                if source:
+                    self._cleanup_orphan_questions(source, paper[1])
             self._exec(
                 "UPDATE exam_papers SET question_count=%s WHERE id=%s", (linked, paper[1]))
             # 组卷守卫：同一份卷不允许出现两个同号题（会出现「两道 18 题」）。
@@ -1638,6 +1644,41 @@ class DbLoader:
         if kp_added:
             print(f"[kps] 新增知识点关联 {kp_added} 条", flush=True)
         return count
+
+    def _cleanup_orphan_questions(self, source: str, paper_id: int) -> int:
+        """删除同 source、且不再挂任何试卷的孤儿题（重抽后消失的题）。
+
+        被业务表（answers/错题本/变式题/exam_answers）引用时不删，只告警：
+        增量入库不能静默清学生数据。
+        """
+        rows = self._query(
+            "SELECT q.id FROM questions q WHERE q.source=%s "
+            "AND NOT EXISTS (SELECT 1 FROM paper_questions pq "
+            "WHERE pq.question_id=q.id)",
+            (source,),
+        )
+        qids = [int(r[0]) for r in rows]
+        if not qids:
+            return 0
+        ph = ",".join(["%s"] * len(qids))
+        blocking: dict[str, int] = {}
+        for t in self.QUESTIONS_BLOCKERS:
+            if not self._table_exists(t):
+                continue
+            n = int(self._query(
+                f"SELECT COUNT(*) FROM {t} WHERE question_id IN ({ph})", qids)[0][0])
+            if n:
+                blocking[t] = n
+        if blocking:
+            print(f"[WARN] paper={paper_id} 有 {len(qids)} 道重抽后不再关联的旧题"
+                  f"被业务表引用，保留不删：{blocking}", flush=True)
+            return 0
+        deleted = self._delete(
+            f"DELETE FROM questions WHERE id IN ({ph})", qids)
+        if deleted:
+            print(f"[cleanup] paper={paper_id} 清除重抽后残留的旧题 {deleted} 道",
+                  flush=True)
+        return deleted
 
     def delete_questions_by_source(self, source: str, purge_paper_data: bool = False) -> dict:
         """删除某 source（试卷文件名去扩展名）的题，供该卷幂等重载。

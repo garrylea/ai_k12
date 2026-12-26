@@ -1493,11 +1493,116 @@ class SplitPageResult:
     stem_chain_result: object | None = None
 
 
-def _find_answer_boundary(lines: list[str]) -> int | None:
+# 无标题答案区的兜底判据（2026-12-26 燕山语文期末实测）：有答案版 PDF 把答案
+# 直接附在试卷后面、没有「参考答案」字样，答案区重新用「一、…」大题标题并从
+# 1 开始编号。识别信号：前面题号已经走到 25+ 且出现写作/作文题之后，题号从
+# 小号重新单调递增（允许吞号），或出现 `1-8: …` / 题号-答案表格。
+_WRITING_QUESTION_RE = re.compile(r'写作|作文|写一篇|请以.{0,20}为题')
+_ANSWER_RANGE_LINE_RE = re.compile(
+    r'^\s*#{0,6}\s*\d{1,2}\s*[-–—~～至]\s*\d{1,2}\s*(?:题)?\s*(?:[:：]|的?答案)'
+)
+_ANSWER_RESTART_MIN_NO = 25
+_ANSWER_RESTART_MIN_STEMS = 5
+_REQUIREMENT_HEAD_RE = re.compile(r'^\s*#{0,6}\s*(?:写作)?要求\s*[:：]?\s*$|注意\s*[:：]?\s*$')
+
+
+def _is_answer_table_line(line: str) -> bool:
+    """`1-8: ABC…` 区间答案行，或「题号/答案」HTML 表格行。"""
+    stripped = line.strip()
+    if _ANSWER_RANGE_LINE_RE.match(stripped):
+        return True
+    return (
+        '<table' in stripped
+        and '答案' in stripped
+        and ('题号' in stripped or '题目' in stripped)
+    )
+
+
+def _is_monotonic_answer_restart(lines, start, is_stem) -> bool:
+    """从 start 起题号是否「小号开头 + 单调递增」（允许吞号）。"""
+    first_no: int | None = None
+    prev = 0
+    count = 0
+    for line in lines[start:]:
+        ok, number = is_stem(line)
+        if not ok or number is None:
+            continue
+        if first_no is None:
+            if number > 5:
+                return False
+            first_no = number
+        elif number <= prev:
+            break
+        prev = number
+        count += 1
+        if count >= _ANSWER_RESTART_MIN_STEMS:
+            return True
+    return False
+
+
+def _in_requirement_block(lines: list[str], index: int) -> bool:
+    """重启的 1. 是否紧跟作文「要求：」编号（不是答案区）。"""
+    j = index - 1
+    while j >= 0 and not lines[j].strip():
+        j -= 1
+    return j >= 0 and bool(_REQUIREMENT_HEAD_RE.match(lines[j]))
+
+
+def _backtrack_answer_section_heading(lines: list[str], index: int) -> int:
+    """重启题号前若是「一、…」大题标题，把边界前移到该标题行。"""
+    j = index - 1
+    while j >= 0 and not lines[j].strip():
+        j -= 1
+    if j >= 0:
+        line = lines[j]
+        if is_group_header(line)[0] or is_section_header(line):
+            return j
+    return index
+
+
+def _find_fallback_answer_boundary(lines: list[str], strategy=None) -> int | None:
+    is_stem = strategy.is_stem if strategy is not None else is_main_stem
+    max_no = 0
+    saw_writing = False
+    seen_groups: set[str] = set()
+    for index, line in enumerate(lines):
+        ok, number = is_stem(line)
+        if ok and number is not None:
+            if (
+                number == 1
+                and max_no >= _ANSWER_RESTART_MIN_NO
+                and saw_writing
+                and not _in_requirement_block(lines, index)
+                and _is_monotonic_answer_restart(lines, index, is_stem)
+            ):
+                return _backtrack_answer_section_heading(lines, index)
+            if number > max_no:
+                max_no = number
+            if number >= _ANSWER_RESTART_MIN_NO and _WRITING_QUESTION_RE.search(line):
+                saw_writing = True
+            continue
+        is_group, gid = is_group_header(line)
+        if is_group and gid:
+            if (
+                gid in seen_groups
+                and max_no >= _ANSWER_RESTART_MIN_NO
+                and saw_writing
+                and _is_monotonic_answer_restart(lines, index + 1, is_stem)
+            ):
+                return index
+            seen_groups.add(gid)
+        if max_no >= _ANSWER_RESTART_MIN_NO and _WRITING_QUESTION_RE.search(line):
+            saw_writing = True
+        if max_no >= _ANSWER_RESTART_MIN_NO and saw_writing and _is_answer_table_line(line):
+            return index
+    return None
+
+
+def _find_answer_boundary(lines: list[str], strategy=None) -> int | None:
     for index, line in enumerate(lines):
         if is_answer_keyword(line):
             return index
-    return None
+    return _find_fallback_answer_boundary(lines, strategy)
 
 
 # 「一题一解析」汇编（如 2026 北京九上期中几综解析版）：题干后面紧跟
@@ -1757,7 +1862,7 @@ def split_page_result(
         strategy = get_strategy("generic")
 
     lines = text.split("\n")
-    answer_index = _find_answer_boundary(lines)
+    answer_index = _find_answer_boundary(lines, strategy)
     inline_blocks: list[_InlineSolution] = []
     compilation_numbers: list[int] = []
     if answer_index is None:

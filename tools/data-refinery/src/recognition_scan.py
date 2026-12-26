@@ -105,6 +105,17 @@ def _auto_close_stale(records: list[dict], current: set, scanned: set,
     for rec in records:
         if rec.get("status") != "pending" or rec.get("source") not in scanned:
             continue
+        present_nos = (present or {}).get(rec["source"])
+        if (present_nos is not None
+                and rec.get("kind") not in ("missing", "punct_stem")
+                and rec.get("group_order") not in present_nos):
+            # 重抽后该题号整个消失（如燕山 54→28 题后残留的 29/42）：旧记录
+            # 即使带确定性判据（options_0of3）也不再适用，必须收口。
+            rec["status"] = "resolved"
+            rec["note"] = "重抽后该题号已不存在，自动收口"
+            rec["auto_closed"] = True
+            closed += 1
+            continue
         key_junk = (rec["source"], rec.get("group_order"), "junk_question")
         key_inc = (rec["source"], rec.get("group_order"), "incomplete_content")
         key_lf = (rec["source"], rec.get("group_order"), "label_failed")

@@ -23,7 +23,7 @@ from answer_blocks import AnswerLine, AnswerParseResult, AnswerQuestion
 from answer_sections import merge_old_then_new, split_answer_sections
 from page_markers import is_page_marker_line
 from question_splitter import (
-    is_answer_keyword,
+    _find_answer_boundary,
     is_group_header,
     is_main_stem,
     is_part_header,
@@ -288,10 +288,10 @@ def _split_answer_section(text: str) -> list[str] | None:
     标题行本身丢弃；试卷主体（含考生须知里的「试题答案」）不参与。
     """
     lines = text.split("\n")
-    for i, line in enumerate(lines):
-        if is_answer_keyword(line):
-            return lines[i + 1:]
-    return None
+    boundary = _find_answer_boundary(lines, _STRATEGY)
+    if boundary is None:
+        return None
+    return lines[boundary + 1:]
 
 
 def _is_scoring_note(inner: str) -> bool:

@@ -16,9 +16,11 @@ def main() -> int:
     parser.add_argument("--subject", default="物理", help="学科中文名过滤")
     parser.add_argument("--file", help="卷名子串过滤")
     parser.add_argument("--dry-run", action="store_true", help="只打印，不写清单")
+    parser.add_argument("--redo", action="store_true",
+                        help="先清除本次扫描卷的旧 issue 记录再重扫")
     args = parser.parse_args()
 
-    issues = run(args.subject, args.file, write=not args.dry_run)
+    issues = run(args.subject, args.file, write=not args.dry_run, redo=args.redo)
     if args.dry_run:
         for it in issues:
             print(f"[issue] {it['source'][:24]} 题{it['group_order']} {it['kind']}："

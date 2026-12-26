@@ -1164,7 +1164,11 @@ def _scan_entry(args):
                           None if source else args.file,
                           write=not args.dry_run,
                           sources={source} if source else None,
-                          redo=args.redo)
+                          # 任何重建（重抽/重发布/重转）都会让该卷旧 issue 快照失效；
+                          # 只有 --redo 传 redo 会让 --re-extract --re-publish 后
+                          # 旧 pending/resolved 记录一直留在清单里（燕山 2026 实测）。
+                          redo=bool(args.redo or args.reconvert
+                                    or args.re_extract or args.re_publish))
         args._scanned_sources = {i["source"] for i in issues}
         if args.dry_run:
             for it in issues:

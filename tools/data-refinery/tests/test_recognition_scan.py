@@ -538,6 +538,24 @@ def test_auto_close_stale_missing_record_when_question_is_present():
     assert records[0]["auto_closed"] is True
 
 
+def test_auto_close_stale_record_when_question_number_is_gone():
+    """重抽后题号整个消失（如 54→28 题后残留的 29/42）：带确定性判据也收口。"""
+    records = [
+        {"source": "卷A", "group_order": 42, "kind": "incomplete_content",
+         "status": "pending", "reasons": ["flagged_needs_review", "options_0of3"]},
+        {"source": "卷A", "group_order": 5, "kind": "missing",
+         "status": "pending", "reasons": ["missing_stem"]},
+    ]
+    closed = R._auto_close_stale(
+        records, current=set(), scanned={"卷A"}, present={"卷A": {1, 2, 3}},
+    )
+    assert closed == 1
+    assert records[0]["status"] == "resolved"
+    assert records[0]["auto_closed"] is True
+    # missing 记录本身就是「题号不在」，不能因为不在 present 就关掉
+    assert records[1]["status"] == "pending"
+
+
 # ⑧/⑨ 选项缺失、答案缺失（2026-11-17）
 
 

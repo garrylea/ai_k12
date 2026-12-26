@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -403,6 +404,35 @@ def _collapse(text: str) -> tuple[str, list[int]]:
     return "".join(chars), index
 
 
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _skeleton(text: str) -> tuple[str, list[int]]:
+    """去标签/空白/标点后的骨架串 + 每个骨架字符在原文中的下标。
+
+    扫描件 OCR 常把「、」识别成「，」（燕山 2026 Q16 实测：PDF 下划线是
+    「富贵不能淫、贫贱不能移、威武不能屈」，OCR 给成「…淫，贫贱…」），
+    精确匹配会报 not_found；骨架匹配忽略标点差异，仍按原文字符区间包裹。
+    """
+    chars: list[str] = []
+    index: list[int] = []
+
+    def keep(start: int, end: int) -> None:
+        for i in range(start, end):
+            ch = text[i]
+            if ch.isspace() or unicodedata.category(ch).startswith(("P", "Z")):
+                continue
+            chars.append(ch)
+            index.append(i)
+
+    pos = 0
+    for match in _TAG_RE.finditer(text):
+        keep(pos, match.start())
+        pos = match.end()
+    keep(pos, len(text))
+    return "".join(chars), index
+
+
 def _already_marked(text: str, start: int, kind: str) -> bool:
     """该区间是否已经处于对应标记内（幂等/避免重复包裹）。"""
     open_tag, close_tag = (UNDERLINE_OPEN, UNDERLINE_CLOSE) if kind == "underline" else (DOT_OPEN, DOT_CLOSE)
@@ -414,41 +444,73 @@ def _apply_one(text: str, dec: Decoration, radii: tuple[int, ...], cjk_context_o
     collapsed, index = _collapse(text)
     if not dec.text:
         return None, "empty"
-    if dec.text not in collapsed:
+    if dec.text in collapsed:
+        for r in radii:
+            if cjk_context_only:
+                left = "".join(ch for ch in dec.line[: dec.start] if _is_cjk(ch))[-r:] if r else ""
+                right = "".join(ch for ch in dec.line[dec.end:] if _is_cjk(ch))[:r] if r else ""
+                ctx = left + dec.text + right
+                offset = len(left)
+            else:
+                cstart = max(0, dec.start - r)
+                cend = min(len(dec.line), dec.end + r)
+                ctx = dec.line[cstart:cend]
+                offset = dec.start - cstart
+            if not ctx:
+                continue
+            positions = [m.start() for m in re.finditer(re.escape(ctx), collapsed)]
+            if len(positions) != 1:
+                continue
+            pos = positions[0] + offset
+            s = index[pos]
+            # 用折叠偏移反推结束位置（dec.text 在折叠串中的长度）
+            end_pos = pos + len(dec.text)
+            if end_pos > len(index):
+                continue
+            e = index[end_pos - 1] + 1
+            if collapsed[pos:end_pos] != dec.text:
+                return None, "mismatch"
+            if _already_marked(text, s, dec.kind):
+                return None, "already_marked"
+            return _wrap_range(text, s, e, dec.kind), "applied"
+        return None, "ambiguous"
+
+    # 精确匹配不到：忽略标点差异再试（OCR 的「，」/「、」常与原文不一致）
+    sk_text, sk_index = _skeleton(text)
+    sk_dec, _ = _skeleton(dec.text)
+    if not sk_dec or sk_dec not in sk_text:
         return None, "not_found"
     for r in radii:
         if cjk_context_only:
             left = "".join(ch for ch in dec.line[: dec.start] if _is_cjk(ch))[-r:] if r else ""
             right = "".join(ch for ch in dec.line[dec.end:] if _is_cjk(ch))[:r] if r else ""
-            ctx = left + dec.text + right
-            offset = len(left)
         else:
-            cstart = max(0, dec.start - r)
-            cend = min(len(dec.line), dec.end + r)
-            ctx = dec.line[cstart:cend]
-            offset = dec.start - cstart
+            left = _skeleton(dec.line[: dec.start])[0][-r:] if r else ""
+            right = _skeleton(dec.line[dec.end:])[0][:r] if r else ""
+        ctx = left + sk_dec + right
         if not ctx:
             continue
-        positions = [m.start() for m in re.finditer(re.escape(ctx), collapsed)]
+        positions = [m.start() for m in re.finditer(re.escape(ctx), sk_text)]
         if len(positions) != 1:
             continue
-        pos = positions[0] + offset
-        s = index[pos]
-        # 用折叠偏移反推结束位置（dec.text 在折叠串中的长度）
-        end_pos = pos + len(dec.text)
-        if end_pos > len(index):
+        pos = positions[0] + len(left)
+        end_pos = pos + len(sk_dec)
+        if end_pos > len(sk_index):
             continue
-        e = index[end_pos - 1] + 1
-        if collapsed[pos:end_pos] != dec.text:
-            return None, "mismatch"
+        s = sk_index[pos]
+        e = sk_index[end_pos - 1] + 1
         if _already_marked(text, s, dec.kind):
             return None, "already_marked"
-        if dec.kind == "underline":
-            marked = f"{UNDERLINE_OPEN}{text[s:e]}{UNDERLINE_CLOSE}"
-        else:
-            marked = dot_mark(text[s:e])
-        return text[:s] + marked + text[e:], "applied"
+        return _wrap_range(text, s, e, dec.kind), "applied"
     return None, "ambiguous"
+
+
+def _wrap_range(text: str, s: int, e: int, kind: str) -> str:
+    if kind == "underline":
+        marked = f"{UNDERLINE_OPEN}{text[s:e]}{UNDERLINE_CLOSE}"
+    else:
+        marked = dot_mark(text[s:e])
+    return text[:s] + marked + text[e:]
 
 
 def decorate_text(
@@ -466,7 +528,7 @@ def decorate_text(
     current = normalize_dot_spans(normalize_subscript_dots(text))
     log: list[tuple[Decoration, str]] = []
     for dec in decorations:
-        if not dec.text or dec.text not in current:
+        if not dec.text:
             log.append((dec, "not_found"))
             continue
         open_tag, close_tag = (UNDERLINE_OPEN, UNDERLINE_CLOSE) if dec.kind == "underline" else (DOT_OPEN, DOT_CLOSE)

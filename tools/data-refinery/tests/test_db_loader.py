@@ -836,6 +836,21 @@ class TestLoadQuestionsPaperGrouping:
         upd = [a for sql, a in queries if "UPDATE exam_papers SET question_count" in sql]
         assert upd == [(2, 9)]
 
+    def test_reload_cleans_orphan_questions_left_by_removed_rows(self):
+        """重抽题数变少：摘掉 paper_questions 关联后，同 source 孤儿题也要删。"""
+        qs = [{**self.QS[0], "source": "卷A"}]
+        loader, queries = _make_loader_seq({
+            "FROM subjects WHERE code": [[(1,)]],
+            "FROM questions WHERE content_hash": [[]],
+            "LAST_INSERT_ID": [[(501,)]],
+            "WHERE q.source=%s AND NOT EXISTS": [[(601,), (602,)]],
+        })
+        deleted: list[tuple] = []
+        loader._delete = lambda sql, args=None: (deleted.append((sql, args)) or 2)
+        loader.load_questions(qs, paper=(_paper_meta(), 9))
+        orphan_deletes = [a for sql, a in deleted if "DELETE FROM questions WHERE id IN" in sql]
+        assert [tuple(a) for a in orphan_deletes] == [(601, 602)]
+
     def test_new_question_insert_writes_approach(self):
         """新插入的题必须带 approach（思路）；自建卷首次入库不靠答案回填。"""
         q = {"subject_id": "math", "content": "新题干", "type": "short_answer",

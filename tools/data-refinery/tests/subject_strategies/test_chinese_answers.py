@@ -292,3 +292,70 @@ def test_chinese_answer_headings_are_split_before_scoring_notes():
     assert q1.answer == "C"
     assert q1.approach == "先看上下文。"
     assert "结合语境可知 C。" in q1.explanation
+
+
+def _untitled_paper(answers_start=1, skipped=(), with_group_header=True,
+                    include_answers=True):
+    """有答案版语文卷：答案区没有「参考答案」标题，直接用重复大题标题+重新编号。"""
+    lines = ["## 一、基础·运用（共15分）"]
+    for n in range(1, 28):
+        lines.append(f"{n}. 第{n}题题干。")
+    lines.append("## 五、根据题目，按要求写作。（40分）")
+    lines.append("28. 从下面两个题目中任选一题，进行写作。")
+    lines.append("")
+    if not include_answers:
+        return "\n".join(lines)
+    if with_group_header:
+        lines.append("## 一、基础与运用15分")
+    for n in range(answers_start, 10):
+        if n in skipped:
+            continue
+        lines.append(f"{n}. 答案{n}；评分：2分。")
+    return "\n".join(lines)
+
+
+def test_untitled_answer_section_restarting_at_one_is_recognized():
+    """2026-12-26 燕山语文期末实测：答案区无标题，靠重复大题+题号从 1 重排识别。"""
+    from question_splitter import split_page_result
+
+    text = _untitled_paper()
+    res = split_page_result(text, Path("语文/初中/first/2026/卷-试卷.md"),
+                            strategy=get_strategy("chinese"))
+    assert len(res.questions) == 28
+    assert [q.group_order for q in res.questions] == list(range(1, 29))
+    assert all(q.original_no is None for q in res.questions)
+    assert res.questions[0].answer.startswith("答案1")
+    assert res.questions[8].answer.startswith("答案9")
+    assert res.questions[27].answer == ""
+    answers = _case(text)
+    assert sorted(a.no for a in answers) == list(range(1, 10))
+
+
+def test_untitled_answer_section_allows_swallowed_numbers():
+    """答案题号被吞：从 2 开始、缺 3，只要后续单调递增仍按答案区处理。"""
+    text = _untitled_paper(answers_start=2, skipped=(3,))
+    answers = _case(text)
+    assert sorted(a.no for a in answers) == [2, 4, 5, 6, 7, 8, 9]
+    assert next(a for a in answers if a.no == 4).answer.startswith("答案4")
+
+
+def test_writing_requirements_are_not_mistaken_for_answer_section():
+    """作文题后的「要求：1. 2. 3. …」不是答案区。"""
+    from question_splitter import _find_answer_boundary
+
+    text = _untitled_paper(with_group_header=False, include_answers=False)
+    text += "\n要求：\n1. 请将作文题目抄写在答题卡上；\n2. 文体不限，诗歌除外；\n" \
+            "3. 字数不少于 600 字；\n4. 不要出现校名；\n5. 书写工整。"
+    lines = text.split("\n")
+    assert _find_answer_boundary(lines, get_strategy("chinese")) is None
+
+
+def test_answer_range_line_is_recognized_as_answer_boundary():
+    from question_splitter import _find_answer_boundary
+
+    text = _untitled_paper(with_group_header=False, include_answers=False)
+    lines = text.split("\n")
+    lines.extend(["", "1-8：A B C D A B C D"])
+    boundary = _find_answer_boundary(lines, get_strategy("chinese"))
+    assert boundary is not None
+    assert lines[boundary].startswith("1-8")
