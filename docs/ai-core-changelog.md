@@ -3,6 +3,22 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-26 · 教研引入题写时复制编辑
+
+**用户要求**：组卷时从其它试卷引入的题，在本卷编辑变形时不能改到原题；保存后应在本卷形成独立新题。已确认：保存时自动复制、不保留「同时改原题」入口。
+
+**改动**：
+- 后端试卷详情 `GET /api/research/papers/{id}` 的 `questions[]` 新增 `shared`（`EXISTS(... pq2.paper_id <> pq.paper_id)`）。
+- 新增 `PUT /api/research/papers/{paperId}/questions/{questionId}`（200，写时复制编辑，Body 复用 `UpdateQuestionSchema`）：事务内锁定读判定共享；共享题受在途会话门禁约束（本卷有 `exam_sessions.status='in_progress'` 或未完成分段练习 → 409 / `code=4202`「本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本；请先交卷或完成练习后再试」）；克隆 `questions` 行时 `content_hash` 按 `db_loader.py::content_hash` 同算法（TS `computeQuestionContentHash`）以最终值重算、冲突（预查同 hash 或 `ER_DUP_ENTRY`）退 NULL 并 warn，`source/source_year/grade_band` 取本卷试卷值，`answer_verified=1` 字面量，复制知识点（含 `weight`）/模型标签/`question_section_override`/`student_hidden_questions`，本卷 `paper_questions` 只切 `question_id`（题号/分组/`in_exam` 不动），`question_count` 不重算；独占题原地更新；审计复用 `question.update`（`target_id=副本id`、`after_json.clonedFromQuestionId=旧id`），不新增 action。
+- 新增 `POST /api/research/papers/{paperId}/questions/{questionId}/fork`（201，单题幂等纯克隆）：非共享不写任何数据返回 `cloned:false`；共享走同一门禁/重算/克隆/复制/切关联，审计 `before_json={}`、`note=null`；后端不做批量 fork。
+- `ResearchQuestionsService.update` 抽出共享的 `prepareQuestionUpdate`（`PATCH` 行为不变）；`ResearchPaperQuestionsService` 新增 `update` / `fork` 并映射 404/409。
+- `ResearchImagesService.cleanupUnreferenced` 的 `questions` 引用检查补上 `material_text`（原只查五列，会误删原题私有资料里的图）。
+- 前端：`api.ts` 新增 `shared?`、`updateResearchPaperQuestion`、`forkResearchPaperQuestion`；编辑抽屉对 `shared` 题显示「本题被其它试卷引用，保存后将在本卷生成副本，原题不变」，保存改调 PUT，404 触发 `onStale` 关抽屉重拉、409 保留抽屉可重试；共享资料保存前按「当前题 → `materialCohortSharedIds`」逐个 fork（任一失败立即中止且不调 `PUT /api/research/materials`；本卷独占兄弟题不 fork）；详情页计算 `materialCohortSharedIds`（同 `materialUrl` 且 `shared=true` 的其它题）。
+- 文档：API 设计文档 §4.31 端点表 + 内部块 §2.5/§2.6、§2 详情响应、§2.4 错误码 4202、v4.72；openapi.yaml 同步 2 个 operation、`UpdatePaperQuestionResult`、`ForkPaperQuestionResult`、`ResearchQuestionDetail.shared`；本 changelog。
+
+**未做**：不改 `tools/data-refinery` 任何文件（含 tests）；管线重导只作假设记录（一套卷基本只导入一次），不写成保证；未做在途会话迁移（用 409 门禁挡住写时复制）；未迁移按 `question_id` 派生的学生历史/错题/已做判定；未改 `PUT /api/research/materials` 语义；未修 server 侧 content-only hash 比较点（变式防呆/快查/findOrCreate，属既有问题）；未做抽题池内容级去重；`PAPER_QUESTION_NO_SQL` 历史题号漂移不改；门禁与学生开考的竞态本次接受；无表结构变更。
+
+
 ## 2026-12-26 · 古诗文默写配置页增加「原文」卡片
 
 **用户要求**：在古诗文默写里增加一张卡片，直接显示所选诗的全文、作者和朝代，选诗模块与默写共用同一份。

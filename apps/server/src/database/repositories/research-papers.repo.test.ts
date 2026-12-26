@@ -84,6 +84,24 @@ describe('ResearchPapersRepository.findPaperDetail', () => {
     expect(questionSql).toContain('q.material_text');
   });
 
+  it('题目查询下发 shared（被其它试卷关联的标记，供写时复制编辑判定）', async () => {
+    const pool = {
+      execute: vi.fn()
+        .mockResolvedValueOnce([[{ id: 1, title: '卷A' }], []])
+        .mockResolvedValueOnce([[{ id: 9, question_no: 1, shared: 1 }], []])
+        .mockResolvedValueOnce([[], []])
+        .mockResolvedValueOnce([[], []]),
+    };
+    const repo = mkRepo(pool);
+    const out = await repo.findPaperDetail(1);
+    const questionSql = pool.execute.mock.calls[1][0] as string;
+    expect(questionSql).toMatch(/EXISTS\s*\(\s*SELECT 1 FROM paper_questions pq2/);
+    expect(questionSql).toContain('pq2.question_id = q.id');
+    expect(questionSql).toContain('pq2.paper_id <> pq.paper_id');
+    expect(questionSql).toContain('AS shared');
+    expect(out?.questions[0].shared).toBe(1);
+  });
+
   it('按题批量附带知识点与模型标签（避免 N+1）', async () => {
     const pool = {
       execute: vi.fn()

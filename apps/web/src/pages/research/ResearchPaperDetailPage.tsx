@@ -554,6 +554,21 @@ export default function ResearchPaperDetailPage() {
                 && x.questionNo !== editingQuestion.questionNo)
               .map((x) => x.questionNo),
           )]}
+          shared={editingQuestion.shared === true}
+          materialCohortSharedIds={(data?.questions ?? [])
+            .filter((x) => editingQuestion.materialUrl
+              && x.materialUrl === editingQuestion.materialUrl
+              && x.id !== editingQuestion.id
+              && x.shared === true)
+            .map((x) => x.id)}
+          onQuestionForked={(newId) => {
+            setEditingQuestion((prev) => (prev ? { ...prev, id: newId, shared: false } : prev));
+            load();
+          }}
+          onStale={() => {
+            setEditingQuestion(null);
+            load();
+          }}
           onClose={() => setEditingQuestion(null)}
           onSaved={() => {
             setEditingQuestion(null);

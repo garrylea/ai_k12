@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   ResearchQuestionsRepository,
   type QuestionRow,
+  type QuestionTagChanges,
 } from '../../database/repositories/research-questions.repo.js';
 import type { AuditActor, AuditEntry } from '../../database/repositories/content-audit.repo.js';
 import { QUESTION_TYPES } from '../../common/question-types.js';
@@ -151,6 +152,167 @@ function parseStoredOptions(raw: string | null | undefined): unknown {
   }
 }
 
+export interface PreparedQuestionUpdate {
+  changed: Record<string, string | null>;
+  changedFields: string[];
+  markVerified: boolean;
+  kpChanged: boolean;
+  nextKpIds?: number[];
+  kpBefore?: number[];
+  modelChanged: boolean;
+  nextModelTags?: NormalizedModelTag[];
+  modelBefore?: Array<{ category: string; model: string }>;
+  beforeJson: Record<string, unknown>;
+  afterJson: Record<string, unknown>;
+  changedAll: string[];
+  removedUrls: string[];
+  tagChanges?: QuestionTagChanges;
+  note: string | null;
+  old: QuestionRow;
+}
+
+/**
+ * 解析并校验题目更新入参，计算变更集/标签变更/图片差集/审计快照。
+ * 供 PATCH /api/research/questions/:id 与写时复制 PUT .../questions/:questionId 共用。
+ */
+export async function prepareQuestionUpdate(
+  repo: ResearchQuestionsRepository,
+  id: number,
+  raw: unknown,
+): Promise<PreparedQuestionUpdate> {
+  const dto: UpdateQuestionDto = parseBody(UpdateQuestionSchema, raw);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new BadRequestException({ code: 1001, message: '题目 id 必须是正整数' });
+  }
+  const old = await repo.findById(id);
+  if (!old) {
+    throw new NotFoundException(`题目不存在：${id}`);
+  }
+
+  // 1. 仅保留与旧值不同的字段；options 序列化后比较（DB 里是 JSON 字符串，剥 isCorrect）。
+  //    null 落库为 SQL NULL 而不是字符串 "null"；未传时整个字段不进 changed。
+  const changed: Record<string, string | null> = {};
+  for (const k of ['type', 'answer', 'content', 'explanation', 'approach'] as const) {
+    const next = dto[k];
+    if (next !== undefined && next !== (old[k] ?? undefined)) {
+      changed[k] = next;
+    }
+  }
+  if (dto.options !== undefined) {
+    const serialized = dto.options === null ? null : JSON.stringify(dto.options);
+    if (serialized !== old.options) {
+      changed.options = serialized;
+    }
+  }
+  if (dto.materialText !== undefined) {
+    // null / 全空白都落 SQL NULL：清空私有资料不应该留下只有空格的行。
+    const next = dto.materialText?.trim() ? dto.materialText : null;
+    if (next !== (old.material_text ?? null)) {
+      changed.material_text = next;
+    }
+  }
+
+  // 知识点：1–3 个、必须属于本题学科；整体替换 primary 关联。
+  let kpChanged = false;
+  let nextKpIds: number[] | undefined;
+  let kpBefore: number[] | undefined;
+  if (dto.knowledgePointIds !== undefined) {
+    const ids = [...new Set(dto.knowledgePointIds)].sort((a, b) => a - b);
+    if (ids.length !== dto.knowledgePointIds.length) {
+      throw new BadRequestException({ code: 1001, message: '知识点不能重复' });
+    }
+    const valid = await repo.findValidKnowledgePointIds(Number(old.subject_id), ids);
+    if (valid.length !== ids.length) {
+      throw new BadRequestException({
+        code: 1001, message: '知识点不存在或不属于本学科',
+      });
+    }
+    const before = (await repo.findKnowledgePointIds(id))
+      .slice().sort((a, b) => a - b);
+    if (before.length !== ids.length || before.some((v, i) => v !== ids[i])) {
+      kpChanged = true;
+      nextKpIds = ids;
+      kpBefore = before;
+    }
+  }
+
+  // 中考模型：仅数学；人工修改后整体写入 source='manual'、confidence=1.00。
+  let modelChanged = false;
+  let nextModelTags: NormalizedModelTag[] | undefined;
+  let modelBefore: Array<{ category: string; model: string }> | undefined;
+  if (dto.modelTags !== undefined) {
+    if (Number(old.subject_id) !== MODEL_TAG_SUBJECT_ID_MATH) {
+      throw new BadRequestException({ code: 1001, message: '中考模型仅数学题可编辑' });
+    }
+    const next = normalizeManualModelTags(dto.modelTags);
+    const before = await repo.findModelTags(id);
+    const key = (t: { category: string; model: string }) => `${t.category}|${t.model}`;
+    const beforeKeys = before.map(key).sort();
+    const nextKeys = next.map(key).sort();
+    if (beforeKeys.length !== nextKeys.length || beforeKeys.some((v, i) => v !== nextKeys[i])) {
+      modelChanged = true;
+      nextModelTags = next;
+      modelBefore = before;
+    }
+  }
+
+  const changedFields = Object.keys(changed);
+  if (changedFields.length === 0 && !kpChanged && !modelChanged) {
+    throw new BadRequestException({ code: 1001, message: '无变更字段' });
+  }
+
+  // 2. 图片差集：旧五字段 + 私有资料 URL − 新五字段 + 私有资料 URL
+  //    （私有资料里也可能有教研上传的图，删字时必须能触发清理）。
+  const oldUrls = new Set([
+    ...FIVE_FIELDS.flatMap((k) => collectUrls(old[k])),
+    ...collectUrls(old.material_text),
+  ]);
+  const nextMaterialText = changed.material_text !== undefined ? changed.material_text : old.material_text;
+  const newUrls = new Set([
+    ...FIVE_FIELDS.flatMap((k) => collectUrls(changed[k] ?? old[k])),
+    ...collectUrls(nextMaterialText),
+  ]);
+  const removedUrls = [...oldUrls].filter((url) => !newUrls.has(url));
+
+  // 3. 审计快照（只含变更字段；options 记解析后的数组/null）。
+  const beforeJson: Record<string, unknown> = {};
+  const afterJson: Record<string, unknown> = {};
+  for (const k of changedFields) {
+    beforeJson[k] = k === 'options'
+      ? parseStoredOptions(old.options)
+      : ((old as unknown as Record<string, unknown>)[k] ?? null);
+    afterJson[k] = k === 'options' ? dto.options : changed[k];
+  }
+  if (kpChanged) {
+    beforeJson.knowledgePointIds = kpBefore;
+    afterJson.knowledgePointIds = nextKpIds;
+  }
+  if (modelChanged) {
+    beforeJson.modelTags = modelBefore?.map((t) => ({ category: t.category, model: t.model }));
+    afterJson.modelTags = nextModelTags?.map((t) => ({ category: t.category, model: t.model }));
+  }
+  const changedAll = [
+    ...changedFields,
+    ...(kpChanged ? ['knowledgePointIds'] : []),
+    ...(modelChanged ? ['modelTags'] : []),
+  ];
+  const markVerified = Object.prototype.hasOwnProperty.call(changed, 'answer');
+  const tagChanges: QuestionTagChanges | undefined = (kpChanged || modelChanged)
+    ? {
+      ...(kpChanged ? { knowledgePointIds: nextKpIds } : {}),
+      ...(modelChanged ? { modelTags: nextModelTags } : {}),
+    }
+    : undefined;
+
+  return {
+    changed, changedFields, markVerified,
+    kpChanged, nextKpIds, kpBefore,
+    modelChanged, nextModelTags, modelBefore,
+    beforeJson, afterJson, changedAll, removedUrls,
+    tagChanges, note: dto.note ?? null, old,
+  };
+}
+
 export interface UpdateQuestionResult {
   question: { id: number; answerVerified: boolean } & Record<string, unknown>;
   changedFields: string[];
@@ -198,115 +360,7 @@ export class ResearchQuestionsService {
   }
 
   async update(id: number, raw: unknown, user: AuditActor): Promise<UpdateQuestionResult> {
-    const dto: UpdateQuestionDto = parseBody(UpdateQuestionSchema, raw);
-    if (!Number.isInteger(id) || id <= 0) {
-      throw new BadRequestException({ code: 1001, message: '题目 id 必须是正整数' });
-    }
-    const old = await this.repo.findById(id);
-    if (!old) {
-      throw new NotFoundException(`题目不存在：${id}`);
-    }
-
-    // 1. 仅保留与旧值不同的字段；options 序列化后比较（DB 里是 JSON 字符串，剥 isCorrect）。
-    //    null 落库为 SQL NULL 而不是字符串 "null"；未传时整个字段不进 changed。
-    const changed: Record<string, string | null> = {};
-    for (const k of ['type', 'answer', 'content', 'explanation', 'approach'] as const) {
-      const next = dto[k];
-      if (next !== undefined && next !== (old[k] ?? undefined)) {
-        changed[k] = next;
-      }
-    }
-    if (dto.options !== undefined) {
-      const serialized = dto.options === null ? null : JSON.stringify(dto.options);
-      if (serialized !== old.options) {
-        changed.options = serialized;
-      }
-    }
-    if (dto.materialText !== undefined) {
-      // null / 全空白都落 SQL NULL：清空私有资料不应该留下只有空格的行。
-      const next = dto.materialText?.trim() ? dto.materialText : null;
-      if (next !== (old.material_text ?? null)) {
-        changed.material_text = next;
-      }
-    }
-
-    // 知识点：1–3 个、必须属于本题学科；整体替换 primary 关联。
-    let kpChanged = false;
-    let nextKpIds: number[] | undefined;
-    let kpBefore: number[] | undefined;
-    if (dto.knowledgePointIds !== undefined) {
-      const ids = [...new Set(dto.knowledgePointIds)].sort((a, b) => a - b);
-      if (ids.length !== dto.knowledgePointIds.length) {
-        throw new BadRequestException({ code: 1001, message: '知识点不能重复' });
-      }
-      const valid = await this.repo.findValidKnowledgePointIds(Number(old.subject_id), ids);
-      if (valid.length !== ids.length) {
-        throw new BadRequestException({
-          code: 1001, message: '知识点不存在或不属于本学科',
-        });
-      }
-      const before = (await this.repo.findKnowledgePointIds(id))
-        .slice().sort((a, b) => a - b);
-      if (before.length !== ids.length || before.some((v, i) => v !== ids[i])) {
-        kpChanged = true;
-        nextKpIds = ids;
-        kpBefore = before;
-      }
-    }
-
-    // 中考模型：仅数学；人工修改后整体写入 source='manual'、confidence=1.00。
-    let modelChanged = false;
-    let nextModelTags: NormalizedModelTag[] | undefined;
-    let modelBefore: Array<{ category: string; model: string }> | undefined;
-    if (dto.modelTags !== undefined) {
-      if (Number(old.subject_id) !== MODEL_TAG_SUBJECT_ID_MATH) {
-        throw new BadRequestException({ code: 1001, message: '中考模型仅数学题可编辑' });
-      }
-      const next = normalizeManualModelTags(dto.modelTags);
-      const before = await this.repo.findModelTags(id);
-      const key = (t: { category: string; model: string }) => `${t.category}|${t.model}`;
-      const beforeKeys = before.map(key).sort();
-      const nextKeys = next.map(key).sort();
-      if (beforeKeys.length !== nextKeys.length || beforeKeys.some((v, i) => v !== nextKeys[i])) {
-        modelChanged = true;
-        nextModelTags = next;
-        modelBefore = before;
-      }
-    }
-
-    const changedFields = Object.keys(changed);
-    if (changedFields.length === 0 && !kpChanged && !modelChanged) {
-      throw new BadRequestException({ code: 1001, message: '无变更字段' });
-    }
-
-    // 2. 图片差集：旧五字段 + 私有资料 URL − 新五字段 + 私有资料 URL
-    //    （私有资料里也可能有教研上传的图，删字时必须能触发清理）。
-    const oldUrls = new Set([
-      ...FIVE_FIELDS.flatMap((k) => collectUrls(old[k])),
-      ...collectUrls(old.material_text),
-    ]);
-    const nextMaterialText = changed.material_text !== undefined ? changed.material_text : old.material_text;
-    const newUrls = new Set([
-      ...FIVE_FIELDS.flatMap((k) => collectUrls(changed[k] ?? old[k])),
-      ...collectUrls(nextMaterialText),
-    ]);
-    const removedUrls = [...oldUrls].filter((url) => !newUrls.has(url));
-
-    // 3. 审计条目（在事务内随 UPDATE 一起写）。
-    const beforeJson: Record<string, unknown> = {};
-    const afterJson: Record<string, unknown> = {};
-    for (const k of changedFields) {
-      beforeJson[k] = k === 'options'
-        ? parseStoredOptions(old.options)
-        : ((old as unknown as Record<string, unknown>)[k] ?? null);
-      afterJson[k] = k === 'options' ? dto.options : changed[k];
-    }
-    const changedAll = [
-      ...changedFields,
-      ...(kpChanged ? ['knowledgePointIds'] : []),
-      ...(modelChanged ? ['modelTags'] : []),
-    ];
-    const markVerified = Object.prototype.hasOwnProperty.call(changed, 'answer');
+    const prepared = await prepareQuestionUpdate(this.repo, id, raw);
     const audit: AuditEntry = {
       actorId: user.sub,
       actorRole: user.role,
@@ -315,51 +369,39 @@ export class ResearchQuestionsService {
       targetType: 'question',
       targetId: id,
       paperId: await this.repo.findPaperIdByQuestion(id),
-      beforeJson,
-      afterJson,
-      note: dto.note ?? null,
+      beforeJson: prepared.beforeJson,
+      afterJson: prepared.afterJson,
+      note: prepared.note,
     };
-    if (kpChanged) {
-      beforeJson.knowledgePointIds = kpBefore;
-      afterJson.knowledgePointIds = nextKpIds;
-    }
-    if (modelChanged) {
-      beforeJson.modelTags = modelBefore?.map((t) => ({ category: t.category, model: t.model }));
-      afterJson.modelTags = nextModelTags?.map((t) => ({ category: t.category, model: t.model }));
-    }
 
-    // 4. 同一事务写题目 + 标签 + 审计；审计失败整单回滚，题目不变。
-    const tagChanges = (kpChanged || modelChanged)
-      ? {
-        ...(kpChanged ? { knowledgePointIds: nextKpIds } : {}),
-        ...(modelChanged ? { modelTags: nextModelTags } : {}),
-      }
-      : undefined;
-    if (tagChanges) {
-      await this.repo.updateWithAudit(id, changed, markVerified, audit, tagChanges);
+    // 同一事务写题目 + 标签 + 审计；审计失败整单回滚，题目不变。
+    if (prepared.tagChanges) {
+      await this.repo.updateWithAudit(
+        id, prepared.changed, prepared.markVerified, audit, prepared.tagChanges,
+      );
     } else {
-      await this.repo.updateWithAudit(id, changed, markVerified, audit);
+      await this.repo.updateWithAudit(id, prepared.changed, prepared.markVerified, audit);
     }
 
-    // 5. commit 后清理磁盘图片（失败只记日志，不回滚 DB）。
+    // commit 后清理磁盘图片（失败只记日志，不回滚 DB）。
     let deleted = 0;
     try {
-      const cleanup = await this.images.cleanupUnreferenced(removedUrls, user);
+      const cleanup = await this.images.cleanupUnreferenced(prepared.removedUrls, user);
       deleted = cleanup.deleted;
     } catch (err) {
       this.logger.warn(`research 图片清理失败：${String(err)}`);
     }
 
     // answerVerified 取实际值：本次改 answer→true；否则沿用旧题标记（不写死 true）。
-    const answerVerified = markVerified ? true : Number(old.answer_verified) === 1;
+    const answerVerified = prepared.markVerified ? true : Number(prepared.old.answer_verified) === 1;
     const question = { id, answerVerified } as UpdateQuestionResult['question'];
-    for (const k of changedFields) {
-      question[k] = k === 'options' ? dto.options : changed[k];
+    for (const k of prepared.changedFields) {
+      question[k] = prepared.afterJson[k];
     }
-    if (kpChanged) question.knowledgePointIds = nextKpIds;
-    if (modelChanged) {
-      question.modelTags = nextModelTags?.map((t) => ({ category: t.category, model: t.model }));
+    if (prepared.kpChanged) question.knowledgePointIds = prepared.nextKpIds;
+    if (prepared.modelChanged) {
+      question.modelTags = prepared.afterJson.modelTags;
     }
-    return { question, changedFields: changedAll, deletedImages: deleted };
+    return { question, changedFields: prepared.changedAll, deletedImages: deleted };
   }
 }

@@ -215,6 +215,7 @@ describe('ResearchPapersService.detail', () => {
       source_year: 2026,
       answer_verified: 1,
       is_active: 1,
+      shared: 0,
       ...over,
     };
   }
@@ -294,11 +295,30 @@ describe('ResearchPapersService.detail', () => {
       materialText: null,
       answerVerified: true,
       isActive: true,
+      shared: false,
       knowledgePoints: [],
       modelTags: [],
     });
     // questions 表无 textbook_page 列，DTO 不得透出该字段。
     expect('textbookPage' in res.questions[0]).toBe(false);
+  });
+
+  it('detail 下发 shared：被其它试卷关联为 true，仅本卷独占为 false', async () => {
+    const repo = mkRepo({
+      findPaperDetail: vi.fn().mockResolvedValue({
+        paper: { id: 1, title: '卷A' },
+        questions: [
+          detailQuestion({ id: 9, shared: 1 }),
+          detailQuestion({ id: 10, question_no: 2, shared: 0 }),
+        ],
+      }),
+    });
+    const { svc } = mkSvc(repo);
+
+    const res = await svc.detail(1);
+
+    expect(res.questions[0].shared).toBe(true);
+    expect(res.questions[1].shared).toBe(false);
   });
 
   it('detail 下发知识点名称与模型标签（含来源/置信度）', async () => {

@@ -121,6 +121,8 @@ export interface ResearchQuestionDetail {
   materialText: string | null;
   answerVerified: boolean;
   isActive: boolean;
+  /** 被其它试卷关联（写时复制编辑判定用） */
+  shared: boolean;
   knowledgePoints: ResearchQuestionKnowledgePoint[];
   modelTags: ResearchQuestionModelTag[];
 }
@@ -170,6 +172,7 @@ function toQuestionDetail(row: Record<string, unknown>): ResearchQuestionDetail 
     materialText: nullableStr(row.material_text),
     answerVerified: Number(row.answer_verified) === 1,
     isActive: Number(row.is_active) === 1,
+    shared: Number(row.shared) === 1,
     knowledgePoints: Array.isArray(row.knowledge_points)
       ? (row.knowledge_points as Array<Record<string, unknown>>).map((p) => ({
         id: Number(p.id),

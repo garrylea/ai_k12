@@ -9653,6 +9653,45 @@ paths:
         '404': { description: 试卷不存在 }
         '403': { description: 非 researcher（code=1005） }
   /research/papers/{paperId}/questions/{questionId}:
+    put:
+      tags: [Research]
+      summary: 写时复制编辑本卷题目（教研）
+      operationId: updateResearchPaperQuestion
+      description: >-
+        Body 复用 UpdateQuestionBody（与 PATCH /research/questions/{id} 一致，confirmedSource=true）。
+        事务内判定共享：共享题（paper_questions 中除本卷外仍有其它卷关联）保存自动克隆为本卷副本
+        （content_hash 按 db_loader.py::content_hash 同算法重算、冲突退 NULL；source/source_year/grade_band 取本卷；
+        answer_verified=1；复制知识点含 weight/模型标签/question_section_override/student_hidden_questions；
+        paper_questions 只把 question_id 切到副本），再应用本次变更；独占题原地更新。
+        共享分支在途会话门禁：本卷存在 exam_sessions.status='in_progress' 或未完成分段练习
+        （special_practice_sessions.paper_id=本卷 AND completed_at IS NULL）时返回 409/4202。
+        审计复用 question.update（target_id=副本id、after_json.clonedFromQuestionId=旧id）。
+        图片清理仅 commit 后执行；失败只记日志。
+      parameters:
+        - { name: paperId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: questionId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateQuestionBody'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/UpdatePaperQuestionResult'
+        '400': { description: 入参 / 无实际变更 / 知识点 / 模型标签 / approach 相对路径图 / confirmedSource 非 true（code=1001） }
+        '404': { description: 题目不存在 / 试卷不存在 / 题目不在本卷 }
+        '409': { description: 本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本（code=4202） }
+        '403': { description: 非 researcher（code=1005） }
     delete:
       tags: [Research]
       summary: 从本卷删除题目（教研）
@@ -9679,6 +9718,37 @@ paths:
                         $ref: '#/components/schemas/ResearchPaperQuestionDeleteResult'
         '400': { description: id 非正整数（code=1001） }
         '404': { description: 试卷不存在或题目不在本卷 }
+        '403': { description: 非 researcher（code=1005） }
+  /research/papers/{paperId}/questions/{questionId}/fork:
+    post:
+      tags: [Research]
+      summary: 单题幂等纯克隆（教研，共享资料保存前置）
+      operationId: forkResearchPaperQuestion
+      description: >-
+        无请求体。共享资料保存前，前端对本卷共用同一 material_url 且 shared=true 的题逐个调用本端点
+        （当前题排第一），全部成功后再调 PUT /research/materials；后端不提供批量 fork。
+        事务内判定共享：非共享不写任何数据、返回 cloned=false（幂等）；共享时走与 PUT 相同的
+        在途会话门禁（409/4202）、content_hash 重算（冲突退 NULL）、克隆（answer_verified=1、
+        source/source_year/grade_band 取本卷）、复制知识点/模型标签/override/学生屏蔽、切本卷关联，
+        审计 question.update（before_json={}、after_json={clonedFromQuestionId: 旧id}、note=null）。
+      parameters:
+        - { name: paperId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: questionId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ForkPaperQuestionResult'
+        '400': { description: id 非正整数（code=1001） }
+        '404': { description: 试卷不存在 / 题目不在本卷 / 题目不存在 }
+        '409': { description: 本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本（code=4202） }
         '403': { description: 非 researcher（code=1005） }
   /research/questions/tag-options:
     get:
@@ -10832,6 +10902,9 @@ components:
           description: 题内素材原文；外置文章题为 null
         answerVerified: { type: boolean }
         isActive: { type: boolean }
+        shared:
+          type: boolean
+          description: 被其它试卷关联（EXISTS paper_questions 其它 paper_id）；写时复制编辑判定用
         knowledgePoints:
           type: array
           items: { $ref: '#/components/schemas/ResearchQuestionKnowledgePoint' }
@@ -11100,6 +11173,38 @@ components:
           type: array
           items: { type: string }
         deletedImages: { type: integer }
+    UpdatePaperQuestionResult:
+      type: object
+      required: [questionId, cloned, question, changedFields, deletedImages]
+      properties:
+        questionId:
+          type: integer
+          description: 共享题=副本 id；独占题=原题 id
+        cloned:
+          type: boolean
+          description: 是否发生了写时复制克隆
+        question:
+          type: object
+          description: 形状同 UpdateQuestionResult.question；共享题 answerVerified 恒为 true
+          required: [id, answerVerified]
+          properties:
+            id: { type: integer }
+            answerVerified: { type: boolean }
+          additionalProperties: true
+        changedFields:
+          type: array
+          items: { type: string }
+        deletedImages: { type: integer }
+    ForkPaperQuestionResult:
+      type: object
+      required: [questionId, cloned]
+      properties:
+        questionId:
+          type: integer
+          description: 共享题=新副本 id；非共享题=原 id
+        cloned:
+          type: boolean
+          description: false 表示该题本卷独占、无需克隆（幂等）
     UpdateMaterialBody:
       type: object
       required: [url, content, paperId, confirmedSource]

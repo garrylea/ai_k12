@@ -1273,6 +1273,8 @@ export interface ResearchQuestionDetail {
   materialText: string | null;
   answerVerified: boolean;
   isActive: boolean;
+  /** 被其它试卷关联（写时复制编辑判定用）；老响应可能没有 → 可选，缺省按 false 处理 */
+  shared?: boolean;
   knowledgePoints: Array<{ id: number; name: string }>;
   modelTags: Array<{
     category: string;
@@ -1394,7 +1396,7 @@ export function deleteResearchPaper(id: number): Promise<ResearchPaperDeleteResu
 }
 
 /** 题目可编辑字段更正：题型 + 五字段 + 知识点/中考模型；confirmedSource 必须由调用方显式确认；无变更字段时后端返回 1001。 */
-export function updateResearchQuestion(id: number, body: {
+export interface ResearchQuestionUpdateBody {
   /** 补正管线误判的题型（如 short_answer 被识别成 true_false）。 */
   type?: string;
   answer?: string;
@@ -1411,8 +1413,46 @@ export function updateResearchQuestion(id: number, body: {
   modelTags?: Array<{ category: string; model: string }>;
   confirmedSource: true;
   note?: string;
-}): Promise<ResearchQuestionUpdateResult> {
+}
+
+export function updateResearchQuestion(
+  id: number,
+  body: ResearchQuestionUpdateBody,
+): Promise<ResearchQuestionUpdateResult> {
   return fetchApi(`/research/questions/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export interface ResearchPaperQuestionUpdateResult extends ResearchQuestionUpdateResult {
+  /** 共享题=副本 id；独占题=原题 id */
+  questionId: number;
+  cloned: boolean;
+}
+
+/** 写时复制编辑本卷题目：共享题保存自动在本卷生成副本（原题不变），独占题原地更新。 */
+export function updateResearchPaperQuestion(
+  paperId: number,
+  questionId: number,
+  body: ResearchQuestionUpdateBody,
+): Promise<ResearchPaperQuestionUpdateResult> {
+  return fetchApi(`/research/papers/${paperId}/questions/${questionId}`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+}
+
+export interface ForkResearchPaperQuestionResult {
+  questionId: number;
+  cloned: boolean;
+}
+
+/** 单题、幂等的纯克隆（共享资料保存前置）：共享题返回副本 id，非共享题原样返回 cloned=false。 */
+export function forkResearchPaperQuestion(
+  paperId: number,
+  questionId: number,
+): Promise<ForkResearchPaperQuestionResult> {
+  return fetchApi(`/research/papers/${paperId}/questions/${questionId}/fork`, {
+    method: 'POST',
+  });
 }
 
 export interface ResearchQuestionCreateResult {

@@ -35,6 +35,10 @@ vi.mock('@/pages/research/ResearchQuestionEditDrawer', () => ({
     subjectName,
     sharedWith,
     onMaterialSaved,
+    shared,
+    materialCohortSharedIds,
+    onQuestionForked,
+    onStale,
   }: {
     question: ResearchQuestionDetail | null;
     createQuestionNo?: number;
@@ -44,6 +48,10 @@ vi.mock('@/pages/research/ResearchQuestionEditDrawer', () => ({
     subjectName: string;
     sharedWith?: number[];
     onMaterialSaved?: (newUrl: string) => void;
+    shared?: boolean;
+    materialCohortSharedIds?: number[];
+    onQuestionForked?: (newQuestionId: number) => void;
+    onStale?: () => void;
   }) => {
     if (question === null) {
       return (
@@ -61,10 +69,15 @@ vi.mock('@/pages/research/ResearchQuestionEditDrawer', () => ({
         <span data-testid="drawer-paper-id">{paperId}</span>
         <span data-testid="drawer-subject">{subjectName}</span>
         <span data-testid="drawer-shared-with">{JSON.stringify(sharedWith ?? null)}</span>
+        <span data-testid="drawer-shared">{String(shared === true)}</span>
+        <span data-testid="drawer-cohort">{JSON.stringify(materialCohortSharedIds ?? [])}</span>
+        <span data-testid="drawer-question-id">{question.id}</span>
         <span data-testid="drawer-material-url">{question.materialUrl ?? ''}</span>
         <button onClick={() => onMaterialSaved?.('materials/chinese/newkey123456/content.md')}>
           材料已保存
         </button>
+        <button onClick={() => onQuestionForked?.(999)}>fork当前题</button>
+        <button onClick={() => onStale?.()}>题目已过期</button>
         <span data-testid="drawer-content">{question.content}</span>
         <span data-testid="drawer-options">{JSON.stringify(question.options)}</span>
         <span data-testid="drawer-answer">{question.answer}</span>
@@ -475,6 +488,81 @@ describe('ResearchPaperDetailPage 编辑入口契约', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭抽屉' }));
 
     await waitFor(() => expect(screen.queryByTestId('drawer-stub')).not.toBeInTheDocument());
+  });
+
+  it('shared 传给抽屉：被其它试卷关联的题为 true，本卷独占为 false', async () => {
+    detailMock.mockResolvedValueOnce(detail({
+      questions: [
+        question({ id: 91, questionNo: 20, shared: true }),
+        question({ id: 92, questionNo: 21, shared: false }),
+      ],
+    }));
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+
+    fireEvent.click(within(table).getByTestId('question-edit-91'));
+    await screen.findByTestId('drawer-stub');
+    expect(screen.getByTestId('drawer-shared')).toHaveTextContent('true');
+    fireEvent.click(screen.getByRole('button', { name: '关闭抽屉' }));
+
+    fireEvent.click(within(table).getByTestId('question-edit-92'));
+    await screen.findByTestId('drawer-stub');
+    expect(screen.getByTestId('drawer-shared')).toHaveTextContent('false');
+  });
+
+  it('onQuestionForked：编辑对象 id 更新为副本并重拉详情', async () => {
+    detailMock.mockResolvedValueOnce(detail({
+      questions: [question({ id: 91, questionNo: 20, shared: true })],
+    }));
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    fireEvent.click(within(table).getByTestId('question-edit-91'));
+    await screen.findByTestId('drawer-stub');
+    expect(detailMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'fork当前题' }));
+
+    await waitFor(() => expect(detailMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('drawer-question-id')).toHaveTextContent('999');
+    expect(screen.getByTestId('drawer-shared')).toHaveTextContent('false');
+  });
+
+  it('onStale：关闭抽屉并重拉详情', async () => {
+    detailMock.mockResolvedValueOnce(detail({
+      questions: [question({ id: 91, questionNo: 20, shared: true })],
+    }));
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    fireEvent.click(within(table).getByTestId('question-edit-91'));
+    await screen.findByTestId('drawer-stub');
+    expect(detailMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '题目已过期' }));
+
+    await waitFor(() => expect(screen.queryByTestId('drawer-stub')).not.toBeInTheDocument());
+    expect(detailMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('materialCohortSharedIds：同 materialUrl 且 shared=true 的其它题入列，独占兄弟与当前题不入列', async () => {
+    detailMock.mockResolvedValueOnce(detail({
+      questions: [
+        question({ id: 91, questionNo: 20, materialUrl: 'materials/chinese/m1/content.md', shared: true }),
+        question({ id: 92, questionNo: 21, materialUrl: 'materials/chinese/m1/content.md', shared: true }),
+        question({ id: 93, questionNo: 22, materialUrl: 'materials/chinese/m1/content.md', shared: false }),
+        question({ id: 94, questionNo: 23, materialUrl: 'materials/chinese/m2/content.md', shared: true }),
+        question({ id: 95, questionNo: 24, materialUrl: null, shared: true }),
+      ],
+    }));
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    fireEvent.click(within(table).getByTestId('question-edit-91'));
+    await screen.findByTestId('drawer-stub');
+    expect(screen.getByTestId('drawer-cohort')).toHaveTextContent('[92]');
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭抽屉' }));
+    fireEvent.click(within(table).getByTestId('question-edit-95'));
+    await screen.findByTestId('drawer-stub');
+    expect(screen.getByTestId('drawer-cohort')).toHaveTextContent('[]');
   });
 
   it('保存完成 → 关闭抽屉并重新拉取详情', async () => {

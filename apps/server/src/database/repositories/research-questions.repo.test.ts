@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
 import { ResearchQuestionsRepository } from './research-questions.repo.js';
+import { computeQuestionContentHash } from '../../common/utils/content-hash.util.js';
 
 const AUDIT = {
   actorId: 7, actorRole: 'researcher', actorName: '教研员',
@@ -403,5 +404,306 @@ describe('ResearchQuestionsRepository.removeQuestionFromPaper', () => {
     const repo2 = mkRepo({ getConnection: vi.fn().mockResolvedValue(linkMissing) });
     expect(await repo2.removeQuestionFromPaper(42, 9, ACTOR))
       .toEqual({ ok: false, reason: 'link_not_found' });
+  });
+});
+
+describe('ResearchQuestionsRepository.updateQuestionInPaperWithAudit / forkQuestionInPaper', () => {
+  const PAPER = { id: 42, title: '本卷', year: 2026, grade_band: 'junior' };
+  const LINK = {
+    question_no: 5,
+    content: '旧题干',
+    options: '[{"label":"A","text":"甲"}]',
+    material_text: null,
+    material_url: null,
+  };
+
+  function sharedConn(over: {
+    shared?: boolean;
+    examInFlight?: boolean;
+    practiceInFlight?: boolean;
+    hashTaken?: boolean;
+    insertIds?: number[];
+    insertErrorOnce?: boolean;
+  } = {}) {
+    let insertCount = 0;
+    return routedConn((sql) => {
+      if (sql.includes('FROM exam_papers') && sql.includes('FOR UPDATE')) return [[PAPER], []];
+      if (sql.includes('FROM paper_questions pq JOIN questions') && sql.includes('FOR UPDATE')) return [[LINK], []];
+      if (sql.startsWith('SELECT 1 FROM paper_questions WHERE question_id = ? AND paper_id <> ?')) {
+        return [over.shared === false ? [] : [{ 1: 1 }], []];
+      }
+      if (sql.startsWith('SELECT 1 FROM exam_sessions')) {
+        return [over.examInFlight ? [{ 1: 1 }] : [], []];
+      }
+      if (sql.startsWith('SELECT 1 FROM special_practice_sessions')) {
+        return [over.practiceInFlight ? [{ 1: 1 }] : [], []];
+      }
+      if (sql.startsWith('SELECT 1 FROM questions WHERE content_hash = ?')) {
+        return [over.hashTaken ? [{ 1: 1 }] : [], []];
+      }
+      if (sql.startsWith('INSERT INTO questions')) {
+        insertCount += 1;
+        if (over.insertErrorOnce && insertCount === 1) {
+          throw Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' });
+        }
+        const ids = over.insertIds ?? [901];
+        return [{ insertId: ids[Math.min(insertCount - 1, ids.length - 1)] }, []];
+      }
+      return [[], []];
+    });
+  }
+
+  const UPDATE_INPUT = {
+    paperId: 42,
+    questionId: 9,
+    fields: { content: '新题干' } as Record<string, string | null>,
+    markVerified: false,
+    audit: {
+      actor: ACTOR,
+      note: '改编',
+      beforeJson: { content: '旧题干' },
+      afterJson: { content: '新题干' },
+    },
+  };
+
+  it('共享分支：门禁先于克隆 → 重算 hash → 克隆（answer_verified 字面量 1、source 取本卷）→ UPDATE 副本 → 复制关联 → 切关联 → 审计 clonedFrom', async () => {
+    const conn = sharedConn();
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+
+    const res = await repo.updateQuestionInPaperWithAudit(UPDATE_INPUT);
+
+    expect(res).toEqual({ ok: true, questionId: 901, cloned: true });
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    const gateIdx = sqls.findIndex((s) => s.startsWith('SELECT 1 FROM exam_sessions'));
+    const insertIdx = sqls.findIndex((s) => s.startsWith('INSERT INTO questions'));
+    expect(gateIdx).toBeGreaterThanOrEqual(0);
+    expect(gateIdx).toBeLessThan(insertIdx);
+    expect(sqls.some((s) => s.startsWith('SELECT 1 FROM special_practice_sessions'))).toBe(true);
+
+    const sharedCheck = conn.execute.mock.calls
+      .find((c) => String(c[0]).startsWith('SELECT 1 FROM paper_questions WHERE question_id = ? AND paper_id <> ?'))!;
+    expect(String(sharedCheck[0])).toContain('FOR UPDATE');
+
+    const insert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO questions'))!;
+    const insertSql = String(insert[0]);
+    expect(insertSql).toContain('content_hash');
+    expect(insertSql).toContain('answer_verified');
+    expect(insertSql).toContain('?, ?, ?, ?, 1, is_active, model_tagged_at, model_tag_source');
+    expect(insertSql).toContain('FROM questions WHERE id = ?');
+    expect(insert[1]).toEqual([
+      'junior', '本卷', 2026,
+      computeQuestionContentHash('新题干', LINK.options, null, null),
+      9,
+    ]);
+    // answer_verified 字面量 1：参数里绝不能多塞一个 1
+    expect(insert[1]).toHaveLength(5);
+
+    const upd = conn.execute.mock.calls
+      .find((c) => String(c[0]) === 'UPDATE questions SET content = ? WHERE id = ?')!;
+    expect(upd[1]).toEqual(['新题干', 901]);
+
+    const kp = conn.execute.mock.calls
+      .find((c) => String(c[0]).startsWith('INSERT INTO question_knowledge_points'))!;
+    expect(String(kp[0])).toContain('weight');
+    expect(kp[1]).toEqual([901, 9]);
+    const tags = conn.execute.mock.calls
+      .find((c) => String(c[0]).startsWith('INSERT INTO question_model_tags'))!;
+    expect(tags[1]).toEqual([901, 9]);
+    const override = conn.execute.mock.calls
+      .find((c) => String(c[0]).startsWith('INSERT INTO question_section_override'))!;
+    expect(override[1]).toEqual([901, 9]);
+    const hidden = conn.execute.mock.calls
+      .find((c) => String(c[0]).startsWith('INSERT IGNORE INTO student_hidden_questions'))!;
+    expect(String(hidden[0])).toContain(
+      'SELECT student_id, subject_id, ? FROM student_hidden_questions WHERE question_id = ?',
+    );
+    expect(hidden[1]).toEqual([901, 9]);
+
+    const switchCall = conn.execute.mock.calls
+      .find((c) => String(c[0]) === 'UPDATE paper_questions SET question_id = ? WHERE paper_id = ? AND question_id = ?')!;
+    expect(switchCall[1]).toEqual([901, 42, 9]);
+    expect(sqls.some((s) => s.includes('question_count'))).toBe(false);
+
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      action: 'question.update', targetType: 'question', targetId: 901, paperId: 42,
+      beforeJson: { content: '旧题干' },
+      afterJson: { content: '新题干', clonedFromQuestionId: 9 },
+      note: '改编',
+    }));
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['examInFlight', 'practiceInFlight'] as const)('在途会话门禁（%s）→ 回滚、不克隆不切关联不写审计', async (flag) => {
+    const conn = sharedConn({ [flag]: true });
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+
+    const res = await repo.updateQuestionInPaperWithAudit(UPDATE_INPUT);
+
+    expect(res).toEqual({ ok: false, reason: 'in_flight_sessions' });
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.startsWith('INSERT INTO questions'))).toBe(false);
+    expect(sqls.some((s) => s.startsWith('UPDATE paper_questions'))).toBe(false);
+    expect(audit.appendOnConnection).not.toHaveBeenCalled();
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+  });
+
+  it('重算 hash 预查命中已有题 → content_hash 参数置 NULL', async () => {
+    const conn = sharedConn({ hashTaken: true });
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    const res = await repo.updateQuestionInPaperWithAudit(UPDATE_INPUT);
+    expect(res).toEqual({ ok: true, questionId: 901, cloned: true });
+    const insert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO questions'))!;
+    expect((insert[1] as unknown[])[3]).toBeNull();
+  });
+
+  it('INSERT 撞唯一索引 ER_DUP_ENTRY → 以 content_hash=NULL 重试一次成功', async () => {
+    const conn = sharedConn({ insertErrorOnce: true });
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    const res = await repo.updateQuestionInPaperWithAudit(UPDATE_INPUT);
+    expect(res).toEqual({ ok: true, questionId: 901, cloned: true });
+    const inserts = conn.execute.mock.calls.filter((c) => String(c[0]).startsWith('INSERT INTO questions'));
+    expect(inserts).toHaveLength(2);
+    expect((inserts[0][1] as unknown[])[3]).not.toBeNull();
+    expect((inserts[1][1] as unknown[])[3]).toBeNull();
+  });
+
+  it('INSERT insertId=0（原题被并发删除）→ question_not_found，不继续切关联', async () => {
+    const conn = sharedConn({ insertIds: [0] });
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    const res = await repo.updateQuestionInPaperWithAudit(UPDATE_INPUT);
+    expect(res).toEqual({ ok: false, reason: 'question_not_found' });
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.startsWith('UPDATE paper_questions'))).toBe(false);
+    expect(audit.appendOnConnection).not.toHaveBeenCalled();
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+  });
+
+  it('独占分支原地更新：不查门禁、不重算 hash、不插副本，审计无 clonedFrom', async () => {
+    const conn = sharedConn({ shared: false });
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    const res = await repo.updateQuestionInPaperWithAudit({
+      ...UPDATE_INPUT,
+      fields: { explanation: '新解析' },
+      audit: {
+        actor: ACTOR, note: null,
+        beforeJson: { explanation: '旧解析' }, afterJson: { explanation: '新解析' },
+      },
+    });
+    expect(res).toEqual({ ok: true, questionId: 9, cloned: false });
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.includes('exam_sessions'))).toBe(false);
+    expect(sqls.some((s) => s.includes('content_hash'))).toBe(false);
+    expect(sqls.some((s) => s.startsWith('INSERT INTO questions'))).toBe(false);
+    const upd = conn.execute.mock.calls.find((c) => String(c[0]) === 'UPDATE questions SET explanation = ? WHERE id = ?')!;
+    expect(upd[1]).toEqual(['新解析', 9]);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      targetId: 9, paperId: 42,
+      afterJson: { explanation: '新解析' },
+    }));
+    const auditEntry = audit.appendOnConnection.mock.calls[0][1] as Record<string, unknown>;
+    expect((auditEntry.afterJson as Record<string, unknown>)).not.toHaveProperty('clonedFromQuestionId');
+  });
+
+  it('独占分支改 answer：UPDATE 带 answer_verified=1 字面量、参数不含多塞的 1', async () => {
+    const conn = sharedConn({ shared: false });
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    await repo.updateQuestionInPaperWithAudit({
+      ...UPDATE_INPUT,
+      fields: { answer: 'A' },
+      markVerified: true,
+      audit: { actor: ACTOR, note: null, beforeJson: { answer: 'D' }, afterJson: { answer: 'A' } },
+    });
+    const upd = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('UPDATE questions SET answer = ?'))!;
+    expect(upd[0]).toBe('UPDATE questions SET answer = ?, answer_verified = 1 WHERE id = ?');
+    expect(upd[1]).toEqual(['A', 9]);
+  });
+
+  it('fork 共享题：用旧行当前值重算 hash + 克隆 + 复制关联 + 切关联，审计 before={} / note=null', async () => {
+    const conn = sharedConn();
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+
+    const res = await repo.forkQuestionInPaper(42, 9, ACTOR);
+
+    expect(res).toEqual({ ok: true, questionId: 901, cloned: true });
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.includes('exam_sessions'))).toBe(true);
+    expect(sqls.some((s) => s.startsWith('UPDATE questions SET'))).toBe(false);
+    const insert = conn.execute.mock.calls.find((c) => String(c[0]).startsWith('INSERT INTO questions'))!;
+    expect(insert[1]).toEqual([
+      'junior', '本卷', 2026,
+      computeQuestionContentHash(LINK.content, LINK.options, LINK.material_text, LINK.material_url),
+      9,
+    ]);
+    expect(sqls.some((s) => s.startsWith('INSERT INTO question_knowledge_points'))).toBe(true);
+    expect(sqls.some((s) => s.startsWith('INSERT INTO question_model_tags'))).toBe(true);
+    expect(sqls.some((s) => s.startsWith('INSERT INTO question_section_override'))).toBe(true);
+    expect(sqls.some((s) => s.startsWith('INSERT IGNORE INTO student_hidden_questions'))).toBe(true);
+    const switchCall = conn.execute.mock.calls
+      .find((c) => String(c[0]) === 'UPDATE paper_questions SET question_id = ? WHERE paper_id = ? AND question_id = ?')!;
+    expect(switchCall[1]).toEqual([901, 42, 9]);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      action: 'question.update', targetType: 'question', targetId: 901, paperId: 42,
+      beforeJson: {}, afterJson: { clonedFromQuestionId: 9 }, note: null,
+    }));
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('fork 非共享题：不查门禁、不写任何数据，返回 cloned=false', async () => {
+    const conn = sharedConn({ shared: false });
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    const res = await repo.forkQuestionInPaper(42, 9, ACTOR);
+    expect(res).toEqual({ ok: true, questionId: 9, cloned: false });
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.includes('exam_sessions'))).toBe(false);
+    expect(sqls.some((s) => /^(INSERT|UPDATE|DELETE)/.test(s.trim()))).toBe(false);
+    expect(audit.appendOnConnection).not.toHaveBeenCalled();
+  });
+
+  it('fork 试卷不存在 / 题目不在本卷 → 对应原因；异常回滚且原错误抛出', async () => {
+    let stage = 'paper';
+    const conn = routedConn((sql) => {
+      if (sql.includes('FROM exam_papers') && sql.includes('FOR UPDATE')) {
+        return stage === 'paper' ? [[], []] : [[PAPER], []];
+      }
+      if (sql.includes('FROM paper_questions pq JOIN questions')) {
+        return stage === 'link' ? [[], []] : [[LINK], []];
+      }
+      return [[], []];
+    });
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) });
+    expect(await repo.forkQuestionInPaper(42, 9, ACTOR)).toEqual({ ok: false, reason: 'paper_not_found' });
+    stage = 'link';
+    expect(await repo.forkQuestionInPaper(42, 9, ACTOR)).toEqual({ ok: false, reason: 'link_not_found' });
+
+    const failing = mkConn({ execute: vi.fn().mockRejectedValue(new Error('db down')) });
+    const repo2 = mkRepo({ getConnection: vi.fn().mockResolvedValue(failing) });
+    await expect(repo2.forkQuestionInPaper(42, 9, ACTOR)).rejects.toThrow('db down');
+    expect(failing.rollback).toHaveBeenCalledTimes(1);
+    expect(failing.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('fork 在途会话 → in_flight_sessions；审计失败 → 整笔回滚', async () => {
+    const conn = sharedConn({ examInFlight: true });
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    expect(await repo.forkQuestionInPaper(42, 9, ACTOR)).toEqual({
+      ok: false, reason: 'in_flight_sessions',
+    });
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+
+    const conn2 = sharedConn();
+    const audit2 = mockAudit({ fail: true });
+    const repo2 = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn2) }, audit2);
+    await expect(repo2.forkQuestionInPaper(42, 9, ACTOR)).rejects.toThrow('audit insert failed');
+    expect(conn2.rollback).toHaveBeenCalledTimes(1);
+    expect(conn2.commit).not.toHaveBeenCalled();
+    expect(conn2.release).toHaveBeenCalledTimes(1);
   });
 });

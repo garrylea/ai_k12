@@ -101,12 +101,12 @@ export class ResearchImagesService {
           continue;
         }
 
-        // 铁律 2：全局引用检查（questions 五列 + 学生作答三表）。
+        // 铁律 2：全局引用检查（questions 五列 + 私有资料 material_text + 学生作答三表）。
         const like = `%${url}%`;
         const [q] = await this.pool.execute<RowDataPacket[]>(
           `SELECT COUNT(*) AS cnt FROM questions
-            WHERE content LIKE ? OR options LIKE ? OR answer LIKE ? OR explanation LIKE ? OR approach LIKE ?`,
-          [like, like, like, like, like],
+            WHERE content LIKE ? OR options LIKE ? OR answer LIKE ? OR explanation LIKE ? OR approach LIKE ? OR material_text LIKE ?`,
+          [like, like, like, like, like, like],
         );
         const [a] = await this.pool.execute<RowDataPacket[]>(
           `SELECT (SELECT COUNT(*) FROM exam_answers WHERE answer_text LIKE ?)

@@ -287,7 +287,9 @@ export class ResearchPapersRepository {
       `SELECT q.id, pq.question_no, q.sub_no AS subNo, q.type, q.difficulty, q.full_score, q.content, q.options,
               q.answer, q.explanation, q.approach, q.source, q.source_year,
               q.material_url, q.material_text,
-              q.answer_verified, q.is_active
+              q.answer_verified, q.is_active,
+              EXISTS(SELECT 1 FROM paper_questions pq2
+                      WHERE pq2.question_id = q.id AND pq2.paper_id <> pq.paper_id) AS shared
          FROM paper_questions pq JOIN questions q ON q.id = pq.question_id
         WHERE pq.paper_id = ? ORDER BY pq.question_no, q.sub_no`, [paperId],
     );

@@ -8,14 +8,17 @@ import userEvent from '@testing-library/user-event';
 import ResearchQuestionEditDrawer from '../ResearchQuestionEditDrawer';
 import { beginImageDrag } from '@/components/business/draft-image-drag';
 import {
+  ApiError,
   createResearchQuestion,
   deleteResearchImages,
+  forkResearchPaperQuestion,
   getResearchTagOptions,
   updateResearchMaterial,
+  updateResearchPaperQuestion,
   updateResearchQuestion,
   uploadResearchImage,
+  type ResearchPaperQuestionUpdateResult,
   type ResearchQuestionDetail,
-  type ResearchQuestionUpdateResult,
 } from '@/services/api';
 import { toast } from '@/components/base/Toast';
 
@@ -25,6 +28,8 @@ vi.mock('@/services/api', async (importOriginal) => {
     ...actual,
     createResearchQuestion: vi.fn(),
     updateResearchQuestion: vi.fn(),
+    updateResearchPaperQuestion: vi.fn(),
+    forkResearchPaperQuestion: vi.fn(),
     updateResearchMaterial: vi.fn(),
     uploadResearchImage: vi.fn(),
     deleteResearchImages: vi.fn(),
@@ -57,7 +62,9 @@ vi.mock('@/components/business/DraftWhiteboard', () => ({
 }));
 
 const createMock = vi.mocked(createResearchQuestion);
-const updateMock = vi.mocked(updateResearchQuestion);
+const updateMock = vi.mocked(updateResearchPaperQuestion);
+const legacyUpdateMock = vi.mocked(updateResearchQuestion);
+const forkMock = vi.mocked(forkResearchPaperQuestion);
 const materialMock = vi.mocked(updateResearchMaterial);
 const uploadMock = vi.mocked(uploadResearchImage);
 const deleteMock = vi.mocked(deleteResearchImages);
@@ -93,6 +100,7 @@ function q(over: Partial<ResearchQuestionDetail> = {}): ResearchQuestionDetail {
 function renderDrawer(
   question = q(), onClose = vi.fn(), onSaved = vi.fn(),
   sharedWith?: number[], onMaterialSaved = vi.fn(),
+  extraProps: Partial<Parameters<typeof ResearchQuestionEditDrawer>[0]> = {},
 ) {
   return {
     onClose, onSaved, onMaterialSaved,
@@ -106,6 +114,7 @@ function renderDrawer(
         subjectName="数学"
         sharedWith={sharedWith}
         onMaterialSaved={onMaterialSaved}
+        {...extraProps}
       />,
     ),
   };
@@ -170,10 +179,14 @@ beforeEach(() => {
   });
   createMock.mockReset().mockResolvedValue({ questionId: 101, questionNo: 5 });
   updateMock.mockReset().mockResolvedValue({
+    questionId: 42,
+    cloned: false,
     question: { id: 42, answerVerified: true },
     changedFields: ['answer'],
     deletedImages: 0,
   });
+  legacyUpdateMock.mockReset();
+  forkMock.mockReset().mockResolvedValue({ questionId: 42, cloned: false });
   deleteMock.mockReset().mockResolvedValue({ deleted: 0, skipped: 0 });
   toastMock.mockClear();
   vi.mocked(beginImageDrag).mockClear();
@@ -222,7 +235,7 @@ describe('ResearchQuestionEditDrawer 保存禁用四个条件', () => {
   });
 
   it('条件四：saving 中禁用；成功后 onSaved 一次，body 只含变更字段 + note', async () => {
-    let finishSave!: (value: ResearchQuestionUpdateResult) => void;
+    let finishSave!: (value: ResearchPaperQuestionUpdateResult) => void;
     updateMock.mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
     const { onSaved } = renderDrawer();
     fireEvent.change(field('标准答案'), { target: { value: 'A' } });
@@ -231,7 +244,7 @@ describe('ResearchQuestionEditDrawer 保存禁用四个条件', () => {
 
     fireEvent.click(saveButton());
     await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
-    expect(updateMock).toHaveBeenCalledWith(42, {
+    expect(updateMock).toHaveBeenCalledWith(7, 42, {
       answer: 'A',
       confirmedSource: true,
       note: '对照原卷',
@@ -240,7 +253,10 @@ describe('ResearchQuestionEditDrawer 保存禁用四个条件', () => {
     expect(onSaved).not.toHaveBeenCalled();
 
     await act(async () => {
-      finishSave({ question: { id: 42, answerVerified: true }, changedFields: ['answer'], deletedImages: 0 });
+      finishSave({
+        questionId: 42, cloned: false,
+        question: { id: 42, answerVerified: true }, changedFields: ['answer'], deletedImages: 0,
+      });
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
@@ -497,7 +513,8 @@ describe('ResearchQuestionEditDrawer review 回归', () => {
     fireEvent.click(saveButton());
 
     await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
-    const [id, body] = updateMock.mock.calls[0] as [number, Record<string, unknown>];
+    const [paperId, id, body] = updateMock.mock.calls[0];
+    expect(paperId).toBe(7);
     expect(id).toBe(42);
     expect(body).toEqual({ answer: 'B', confirmedSource: true });
     expect(Object.prototype.hasOwnProperty.call(body, 'options')).toBe(false);
@@ -512,7 +529,7 @@ describe('ResearchQuestionEditDrawer review 回归', () => {
     fireEvent.click(saveButton());
 
     await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
-    expect(updateMock).toHaveBeenCalledWith(42, { options: null, confirmedSource: true });
+    expect(updateMock).toHaveBeenCalledWith(7, 42, { options: null, confirmedSource: true });
   });
 
   it('无选项题补上合法选项 → PATCH 带解析后的数组', async () => {
@@ -522,7 +539,7 @@ describe('ResearchQuestionEditDrawer review 回归', () => {
     fireEvent.click(saveButton());
 
     await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
-    expect(updateMock).toHaveBeenCalledWith(42, {
+    expect(updateMock).toHaveBeenCalledWith(7, 42, {
       options: [{ label: 'A', text: '甲' }], confirmedSource: true,
     });
   });
@@ -860,7 +877,7 @@ describe('ResearchQuestionEditDrawer 题型可改', () => {
     expect(saveButton()).toBeEnabled();
 
     fireEvent.click(saveButton());
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
       type: 'short_answer', confirmedSource: true,
     }));
   });
@@ -878,7 +895,7 @@ describe('ResearchQuestionEditDrawer 题型可改', () => {
 
     fireEvent.change(select, { target: { value: 'geometry_synthesis' } });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
       type: 'geometry_synthesis', confirmedSource: true,
     }));
   });
@@ -1129,7 +1146,7 @@ describe('私有资料编辑', () => {
     expect(saveButton()).toBeEnabled();
     fireEvent.click(saveButton());
 
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
       materialText: '修订后的私有资料',
       confirmedSource: true,
     }));
@@ -1141,7 +1158,7 @@ describe('私有资料编辑', () => {
     fireEvent.change(field('私有资料'), { target: { value: '新补的私有资料' } });
     fireEvent.click(saveButton());
 
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
       materialText: '新补的私有资料',
       confirmedSource: true,
     }));
@@ -1152,7 +1169,7 @@ describe('私有资料编辑', () => {
     fireEvent.change(field('私有资料'), { target: { value: '   ' } });
     fireEvent.click(saveButton());
 
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42,
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42,
       expect.objectContaining({ materialText: null })));
   });
 
@@ -1189,7 +1206,7 @@ describe('ResearchQuestionEditDrawer 知识点与中考模型', () => {
     expect(saveButton()).toBeEnabled();
 
     fireEvent.click(saveButton());
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
       knowledgePointIds: [1, 2],
       modelTags: [{ category: 'geometry_synthesis', model: 'median_doubling' }],
       confirmedSource: true,
@@ -1208,7 +1225,7 @@ describe('ResearchQuestionEditDrawer 知识点与中考模型', () => {
     fireEvent.click(model);
     fireEvent.click(saveButton());
 
-    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(42, {
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
       modelTags: [],
       confirmedSource: true,
     }));
@@ -1302,5 +1319,197 @@ describe('ResearchQuestionEditDrawer 题干粘贴自动拆选项', () => {
     fireEvent.blur(field('题干'));
     expect(field('题干').value).toBe(FULL);
     expect(field('选项').value).toBe('');
+  });
+});
+
+describe('ResearchQuestionEditDrawer 写时复制编辑与共享资料 fork', () => {
+  it('shared=true 显示副本提示；shared 未传/false 或新建模式不显示', () => {
+    renderDrawer(q(), vi.fn(), vi.fn(), undefined, vi.fn(), { shared: true });
+    expect(screen.getByTestId('paper-question-clone-notice'))
+      .toHaveTextContent('本题被其它试卷引用，保存后将在本卷生成副本，原题不变');
+    cleanup();
+
+    renderDrawer(q());
+    expect(screen.queryByTestId('paper-question-clone-notice')).not.toBeInTheDocument();
+    cleanup();
+
+    render(
+      <ResearchQuestionEditDrawer
+        question={null}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        paperId={7}
+        subjectId={1}
+        subjectName="数学"
+        shared
+      />,
+    );
+    expect(screen.queryByTestId('paper-question-clone-notice')).not.toBeInTheDocument();
+  });
+
+  it('编辑保存走 updateResearchPaperQuestion(paperId, questionId, body)，旧 PATCH 不被调用', async () => {
+    renderDrawer();
+    fireEvent.change(field('标准答案'), { target: { value: 'A' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
+      answer: 'A', confirmedSource: true,
+    }));
+    expect(legacyUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it('保存命中 404 → toast + onStale，不进入 error 态', async () => {
+    updateMock.mockRejectedValueOnce(new ApiError(1001, '题目不在本卷', false, 404));
+    const onStale = vi.fn();
+    renderDrawer(q(), vi.fn(), vi.fn(), undefined, vi.fn(), { onStale });
+    fireEvent.change(field('标准答案'), { target: { value: 'A' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(onStale).toHaveBeenCalledTimes(1));
+    expect(toastMock).toHaveBeenCalledWith('error', '题目不在本卷');
+    expect(screen.getByRole('dialog')).not.toHaveAttribute('data-status', 'error');
+  });
+
+  it('保存命中 409/4202 → toast 后端文案、不调 onStale、保存按钮仍可重试', async () => {
+    const msg = '本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本；请先交卷或完成练习后再试';
+    updateMock.mockRejectedValueOnce(new ApiError(4202, msg, false, 409));
+    const onStale = vi.fn();
+    renderDrawer(q(), vi.fn(), vi.fn(), undefined, vi.fn(), { onStale });
+    fireEvent.change(field('标准答案'), { target: { value: 'A' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith('error', msg));
+    expect(onStale).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-status', 'error');
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it('共享题保存共享资料：先 fork 当前题（新 id 生效、提示消失），再调材料接口', async () => {
+    stubMaterialFetch();
+    const URL = 'materials/chinese/mat-fork/content.md';
+    forkMock.mockResolvedValueOnce({ questionId: 888, cloned: true });
+    const onQuestionForked = vi.fn();
+    renderDrawer(
+      q({ materialUrl: URL }), vi.fn(), vi.fn(), undefined, vi.fn(),
+      { shared: true, onQuestionForked },
+    );
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(materialMock).toHaveBeenCalledTimes(1));
+    expect(forkMock).toHaveBeenCalledWith(7, 42);
+    expect(onQuestionForked).toHaveBeenCalledWith(888);
+    expect(forkMock.mock.invocationCallOrder[0])
+      .toBeLessThan(materialMock.mock.invocationCallOrder[0]);
+    await waitFor(() =>
+      expect(screen.queryByTestId('paper-question-clone-notice')).not.toBeInTheDocument());
+
+    // 后续保存题目用 fork 后的新 id
+    fireEvent.change(field('标准答案'), { target: { value: 'A' } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 888, {
+      answer: 'A', confirmedSource: true,
+    }));
+  });
+
+  it('cohort 按「当前题 → 兄弟题」顺序逐个 fork，全部成功后才调材料接口', async () => {
+    stubMaterialFetch();
+    const URL = 'materials/chinese/mat-cohort/content.md';
+    forkMock.mockImplementation((_paperId: number, id: number) =>
+      Promise.resolve({ questionId: id === 42 ? 900 : id, cloned: id === 42 }));
+    renderDrawer(
+      q({ materialUrl: URL }), vi.fn(), vi.fn(), [20, 21], vi.fn(),
+      { shared: true, materialCohortSharedIds: [77, 78] },
+    );
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(materialMock).toHaveBeenCalledTimes(1));
+    expect(forkMock.mock.calls).toEqual([[7, 42], [7, 77], [7, 78]]);
+    const lastForkOrder = forkMock.mock.invocationCallOrder[2];
+    expect(lastForkOrder).toBeLessThan(materialMock.mock.invocationCallOrder[0]);
+  });
+
+  it('当前题不共享但兄弟题共享：仍先 fork 兄弟题再调材料接口', async () => {
+    stubMaterialFetch();
+    const URL = 'materials/chinese/mat-sibling/content.md';
+    renderDrawer(
+      q({ materialUrl: URL }), vi.fn(), vi.fn(), undefined, vi.fn(),
+      { shared: false, materialCohortSharedIds: [77] },
+    );
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(materialMock).toHaveBeenCalledTimes(1));
+    expect(forkMock.mock.calls).toEqual([[7, 77]]);
+    expect(forkMock.mock.invocationCallOrder[0])
+      .toBeLessThan(materialMock.mock.invocationCallOrder[0]);
+  });
+
+  it('中途 fork 失败立即中止：不再 fork 后续、不调材料接口、留材料编辑态；404 触发 onStale，409 不触发', async () => {
+    stubMaterialFetch();
+    const URL = 'materials/chinese/mat-abort/content.md';
+    for (const [error, expectStale] of [
+      [new ApiError(1001, '题目不在本卷', false, 404), true],
+      [new ApiError(4202, '本卷存在未交卷的考试', false, 409), false],
+    ] as const) {
+      forkMock.mockReset();
+      forkMock.mockResolvedValueOnce({ questionId: 77, cloned: false });
+      forkMock.mockRejectedValueOnce(error);
+      materialMock.mockClear();
+      toastMock.mockClear();
+      const onStale = vi.fn();
+      const { unmount } = renderDrawer(
+        q({ materialUrl: URL }), vi.fn(), vi.fn(), undefined, vi.fn(),
+        { shared: false, materialCohortSharedIds: [77, 78], onStale },
+      );
+      const ta = await enterEdit();
+      fireEvent.change(ta, { target: { value: EDITED_MD } });
+      fireEvent.mouseDown(document.body);
+      fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledWith('error', error.message));
+      expect(forkMock.mock.calls).toEqual([[7, 77], [7, 78]]);
+      expect(materialMock).not.toHaveBeenCalled();
+      expect((screen.getByLabelText('共享资料源码') as HTMLTextAreaElement).value).toBe(EDITED_MD);
+      if (expectStale) expect(onStale).toHaveBeenCalledTimes(1);
+      else expect(onStale).not.toHaveBeenCalled();
+      unmount();
+      cleanup();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('fork 返回 cloned=false 幂等：不改 activeQuestionId、不二次克隆', async () => {
+    stubMaterialFetch();
+    const URL = 'materials/chinese/mat-idem/content.md';
+    forkMock.mockResolvedValue({ questionId: 42, cloned: false });
+    const onQuestionForked = vi.fn();
+    renderDrawer(
+      q({ materialUrl: URL }), vi.fn(), vi.fn(), undefined, vi.fn(),
+      { shared: true, onQuestionForked },
+    );
+    const ta = await enterEdit();
+    fireEvent.change(ta, { target: { value: EDITED_MD } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => expect(materialMock).toHaveBeenCalledTimes(1));
+    expect(onQuestionForked).not.toHaveBeenCalled();
+    expect(forkMock).toHaveBeenCalledTimes(1);
+
+    // isShared 已置 false：再次编辑保存共享资料不会再 fork
+    const ta2 = await enterEdit();
+    fireEvent.change(ta2, { target: { value: `${EDITED_MD}\n再改一次` } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await waitFor(() => expect(materialMock).toHaveBeenCalledTimes(2));
+    expect(forkMock).toHaveBeenCalledTimes(1);
   });
 });

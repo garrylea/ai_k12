@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Param, ParseIntPipe, Post, UseGuards,
+  Body, Controller, Delete, Param, ParseIntPipe, Post, Put, UseGuards,
 } from '@nestjs/common';
 import { ResearchPaperQuestionsService } from './research-paper-questions.service.js';
 import { JwtAuthGuard, type JwtUser } from '../../common/guards/jwt-auth.guard.js';
@@ -32,6 +32,27 @@ export class ResearchPaperQuestionsController {
     @CurrentUser() user: JwtUser,
   ) {
     return this.service.reference(paperId, body, user);
+  }
+
+  /** 写时复制编辑本卷题目（共享题保存自动生成副本，独占题原地更新）。 */
+  @Put(':questionId')
+  update(
+    @Param('paperId', ParseIntPipe) paperId: number,
+    @Param('questionId', ParseIntPipe) questionId: number,
+    @Body() body: unknown,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.update(paperId, questionId, body, user);
+  }
+
+  /** 单题、幂等的纯克隆（共享资料保存前置）：共享返回副本，非共享返回原 id/cloned=false。 */
+  @Post(':questionId/fork')
+  fork(
+    @Param('paperId', ParseIntPipe) paperId: number,
+    @Param('questionId', ParseIntPipe) questionId: number,
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.fork(paperId, questionId, user);
   }
 
   /** 从本卷删除一道题（独占且无引用时物理删除题目）。 */

@@ -16,6 +16,8 @@ function makeController() {
     create: vi.fn().mockResolvedValue({ questionId: 1, questionNo: 2 }),
     reference: vi.fn().mockResolvedValue({ added: [], skipped: [] }),
     remove: vi.fn().mockResolvedValue({ paperId: 7, questionId: 1 }),
+    update: vi.fn().mockResolvedValue({ questionId: 1, cloned: true }),
+    fork: vi.fn().mockResolvedValue({ questionId: 1, cloned: true }),
   };
   return {
     controller: new ResearchPaperQuestionsController(service as unknown as ResearchPaperQuestionsService),
@@ -44,6 +46,14 @@ describe('ResearchPaperQuestionsController 路由形状', () => {
       .toBe(':questionId');
     expect(Reflect.getMetadata(METHOD_METADATA, ResearchPaperQuestionsController.prototype.remove))
       .toBe(RequestMethod.DELETE);
+    expect(Reflect.getMetadata(PATH_METADATA, ResearchPaperQuestionsController.prototype.update))
+      .toBe(':questionId');
+    expect(Reflect.getMetadata(METHOD_METADATA, ResearchPaperQuestionsController.prototype.update))
+      .toBe(RequestMethod.PUT);
+    expect(Reflect.getMetadata(PATH_METADATA, ResearchPaperQuestionsController.prototype.fork))
+      .toBe(':questionId/fork');
+    expect(Reflect.getMetadata(METHOD_METADATA, ResearchPaperQuestionsController.prototype.fork))
+      .toBe(RequestMethod.POST);
   });
 
   it('参数与当前用户透传 service', async () => {
@@ -55,5 +65,9 @@ describe('ResearchPaperQuestionsController 路由形状', () => {
     expect(service.reference).toHaveBeenCalledWith(7, { questionIds: [3] }, user);
     await controller.remove(7, 9, user);
     expect(service.remove).toHaveBeenCalledWith(7, 9, user);
+    await controller.update(7, 9, { content: '新题干' }, user);
+    expect(service.update).toHaveBeenCalledWith(7, 9, { content: '新题干' }, user);
+    await controller.fork(7, 9, user);
+    expect(service.fork).toHaveBeenCalledWith(7, 9, user);
   });
 });

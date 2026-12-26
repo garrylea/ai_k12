@@ -36,6 +36,8 @@ import {
   saveParentPointRules,
   setRedemptionStatus,
   startStudySession,
+  forkResearchPaperQuestion,
+  updateResearchPaperQuestion,
   updateResearchQuestion,
   uploadResearchImage,
 } from './api';
@@ -452,6 +454,33 @@ describe('教研 API：路径、方法与请求体', () => {
     expect(f.mock.calls[0][0]).toBe('/api/research/questions/3');
     expect(requestInit(f).method).toBe('PATCH');
     expect(requestBody(f)).toEqual({ answer: '42', confirmedSource: true, note: '已核对' });
+  });
+
+  it('updateResearchPaperQuestion → PUT /research/papers/:paperId/questions/:questionId，body 透传', async () => {
+    const f = stubData({
+      questionId: 34, cloned: true, question: { id: 34, answerVerified: true },
+      changedFields: ['content'], deletedImages: 0,
+    });
+
+    await updateResearchPaperQuestion(12, 34, {
+      content: '新题干', knowledgePointIds: [3], confirmedSource: true, note: '改编',
+    });
+
+    expect(f.mock.calls[0][0]).toBe('/api/research/papers/12/questions/34');
+    expect(requestInit(f).method).toBe('PUT');
+    expect(requestBody(f)).toEqual({
+      content: '新题干', knowledgePointIds: [3], confirmedSource: true, note: '改编',
+    });
+  });
+
+  it('forkResearchPaperQuestion → POST /research/papers/:paperId/questions/:questionId/fork，无 body', async () => {
+    const f = stubData({ questionId: 34, cloned: true });
+
+    await forkResearchPaperQuestion(12, 34);
+
+    expect(f.mock.calls[0][0]).toBe('/api/research/papers/12/questions/34/fork');
+    expect(requestInit(f).method).toBe('POST');
+    expect(requestInit(f).body).toBeUndefined();
   });
 
   it('uploadResearchImage 走裸 fetch：multipart 不带 application/json Content-Type', async () => {

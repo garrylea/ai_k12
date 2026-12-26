@@ -1,8 +1,11 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException, ConflictException, Injectable, Logger, NotFoundException,
+} from '@nestjs/common';
 import { z } from 'zod';
 import {
   ResearchQuestionsRepository,
   type CreateQuestionTxInput,
+  type PaperQuestionTxOutcome,
   type ReferenceQuestionsTxResult,
   type RemoveQuestionTxOutcome,
 } from '../../database/repositories/research-questions.repo.js';
@@ -13,6 +16,7 @@ import { ResearchImagesService } from './research-images.service.js';
 import {
   normalizeManualModelTags,
   parseBody,
+  prepareQuestionUpdate,
 } from './research-questions.service.js';
 
 const OptionsSchema = z.array(
@@ -141,6 +145,109 @@ export class ResearchPaperQuestionsService {
     return res;
   }
 
+  /**
+   * 写时复制编辑：共享题保存自动克隆为本卷副本并应用变更（原题不变），独占题原地更新；
+   * 共享分支受在途会话门禁（409/4202）约束；commit 后清理被移除的 research 图。
+   */
+  async update(
+    paperId: number,
+    questionId: number,
+    raw: unknown,
+    actor: AuditActor,
+  ): Promise<{
+    questionId: number;
+    cloned: boolean;
+    question: { id: number; answerVerified: boolean } & Record<string, unknown>;
+    changedFields: string[];
+    deletedImages: number;
+  }> {
+    this.assertPaperId(paperId);
+    this.assertQuestionId(questionId);
+    const prepared = await prepareQuestionUpdate(this.repo, questionId, raw);
+    const outcome = await this.repo.updateQuestionInPaperWithAudit({
+      paperId,
+      questionId,
+      fields: prepared.changed,
+      markVerified: prepared.markVerified,
+      tagChanges: prepared.tagChanges,
+      audit: {
+        actor,
+        note: prepared.note,
+        beforeJson: prepared.beforeJson,
+        afterJson: prepared.afterJson,
+      },
+    });
+    if (!outcome.ok) {
+      throw this.outcomeError(outcome.reason, paperId);
+    }
+
+    let deletedImages = 0;
+    if (prepared.removedUrls.length > 0) {
+      try {
+        const cleanup = await this.images.cleanupUnreferenced(prepared.removedUrls, actor);
+        deletedImages = cleanup.deleted;
+      } catch (err) {
+        this.logger.warn(`写时复制编辑后图片清理失败：${String(err)}`);
+      }
+    }
+
+    const answerVerified = outcome.cloned
+      ? true
+      : (prepared.markVerified ? true : Number(prepared.old.answer_verified) === 1);
+    const question = { id: outcome.questionId, answerVerified } as {
+      id: number; answerVerified: boolean;
+    } & Record<string, unknown>;
+    for (const k of prepared.changedFields) {
+      question[k] = prepared.afterJson[k];
+    }
+    if (prepared.kpChanged) question.knowledgePointIds = prepared.nextKpIds;
+    if (prepared.modelChanged) question.modelTags = prepared.afterJson.modelTags;
+
+    return {
+      questionId: outcome.questionId,
+      cloned: outcome.cloned,
+      question,
+      changedFields: prepared.changedAll,
+      deletedImages,
+    };
+  }
+
+  /** 单题、幂等的纯克隆（共享资料保存前置）：非共享返回 cloned=false。 */
+  async fork(
+    paperId: number,
+    questionId: number,
+    actor: AuditActor,
+  ): Promise<{ questionId: number; cloned: boolean }> {
+    this.assertPaperId(paperId);
+    this.assertQuestionId(questionId);
+    const outcome: PaperQuestionTxOutcome = await this.repo.forkQuestionInPaper(
+      paperId, questionId, actor,
+    );
+    if (!outcome.ok) {
+      throw this.outcomeError(outcome.reason, paperId);
+    }
+    return { questionId: outcome.questionId, cloned: outcome.cloned };
+  }
+
+  private outcomeError(
+    reason: 'paper_not_found' | 'link_not_found' | 'question_not_found' | 'in_flight_sessions',
+    paperId: number,
+  ): Error {
+    if (reason === 'paper_not_found') return new NotFoundException(`试卷不存在：${paperId}`);
+    if (reason === 'link_not_found') return new NotFoundException('题目不在本卷');
+    if (reason === 'question_not_found') return new NotFoundException('题目不存在');
+    return new ConflictException({
+      code: 4202,
+      message: '本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本；请先交卷或完成练习后再试',
+    });
+  }
+
+  private assertQuestionId(questionId: number): void {
+    if (!Number.isInteger(questionId) || questionId <= 0) {
+      throw new BadRequestException({ code: 1001, message: '题目 id 必须是正整数' });
+    }
+  }
+
   async remove(
     paperId: number,
     questionId: number,
@@ -151,8 +258,7 @@ export class ResearchPaperQuestionsService {
     deletedQuestion: boolean;
     retainedReason: 'shared' | 'referenced' | null;
     deletedImages: number;
-  }> {
-    this.assertPaperId(paperId);
+  }> {    this.assertPaperId(paperId);
     if (!Number.isInteger(questionId) || questionId <= 0) {
       throw new BadRequestException({ code: 1001, message: '题目 id 必须是正整数' });
     }

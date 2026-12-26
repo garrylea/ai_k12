@@ -48,7 +48,7 @@ beforeEach(() => {
 });
 
 describe('ResearchImagesService.cleanupUnreferenced — 清理铁律', () => {
-  it('铁律 2：questions 五列任一引用 → 跳过，不删 DB 行/磁盘', async () => {
+  it('铁律 2：questions 五列 + 私有资料任一引用 → 跳过，不删 DB 行/磁盘', async () => {
     const { service, pool, filesRepo } = setup();
     pool.execute.mockResolvedValueOnce([[{ cnt: 1 }]]); // questions 仍被引用
 
@@ -59,10 +59,29 @@ describe('ResearchImagesService.cleanupUnreferenced — 清理铁律', () => {
     expect(fs.unlink).not.toHaveBeenCalled();
     const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('FROM questions');
-    for (const col of ['content', 'options', 'answer', 'explanation', 'approach']) {
+    for (const col of ['content', 'options', 'answer', 'explanation', 'approach', 'material_text']) {
       expect(sql).toContain(`${col} LIKE ?`);
     }
-    expect(params).toEqual([`%${URL_A}%`, `%${URL_A}%`, `%${URL_A}%`, `%${URL_A}%`, `%${URL_A}%`]);
+    expect(params).toEqual([
+      `%${URL_A}%`, `%${URL_A}%`, `%${URL_A}%`, `%${URL_A}%`, `%${URL_A}%`, `%${URL_A}%`,
+    ]);
+  });
+
+  it('铁律 2：图只出现在 material_text（私有资料）里也必须判引用 → 跳过不删', async () => {
+    const { service, pool, filesRepo } = setup();
+    // 只有查询覆盖 material_text 才会命中引用；缺该列会误删原题私有资料里的图。
+    pool.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM questions')) {
+        return [[{ cnt: sql.includes('material_text LIKE ?') ? 1 : 0 }], []];
+      }
+      return [[{ cnt: 0 }], []];
+    });
+
+    const res = await service.cleanupUnreferenced([URL_A], ACTOR);
+
+    expect(res).toEqual({ deleted: 0, skipped: 1 });
+    expect(filesRepo.deleteOnConnection).not.toHaveBeenCalled();
+    expect(fs.unlink).not.toHaveBeenCalled();
   });
 
   it('铁律 1+4：完全无引用 → 同事务删 DB 行 + 写 image.delete 审计，commit 后删磁盘', async () => {

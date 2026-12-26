@@ -18,11 +18,13 @@ import { DraftWhiteboard } from '@/components/business/DraftWhiteboard';
 import { ensureJpeg } from '@/utils/image-convert';
 import { compressImageFile, MAX_IMAGE_BYTES } from '@/utils/image-compress';
 import {
+  ApiError,
   createResearchQuestion,
   deleteResearchImages,
+  forkResearchPaperQuestion,
   getResearchTagOptions,
   updateResearchMaterial,
-  updateResearchQuestion,
+  updateResearchPaperQuestion,
   uploadResearchImage,
   type ResearchQuestionDetail,
   type ResearchTagOptions,
@@ -54,6 +56,14 @@ export interface ResearchQuestionEditDrawerProps {
   subjectName: string;
   /** 与本题共享同一 materialUrl 的其它题号（详情页算好传入），用于共享材料的影响面提示 */
   sharedWith?: number[];
+  /** 本题被其它试卷引用：保存后将在本卷生成副本（原题不变） */
+  shared?: boolean;
+  /** 本卷共用同一 materialUrl 且自身跨卷共享的其它题 id（不含当前题，由抽屉自己 fork） */
+  materialCohortSharedIds?: number[];
+  /** 当前题 fork 成功后回调（父页据此更新编辑对象 id 与 shared 标记） */
+  onQuestionForked?: (newQuestionId: number) => void;
+  /** 404 等陈旧态：父页关抽屉并重拉列表 */
+  onStale?: () => void;
   /** 共享材料保存成功：详情页据此更新本题 materialUrl 并重拉列表 */
   onMaterialSaved?: (newUrl: string) => void;
 }
@@ -428,11 +438,17 @@ export default function ResearchQuestionEditDrawer({
   subjectId,
   subjectName,
   sharedWith,
+  shared = false,
+  materialCohortSharedIds = [],
+  onQuestionForked,
+  onStale,
   onMaterialSaved,
 }: ResearchQuestionEditDrawerProps) {
   const isCreate = question === null;
   const questionKey = question === null ? 'new' : String(question.id);
   const materialUrl = question?.materialUrl ?? null;
+  const [activeQuestionId, setActiveQuestionId] = useState<number | null>(question?.id ?? null);
+  const [isShared, setIsShared] = useState(shared === true);
   const [questionNoDraft, setQuestionNoDraft] = useState(() => String(createQuestionNo ?? 1));
   const [drafts, setDrafts] = useState<Drafts>(() => initialDrafts(question));
   // 题型单独成 state：可纠正管线误判（如 short_answer 被识别成 true_false）。
@@ -673,6 +689,8 @@ export default function ResearchQuestionEditDrawer({
     const freshTags = (question?.modelTags ?? []).map((t) => ({ category: t.category, model: t.model }));
     initialModelRef.current = modelTagSignature(freshTags);
     setModelDraft(freshTags);
+    setActiveQuestionId(question?.id ?? null);
+    setIsShared(shared === true);
     setMaterialEditing(false);
     setMaterialDraft(null);
     setMaterialConfirm(false);
@@ -682,7 +700,7 @@ export default function ResearchQuestionEditDrawer({
     initialTypeRef.current = nextType;
     pendingCaretsRef.current.clear();
     sessionUrlsRef.current.clear();
-  }, [question, questionKey, createQuestionNo, abortAllUploads]);
+  }, [question, questionKey, createQuestionNo, shared, abortAllUploads]);
 
   const loadTagOptions = useCallback(() => {
     if (!subjectId) return;
@@ -707,7 +725,7 @@ export default function ResearchQuestionEditDrawer({
     setMaterialEditing(true);
   }, [materialDoc.status, materialDoc.text]);
 
-  /** 保存共享材料：走管线 CLI（doc_key 重算 + 同卷共享题同步 + override 防冲掉）。 */
+  /** 保存共享材料：先逐个 fork 本卷跨卷共享的题（含当前题），再走管线 CLI（doc_key 重算 + 同卷共享题同步 + override 防冲掉）。 */
   const saveMaterial = useCallback(async () => {
     const content = materialDraftRef.current;
     if (!materialUrl || content == null || materialSaving) return;
@@ -718,6 +736,23 @@ export default function ResearchQuestionEditDrawer({
     }
     setMaterialSaving(true);
     try {
+      // 当前题排第一；去重。即使当前题不共享也要跑（兄弟题可能有跨卷共享的）。
+      const forkIds = [...new Set([
+        ...(isShared && activeQuestionId != null ? [activeQuestionId] : []),
+        ...materialCohortSharedIds,
+      ])];
+      for (const id of forkIds) {
+        const forked = await forkResearchPaperQuestion(paperId, id);
+        if (id === activeQuestionId) {
+          if (forked.cloned) {
+            // 记住新 id：父页随后的 question.id 变化不应触发「切题重置」
+            questionIdRef.current = String(forked.questionId);
+            setActiveQuestionId(forked.questionId);
+            onQuestionForked?.(forked.questionId);
+          }
+          setIsShared(false);
+        }
+      }
       const res = await updateResearchMaterial({
         url: materialUrl,
         content,
@@ -739,10 +774,14 @@ export default function ResearchQuestionEditDrawer({
       // 保存失败留在编辑态，草稿不丢
       setMaterialConfirm(false);
       toast('error', err instanceof Error ? err.message : '共享资料保存失败');
+      if (err instanceof ApiError && err.status === 404) onStale?.();
     } finally {
       setMaterialSaving(false);
     }
-  }, [materialUrl, paperId, confirmedSource, note, onMaterialSaved, materialSaving, materialDoc]);
+  }, [
+    materialUrl, paperId, confirmedSource, note, onMaterialSaved, materialSaving, materialDoc,
+    isShared, activeQuestionId, materialCohortSharedIds, onQuestionForked, onStale,
+  ]);
 
   /** 点区块外：内容没变静默退出；变了弹「确认修改」。确认弹窗/保存中不重复触发。 */
   const requestMaterialExit = useCallback(() => {
@@ -987,7 +1026,7 @@ export default function ResearchQuestionEditDrawer({
     }
 
     const initial = initialRef.current;
-    const body: Parameters<typeof updateResearchQuestion>[1] = { confirmedSource: true };
+    const body: Parameters<typeof updateResearchPaperQuestion>[2] = { confirmedSource: true };
     if (typeDraft !== initialTypeRef.current) body.type = typeDraft;
     if (kpChanged) body.knowledgePointIds = kpDraft.slice().sort((a, b) => a - b);
     if (modelChanged) {
@@ -1007,12 +1046,18 @@ export default function ResearchQuestionEditDrawer({
 
     setStatus('saving');
     try {
-      await updateResearchQuestion(question!.id, body);
+      await updateResearchPaperQuestion(paperId, activeQuestionId ?? question!.id, body);
       // 已入库的图被服务端引用，取消清理不再负责它们
       sessionUrlsRef.current.clear();
       setStatus('saved');
       onSaved();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        toast('error', err instanceof Error ? err.message : '操作失败');
+        setStatus('editing');
+        onStale?.();
+        return;
+      }
       toast('error', err instanceof Error ? err.message : '操作失败');
       setStatus('error');
     }
@@ -1136,6 +1181,15 @@ export default function ResearchQuestionEditDrawer({
           {!isCreate && (
             <p className="static-notice mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
               {NOTICE}
+            </p>
+          )}
+          {!isCreate && isShared && (
+            <p
+              data-testid="paper-question-clone-notice"
+              className="static-notice mt-2 text-sm"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              本题被其它试卷引用，保存后将在本卷生成副本，原题不变
             </p>
           )}
 

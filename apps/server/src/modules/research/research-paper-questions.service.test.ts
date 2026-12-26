@@ -4,12 +4,30 @@ import { ResearchPaperQuestionsService } from './research-paper-questions.servic
 
 const USER = { sub: 7, role: 'researcher', name: '教研员' } as any;
 
+const OLD_QUESTION = {
+  id: 9,
+  subject_id: 1,
+  type: 'choice',
+  answer: 'D',
+  answer_verified: 0,
+  content_hash: 'abc',
+  content: '旧题干',
+  options: '[{"label":"A","text":"甲"}]',
+  explanation: '旧解析',
+  approach: '旧思路',
+  material_text: null,
+  material_url: null,
+};
+
 function mkRepo(over: Record<string, any> = {}) {
   return {
     findPaperContext: vi.fn().mockResolvedValue({
       id: 42, subjectId: 1, title: '卷 A', year: 2026, gradeBand: 'junior',
     }),
+    findById: vi.fn().mockResolvedValue(OLD_QUESTION),
+    findKnowledgePointIds: vi.fn().mockResolvedValue([3]),
     findValidKnowledgePointIds: vi.fn().mockImplementation((_sid: number, ids: number[]) => Promise.resolve(ids)),
+    findModelTags: vi.fn().mockResolvedValue([]),
     createQuestionWithPaper: vi.fn().mockResolvedValue({ questionId: 101 }),
     referenceQuestionsWithPaper: vi.fn().mockResolvedValue({
       added: [{ questionId: 11, questionNo: 4 }],
@@ -17,6 +35,12 @@ function mkRepo(over: Record<string, any> = {}) {
     }),
     removeQuestionFromPaper: vi.fn().mockResolvedValue({
       ok: true, deletedQuestion: false, retainedReason: 'shared', deletedImageUrls: [],
+    }),
+    updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({
+      ok: true, questionId: 201, cloned: true,
+    }),
+    forkQuestionInPaper: vi.fn().mockResolvedValue({
+      ok: true, questionId: 201, cloned: true,
     }),
     ...over,
   };
@@ -215,5 +239,190 @@ describe('ResearchPaperQuestionsService.remove', () => {
     await expect(svc2.remove(42, 9, USER)).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc2.remove(0, 9, USER)).rejects.toBeInstanceOf(BadRequestException);
     await expect(svc2.remove(42, 0, USER)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('ResearchPaperQuestionsService.update（写时复制编辑）', () => {
+  it('共享保存：透传变更/审计并返回副本 id、cloned=true、answerVerified=true', async () => {
+    const { svc, repo } = mkSvc();
+    const res = await svc.update(42, 9, {
+      content: '新题干', confirmedSource: true, note: '改编',
+    }, USER);
+
+    expect(repo.updateQuestionInPaperWithAudit).toHaveBeenCalledWith({
+      paperId: 42,
+      questionId: 9,
+      fields: { content: '新题干' },
+      markVerified: false,
+      tagChanges: undefined,
+      audit: {
+        actor: USER,
+        note: '改编',
+        beforeJson: { content: '旧题干' },
+        afterJson: { content: '新题干' },
+      },
+    });
+    expect(res).toEqual({
+      questionId: 201,
+      cloned: true,
+      question: { id: 201, answerVerified: true, content: '新题干' },
+      changedFields: ['content'],
+      deletedImages: 0,
+    });
+  });
+
+  it('独占保存：cloned=false、id 不变，answerVerified 按旧值/是否改 answer', async () => {
+    const { svc, repo } = mkSvc(mkRepo({
+      updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({
+        ok: true, questionId: 9, cloned: false,
+      }),
+    }));
+    const res = await svc.update(42, 9, { explanation: '新解析', confirmedSource: true }, USER);
+    expect(res).toEqual({
+      questionId: 9,
+      cloned: false,
+      question: { id: 9, answerVerified: false, explanation: '新解析' },
+      changedFields: ['explanation'],
+      deletedImages: 0,
+    });
+
+    const { svc: svc2 } = mkSvc(mkRepo({
+      updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({
+        ok: true, questionId: 9, cloned: false,
+      }),
+    }));
+    const res2 = await svc2.update(42, 9, { answer: 'A', confirmedSource: true }, USER);
+    expect(res2.question.answerVerified).toBe(true);
+  });
+
+  it('知识点/模型标签变更进 tagChanges 与返回体', async () => {
+    const { svc, repo } = mkSvc();
+    const res = await svc.update(42, 9, {
+      knowledgePointIds: [5, 3], confirmedSource: true,
+    }, USER);
+    expect(repo.updateQuestionInPaperWithAudit).toHaveBeenCalledWith(expect.objectContaining({
+      fields: {},
+      tagChanges: { knowledgePointIds: [3, 5] },
+    }));
+    expect(res.changedFields).toEqual(['knowledgePointIds']);
+    expect(res.question.knowledgePointIds).toEqual([3, 5]);
+  });
+
+  it('无变更字段 / 知识点重复 / confirmedSource 非 true → 400，且不进仓储事务', async () => {
+    const { svc, repo } = mkSvc();
+    await expect(svc.update(42, 9, { confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(svc.update(42, 9, { knowledgePointIds: [3, 3], confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(svc.update(42, 9, { answer: 'A', confirmedSource: false }, USER))
+      .rejects.toMatchObject({ status: 400 });
+    expect(repo.updateQuestionInPaperWithAudit).not.toHaveBeenCalled();
+  });
+
+  it('题目不存在 → 404，不进仓储事务', async () => {
+    const { svc, repo } = mkSvc(mkRepo({ findById: vi.fn().mockResolvedValue(null) }));
+    await expect(svc.update(42, 9, { answer: 'A', confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status: 404 });
+    expect(repo.updateQuestionInPaperWithAudit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['paper_not_found', 404, '试卷不存在：42'],
+    ['link_not_found', 404, '题目不在本卷'],
+    ['question_not_found', 404, '题目不存在'],
+  ] as const)('仓储 %s → %i「%s」', async (reason, status, message) => {
+    const { svc } = mkSvc(mkRepo({
+      updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({ ok: false, reason }),
+    }));
+    await expect(svc.update(42, 9, { answer: 'A', confirmedSource: true }, USER))
+      .rejects.toMatchObject({ status, message });
+  });
+
+  it('在途会话门禁 → 409 / code 4202 + 明确文案', async () => {
+    const { svc } = mkSvc(mkRepo({
+      updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({
+        ok: false, reason: 'in_flight_sessions',
+      }),
+    }));
+    await expect(svc.update(42, 9, { answer: 'A', confirmedSource: true }, USER))
+      .rejects.toMatchObject({
+        status: 409,
+        response: {
+          code: 4202,
+          message: '本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本；请先交卷或完成练习后再试',
+        },
+      });
+  });
+
+  it('commit 后清理图片差集；清理失败只吞掉 deletedImages=0', async () => {
+    const oldWithImg = { ...OLD_QUESTION, content: '旧 ![图](/uploads/research/removed.png)' };
+    const { svc, images } = mkSvc(
+      mkRepo({
+        findById: vi.fn().mockResolvedValue(oldWithImg),
+        updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({
+          ok: true, questionId: 9, cloned: false,
+        }),
+      }),
+      mkImages({ cleanupUnreferenced: vi.fn().mockResolvedValue({ deleted: 1, skipped: 0 }) }),
+    );
+    const res = await svc.update(42, 9, { content: '新题', confirmedSource: true }, USER);
+    expect(images.cleanupUnreferenced).toHaveBeenCalledWith(['/uploads/research/removed.png'], USER);
+    expect(res.deletedImages).toBe(1);
+
+    const { svc: svc2 } = mkSvc(
+      mkRepo({
+        findById: vi.fn().mockResolvedValue(oldWithImg),
+        updateQuestionInPaperWithAudit: vi.fn().mockResolvedValue({
+          ok: true, questionId: 9, cloned: false,
+        }),
+      }),
+      mkImages({ cleanupUnreferenced: vi.fn().mockRejectedValue(new Error('disk')) }),
+    );
+    const res2 = await svc2.update(42, 9, { content: '新题', confirmedSource: true }, USER);
+    expect(res2.deletedImages).toBe(0);
+    expect(res2.changedFields).toEqual(['content']);
+  });
+
+  it('非法 id → 400', async () => {
+    const { svc } = mkSvc();
+    await expect(svc.update(0, 9, { answer: 'A', confirmedSource: true }, USER))
+      .rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.update(42, 0, { answer: 'A', confirmedSource: true }, USER))
+      .rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('ResearchPaperQuestionsService.fork', () => {
+  it('共享题 → 返回副本 id 与 cloned=true', async () => {
+    const { svc, repo } = mkSvc();
+    const res = await svc.fork(42, 9, USER);
+    expect(repo.forkQuestionInPaper).toHaveBeenCalledWith(42, 9, USER);
+    expect(res).toEqual({ questionId: 201, cloned: true });
+  });
+
+  it('非共享幂等返回 cloned=false；404/409 映射；非法 id 400', async () => {
+    const { svc } = mkSvc(mkRepo({
+      forkQuestionInPaper: vi.fn().mockResolvedValue({ ok: true, questionId: 9, cloned: false }),
+    }));
+    expect(await svc.fork(42, 9, USER)).toEqual({ questionId: 9, cloned: false });
+
+    for (const [reason, message] of [
+      ['paper_not_found', '试卷不存在：42'],
+      ['link_not_found', '题目不在本卷'],
+      ['question_not_found', '题目不存在'],
+    ] as const) {
+      const { svc: s } = mkSvc(mkRepo({
+        forkQuestionInPaper: vi.fn().mockResolvedValue({ ok: false, reason }),
+      }));
+      await expect(s.fork(42, 9, USER)).rejects.toMatchObject({ status: 404, message });
+    }
+    const { svc: s409 } = mkSvc(mkRepo({
+      forkQuestionInPaper: vi.fn().mockResolvedValue({ ok: false, reason: 'in_flight_sessions' }),
+    }));
+    await expect(s409.fork(42, 9, USER)).rejects.toMatchObject({
+      status: 409, response: { code: 4202 },
+    });
+    await expect(svc.fork(0, 9, USER)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.fork(42, 0, USER)).rejects.toBeInstanceOf(BadRequestException);
   });
 });
