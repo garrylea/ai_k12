@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import ResearchPapersPage from '../ResearchPapersPage';
 import {
   ApiError,
+  createResearchPaper,
   deleteResearchPaper,
   getResearchPaperDeletePreview,
   listResearchPapers,
@@ -16,6 +17,7 @@ vi.mock('@/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api')>();
   return {
     ...actual,
+    createResearchPaper: vi.fn(),
     listResearchPapers: vi.fn(),
     getResearchPaperDeletePreview: vi.fn(),
     deleteResearchPaper: vi.fn(),
@@ -27,6 +29,7 @@ vi.mock('@/components/base', async (importOriginal) => {
   return { ...actual, toast: vi.fn() };
 });
 
+const createMock = vi.mocked(createResearchPaper);
 const listMock = vi.mocked(listResearchPapers);
 const previewMock = vi.mocked(getResearchPaperDeletePreview);
 const deleteMock = vi.mocked(deleteResearchPaper);
@@ -52,11 +55,17 @@ function paper(over: Partial<ResearchPaperItem> = {}): ResearchPaperItem {
   };
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location-probe">{location.pathname}</div>;
+}
+
 /** 标题列用 <Link>，需要 Router 上下文；用 MemoryRouter 包住避免整页跳转。 */
 function renderPage() {
   return render(
     <MemoryRouter>
       <ResearchPapersPage />
+      <LocationProbe />
     </MemoryRouter>,
   );
 }
@@ -78,6 +87,7 @@ function preview(over: Partial<ResearchPaperDeletePreview> = {}): ResearchPaperD
 }
 
 beforeEach(() => {
+  createMock.mockReset().mockResolvedValue({ id: 99, title: '孩子数学专项卷' });
   listMock.mockReset().mockResolvedValue({ items: [paper()], total: 1, page: 1, pageSize: 20 });
   previewMock.mockReset().mockResolvedValue(preview());
   deleteMock.mockReset().mockResolvedValue({
@@ -182,6 +192,96 @@ describe('ResearchPapersPage 筛选与四态', () => {
     await waitFor(() => {
       expect(listMock).toHaveBeenLastCalledWith({ subjectId: 2, year: 2025, keyword: '汇文', page: 1, pageSize: 20 });
     });
+  });
+});
+
+describe('ResearchPapersPage 创建试卷', () => {
+  it('点「创建试卷」打开弹窗；缺必填字段提示错误且不发请求', async () => {
+    renderPage();
+    await screen.findByTestId('papers-table');
+
+    fireEvent.click(screen.getByTestId('papers-create'));
+    const dialog = await screen.findByRole('dialog', { name: '创建试卷' });
+    fireEvent.click(within(dialog).getByTestId('paper-create-submit'));
+    expect(within(dialog).getByTestId('paper-create-error')).toHaveTextContent('请输入试卷名称');
+    expect(createMock).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByTestId('paper-create-title'), {
+      target: { value: '孩子数学专项卷' },
+    });
+    fireEvent.click(within(dialog).getByTestId('paper-create-submit'));
+    expect(within(dialog).getByTestId('paper-create-error')).toHaveTextContent('请选择学科');
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('填表提交 → 调 createResearchPaper（省略空可选字段），成功后跳转试卷详情页', async () => {
+    renderPage();
+    await screen.findByTestId('papers-table');
+
+    fireEvent.click(screen.getByTestId('papers-create'));
+    const dialog = await screen.findByRole('dialog', { name: '创建试卷' });
+    fireEvent.change(within(dialog).getByTestId('paper-create-title'), {
+      target: { value: '  孩子数学专项卷  ' },
+    });
+    fireEvent.change(within(dialog).getByTestId('paper-create-subject'), { target: { value: '1' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-grade-band'), { target: { value: 'junior' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-grade'), { target: { value: '初三' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-year'), { target: { value: '2026' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-semester'), { target: { value: 'first' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-exam-type'), { target: { value: '期末' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-district'), { target: { value: '海淀' } });
+    fireEvent.click(within(dialog).getByTestId('paper-create-submit'));
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledWith({
+      title: '孩子数学专项卷',
+      subjectId: 1,
+      gradeBand: 'junior',
+      grade: '初三',
+      semester: 'first',
+      year: 2026,
+      district: '海淀',
+      examType: '期末',
+    }));
+    expect(toastMock).toHaveBeenCalledWith('success', expect.stringContaining('已创建'));
+    await waitFor(() =>
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/research/papers/99'));
+  });
+
+  it('只填必填字段 → 可选字段不下发；年份非法时拦截', async () => {
+    renderPage();
+    await screen.findByTestId('papers-table');
+
+    fireEvent.click(screen.getByTestId('papers-create'));
+    const dialog = await screen.findByRole('dialog', { name: '创建试卷' });
+    fireEvent.change(within(dialog).getByTestId('paper-create-title'), { target: { value: '卷' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-subject'), { target: { value: '2' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-grade-band'), { target: { value: 'senior' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-year'), { target: { value: '1999' } });
+    fireEvent.click(within(dialog).getByTestId('paper-create-submit'));
+    expect(within(dialog).getByTestId('paper-create-error')).toHaveTextContent('2000–2100');
+    expect(createMock).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByTestId('paper-create-year'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByTestId('paper-create-submit'));
+    await waitFor(() => expect(createMock).toHaveBeenCalledWith({
+      title: '卷', subjectId: 2, gradeBand: 'senior',
+    }));
+  });
+
+  it('创建失败 → toast(error) 且弹窗保留', async () => {
+    createMock.mockRejectedValueOnce(new ApiError(1001, '学科不存在'));
+    renderPage();
+    await screen.findByTestId('papers-table');
+
+    fireEvent.click(screen.getByTestId('papers-create'));
+    const dialog = await screen.findByRole('dialog', { name: '创建试卷' });
+    fireEvent.change(within(dialog).getByTestId('paper-create-title'), { target: { value: '卷' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-subject'), { target: { value: '1' } });
+    fireEvent.change(within(dialog).getByTestId('paper-create-grade-band'), { target: { value: 'junior' } });
+    fireEvent.click(within(dialog).getByTestId('paper-create-submit'));
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith('error', '学科不存在'));
+    expect(screen.getByRole('dialog', { name: '创建试卷' })).toBeInTheDocument();
   });
 });
 

@@ -14,6 +14,7 @@ const GUARDS_METADATA = '__guards__';
 function makeController() {
   const service = {
     list: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+    create: vi.fn().mockResolvedValue({ id: 9, title: '孩子专项卷' }),
     detail: vi.fn().mockResolvedValue({ paper: { id: 1 }, questions: [] }),
     preview: vi.fn().mockResolvedValue({ paperId: 1 }),
     remove: vi.fn().mockResolvedValue({ paperId: 1 }),
@@ -51,6 +52,18 @@ describe('ResearchPapersController 路由形状', () => {
     const { controller, service } = makeController();
     await controller.detail(42);
     expect(service.detail).toHaveBeenCalledWith(42);
+  });
+
+  it('创建试卷是 POST /，原始 body 与当前用户透传给 service', async () => {
+    expect(Reflect.getMetadata(PATH_METADATA, ResearchPapersController.prototype.create)).toBe('/');
+    expect(Reflect.getMetadata(METHOD_METADATA, ResearchPapersController.prototype.create)).toBe(RequestMethod.POST);
+    const { controller, service } = makeController();
+    const user = { sub: 7, role: 'researcher' } as any;
+    await controller.create({ title: '孩子专项卷', subjectId: 1, gradeBand: 'junior' }, user);
+    expect(service.create).toHaveBeenCalledWith(
+      { title: '孩子专项卷', subjectId: 1, gradeBand: 'junior' },
+      user,
+    );
   });
 
   it('改名是 PATCH :id，原始 body 与当前用户透传给 service', async () => {

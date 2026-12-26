@@ -38,6 +38,7 @@ function mkRepo(over: Record<string, any> = {}) {
       paperTitle: '汇文卷', deletedQuestions: 14, retainedQuestions: 0,
       deletedSessions: 1, deletedAnswers: 5,
     }),
+    createPaperWithAudit: vi.fn().mockResolvedValue({ id: 88 }),
     findResearchImageUrlsByPaper: vi.fn().mockResolvedValue([]),
     updateTitleWithAudit: vi.fn().mockResolvedValue(undefined),
     ...over,
@@ -349,6 +350,59 @@ describe('ResearchPapersService.detail', () => {
   it('id 非正数 → 400', async () => {
     const { svc } = mkSvc();
     await expect(svc.detail(0)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('ResearchPapersService.create', () => {
+  it('去首尾空格写库，默认空元数据落 null，sourceKey 用 manual/<uuid>，返回 id/title', async () => {
+    const { svc, repo } = mkSvc();
+    const res = await svc.create({
+      title: '  孩子专项卷  ',
+      subjectId: 1,
+      gradeBand: 'junior',
+      grade: '  初三 ',
+      semester: '',
+      year: '',
+      district: ' ',
+      examType: '期末',
+    }, ACTOR);
+
+    expect(res).toEqual({ id: 88, title: '孩子专项卷' });
+    expect(repo.createPaperWithAudit).toHaveBeenCalledWith(
+      {
+        subjectId: 1,
+        title: '孩子专项卷',
+        grade: '初三',
+        gradeBand: 'junior',
+        semester: null,
+        year: null,
+        district: null,
+        examType: '期末',
+        sourceKey: expect.stringMatching(/^manual\/[0-9a-f-]{36}$/),
+      },
+      ACTOR,
+    );
+  });
+
+  it('学科不存在 → 400/1001', async () => {
+    const { svc } = mkSvc(mkRepo({ createPaperWithAudit: vi.fn().mockResolvedValue(null) }));
+    await expect(svc.create({ title: '卷', subjectId: 999, gradeBand: 'junior' }, ACTOR))
+      .rejects.toMatchObject({ status: 400, response: { code: 1001, message: '学科不存在' } });
+  });
+
+  it('标题为空 / 超长、学科非法、学段非法、年份非法 → 400/1001 且不写库', async () => {
+    const { svc, repo } = mkSvc();
+    const badBodies = [
+      { title: '   ', subjectId: 1, gradeBand: 'junior' },
+      { title: 'x'.repeat(201), subjectId: 1, gradeBand: 'junior' },
+      { title: '卷', subjectId: 0, gradeBand: 'junior' },
+      { title: '卷', subjectId: 1, gradeBand: 'college' },
+      { title: '卷', subjectId: 1, gradeBand: 'junior', year: 1999 },
+    ];
+    for (const body of badBodies) {
+      await expect(svc.create(body, ACTOR)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(repo.createPaperWithAudit).not.toHaveBeenCalled();
   });
 });
 

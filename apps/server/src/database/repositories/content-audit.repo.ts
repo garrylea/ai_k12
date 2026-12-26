@@ -4,6 +4,7 @@ import type { Pool, RowDataPacket } from 'mysql2/promise';
 export interface AuditEntry {
   actorId: number; actorRole: string; actorName: string | null;
   action:
+    | 'paper.create'
     | 'paper.delete'
     | 'paper.update'
     | 'paper.question_add'

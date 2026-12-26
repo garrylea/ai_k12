@@ -3,6 +3,17 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-26 · 教研试卷管理支持手动创建空白试卷
+
+**用户要求**：教研要给孩子组一套完全从其它试卷引用题目的卷子，之前必须先用自建题导入建出卷才能进入详情页引用，不合理。在 `/research/papers` 增加「创建试卷」。
+
+**改动**：
+- 后端 `POST /api/research/papers`（201）：`title`/`subjectId`/`gradeBand` 必填，`grade`/`semester`/`year`/`district`/`examType` 可选；事务内校验学科存在 → INSERT `exam_papers`（`question_count=0`、`source_key='manual/<uuid>'`）→ 写 `paper.create` 审计；返回 `{id, title}`。审计查询 `action` 枚举同步加 `paper.create`（controller / api.ts / ResearchAuditPage）。
+- 前端 `ResearchPapersPage` 标题行新增「创建试卷」按钮 + `ResearchPaperCreateDialog`；创建成功后 toast 并跳转 `/research/papers/{id}`，可直接「引用其它试卷题目」或「新增题目」。
+- 文档：API 设计文档 §4.31 增补端点与 v4.69 变更行，openapi.yaml 增 `post /research/papers` 与 `CreatePaperBody`/`CreatePaperResult`。
+- 测试：后端 controller/service/repo/audit controller，前端页面创建流程（必填校验、payload、跳转、失败保留弹窗）与 api 请求形状。
+
+
 ## 2026-12-26 · 语文无标题答案区识别 + 重导残留清理 + 扫描件画线标点容错
 
 **现象**：燕山 2026 期末语文卷（有答案版 PDF，答案区无「参考答案」字样，直接以「一、基础与运用15分」开头）被 `looks_like_compilation` 误判为汇编，整卷 28 题+答案 27 段被重编号成 54 题，阅读材料丢失、原 Q21 被重复题号跳过；重抽 54→28 题后库里仍残留 24 道同 source 孤儿题，旧 issue 记录也一直挂 pending。

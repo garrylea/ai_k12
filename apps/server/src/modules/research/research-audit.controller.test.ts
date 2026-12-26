@@ -46,9 +46,9 @@ describe('ResearchAuditController', () => {
     });
   });
 
-  it('接受新增题目/引用题目/删除题目动作筛选', async () => {
+  it('接受新增题目/引用题目/删除题目/创建试卷动作筛选', async () => {
     const { controller, service } = makeController();
-    for (const action of ['question.create', 'paper.question_add', 'question.delete']) {
+    for (const action of ['question.create', 'paper.question_add', 'question.delete', 'paper.create']) {
       await controller.list({ action, page: '1', pageSize: '20' });
       expect(service.list).toHaveBeenLastCalledWith(expect.objectContaining({ action }));
     }

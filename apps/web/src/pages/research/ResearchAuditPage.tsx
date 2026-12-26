@@ -9,6 +9,7 @@ import { Pagination, Skeleton } from '@/components/base';
 const PAGE_SIZE = 20;
 
 type ActionValue =
+  | 'paper.create'
   | 'paper.delete'
   | 'paper.update'
   | 'paper.question_add'
@@ -21,6 +22,7 @@ type TargetTypeValue = 'paper' | 'question' | 'image' | 'material';
 
 const ACTION_OPTIONS: Array<{ value: ActionValue | ''; label: string }> = [
   { value: '', label: '全部动作' },
+  { value: 'paper.create', label: '创建试卷' },
   { value: 'paper.delete', label: '删除试卷' },
   { value: 'paper.update', label: '修改试卷名' },
   { value: 'paper.question_add', label: '引用题目' },

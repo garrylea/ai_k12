@@ -966,6 +966,7 @@ SSE 事件（HTTP 恒为 **200**；`data: {json}\n\n`）：
 | 方法 | 路径 | 说明 | 阶段 |
 |---|---|---|---|
 | GET | `/api/research/papers` | 试卷列表（迁移） | MVP |
+| POST | `/api/research/papers` | 手动创建空白试卷（新增，201） | MVP |
 | GET | `/api/research/papers/{id}` | 试卷详情 + 题目五字段当前值 + 材料字段 + 知识点/模型标签（新增） | MVP |
 | PATCH | `/api/research/papers/{id}` | 修改试卷名称（新增） | MVP |
 | POST | `/api/research/papers/{id}/questions` | 在试卷中新建题目并挂入本卷（新增，201） | MVP |
@@ -986,6 +987,10 @@ SSE 事件（HTTP 恒为 **200**；`data: {json}\n\n`）：
 **1. `GET /api/research/papers`（迁移）**
 
 Query（zod 校验，空串视为未填）：`subjectId?`（正整数）/ `year?` / `gradeBand?`（`primary|junior|senior`）/ `keyword?`（≤50，按标题或来源 `p.source_key` LIKE，`%`/`_`/`\` 已转义）/ `page=1` / `pageSize=20`（1–100）。`subjectId` 传了才加 `WHERE p.subject_id = ?`；计数用 `pool.execute`、分页用 `pool.query`（`LIMIT ?` 预编译坑）；按 `p.id DESC` 排序。返回 `{items: [{id,subjectId,subjectName,title,grade,gradeBand,semester,year,district,examType,sourceKey,questionCount,sessionCount,createdAt}], total, page, pageSize}`；`questionCount` 为 `paper_questions` 真实关联数。错误：1001（入参）、1003、1005。
+
+**1.1 `POST /api/research/papers`（新增，创建空白试卷，201）**
+
+Body（zod）：`title`（去首尾空格后 1–200 字）/ `subjectId`（正整数，须存在于 subjects）/ `gradeBand`（必填，`primary|junior|senior`）/ `grade?`（≤20）/ `semester?`（`first|second`）/ `year?`（2000–2100 整数）/ `district?`（≤50）/ `examType?`（≤30）；可选文本空串/null 视为未填。逐步逻辑：① 校验 body（失败 400/1001）；② 事务内 `SELECT id FROM subjects WHERE id=?`，不存在 → 回滚并 400/1001「学科不存在」；③ `INSERT INTO exam_papers (subject_id, title, grade, grade_band, semester, year, district, exam_type, source_key, question_count)`，`question_count=0`，`source_key='manual/<uuid>'`（唯一，不覆盖管线来源）；④ 同连接写 `content_audit_logs`（`action='paper.create'`, `target_type='paper'`, `target_id=新 id`, `paper_id=新 id`, `after_json={title,subjectId,grade,gradeBand,semester,year,district,examType}`）→ commit，任一步失败整笔回滚。返回 `{id, title}`。错误：1001、1003、1005。创建后教研可直接在详情页引用其它试卷题目或新增题目。
 
 **2. `GET /api/research/papers/{id}`（新增）**
 
@@ -1031,7 +1036,7 @@ Body（zod）：`url`（必须匹配 `^materials/{subject}/{12位hex}/content\.m
 
 **6. `GET /api/research/audit`（新增）**
 
-Query：`actorId? / action? / targetType? / targetId? / from?(ISO) / to?(ISO) / page=1 / pageSize=20(1-100)`。按 `created_at DESC` 分页；时间区间用 `BETWEEN`，非法时间 → 1001。返回 `{items: [{id, actorId, actorRole, actorName, action, targetType, targetId, paperId, beforeJson, afterJson, note, createdAt}], total, page, pageSize}`。`action` 枚举 `paper.delete / paper.update / paper.question_add / question.create / question.delete / question.update / image.delete / material.update`（`targetType` 相应含 `material`）。错误：1001、1003、1005。
+Query：`actorId? / action? / targetType? / targetId? / from?(ISO) / to?(ISO) / page=1 / pageSize=20(1-100)`。按 `created_at DESC` 分页；时间区间用 `BETWEEN`，非法时间 → 1001。返回 `{items: [{id, actorId, actorRole, actorName, action, targetType, targetId, paperId, beforeJson, afterJson, note, createdAt}], total, page, pageSize}`。`action` 枚举 `paper.create / paper.delete / paper.update / paper.question_add / question.create / question.delete / question.update / image.delete / material.update`（`targetType` 相应含 `material`）。错误：1001、1003、1005。
 
 **7. `POST /api/research/images`（新增，上传）**
 
@@ -2961,6 +2966,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.69 | 2026-12-26 | **教研手动创建空白试卷**：新增 `POST /api/research/papers`（201；`title`/`subjectId`/`gradeBand` 必填，`grade`/`semester`/`year`/`district`/`examType` 可选；事务内校验学科存在 → INSERT `exam_papers`（`question_count=0`、`source_key='manual/<uuid>'`）→ 写 `paper.create` 审计；返回 `{id, title}`）。审计查询 `action` 枚举同步加 `paper.create`；教研试卷管理页新增「创建试卷」弹窗，创建后跳转详情页引用其它试卷题目；openapi.yaml 同步 POST /research/papers 与 `CreatePaperBody`/`CreatePaperResult`。无表结构变更。 |
 | v4.68 | 2026-12-24 | **道法真题开放分段练习**：`GET /api/training/paper-practice/status`、`POST /api/training/paper-practice/start` 与判题/自评的 `paper_practice` 上下文放开 `subjectId=9`（与 1/2 同口径，module 新增 `politics_paper_practice`）；试卷准备页道法仅展示全卷模拟 + 分段练习（`supportsSelectedExam` 仍仅数学/物理）；成绩发放走 `politics_paper`（幂等键不变）；练习记录/家长端/错题来源沿用既有 `paper_practice` 口径。openapi.yaml 同步 subjectId 枚举与说明。 |
 | v4.67 | 2026-12-24 | **道法简答题按采分点逐点核对（仅 politics + short_answer）**：新增道法专用 judgment 提示词 `judgment/politics.md`（按标准答案采分点判定答对/缺少/错误）；`JudgmentResult`/`JudgmentResultSchema`/`JudgeOutput` 新增可选 `hitPoints`/`missingPoints`/`wrongPoints`（仅道法简答题且 method='ai' 判错时有值，其它学科/题型/判对无这些字段）；结果页优先按「答对/缺少/错误」三组展示采分点核对。新提示词仍由 `judgment/politics` 现有模型路由（local→qwen3.8-max）判定，模型未切换；端点路径不变，响应新增可选字段（openapi 同步）。 |
 | v4.66 | 2026-12-21 | **判题 analysis 接通（简答/证明出错原因）**：模型判定的非客观题答错时 `JudgmentCapability` 解析 `analysis`（errorType 之外），`JudgeOutput.analysis` 经 `/api/training/judge` 等响应下发并落 `special_answer_records.analysis`/`exam_answers.analysis`/`practice_results.analysis`，学生结果页与练习记录详情直接显示「出错原因」；客观题 exact 不产出 analysis，判对时 analysis=null；`ExamResultPage` 不再把 analysis 当解析兜底，历史详情解析只取 `questionAnalysis`。五个 judgment 提示词同步（判错必须写具体出错位置/要点，判对 analysis=null）。端点路径不变，响应新增可选 `analysis` 字段（openapi 同步）。 |

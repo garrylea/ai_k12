@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import {
@@ -13,6 +14,39 @@ import { parseBody } from './research-questions.service.js';
 /** 试卷改名入参：只改 name，长度对齐 exam_papers.title VARCHAR(200)。 */
 export const RenamePaperSchema = z.object({
   title: z.string().trim().min(1, '试卷名称不能为空').max(200, '试卷名称最多 200 字'),
+});
+
+/** 可选文本：空串/null 视为未填，否则去首尾空格。 */
+function optionalTrimmedText(max: number) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined || v === null) return undefined;
+      if (typeof v === 'string') {
+        const trimmed = v.trim();
+        return trimmed === '' ? undefined : trimmed;
+      }
+      return v;
+    },
+    z.string().max(max).optional(),
+  );
+}
+
+/** 创建空白试卷入参：title/subjectId/gradeBand 必填，其余元数据可选（空串视为未填）。 */
+export const CreatePaperSchema = z.object({
+  title: z.string().trim().min(1, '试卷名称不能为空').max(200, '试卷名称最多 200 字'),
+  subjectId: z.number().int().positive(),
+  gradeBand: z.enum(['primary', 'junior', 'senior']),
+  grade: optionalTrimmedText(20),
+  semester: z.preprocess(
+    (v) => (v === '' || v === undefined || v === null ? undefined : v),
+    z.enum(['first', 'second']).optional(),
+  ),
+  year: z.preprocess(
+    (v) => (v === '' || v === undefined || v === null ? undefined : v),
+    z.coerce.number().int().min(2000).max(2100).optional(),
+  ),
+  district: optionalTrimmedText(50),
+  examType: optionalTrimmedText(30),
 });
 
 export interface AdminPaperQuery {
@@ -198,6 +232,26 @@ export class ResearchPapersService {
   async list(query: AdminPaperQuery): Promise<AdminPaperListResult> {
     const { items, total } = await this.repo.findPapers(query);
     return { items: items.map(toItem), total, page: query.page, pageSize: query.pageSize };
+  }
+
+  /** 手动创建空白试卷：无题目，source_key 用 manual/<uuid> 保证唯一；同事务写 paper.create 审计。 */
+  async create(raw: unknown, actor: AuditActor): Promise<{ id: number; title: string }> {
+    const dto = parseBody(CreatePaperSchema, raw);
+    const outcome = await this.repo.createPaperWithAudit({
+      subjectId: dto.subjectId,
+      title: dto.title,
+      grade: dto.grade ?? null,
+      gradeBand: dto.gradeBand,
+      semester: dto.semester ?? null,
+      year: dto.year ?? null,
+      district: dto.district ?? null,
+      examType: dto.examType ?? null,
+      sourceKey: `manual/${randomUUID()}`,
+    }, actor);
+    if (!outcome) {
+      throw new BadRequestException({ code: 1001, message: '学科不存在' });
+    }
+    return { id: outcome.id, title: dto.title };
   }
 
   /** 试卷详情：元信息 + 题目列表，题目五字段给教研可见的当前原值。 */

@@ -1366,6 +1366,20 @@ export function getResearchTagOptions(subjectId: number): Promise<ResearchTagOpt
   return fetchApi(`/research/questions/tag-options?${qs.toString()}`);
 }
 
+/** 手动创建空白试卷（教研）：标题/学科/学段必填，其余元数据可选。 */
+export function createResearchPaper(body: {
+  title: string;
+  subjectId: number;
+  gradeBand: 'primary' | 'junior' | 'senior';
+  grade?: string;
+  semester?: 'first' | 'second';
+  year?: number;
+  district?: string;
+  examType?: string;
+}): Promise<{ id: number; title: string }> {
+  return fetchApi('/research/papers', { method: 'POST', body: JSON.stringify(body) });
+}
+
 /** 改试卷名称：只改 title；无实际变更时后端返回 1001。 */
 export function renameResearchPaper(id: number, title: string): Promise<{ id: number; title: string }> {
   return fetchApi(`/research/papers/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) });
@@ -1506,6 +1520,7 @@ export function gcResearchImages(olderThanHours = 24): Promise<ResearchImageGcRe
 export function listResearchAudit(params: {
   actorId?: number;
   action?:
+    | 'paper.create'
     | 'paper.delete'
     | 'paper.update'
     | 'paper.question_add'

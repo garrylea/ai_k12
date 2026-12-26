@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { Pool, RowDataPacket } from 'mysql2/promise';
+import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { ContentAuditRepository, type AuditActor, type AuditEntry } from './content-audit.repo.js';
 
 export interface AdminPaperFilters {
@@ -44,6 +44,19 @@ export interface PaperDeleteOutcome {
   retainedQuestions: number;
   deletedSessions: number;
   deletedAnswers: number;
+}
+
+/** 教研手动创建空白试卷的写入字段（source_key 由 service 生成唯一值）。 */
+export interface CreatePaperInput {
+  subjectId: number;
+  title: string;
+  grade: string | null;
+  gradeBand: string;
+  semester: string | null;
+  year: number | null;
+  district: string | null;
+  examType: string | null;
+  sourceKey: string;
 }
 
 /** 删除题时会触发 ON DELETE RESTRICT 的表（schema 固定 8 张，勿凭印象增删）。 */
@@ -174,6 +187,68 @@ export class ResearchPapersRepository {
     const row = rows[0];
     if (!row) return null;
     return { id: Number(row.id), title: String(row.title), subjectName: String(row.subject_name) };
+  }
+
+  /**
+   * 单事务创建空白试卷：校验学科存在 → INSERT exam_papers（question_count=0）→
+   * 同 conn 写 paper.create 审计 → commit。学科不存在返回 null（service 转 400/1001）。
+   */
+  async createPaperWithAudit(
+    input: CreatePaperInput,
+    actor: AuditActor,
+  ): Promise<{ id: number } | null> {
+    const conn = await this.pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [subjectRows] = await conn.execute<RowDataPacket[]>(
+        'SELECT id FROM subjects WHERE id = ?',
+        [input.subjectId],
+      );
+      if (subjectRows.length === 0) {
+        await conn.rollback();
+        return null;
+      }
+      const [result] = await conn.execute<ResultSetHeader>(
+        `INSERT INTO exam_papers
+          (subject_id, title, grade, grade_band, semester, year, district, exam_type, source_key, question_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        [
+          input.subjectId, input.title, input.grade, input.gradeBand,
+          input.semester, input.year, input.district, input.examType, input.sourceKey,
+        ],
+      );
+      const id = Number(result.insertId);
+      await this.audit.appendOnConnection(conn, {
+        actorId: actor.sub,
+        actorRole: actor.role,
+        actorName: actor.name ?? null,
+        action: 'paper.create',
+        targetType: 'paper',
+        targetId: id,
+        paperId: id,
+        afterJson: {
+          title: input.title,
+          subjectId: input.subjectId,
+          grade: input.grade,
+          gradeBand: input.gradeBand,
+          semester: input.semester,
+          year: input.year,
+          district: input.district,
+          examType: input.examType,
+        },
+      });
+      await conn.commit();
+      return { id };
+    } catch (err) {
+      try {
+        await conn.rollback();
+      } catch (rollbackErr) {
+        this.logger.warn(`rollback 失败（原错误仍抛出）：${String(rollbackErr)}`);
+      }
+      throw err;
+    } finally {
+      conn.release();
+    }
   }
 
   /**

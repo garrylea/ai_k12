@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   deleteResearchPaper,
   getResearchPaperDeletePreview,
@@ -10,6 +10,7 @@ import {
 } from '@/services/api';
 import { ConfirmDialog, Skeleton, toast } from '@/components/base';
 import { TRAINING_SUBJECTS } from '@/subjectConfig';
+import ResearchPaperCreateDialog from './ResearchPaperCreateDialog';
 
 const PAGE_SIZE = 20;
 
@@ -41,6 +42,7 @@ function errMessage(err: unknown): string {
  * 与 AdminAlertsPage 的 purgingRef 同理；本组件里的变量叫 deletingRef。
  */
 export default function ResearchPapersPage() {
+  const navigate = useNavigate();
   const [draft, setDraft] = useState<FilterDraft>(EMPTY_DRAFT);
   const [applied, setApplied] = useState<FilterDraft>(EMPTY_DRAFT);
   const [page, setPage] = useState(1);
@@ -50,6 +52,7 @@ export default function ResearchPapersPage() {
   const [previewing, setPreviewing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(() => {
     setError('');
@@ -114,8 +117,16 @@ export default function ResearchPapersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-black tracking-tight" style={{ color: 'var(--text-primary)' }}>试卷管理</h1>
+        <button
+          type="button"
+          data-testid="papers-create"
+          onClick={() => setCreating(true)}
+          className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--brand-500)] text-white hover:opacity-90"
+        >
+          创建试卷
+        </button>
       </div>
 
       <form
@@ -294,6 +305,16 @@ export default function ResearchPapersPage() {
           if (!deleting) setPreview(null);
         }}
       />
+
+      {creating && (
+        <ResearchPaperCreateDialog
+          onClose={() => setCreating(false)}
+          onCreated={(paper) => {
+            setCreating(false);
+            navigate(`/research/papers/${paper.id}`);
+          }}
+        />
+      )}
     </div>
   );
 }

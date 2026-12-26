@@ -405,6 +405,89 @@ describe('ResearchPapersRepository.findResearchImageUrlsByPaper', () => {
   });
 });
 
+describe('ResearchPapersRepository.createPaperWithAudit', () => {
+  const INPUT = {
+    subjectId: 1,
+    title: '孩子专项卷',
+    grade: '初三',
+    gradeBand: 'junior',
+    semester: 'first',
+    year: 2026,
+    district: null,
+    examType: '期末',
+    sourceKey: 'manual/abc',
+  };
+
+  function mockCreateConn(over: { subjectExists?: boolean } = {}) {
+    const calls: Array<{ sql: string; params: any[] }> = [];
+    const conn = {
+      beginTransaction: vi.fn().mockResolvedValue(undefined),
+      commit: vi.fn().mockResolvedValue(undefined),
+      rollback: vi.fn().mockResolvedValue(undefined),
+      release: vi.fn(),
+      execute: vi.fn().mockImplementation((sql: string, params: any[] = []) => {
+        calls.push({ sql, params });
+        if (/SELECT id FROM subjects/.test(sql)) {
+          return Promise.resolve([over.subjectExists === false ? [] : [{ id: 1 }], []]);
+        }
+        if (/INSERT INTO exam_papers/.test(sql)) {
+          return Promise.resolve([{ insertId: 88, affectedRows: 1 }, []]);
+        }
+        return Promise.resolve([{ affectedRows: 0 }, []]);
+      }),
+    };
+    const pool = { getConnection: vi.fn().mockResolvedValue(conn) };
+    return { pool, conn, calls };
+  }
+
+  it('校验学科后 INSERT（question_count=0），同 conn 写 paper.create 审计且先于 commit', async () => {
+    const { pool, conn, calls } = mockCreateConn();
+    const audit = mockAudit();
+    const repo = mkRepo(pool, audit);
+
+    const out = await repo.createPaperWithAudit(INPUT, ACTOR);
+
+    expect(out).toEqual({ id: 88 });
+    const insert = calls.find((c) => c.sql.includes('INSERT INTO exam_papers'));
+    expect(insert?.params).toEqual([
+      1, '孩子专项卷', '初三', 'junior', 'first', 2026, null, '期末', 'manual/abc',
+    ]);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      actorId: 7, actorRole: 'researcher', actorName: '教研员',
+      action: 'paper.create', targetType: 'paper', targetId: 88, paperId: 88,
+      afterJson: {
+        title: '孩子专项卷', subjectId: 1, grade: '初三', gradeBand: 'junior',
+        semester: 'first', year: 2026, district: null, examType: '期末',
+      },
+    }));
+    expect(audit.appendOnConnection.mock.invocationCallOrder[0])
+      .toBeLessThan(conn.commit.mock.invocationCallOrder[0]);
+    expect(conn.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('学科不存在 → 返回 null 并回滚，不 INSERT、不写审计', async () => {
+    const { pool, conn, calls } = mockCreateConn({ subjectExists: false });
+    const audit = mockAudit();
+    const repo = mkRepo(pool, audit);
+
+    expect(await repo.createPaperWithAudit(INPUT, ACTOR)).toBeNull();
+    expect(calls.some((c) => c.sql.includes('INSERT INTO exam_papers'))).toBe(false);
+    expect(audit.appendOnConnection).not.toHaveBeenCalled();
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+  });
+
+  it('审计失败 → 整笔回滚、不 commit', async () => {
+    const { pool, conn } = mockCreateConn();
+    const repo = mkRepo(pool, mockAudit({ fail: true }));
+
+    await expect(repo.createPaperWithAudit(INPUT, ACTOR)).rejects.toThrow('audit insert failed');
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+    expect(conn.release).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ResearchPapersRepository.updateTitleWithAudit', () => {
   const AUDIT_ENTRY = {
     actorId: 7, actorRole: 'researcher', actorName: '教研员',

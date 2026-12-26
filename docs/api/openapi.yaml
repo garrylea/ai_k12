@@ -9428,6 +9428,34 @@ paths:
         '400': { description: 入参校验失败（code=1001） }
         '401': { description: 未登录 / token 失效（code=1003） }
         '403': { description: 非 researcher（code=1005） }
+    post:
+      tags: [Research]
+      summary: 手动创建空白试卷（教研）
+      operationId: createResearchPaper
+      description: >-
+        创建 question_count=0 的空白试卷（source_key='manual/<uuid>'），事务内校验学科存在并写 paper.create 审计。
+        title / subjectId / gradeBand 必填；grade / semester / year / district / examType 可选。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaperBody'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CreatePaperResult'
+        '400': { description: 入参校验失败 / 学科不存在（code=1001） }
+        '401': { description: 未登录 / token 失效（code=1003） }
+        '403': { description: 非 researcher（code=1005） }
   /research/papers/{id}:
     get:
       tags: [Research]
@@ -9715,7 +9743,7 @@ paths:
       operationId: listResearchAudit
       parameters:
         - { name: actorId, in: query, schema: { type: integer, minimum: 1 } }
-        - { name: action, in: query, schema: { type: string, enum: [paper.delete, paper.update, paper.question_add, question.create, question.delete, question.update, image.delete, material.update] } }
+        - { name: action, in: query, schema: { type: string, enum: [paper.create, paper.delete, paper.update, paper.question_add, question.create, question.delete, question.update, image.delete, material.update] } }
         - { name: targetType, in: query, schema: { type: string, enum: [paper, question, image, material] } }
         - { name: targetId, in: query, schema: { type: integer, minimum: 1 } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
@@ -10859,6 +10887,24 @@ components:
         deletedSessions: { type: integer }
         deletedAnswers: { type: integer }
         deletedImages: { type: integer }
+    CreatePaperBody:
+      type: object
+      required: [title, subjectId, gradeBand]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200, description: 去首尾空格后不能为空 }
+        subjectId: { type: integer, minimum: 1 }
+        gradeBand: { type: string, enum: [primary, junior, senior] }
+        grade: { type: string, maxLength: 20 }
+        semester: { type: string, enum: [first, second] }
+        year: { type: integer, minimum: 2000, maximum: 2100 }
+        district: { type: string, maxLength: 50 }
+        examType: { type: string, maxLength: 30 }
+    CreatePaperResult:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: integer }
+        title: { type: string }
     RenamePaperBody:
       type: object
       required: [title]
@@ -11047,8 +11093,8 @@ components:
         actorId: { type: integer }
         actorRole: { type: string }
         actorName: { type: string, nullable: true }
-        action: { type: string, enum: [paper.delete, paper.update, question.update, image.delete] }
-        targetType: { type: string, enum: [paper, question, image] }
+        action: { type: string, enum: [paper.create, paper.delete, paper.update, paper.question_add, question.create, question.delete, question.update, image.delete, material.update] }
+        targetType: { type: string, enum: [paper, question, image, material] }
         targetId: { type: integer }
         paperId: { type: integer, nullable: true }
         beforeJson: { type: object, nullable: true, additionalProperties: true }

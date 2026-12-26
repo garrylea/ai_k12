@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { ResearchPapersService } from './research-papers.service.js';
 import { JwtAuthGuard, type JwtUser } from '../../common/guards/jwt-auth.guard.js';
@@ -56,6 +56,12 @@ export class ResearchPapersController {
   @Get()
   list(@Query() query: unknown) {
     return this.service.list(parseQuery(PaperListQuerySchema, query));
+  }
+
+  /** 手动创建空白试卷（201）：标题/学科/学段必填，其余元数据可选；同事务写 paper.create 审计。 */
+  @Post()
+  create(@Body() body: unknown, @CurrentUser() user: JwtUser) {
+    return this.service.create(body, user);
   }
 
   /** 删除前影响面预览（只读，不加锁）。 */

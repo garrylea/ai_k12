@@ -5,6 +5,7 @@ import {
   completeSpecialSession,
   confirmBillingOrderPaid,
   createBillingOrder,
+  createResearchPaper,
   createResearchQuestion,
   deleteResearchPaperQuestion,
   endStudySession,
@@ -410,6 +411,21 @@ describe('教研 API：路径、方法与请求体', () => {
     expect(url).toBe(
       '/api/research/papers?subjectId=3&year=2025&gradeBand=junior&keyword=%E4%BA%8C%E6%AC%A1+%E5%87%BD%E6%95%B0&page=1&pageSize=10',
     );
+  });
+
+  it('createResearchPaper → POST /research/papers，body 原样下发', async () => {
+    const f = stubData({ id: 99, title: '孩子数学专项卷' });
+
+    const res = await createResearchPaper({
+      title: '孩子数学专项卷', subjectId: 1, gradeBand: 'junior', year: 2026,
+    });
+
+    expect(res).toEqual({ id: 99, title: '孩子数学专项卷' });
+    expect(f.mock.calls[0][0]).toBe('/api/research/papers');
+    expect(requestInit(f).method).toBe('POST');
+    expect(requestBody(f)).toEqual({
+      title: '孩子数学专项卷', subjectId: 1, gradeBand: 'junior', year: 2026,
+    });
   });
 
   it('试卷详情 / 删除预览 / 删除：路径与 HTTP 方法', async () => {
