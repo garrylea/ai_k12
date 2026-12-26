@@ -7385,6 +7385,40 @@ paths:
                       data:
                         $ref: '#/components/schemas/DictationPassageListResult'
 
+  /training/dictation/passages/content:
+    get:
+      tags: [Training]
+      summary: 语文默写所选篇目原文（配置页「原文」卡片用）
+      description: >-
+        按所选篇目 id 返回作者/朝代/正文（student JWT）。passageIds 为逗号分隔的
+        正整数（缺参/空/非正整数 400），仅返回默写抽题池内篇目（verified=1 且
+        memorize_required=1 且 is_active=1，与 dictation/start 指定篇目同一闸门）。
+        与 /training/dictation/passages 分开：清单仍不下发答案字段，只有主动勾选
+        查看原文时才按 id 下发。
+      operationId: getDictationPassageContents
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: passageIds
+          in: query
+          required: true
+          schema:
+            type: string
+          description: 逗号分隔的正整数篇目 id，如 1,2,3
+      responses:
+        '200':
+          description: 所选篇目原文
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/DictationPassageContentResult'
+        '400':
+          description: passageIds 缺失或含非法值
+
   /training/dictation/start:
     post:
       tags: [Training]
@@ -14460,6 +14494,36 @@ components:
           type: string
           description: 册次（上册/下册）
       required: [passageId, workTitle, grade, semester]
+
+    DictationPassageContentResult:
+      type: object
+      description: 语文默写所选篇目原文（配置页原文卡片用）
+      properties:
+        passages:
+          type: array
+          items:
+            $ref: '#/components/schemas/DictationPassageContent'
+      required: [passages]
+
+    DictationPassageContent:
+      type: object
+      properties:
+        passageId:
+          type: integer
+          description: 篇目 id（chinese_passages.id）
+        workTitle:
+          type: string
+          description: 篇名（如「静夜思」）
+        author:
+          type: string
+          description: 作者
+        dynasty:
+          type: string
+          description: 朝代
+        body:
+          type: string
+          description: 正文全文
+      required: [passageId, workTitle, author, dynasty, body]
 
     DictationStartRequest:
       type: object

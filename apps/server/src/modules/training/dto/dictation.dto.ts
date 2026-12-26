@@ -13,6 +13,18 @@ export interface DictationPassageListItem {
   semester: string;
 }
 
+/**
+ * 配置页「原文」卡片用（2026-12-26）：所选篇目的作者/朝代/正文。
+ * 只在学生主动勾选篇目查看原文时按需下发，篇目清单本身仍不下发这些字段。
+ */
+export interface DictationPassageContentItem {
+  passageId: number;
+  workTitle: string;
+  author: string;
+  dynasty: string;
+  body: string;
+}
+
 /** 开练题项（不含作者/朝代/正文答案，防答案泄露）。 */
 export interface DictationQuestionItem {
   passageId: number;

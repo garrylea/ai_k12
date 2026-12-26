@@ -670,6 +670,16 @@ export class TrainingController {
     return this.trainingService.listDictationPassages();
   }
 
+  /** 语文默写：所选篇目的原文（配置页「原文」卡片用；passageIds 逗号分隔正整数）。 */
+  @Get('dictation/passages/content')
+  async getDictationPassageContents(@Query('passageIds') raw?: string) {
+    const parts = (raw ?? '').split(',').filter((s) => s !== '');
+    if (parts.length === 0 || parts.some((s) => !/^[1-9]\d*$/.test(s))) {
+      throw new BadRequestException('passageIds 须为逗号分隔的正整数');
+    }
+    return this.trainingService.getDictationPassageContents(parts.map(Number));
+  }
+
   /** 语文默写开练：count 限 1-20；grade 限 七年级|八年级|九年级|null；
    *  semester 限 上册|下册|null；passageIds 非空时按指定篇目出题（忽略 grade/semester）。 */
   @Post('dictation/start')

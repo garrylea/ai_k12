@@ -48,6 +48,7 @@ import type { ErrorBookEntryDto, ErrorBookQueryDto } from './dto/error-book-quer
 import type { QuestionRow } from '../../database/repositories/types.js';
 import type {
   DictationPassageListItem,
+  DictationPassageContentItem,
   DictationQuestionItem,
   DictationJudgeResult,
 } from './dto/dictation.dto.js';
@@ -345,6 +346,26 @@ export class TrainingService {
         workTitle: r.work_title,
         grade: r.grade ?? null,
         semester: r.semester,
+      })),
+    };
+  }
+
+  /**
+   * 语文默写：所选篇目的原文（配置页「原文」卡片用）。
+   * 只读、白名单字段；复用默写抽题池闸门（findVerifiedByIds）。
+   * 与 listDictationPassages 分开：清单接口仍不下发作者/朝代/正文，只有学生主动勾选查看时才下发。
+   */
+  async getDictationPassageContents(
+    passageIds: number[],
+  ): Promise<{ passages: DictationPassageContentItem[] }> {
+    const rows = await this.dictationRepo.findVerifiedByIds(passageIds);
+    return {
+      passages: rows.map((r) => ({
+        passageId: r.id,
+        workTitle: r.work_title,
+        author: r.author,
+        dynasty: r.dynasty,
+        body: r.body,
       })),
     };
   }

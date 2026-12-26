@@ -5,6 +5,7 @@ import { TrainingController } from './training.controller';
 function makeController() {
   const service = {
     listDictationPassages: vi.fn().mockResolvedValue({ passages: [] }),
+    getDictationPassageContents: vi.fn().mockResolvedValue({ passages: [] }),
     startDictation: vi.fn().mockResolvedValue({ questions: [] }),
     judgeDictation: vi.fn().mockResolvedValue({ isCorrect: true, feedback: null }),
     generateDictationFeedback: vi.fn().mockResolvedValue({ feedback: null }),
@@ -21,6 +22,21 @@ describe('TrainingController dictation 端点', () => {
     const res = await controller.listDictationPassages();
     expect(service.listDictationPassages).toHaveBeenCalledOnce();
     expect(res).toEqual({ passages: [] });
+  });
+
+  it('GET dictation/passages/content：合法 passageIds → 透传正整数数组', async () => {
+    const { controller, service } = makeController();
+    const res = await controller.getDictationPassageContents('1,2');
+    expect(service.getDictationPassageContents).toHaveBeenCalledWith([1, 2]);
+    expect(res).toEqual({ passages: [] });
+  });
+
+  it('GET dictation/passages/content：缺参 / 非法 passageIds → 400', async () => {
+    const { controller } = makeController();
+    await expect(controller.getDictationPassageContents(undefined)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.getDictationPassageContents('')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.getDictationPassageContents('1,x')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.getDictationPassageContents('0')).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('POST dictation/start：count 越界 → 400', async () => {

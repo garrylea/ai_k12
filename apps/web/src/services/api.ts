@@ -2234,6 +2234,23 @@ export interface DictationPassageItem {
   semester: string;
 }
 
+export interface DictationPassageContentItem {
+  passageId: number;
+  workTitle: string;
+  author: string;
+  dynasty: string;
+  body: string;
+}
+
+export function fetchDictationPassageContents(
+  passageIds: number[],
+): Promise<{ passages: DictationPassageContentItem[] }> {
+  const query = encodeURIComponent(passageIds.join(','));
+  return fetchApi<{ passages: DictationPassageContentItem[] }>(
+    `/training/dictation/passages/content?passageIds=${query}`,
+  );
+}
+
 export interface DictationQuestionItem {
   passageId: number;
   prompt: string;

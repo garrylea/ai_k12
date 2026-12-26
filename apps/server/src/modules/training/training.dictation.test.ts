@@ -80,6 +80,17 @@ describe('TrainingService.listDictationPassages', () => {
   });
 });
 
+describe('TrainingService.getDictationPassageContents', () => {
+  it('按所选篇目 id 取原文，只出白名单字段', async () => {
+    const { service, dictationRepo } = makeService();
+    const res = await service.getDictationPassageContents([1, 2]);
+    expect(dictationRepo.findVerifiedByIds).toHaveBeenCalledWith([1, 2]);
+    expect(res.passages).toEqual([
+      { passageId: 1, workTitle: '静夜思', author: '李白', dynasty: '唐', body: '床前明月光，疑是地上霜。' },
+    ]);
+  });
+});
+
 describe('TrainingService.startDictation', () => {
   it('未指定篇目 → 随机抽，题项不含答案字段；题面由篇名生成', async () => {
     const { service, dictationRepo } = makeService();
