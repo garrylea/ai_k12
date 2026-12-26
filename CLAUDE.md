@@ -93,6 +93,7 @@ pip install -r requirements.txt && pytest   # 测试在 tests/test_*.py；网络
 
 - **给用户的命令只能有一条**（2026-11-01 用户第二次指出）：任何交付给用户的收尾/修复/验收流程，都必须收敛成**一条**可直接复制的命令（预览、确认、写入、复查全部由脚本内部串起来），**不得让用户记两条以上**（如先 `--dry-run` 再 `--apply`、再单独跑一次扫描）。缺步骤就把步骤并进现有入口，不要新增第二个入口；唯一的例外是**必须由人输入内容**的交互步骤（补题录入），那一步可以单独一条，但要把它放在一条命令走完之后的最后一步。
 - **测试与文档同步铁律**：测试断言与 config/types/设计文档冲突时**测试错** —— 改测试，勿改 config/设计文档。改代码或主文档时，同步更新所有引用它的设计/计划文档。
+- **提示词改动必须做 A/B 评测并补测试集**（2026-12-26 用户要求）：改 `apps/server/src/ai-core/prompts/` 下任何提示词时，必须先把本次新遇到的样例（正例：等价写法应判对；陷阱例：看似等价实则错误必须判错）追加进 `tools/prompt-ab/*-dataset.json`（只增不删），再对旧版（`--baseline`，默认 `HEAD`）与新版跑 A/B：`cd apps/server && npx tsx ../../tools/prompt-ab/run.ts`；**新版正确率不得低于旧版、不得出现「旧对→新错」**（脚本退出码 1），A/B 结果写进交付说明。
 - **组件改动必须补渲染测试**，别只靠 `tsc + lint + build`（类型检查抓不到「运行时数据形状」问题；`SentenceBlock.test.tsx` 是 React #31 事故的回归钉子，事故经过见该文件头部注释）。
 - **`globals: false`**：`@testing-library/react` 不自动注册 `afterEach(cleanup)`，多用例文件必须自己写 `afterEach(() => cleanup())`，否则上个用例的 DOM 泄漏导致选择器重复命中。
 - **Nest DI 坑**：带 `@Injectable()` 的类会发 `design:paramtypes`，**接口类型**参数运行时被写成 `Object`，Nest 当 token 去容器找不到就**启动直接失败** —— 必须加 `@Optional()`。`ai-core/capabilities/*` 那些类**故意不写 `@Injectable()`**（零参实例化）才没踩到：区别在有没有装饰器。
