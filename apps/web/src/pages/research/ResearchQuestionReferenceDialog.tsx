@@ -10,6 +10,7 @@ import {
   preprocessMarkdown,
 } from '@/components/markdown';
 import { Skeleton, toast } from '@/components/base';
+import { TRAINING_SUBJECTS } from '@/subjectConfig';
 import {
   getResearchPaper,
   listResearchPapers,
@@ -20,6 +21,12 @@ import {
 } from '@/services/api';
 
 const PAGE_SIZE = 10;
+
+interface PaperFilterDraft {
+  subjectId: string;
+  year: string;
+  keyword: string;
+}
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : '操作失败';
@@ -157,7 +164,7 @@ export interface ResearchQuestionReferenceDialogProps {
 }
 
 /**
- * 引用其它试卷题目弹窗：关键词搜同学科试卷 → 选一套 → 勾选题目（可多选）→ 加入本卷。
+ * 引用其它试卷题目弹窗：按学科/年份/关键词筛选试卷 → 选一套 → 勾选题目（可多选）→ 加入本卷。
  * 只建本卷关联，不复制题目；切换试卷保留已勾选集合，提交顺序 = 勾选顺序。
  */
 export default function ResearchQuestionReferenceDialog({
@@ -167,8 +174,13 @@ export default function ResearchQuestionReferenceDialog({
   onClose,
   onAdded,
 }: ResearchQuestionReferenceDialogProps) {
-  const [keywordDraft, setKeywordDraft] = useState('');
-  const [appliedKeyword, setAppliedKeyword] = useState('');
+  const initialFilter: PaperFilterDraft = {
+    subjectId: String(subjectId),
+    year: '',
+    keyword: '',
+  };
+  const [draft, setDraft] = useState<PaperFilterDraft>(initialFilter);
+  const [applied, setApplied] = useState<PaperFilterDraft>(initialFilter);
   const [page, setPage] = useState(1);
   const [papers, setPapers] = useState<ResearchPaperListResult | null>(null);
   const [papersLoading, setPapersLoading] = useState(true);
@@ -245,9 +257,11 @@ export default function ResearchQuestionReferenceDialog({
     setPapersLoading(true);
     setPapersError('');
     const params: Parameters<typeof listResearchPapers>[0] = {
-      subjectId, page, pageSize: PAGE_SIZE,
+      page, pageSize: PAGE_SIZE,
     };
-    if (appliedKeyword) params.keyword = appliedKeyword;
+    if (applied.subjectId) params.subjectId = Number(applied.subjectId);
+    if (applied.year) params.year = Number(applied.year);
+    if (applied.keyword.trim()) params.keyword = applied.keyword.trim();
     listResearchPapers(params)
       .then((res) => {
         if (requestId === papersRequestRef.current) setPapers(res);
@@ -260,7 +274,7 @@ export default function ResearchQuestionReferenceDialog({
       .finally(() => {
         if (requestId === papersRequestRef.current) setPapersLoading(false);
       });
-  }, [subjectId, page, appliedKeyword]);
+  }, [page, applied]);
 
   useEffect(() => {
     loadPapers();
@@ -274,7 +288,7 @@ export default function ResearchQuestionReferenceDialog({
   const submitSearch = (e: FormEvent) => {
     e.preventDefault();
     setPage(1);
-    setAppliedKeyword(keywordDraft.trim());
+    setApplied({ ...draft, keyword: draft.keyword.trim() });
   };
 
   const selectPaper = (paper: ResearchPaperItem) => {
@@ -357,24 +371,54 @@ export default function ResearchQuestionReferenceDialog({
 
         <div className="flex min-h-0 flex-1">
           <section className="flex w-80 shrink-0 flex-col border-r border-gray-200">
-            <form onSubmit={submitSearch} className="flex shrink-0 gap-2 border-b border-gray-100 p-3">
-              <input
-                data-testid="reference-keyword-input"
-                value={keywordDraft}
-                onChange={(e) => setKeywordDraft(e.target.value)}
-                placeholder="搜索试卷名称或来源"
-                maxLength={50}
-                className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-1.5 text-sm"
-                style={{ color: 'var(--text-primary)' }}
-              />
-              <button
-                type="submit"
-                data-testid="reference-search-submit"
-                className="shrink-0 rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                搜索
-              </button>
+            <form onSubmit={submitSearch} className="flex shrink-0 flex-col gap-2 border-b border-gray-100 p-3">
+              <div className="flex gap-2">
+                <select
+                  data-testid="reference-subject-filter"
+                  aria-label="学科"
+                  value={draft.subjectId}
+                  onChange={(e) => setDraft({ ...draft, subjectId: e.target.value })}
+                  className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <option value="">全部学科</option>
+                  {TRAINING_SUBJECTS.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+                <input
+                  data-testid="reference-year-input"
+                  aria-label="年份"
+                  value={draft.year}
+                  onChange={(e) => setDraft({
+                    ...draft,
+                    year: e.target.value.replace(/\D/g, '').slice(0, 4),
+                  })}
+                  placeholder="年份"
+                  inputMode="numeric"
+                  className="w-20 shrink-0 rounded-lg border border-gray-200 px-2 py-1.5 text-sm"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+              </div>
+              <div className="flex gap-2">
+                <input
+                  data-testid="reference-keyword-input"
+                  value={draft.keyword}
+                  onChange={(e) => setDraft({ ...draft, keyword: e.target.value })}
+                  placeholder="搜索试卷名称或来源"
+                  maxLength={50}
+                  className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-1.5 text-sm"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+                <button
+                  type="submit"
+                  data-testid="reference-search-submit"
+                  className="shrink-0 rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  搜索
+                </button>
+              </div>
             </form>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-2">

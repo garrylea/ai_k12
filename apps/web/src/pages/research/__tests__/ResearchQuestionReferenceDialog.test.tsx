@@ -119,6 +119,26 @@ describe('ResearchQuestionReferenceDialog', () => {
     ));
   });
 
+  it('按学科与年份筛选试卷', async () => {
+    renderDialog();
+    await screen.findByTestId('reference-paper-2');
+    expect(screen.getByTestId('reference-subject-filter')).toHaveValue('1');
+
+    fireEvent.change(screen.getByTestId('reference-subject-filter'), { target: { value: '2' } });
+    fireEvent.change(screen.getByTestId('reference-year-input'), { target: { value: '2025' } });
+    fireEvent.click(screen.getByTestId('reference-search-submit'));
+    await waitFor(() => expect(listMock).toHaveBeenLastCalledWith(
+      { subjectId: 2, year: 2025, page: 1, pageSize: 10 },
+    ));
+
+    fireEvent.change(screen.getByTestId('reference-subject-filter'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('reference-year-input'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('reference-search-submit'));
+    await waitFor(() => expect(listMock).toHaveBeenLastCalledWith(
+      { page: 1, pageSize: 10 },
+    ));
+  });
+
   it('选卷加载题目；已在本卷与已停用的题禁用', async () => {
     renderDialog();
     fireEvent.click(await screen.findByTestId('reference-paper-2'));
