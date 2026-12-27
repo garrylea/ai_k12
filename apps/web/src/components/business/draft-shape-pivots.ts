@@ -193,6 +193,61 @@ export function strokePivots(points: ReadonlyArray<Pt>): ShapePivots | null {
   return null;
 }
 
+/** 笔迹的定向显示框（4 角按屏幕坐标顺时针排列）：
+ *  直线（2 点笔迹）→ 沿线段方向的窄框；矩形（从采样点反推）→ 沿四条边的外扩框；
+ *  其它图形/手写返回 null（调用方仍用轴对齐包围盒）。
+ *  为什么：旋转/选中时轴对齐包围盒会随图形转动伸缩、虚线框看着跳动；
+ *  直线和矩形有明确的自身朝向，选中框跟着图形朝向才不违和（也与贴图一致）。 */
+export function strokeFrameCorners(
+  points: ReadonlyArray<{ x: number; y: number }>,
+  pad: number,
+): { x: number; y: number }[] | null {
+  if (points.length === 2) {
+    const [a, b] = points;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return null;
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = uy;
+    const ny = -ux;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const halfLen = len / 2 + pad;
+    const halfWid = pad;
+    return [
+      { x: mx - ux * halfLen + nx * halfWid, y: my - uy * halfLen + ny * halfWid },
+      { x: mx + ux * halfLen + nx * halfWid, y: my + uy * halfLen + ny * halfWid },
+      { x: mx + ux * halfLen - nx * halfWid, y: my + uy * halfLen - ny * halfWid },
+      { x: mx - ux * halfLen - nx * halfWid, y: my - uy * halfLen - ny * halfWid },
+    ];
+  }
+  const rect = rectangleCorners(points);
+  if (!rect) return null;
+  const [a, b, c] = rect;
+  const ex = b.x - a.x;
+  const ey = b.y - a.y;
+  const len1 = Math.hypot(ex, ey);
+  const fx = c.x - b.x;
+  const fy = c.y - b.y;
+  const len2 = Math.hypot(fx, fy);
+  if (len1 < 1e-6 || len2 < 1e-6) return null;
+  const ux = ex / len1;
+  const uy = ey / len1;
+  const nx = uy;
+  const ny = -ux;
+  const center = avg(rect);
+  const halfLen = len1 / 2 + pad;
+  const halfWid = len2 / 2 + pad;
+  return [
+    { x: center.x - ux * halfLen + nx * halfWid, y: center.y - uy * halfLen + ny * halfWid },
+    { x: center.x + ux * halfLen + nx * halfWid, y: center.y + uy * halfLen + ny * halfWid },
+    { x: center.x + ux * halfLen - nx * halfWid, y: center.y + uy * halfLen - ny * halfWid },
+    { x: center.x - ux * halfLen - nx * halfWid, y: center.y - uy * halfLen - ny * halfWid },
+  ];
+}
+
 /** 命中候选点：取最近的（短线/小图形上几个点挨得近，不能永远命中排在前面的那个） */
 export function nearestPivot(
   pivots: ReadonlyArray<PivotCandidate>,

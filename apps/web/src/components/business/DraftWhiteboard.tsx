@@ -15,12 +15,12 @@ import {
 import { DraftImageLayer } from './DraftImageLayer';
 import { fileToDraftImage, draftImageFromSrc, isEditableTarget } from './draft-image-utils';
 import { registerDropTarget } from './draft-image-drag';
-import { strokePivots, nearestPivot, type PivotCandidate, type ShapePivots } from './draft-shape-pivots';
+import { strokePivots, strokeFrameCorners, nearestPivot, type PivotCandidate, type ShapePivots } from './draft-shape-pivots';
 import {
   imageBounds, imageCorner, imageCorners, imagePivots, pointInImage, rotateImageAround,
   type ImageCorner,
 } from './draft-image-geometry';
-import { rotateHandleFor, hitRotateHandle, ROTATE_HANDLE_R, type RotateHandle } from './draft-rotate-handle';
+import { rotateHandleForFrame, hitRotateHandle, ROTATE_HANDLE_R } from './draft-rotate-handle';
 import { drawStroke, drawStrokes, renderDraftSnapshot } from './draft-render';
 import { DraftTextLayer } from './DraftTextLayer';
 import { DraftTextEditor } from './DraftTextEditor';
@@ -356,10 +356,80 @@ function unionStrokeBounds(sel: Iterable<Stroke>): { x0: number; y0: number; x1:
 
 /** Shift 吸附步长 15° */
 const ROTATE_SNAP = Math.PI / 12;
-/** 小于 0.5° 视为没有旋转（不记历史、不落盘） */
-const MIN_ROTATE_ANGLE = Math.PI / 360;
+/** 旋转手势的拖动阈值（px）：按下到移动不超过它视为点按（微抖不记成一次旋转、不落盘） */
+const ROTATE_MOVE_SLOP = 3;
+/** 指针进枢轴周围这个半径时方位角变化无意义：只跟踪方位不累计角度，避免穿过枢轴瞬跳 180° */
+const ROTATE_PIVOT_DEAD_ZONE = 8;
+/** 选中框相对图形外沿的外扩量（CSS px） */
+const SELECTION_FRAME_PAD = 4;
 /** 选中移动的净位移下限（px）：拖出去又拖回原位（净位移小于它）不算一次移动，不记历史 */
 const MIN_MOVE_PX = 0.5;
+
+interface FramePoint {
+  x: number;
+  y: number;
+}
+
+/** 轴对齐包围盒 → 外扩 4px 的 4 角显示框（与旧 strokeRect 同口径，含零宽高取 1px 兜底） */
+function aabbFrame(b: { x0: number; y0: number; x1: number; y1: number }): FramePoint[] {
+  const x0 = b.x0 - SELECTION_FRAME_PAD;
+  const y0 = b.y0 - SELECTION_FRAME_PAD;
+  const x1 = b.x0 + Math.max(b.x1 - b.x0, 1) + SELECTION_FRAME_PAD;
+  const y1 = b.y0 + Math.max(b.y1 - b.y0, 1) + SELECTION_FRAME_PAD;
+  return [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+}
+
+/** 单条笔迹的选中显示框：直线/矩形按自身朝向，其它用 AABB。
+ *  2 点且无中点标记的是手写笔两指点划（不是直线工具），仍按 AABB 画。 */
+function strokeDisplayFrame(s: Stroke): FramePoint[] {
+  if (!(s.points.length === 2 && !s.center)) {
+    const oriented = strokeFrameCorners(s.points, SELECTION_FRAME_PAD);
+    if (oriented) return oriented;
+  }
+  return aabbFrame(strokeBounds(s));
+}
+
+/** 单张贴图的选中显示框：按贴图旋转角定向，外扩 2px（与旧虚线框一致） */
+function imageDisplayFrame(im: DraftImage): FramePoint[] {
+  return imageCorners({ ...im, x: im.x - 2, y: im.y - 2, w: im.w + 4, h: im.h + 4 });
+}
+
+/** 当前选中笔迹/贴图的定向显示框（4 角顺时针）——静态选中重绘、旋转起手冻结、手柄定位共用同一口径 */
+function selectionDisplayFrames(
+  strokes: ReadonlySet<Stroke>,
+  images: DraftImage[],
+  selectedImageIds: ReadonlySet<string>,
+): FramePoint[][] {
+  const frames: FramePoint[][] = [];
+  for (const s of strokes) frames.push(strokeDisplayFrame(s));
+  for (const im of images) {
+    if (selectedImageIds.has(im.id)) frames.push(imageDisplayFrame(im));
+  }
+  return frames;
+}
+
+/** 把一组框整体绕 (cx, cy) 旋转 angle（旋转期间显示框随手势刚性旋转，不再按 AABB 重排） */
+function rotateFrames(frames: ReadonlyArray<ReadonlyArray<FramePoint>>, cx: number, cy: number, angle: number): FramePoint[][] {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return frames.map((f) => f.map((p) => {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+  }));
+}
+
+function rotateVec(v: { x: number; y: number }, angle: number): { x: number; y: number } {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return { x: v.x * cos - v.y * sin, y: v.x * sin + v.y * cos };
+}
+
+/** 角度读数保留 0.1°（整数时不带小数） */
+function formatAngleDeg(deg: number): string {
+  const r = Math.round(deg * 10) / 10;
+  return `${r}°`;
+}
 
 /** 旋转中心的候选点与命中判定在 `draft-shape-pivots.ts`（纯几何）：
  *  直线 = 两端 + 中点，矩形 = 中心 + 四角，其它图形没有候选（仍绕选区包围盒中心）。
@@ -372,10 +442,16 @@ interface RotateGesture {
   kind: 'rotate';
   cx: number;
   cy: number;
-  /** 起手极角 */
-  a0: number;
-  /** 当前累计角（rad，已吸附） */
+  /** 上一次指针方位角（增量累计用：每次取与上一次的最短有符号差累加） */
+  lastAngle: number;
+  /** 累计未吸附角（rad）；total 为按 Shift 吸附后的生效角 */
+  rawTotal: number;
+  /** 当前生效累计角（rad，已吸附） */
   total: number;
+  /** 起手指针位置 / 是否拖动超过阈值（未拖动按点按处理，不记历史） */
+  startX: number;
+  startY: number;
+  moved: boolean;
   items: Array<{
     stroke: Stroke;
     /** 起手时的点坐标（每帧从它重算，避免逐帧累积误差） */
@@ -385,6 +461,11 @@ interface RotateGesture {
   }>;
   /** 选中贴图的起手快照（每帧从它重算：贴图对象不可原地改，历史快照里的是旧引用） */
   origImages: Map<string, DraftImage>;
+  /** 起手冻结的定向显示框：旋转期间整体绕枢轴刚性旋转，不再每帧按 AABB 重排 */
+  frames: FramePoint[][];
+  /** 起手手柄中心/连线接点相对枢轴的向量：随 total 刚性旋转，不再换边/夹取导致跳位 */
+  handleVec: { x: number; y: number };
+  edgeVec: { x: number; y: number };
 }
 
 /** 旋转中心选择记住「哪条笔迹 / 哪张贴图 + 哪个空间坐标点」。
@@ -700,23 +781,31 @@ function drawCompassOverlay(
   ctx.restore();
 }
 
+/** 4 个角点是否轴对齐矩形（是则用 strokeRect 画，保持省事且单测桩可记录） */
+function isAxisAlignedFrame(f: ReadonlyArray<FramePoint>): boolean {
+  for (let i = 0; i < f.length; i++) {
+    const a = f[i];
+    const b = f[(i + 1) % f.length];
+    if (Math.abs(a.x - b.x) > 0.01 && Math.abs(a.y - b.y) > 0.01) return false;
+  }
+  return true;
+}
+
 /**
- * 选中层（仅 select 工具激活时叠加）：选中元素（笔画/贴图）的虚线包围盒 + 框选拖拽矩形
- * + 选区旋转手柄（纯贴图选区不画，贴图不参与旋转）。
+ * 选中层（仅 select 工具激活时叠加）：选中元素（笔画/贴图）的定向虚线框 + 框选拖拽矩形
+ * + 选区旋转手柄。旋转手势进行中传入的是「起手冻结的框绕枢轴旋转后的结果」，
+ * 手柄/标签也随框刚性旋转，不再随 AABB 伸缩或上下换边。
  * 笔画平移/旋转改的是「起手时克隆出来的副本」的点列坐标（原位改写，不建新数组）——
  * 历史快照里的元素对象只读，撤销靠的就是它们不被改动，所以起手必须先克隆。
- * 包围盒每次重绘现算——单笔画点列最多千级，开销可忽略。
  */
 function drawSelectionOverlay(
   ctx: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
-  selectedStrokes: ReadonlySet<Stroke>,
-  images: DraftImage[],
-  selectedImageIds: ReadonlySet<string>,
+  frames: ReadonlyArray<ReadonlyArray<FramePoint>>,
   selectedTextBounds: Array<{ x: number; y: number; w: number; h: number }>,
   marquee: { startX: number; startY: number; x: number; y: number } | null,
   rotate: {
-    handle: RotateHandle;
+    handle: { x: number; y: number; edgeX: number; edgeY: number };
     deg: number | null;
     /** 旋转中心候选点（null = 当前选区不支持改中心） */
     pivots: PivotCandidate[] | null;
@@ -729,21 +818,19 @@ function drawSelectionOverlay(
   ctx.strokeStyle = brand;
   ctx.lineWidth = 1;
   ctx.setLineDash([4, 4]);
-  for (const s of selectedStrokes) {
-    const b = strokeBounds(s);
-    ctx.strokeRect(b.x0 - 4, b.y0 - 4, Math.max(b.x1 - b.x0, 1) + 8, Math.max(b.y1 - b.y0, 1) + 8);
-  }
-  for (const im of images) {
-    if (!selectedImageIds.has(im.id)) continue;
-    if ((im.angle ?? 0) === 0) {
-      ctx.strokeRect(im.x - 2, im.y - 2, im.w + 4, im.h + 4);
+  for (const f of frames) {
+    if (f.length < 2) continue;
+    if (isAxisAlignedFrame(f)) {
+      const xs = f.map((p) => p.x);
+      const ys = f.map((p) => p.y);
+      const x0 = Math.min(...xs);
+      const y0 = Math.min(...ys);
+      ctx.strokeRect(x0, y0, Math.max(...xs) - x0, Math.max(...ys) - y0);
     } else {
-      // 旋转后的贴图按旋转后的四角画虚线框（外扩 2px == 宽高 +4、中心不变）
-      const pts = imageCorners({ ...im, x: im.x - 2, y: im.y - 2, w: im.w + 4, h: im.h + 4 });
       ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.lineTo(pts[0].x, pts[0].y);
+      ctx.moveTo(f[0].x, f[0].y);
+      for (let i = 1; i < f.length; i++) ctx.lineTo(f[i].x, f[i].y);
+      ctx.lineTo(f[0].x, f[0].y);
       ctx.stroke();
     }
   }
@@ -767,10 +854,13 @@ function drawSelectionOverlay(
     ctx.strokeStyle = brand;
     ctx.lineWidth = 1;
     ctx.setLineDash([]);
-    // 连线：从包围盒边缘接到旋钮
+    // 连线：从框边接点沿着到旋钮的方向画到旋钮边缘
+    const ldx = handle.x - handle.edgeX;
+    const ldy = handle.y - handle.edgeY;
+    const llen = Math.hypot(ldx, ldy) || 1;
     ctx.beginPath();
-    ctx.moveTo(handle.x, handle.edgeY);
-    ctx.lineTo(handle.x, handle.below ? handle.y - ROTATE_HANDLE_R : handle.y + ROTATE_HANDLE_R);
+    ctx.moveTo(handle.edgeX, handle.edgeY);
+    ctx.lineTo(handle.x - (ldx / llen) * ROTATE_HANDLE_R, handle.y - (ldy / llen) * ROTATE_HANDLE_R);
     ctx.stroke();
     // 旋钮：实心圆 + 中心小孔（视觉上像可抓的把手，与普通控制点区分）
     ctx.beginPath();
@@ -806,7 +896,7 @@ function drawSelectionOverlay(
       ctx.font = '12px system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(`${Math.round(deg)}°`, handle.x + 10, handle.y - 10);
+      ctx.fillText(formatAngleDeg(deg), handle.x + 10, handle.y - 10);
     }
   }
   ctx.restore();
@@ -1039,6 +1129,15 @@ export function DraftWhiteboard({
     return out;
   };
 
+  /** 旋转手柄定位/命中用的框：单选直接用该元素定向框；多选用选区并集 AABB 框 */
+  const selectionHandleFrame = (): FramePoint[] | null => {
+    const fs = selectionDisplayFrames(selectedStrokesRef.current, imagesRef.current, selectedImageIdsRef.current);
+    if (fs.length === 0) return null;
+    if (fs.length === 1) return fs[0];
+    const b = selectionBounds();
+    return b ? aabbFrame(b) : null;
+  };
+
   /** 单选一个可旋转对象（单条笔迹 / 单张贴图）时的旋转中心候选点；多选返回 null */
   const selectionPivots = ():
     | { kind: 'stroke'; stroke: Stroke; pivots: ShapePivots }
@@ -1114,19 +1213,46 @@ export function DraftWhiteboard({
         })
         .filter((b): b is { x: number; y: number; w: number; h: number } => b !== null);
       const textSelected = selectedTextIdsRef.current.size > 0;
+      const baseFrames = selectionDisplayFrames(
+        selectedStrokesRef.current, imagesRef.current, selectedImageIdsRef.current,
+      );
+      const rotating = g && g.kind === 'rotate' ? g : null;
+      // 旋转手势进行中：框与手柄按起手冻结的几何整体绕枢轴刚性旋转，不再每帧吃 AABB
+      const drawnFrames = rotating
+        ? rotateFrames(rotating.frames, rotating.cx, rotating.cy, rotating.total)
+        : baseFrames;
+      let handleView: { x: number; y: number; edgeX: number; edgeY: number } | null = null;
+      if (selB && !textSelected) {
+        if (rotating) {
+          const hp = rotateVec(rotating.handleVec, rotating.total);
+          const ep = rotateVec(rotating.edgeVec, rotating.total);
+          handleView = {
+            x: rotating.cx + hp.x, y: rotating.cy + hp.y,
+            edgeX: rotating.cx + ep.x, edgeY: rotating.cy + ep.y,
+          };
+        } else {
+          const handleFrame = baseFrames.length === 1
+            ? baseFrames[0]
+            : (baseFrames.length > 1 && selB ? aabbFrame(selB) : null);
+          if (handleFrame) {
+            const h = rotateHandleForFrame(handleFrame, {
+              w: canvas.clientWidth,
+              h: scrollMode === 'scroll-y'
+                ? (paperHeightRef.current || Math.round(Math.max(1, wrapRef.current?.clientHeight ?? 0) * SCROLL_Y_FACTOR))
+                : canvas.clientHeight,
+            });
+            handleView = { x: h.x, y: h.y, edgeX: h.edgeX, edgeY: h.edgeY };
+          }
+        }
+      }
       drawSelectionOverlay(
-        ctx, canvas, selectedStrokesRef.current, imagesRef.current, selectedImageIdsRef.current,
+        ctx, canvas, drawnFrames,
         selectedTextBounds,
         g && g.kind === 'marquee' ? g : null,
-        selB && !textSelected
+        selB && !textSelected && handleView
           ? {
-              handle: rotateHandleFor(selB, {
-                w: canvas.clientWidth,
-                h: scrollMode === 'scroll-y'
-                  ? (paperHeightRef.current || Math.round(Math.max(1, wrapRef.current?.clientHeight ?? 0) * SCROLL_Y_FACTOR))
-                  : canvas.clientHeight,
-              }),
-              deg: g && g.kind === 'rotate' ? (g.total * 180) / Math.PI : null,
+              handle: handleView,
+              deg: rotating ? (rotating.total * 180) / Math.PI : null,
               pivots: selP?.pivots.candidates ?? null,
               activePivot,
             }
@@ -1900,7 +2026,8 @@ export function DraftWhiteboard({
 
   /** 起手旋转：先克隆选中笔迹（写时复制），再改克隆——历史快照里的旧对象必须保持不变；
    *  贴图不原地改，每帧从起手快照生成新对象（updateImages 落 store），历史里的旧对象同样不动。 */
-  const startRotate = (x: number, y: number, b: { x0: number; y0: number; x1: number; y1: number }) => {
+  const startRotate = (x: number, y: number) => {
+    const b = selectionBounds();
     // 中心点：单选一条笔迹/一张贴图且点选过候选点就用它；否则用形状/贴图自己的默认中心
     // （三角形是重心、贴图是中心，不是选区包围盒中心）
     const selP = selectionPivots();
@@ -1910,8 +2037,16 @@ export function DraftWhiteboard({
       || (selP.kind === 'image' && choice.kind === 'image' && choice.id === selP.id)
     ) ? { x: choice.x, y: choice.y } : null;
     const fallback = selP?.pivots.defaultCenter ?? null;
-    const cx = chosen ? chosen.x : fallback ? fallback.x : (b.x0 + b.x1) / 2;
-    const cy = chosen ? chosen.y : fallback ? fallback.y : (b.y0 + b.y1) / 2;
+    const cx = chosen ? chosen.x : fallback ? fallback.x : b ? (b.x0 + b.x1) / 2 : x;
+    const cy = chosen ? chosen.y : fallback ? fallback.y : b ? (b.y0 + b.y1) / 2 : y;
+    // 冻结起手时的定向显示框与手柄位置：旋转全程按它们绕枢轴刚性旋转（不再吃 AABB）
+    const frames = selectionDisplayFrames(
+      selectedStrokesRef.current, imagesRef.current, selectedImageIdsRef.current,
+    );
+    const handleFrame = frames.length === 1
+      ? frames[0]
+      : (frames.length > 1 && b ? aabbFrame(b) : null);
+    const handle = handleFrame ? rotateHandleForFrame(handleFrame, boardSize()) : null;
     const cloneOf = new Map<Stroke, Stroke>();
     const items: RotateGesture['items'] = [];
     for (const s of selectedStrokesRef.current) {
@@ -1937,7 +2072,13 @@ export function DraftWhiteboard({
     );
     setSelection(new Set(items.map((it) => it.stroke)), new Set(origImages.keys()), new Set());
     selectGestureRef.current = {
-      kind: 'rotate', cx, cy, a0: angleAt(cx, cy, x, y), total: 0, items, origImages,
+      kind: 'rotate', cx, cy,
+      lastAngle: angleAt(cx, cy, x, y),
+      rawTotal: 0, total: 0,
+      startX: x, startY: y, moved: false,
+      items, origImages, frames,
+      handleVec: handle ? { x: handle.x - cx, y: handle.y - cy } : { x: 0, y: -60 },
+      edgeVec: handle ? { x: handle.edgeX - cx, y: handle.edgeY - cy } : { x: 0, y: -4 },
     };
     const canvas = canvasRef.current;
     if (canvas) canvas.style.cursor = 'grabbing';
@@ -1946,9 +2087,12 @@ export function DraftWhiteboard({
   const selectDown = (x: number, y: number, shiftKey: boolean) => {
     // 旋转手柄的命中优先于元素命中：手柄常常压在选择框外/贴图上方，否则会变成拖走底下那条笔画
     const selBounds = selectionBounds();
-    if (selBounds && selectedTextIdsRef.current.size === 0 && hitRotateHandle(selBounds, x, y, boardSize())) {
-      startRotate(x, y, selBounds);
-      return;
+    if (selBounds && selectedTextIdsRef.current.size === 0) {
+      const handleFrame = selectionHandleFrame();
+      if (handleFrame && hitRotateHandle(handleFrame, x, y, boardSize())) {
+        startRotate(x, y);
+        return;
+      }
     }
     const hit = hitElement(x, y);
     if (hit && 'stroke' in hit) {
@@ -2033,10 +2177,11 @@ export function DraftWhiteboard({
     if (!g) {
       // 悬停：落在中心候选点/选中包围盒/旋转手柄上给抓取提示（直接改 DOM 不走 React，避免逐帧重渲染）
       if (canvas) {
-        const b = selectionBounds();
         const candidates = selectionPivots()?.pivots.candidates ?? null;
+        const handleFrame = selectedTextIdsRef.current.size === 0 ? selectionHandleFrame() : null;
+        const onHandle = !!handleFrame && hitRotateHandle(handleFrame, x, y, boardSize());
         if (candidates && nearestPivot(candidates, x, y, PIVOT_HIT)) canvas.style.cursor = 'pointer';
-        else canvas.style.cursor = (b && hitRotateHandle(b, x, y, boardSize())) || insideSelectionBounds(x, y) ? 'grab' : 'default';
+        else canvas.style.cursor = (onHandle || insideSelectionBounds(x, y)) ? 'grab' : 'default';
       }
       return;
     }
@@ -2046,9 +2191,15 @@ export function DraftWhiteboard({
       return;
     }
     if (g.kind === 'rotate') {
-      // 累积角从起手极角算（normalizeAngle 取最短角差）——不是逐帧累加，指针绕一圈也不会自增 360°
-      const raw = normalizeAngle(angleAt(g.cx, g.cy, x, y) - g.a0);
-      const total = shiftKey ? Math.round(raw / ROTATE_SNAP) * ROTATE_SNAP : raw;
+      // 增量累计角：每次只取与上一次指针方位角的最短有符号差累加（支持任意角度/多圈、跨 ±180° 不翻号）。
+      // 指针进枢轴死区时只跟踪方位不累计——穿过枢轴时方位角会瞬间翻 180°，不截断会让图形瞬跳。
+      const pa = angleAt(g.cx, g.cy, x, y);
+      if (Math.hypot(x - g.cx, y - g.cy) >= ROTATE_PIVOT_DEAD_ZONE) {
+        g.rawTotal += normalizeAngle(pa - g.lastAngle);
+      }
+      g.lastAngle = pa;
+      if (!g.moved && Math.hypot(x - g.startX, y - g.startY) > ROTATE_MOVE_SLOP) g.moved = true;
+      const total = shiftKey ? Math.round(g.rawTotal / ROTATE_SNAP) * ROTATE_SNAP : g.rawTotal;
       g.total = total;
       const cos = Math.cos(total);
       const sin = Math.sin(total);
@@ -2144,18 +2295,35 @@ export function DraftWhiteboard({
     setSelection(strokes, imageIds, textIds);
   };
 
+  /** 旋转未落定（点按/吸附归零）：把预览期间原地改过的笔画点和贴图还原回起手快照 */
+  const revertRotate = (g: RotateGesture) => {
+    for (const it of g.items) {
+      for (let i = 0; i < it.stroke.points.length; i++) {
+        it.stroke.points[i].x = it.ox[i];
+        it.stroke.points[i].y = it.oy[i];
+      }
+      if (it.stroke.center && it.oc) {
+        it.stroke.center.x = it.oc.x;
+        it.stroke.center.y = it.oc.y;
+      }
+    }
+    if (g.origImages.size) {
+      updateImages((prev) => prev.map((im) => g.origImages.get(im.id) ?? im));
+    }
+  };
+
   const selectUp = (x: number, y: number) => {
     const g = selectGestureRef.current;
     if (!g) return;
     selectGestureRef.current = null;
     if (g.kind === 'rotate') {
-      // 微小角度（< 0.5°）是按下时的抖动，不算一次旋转：不落盘、不记历史（否则撤销栈被空步挤占）；
-      // 贴图逐帧落过盘，这里把起手快照写回
-      if (Math.abs(g.total) >= MIN_ROTATE_ANGLE) {
+      // 只有真正拖动过（>3px）且角度有效才算一次旋转：点按抖动不落盘、不记历史；
+      // 贴图逐帧落过盘、笔画预览改过克隆点，未落定都要还原回起手快照
+      if (g.moved && g.total !== 0) {
         if (persist) setDraft(questionId, strokesRef.current);
         pushHistory();
-      } else if (g.origImages.size) {
-        updateImages((prev) => prev.map((im) => g.origImages.get(im.id) ?? im));
+      } else {
+        revertRotate(g);
       }
       const canvas = canvasRef.current;
       if (canvas) canvas.style.cursor = 'default';
@@ -2230,11 +2398,11 @@ export function DraftWhiteboard({
       return;
     }
     if (g.kind === 'rotate') {
-      if (Math.abs(g.total) >= MIN_ROTATE_ANGLE) {
+      if (g.moved && g.total !== 0) {
         if (persist) setDraft(questionId, strokesRef.current);
         pushHistory();
-      } else if (g.origImages.size) {
-        updateImages((prev) => prev.map((im) => g.origImages.get(im.id) ?? im));
+      } else {
+        revertRotate(g);
       }
       redraw();
       return;
@@ -2466,15 +2634,16 @@ export function DraftWhiteboard({
     eraserSizeRef.current = eraserSize;
   }, [eraserSize]);
 
-  const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>, clampToView = true) => {
     const wrap = wrapRef.current;
     // scroll-y：canvas 随内容滚动、其 top 可能滞后于当前 scrollTop 一帧，坐标基准必须取固定视口 wrap
     const rect = (scrollMode === 'scroll-y' && wrap ? wrap : e.currentTarget).getBoundingClientRect();
     const scrollY = scrollMode === 'scroll-y' ? (wrap?.scrollTop ?? 0) : 0;
     let y = e.clientY - rect.top + scrollY;
     // scroll-y：作画不随边缘自动滚动，指针拖出视口底边时坐标夹在可视底边 ——
-    // 画到底部就停住，想继续向下画必须手动滚动露出下面的白板（scrollTop 变大后底边随之下移）
-    if (scrollMode === 'scroll-y' && wrap) {
+    // 画到底部就停住，想继续向下画必须手动滚动露出下面的白板（scrollTop 变大后底边随之下移）。
+    // 「底边停画」只约束作画/移动类手势；旋转手势必须用未夹取的指针坐标，否则指针划到视口下方角度会卡住/跳变。
+    if (clampToView && scrollMode === 'scroll-y' && wrap) {
       const viewH = wrap.clientHeight;
       const maxY = scrollY + viewH;
       if (viewH > 0 && y > maxY) y = maxY;
@@ -2678,7 +2847,7 @@ export function DraftWhiteboard({
       }
       return;
     }
-    const p = pointFromEvent(e);
+    const p = pointFromEvent(e, selectGestureRef.current?.kind !== 'rotate');
     ensurePaperExtent(p.y);
     lastPointerRef.current = { x: p.x, y: p.y };
     if (tool === 'eraser') {

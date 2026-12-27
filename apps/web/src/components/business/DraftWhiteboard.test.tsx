@@ -15,22 +15,36 @@ import { beginImageDrag } from './draft-image-drag';
  */
 
 interface RectRec { x: number; y: number; w: number; h: number; dashed: boolean }
+interface ArcRec { x: number; y: number; r: number }
+interface PathRec { points: Array<{ x: number; y: number }>; dashed: boolean }
 
 let rects: RectRec[] = [];
+let arcs: ArcRec[] = [];
+let paths: PathRec[] = [];
+let texts: string[] = [];
 let dash: number[] = [];
 let transforms: number[][] = [];
 
 beforeEach(() => {
   rects = [];
+  arcs = [];
+  paths = [];
+  texts = [];
   dash = [];
   transforms = [];
   clearDraft('q1');
 
-  // jsdom 无 canvas 2d：用记录型 stub 顶替，只关心「最终重绘画了哪些虚线框」与视口变换
+  // jsdom 无 canvas 2d：用记录型 stub 顶替，只关心「最终重绘画了哪些虚线框/旋钮/读数」
+  let curPath: Array<{ x: number; y: number }> = [];
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
-    clearRect() {}, setTransform(...args: number[]) { transforms.push(args); }, beginPath() {}, arc() {}, fill() {},
-    moveTo() {}, lineTo() {}, quadraticCurveTo() {}, stroke() {},
-    save() {}, restore() {}, fillRect() {}, fillText() {},
+    clearRect() {}, setTransform(...args: number[]) { transforms.push(args); },
+    beginPath() { curPath = []; },
+    arc(x: number, y: number, r: number) { arcs.push({ x, y, r }); },
+    fill() {}, quadraticCurveTo() {},
+    moveTo(x: number, y: number) { curPath.push({ x, y }); },
+    lineTo(x: number, y: number) { curPath.push({ x, y }); },
+    stroke() { if (curPath.length >= 2) paths.push({ points: curPath.slice(), dashed: dash.length > 0 }); },
+    save() {}, restore() {}, fillRect() {}, fillText(text: string) { texts.push(text); },
     setLineDash(segs: number[]) { dash = segs ?? []; },
     strokeRect(x: number, y: number, w: number, h: number) {
       rects.push({ x, y, w, h, dashed: dash.length > 0 });
@@ -604,6 +618,30 @@ describe('草稿白板：scroll-y 固定视口 / 虚拟纸面 / 底边停画', (
     expect(getDraft('q1')[0].points.at(-1)?.y).toBe(560);
   });
 
+  it('旋转手势指针划到视口底边下方：不按底边夹取，角度继续准确跟随', () => {
+    const { container, canvas } = renderScrollBoard();
+    pickTool(container, '直线');
+    fireEvent.pointerDown(canvas, { pointerId: 31, pointerType: 'mouse', button: 0, clientX: 100, clientY: 520 });
+    fireEvent.pointerMove(canvas, { pointerId: 31, pointerType: 'mouse', buttons: 1, clientX: 200, clientY: 520 });
+    fireEvent.pointerUp(canvas, { pointerId: 31, pointerType: 'mouse', clientX: 200, clientY: 520 });
+    pickTool(container, '选中');
+    dragSelect(canvas, [50, 450], [300, 560]);
+
+    // 手柄在 (150,460)，枢轴 (150,520)：指针拖到视口底边下方 (350,700)
+    fireEvent.pointerDown(canvas, { pointerId: 32, pointerType: 'mouse', button: 0, clientX: 150, clientY: 460 });
+    fireEvent.pointerMove(canvas, { pointerId: 32, pointerType: 'mouse', buttons: 1, clientX: 350, clientY: 700 });
+    fireEvent.pointerUp(canvas, { pointerId: 32, pointerType: 'mouse', clientX: 350, clientY: 700 });
+
+    const total = Math.atan2(180, 200) - -Math.PI / 2;
+    const cos = Math.cos(total);
+    const sin = Math.sin(total);
+    const pts = getDraft('q1')[0].points;
+    expect(pts[0].x).toBeCloseTo(150 + -50 * cos, 2);
+    expect(pts[0].y).toBeCloseTo(520 + -50 * sin, 2);
+    expect(pts[1].x).toBeCloseTo(150 + 50 * cos, 2);
+    expect(pts[1].y).toBeCloseTo(520 + 50 * sin, 2);
+  });
+
   it('滚动后按整屏提前延长虚拟纸面占位层，canvas 位图尺寸不变；已延长的不被 resize 缩回', () => {
     const { wrap, board, canvas, fireResize } = renderScrollBoard();
     wrap.scrollTop = 120;
@@ -794,7 +832,7 @@ describe('草稿白板：旋转', () => {
     dragSelect(canvas, [50, 50], [300, 200]);
     fireEvent.pointerDown(canvas, { pointerId: 51, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
     fireEvent.pointerUp(canvas, { pointerId: 51, pointerType: 'mouse', clientX: 100, clientY: 100 });
-    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 74 }, canvas, 52);
+    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 40 }, canvas, 52);
 
     const s = getDraft('q1')[0];
     expect(s.center).toBeDefined();
@@ -806,9 +844,9 @@ describe('草稿白板：旋转', () => {
     const { container, canvas } = setup();
     horizontalLine(container, canvas);
     pickTool(container, '选中');
-    dragSelect(canvas, [50, 50], [300, 200]);   // 包围盒 x 100..200 / y 100 → 手柄 (150, 74)
+    dragSelect(canvas, [50, 50], [300, 200]);   // 包围盒 x 100..200 / y 100 → 手柄 (150, 40)
 
-    fireEvent.pointerDown(canvas, { pointerId: 9, pointerType: 'mouse', button: 0, clientX: 150, clientY: 74 });
+    fireEvent.pointerDown(canvas, { pointerId: 9, pointerType: 'mouse', button: 0, clientX: 150, clientY: 40 });
     fireEvent.pointerMove(canvas, { pointerId: 9, pointerType: 'mouse', buttons: 1, clientX: 250, clientY: 100 });
     fireEvent.pointerUp(canvas, { pointerId: 9, pointerType: 'mouse', clientX: 250, clientY: 100 });
 
@@ -834,7 +872,7 @@ describe('草稿白板：旋转', () => {
     const r = 60;
     const endX = 150 + r * Math.cos((-70 * Math.PI) / 180);
     const endY = 100 + r * Math.sin((-70 * Math.PI) / 180);
-    fireEvent.pointerDown(canvas, { pointerId: 10, pointerType: 'mouse', button: 0, clientX: 150, clientY: 74 });
+    fireEvent.pointerDown(canvas, { pointerId: 10, pointerType: 'mouse', button: 0, clientX: 150, clientY: 40 });
     fireEvent.pointerMove(canvas, { pointerId: 10, pointerType: 'mouse', buttons: 1, shiftKey: true, clientX: endX, clientY: endY });
     fireEvent.pointerUp(canvas, { pointerId: 10, pointerType: 'mouse', clientX: endX, clientY: endY });
 
@@ -871,7 +909,7 @@ describe('草稿白板：旋转', () => {
     expect(before[0].y).toBeCloseTo(100, 5);
     expect(before[1].x).toBeCloseTo(200, 5);
 
-    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 74 }, canvas, 12);
+    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 40 }, canvas, 12);
 
     const pts = getDraft('q1')[0].points;
     expect(pts[0].x).toBeCloseTo(100, 3); // 起点是旋转中心，不动
@@ -901,10 +939,10 @@ describe('草稿白板：旋转', () => {
 
     fireEvent.pointerDown(canvas, { pointerId: 14, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
     fireEvent.pointerUp(canvas, { pointerId: 14, pointerType: 'mouse', clientX: 100, clientY: 100 });
-    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 74 }, canvas, 15);
+    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 40 }, canvas, 15);
 
     // 现在线是竖直的 (100,100)-(100,200)，手柄在 (100,74)；再绕起点转 90°
-    dragHandleAround({ x: 100, y: 100 }, { x: 100, y: 74 }, canvas, 16);
+    dragHandleAround({ x: 100, y: 100 }, { x: 100, y: 40 }, canvas, 16);
 
     const pts = getDraft('q1')[0].points;
     expect(pts[0].x).toBeCloseTo(100, 3);
@@ -928,8 +966,8 @@ describe('草稿白板：旋转', () => {
     pickTool(container, '选中');
     dragSelect(canvas, [50, 50], [300, 220]);
 
-    // 中心 (150,130) 是默认中心；旋钮在 (150,74)
-    dragHandleAround({ x: 150, y: 130 }, { x: 150, y: 74 }, canvas, 18);
+    // 中心 (150,130) 是默认中心；旋钮在 (150,40)
+    dragHandleAround({ x: 150, y: 130 }, { x: 150, y: 40 }, canvas, 18);
 
     const b = bboxOfPoints(getDraft('q1')[0].points);
     expect(b.x0).toBeCloseTo(120, 0);
@@ -949,7 +987,7 @@ describe('草稿白板：旋转', () => {
     fireEvent.pointerUp(canvas, { pointerId: 19, pointerType: 'mouse', clientX: 100, clientY: 100 });
     expect(bboxOfPoints(getDraft('q1')[0].points)).toMatchObject({ x0: 100, x1: 200, y0: 100, y1: 160 });
 
-    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 74 }, canvas, 20);
+    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 40 }, canvas, 20);
 
     const b = bboxOfPoints(getDraft('q1')[0].points);
     expect(b.x0).toBeCloseTo(40, 0);
@@ -972,8 +1010,8 @@ describe('草稿白板：旋转', () => {
     fireEvent.pointerMove(canvas, { pointerId: 22, pointerType: 'mouse', buttons: 1, clientX: 200, clientY: 180 });
     fireEvent.pointerUp(canvas, { pointerId: 22, pointerType: 'mouse', clientX: 200, clientY: 180 });
 
-    // 移动后中心应在 (150,120)，旋钮在 (200,94)
-    dragHandleAround({ x: 150, y: 120 }, { x: 200, y: 94 }, canvas, 23);
+    // 移动后中心应在 (150,120)，旋钮在 (200,60)
+    dragHandleAround({ x: 150, y: 120 }, { x: 200, y: 60 }, canvas, 23);
 
     const b = bboxOfPoints(getDraft('q1')[0].points);
     expect(b.x0).toBeCloseTo(90, 0);
@@ -998,8 +1036,8 @@ describe('草稿白板：旋转', () => {
     pickTool(container, '选中');
     dragSelect(canvas, [50, 50], [300, 220]);
 
-    // 重心 (133.33,120)；旋钮在包围盒中心 x=150、y0=100 上方 26 → (150,74)
-    dragHandleAround({ x: 400 / 3, y: 120 }, { x: 150, y: 74 }, canvas, 24);
+    // 重心 (133.33,120)；旋钮在包围盒中心 x=150、y0=100 上方 60 → (150,40)
+    dragHandleAround({ x: 400 / 3, y: 120 }, { x: 150, y: 40 }, canvas, 24);
 
     const b = bboxOfPoints(getDraft('q1')[0].points);
     expect(b.x0).toBeCloseTo(100 - 20 / 3, 0);
@@ -1017,7 +1055,7 @@ describe('草稿白板：旋转', () => {
     fireEvent.pointerDown(canvas, { pointerId: 25, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
     fireEvent.pointerUp(canvas, { pointerId: 25, pointerType: 'mouse', clientX: 100, clientY: 100 });
 
-    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 74 }, canvas, 26);
+    dragHandleAround({ x: 100, y: 100 }, { x: 150, y: 40 }, canvas, 26);
 
     const b = bboxOfPoints(getDraft('q1')[0].points);
     expect(b.x0).toBeCloseTo(40, 0);
@@ -1026,15 +1064,89 @@ describe('草稿白板：旋转', () => {
     expect(b.y1).toBeCloseTo(200, 0);
   });
 
+  it('旋转中手柄随手势绕枢轴刚性旋转，不按 AABB 换边跳位', () => {
+    const { container, canvas } = setup();
+    horizontalLine(container, canvas);
+    pickTool(container, '选中');
+    dragSelect(canvas, [50, 50], [300, 200]);
+    // 手柄在 (150,40)，绕中点 (150,100) 转 35°：指针从 -90° 划到 -55°
+    fireEvent.pointerDown(canvas, { pointerId: 61, pointerType: 'mouse', button: 0, clientX: 150, clientY: 40 });
+    const a = (-55 * Math.PI) / 180;
+    arcs = [];
+    fireEvent.pointerMove(canvas, { pointerId: 61, pointerType: 'mouse', buttons: 1, clientX: 150 + 60 * Math.cos(a), clientY: 100 + 60 * Math.sin(a) });
+    const handles = arcs.filter((c) => c.r === 6);
+    expect(handles.length).toBeGreaterThan(0);
+    const h = handles[handles.length - 1];
+    const rad = (35 * Math.PI) / 180;
+    expect(h.x).toBeCloseTo(150 + 60 * Math.sin(rad), 1);
+    expect(h.y).toBeCloseTo(100 - 60 * Math.cos(rad), 1);
+    expect(h.y).toBeLessThan(100); // 旧实现 AABB 顶边越过 48 后会突然翻到下方
+    fireEvent.pointerUp(canvas, { pointerId: 61, pointerType: 'mouse', clientX: 150 + 60 * Math.cos(a), clientY: 100 + 60 * Math.sin(a) });
+  });
+
+  it('旋转角增量累计：连续转 270° 读数不翻号', () => {
+    const { container, canvas } = setup();
+    horizontalLine(container, canvas);
+    pickTool(container, '选中');
+    dragSelect(canvas, [50, 50], [300, 200]);
+    fireEvent.pointerDown(canvas, { pointerId: 62, pointerType: 'mouse', button: 0, clientX: 150, clientY: 40 });
+    texts = [];
+    // 顺时针依次划到右/下/左（相对枢轴 0°→90°→180°），累计 +270°
+    for (const [x, y] of [[210, 100], [150, 160], [90, 100]] as const) {
+      fireEvent.pointerMove(canvas, { pointerId: 62, pointerType: 'mouse', buttons: 1, clientX: x, clientY: y });
+    }
+    expect(texts).toContain('270°');
+    fireEvent.pointerUp(canvas, { pointerId: 62, pointerType: 'mouse', clientX: 90, clientY: 100 });
+  });
+
+  it('按下未拖动（≤3px）不算旋转：预览还原且不记历史', () => {
+    const { container, canvas } = setup();
+    horizontalLine(container, canvas);
+    pickTool(container, '选中');
+    dragSelect(canvas, [50, 50], [300, 200]);
+    fireEvent.pointerDown(canvas, { pointerId: 63, pointerType: 'mouse', button: 0, clientX: 150, clientY: 40 });
+    fireEvent.pointerMove(canvas, { pointerId: 63, pointerType: 'mouse', buttons: 1, clientX: 152, clientY: 41 });
+    arcs = [];
+    fireEvent.pointerUp(canvas, { pointerId: 63, pointerType: 'mouse', clientX: 152, clientY: 41 });
+    // 落定后手柄回到原位（未拖动旋转）
+    const handles = arcs.filter((c) => c.r === 6);
+    expect(handles.length).toBeGreaterThan(0);
+    expect(handles[handles.length - 1].x).toBeCloseTo(150, 1);
+    expect(handles[handles.length - 1].y).toBeCloseTo(40, 1);
+    // 没记旋转步：撤销一次直接撤掉画线
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraft('q1')).toHaveLength(0);
+  });
+
+  it('旋转结束后单条直线选中框随线段朝向（画斜框，不再画轴对齐大 AABB）', () => {
+    const { container, canvas } = setup();
+    horizontalLine(container, canvas);
+    pickTool(container, '选中');
+    dragSelect(canvas, [50, 50], [300, 200]);
+    fireEvent.pointerDown(canvas, { pointerId: 64, pointerType: 'mouse', button: 0, clientX: 150, clientY: 40 });
+    const a = (-60 * Math.PI) / 180; // 起点 -90° → -60°，转 +30°
+    fireEvent.pointerMove(canvas, { pointerId: 64, pointerType: 'mouse', buttons: 1, clientX: 150 + 60 * Math.cos(a), clientY: 100 + 60 * Math.sin(a) });
+    rects = [];
+    paths = [];
+    fireEvent.pointerUp(canvas, { pointerId: 64, pointerType: 'mouse', clientX: 150 + 60 * Math.cos(a), clientY: 100 + 60 * Math.sin(a) });
+    expect(rects.filter((r) => r.dashed)).toHaveLength(0);
+    const dashedPaths = paths.filter((p) => p.dashed && p.points.length >= 4);
+    expect(dashedPaths.length).toBeGreaterThan(0);
+    const frame = dashedPaths[dashedPaths.length - 1].points;
+    const edge = { x: frame[1].x - frame[0].x, y: frame[1].y - frame[0].y };
+    expect(Math.abs(edge.x)).toBeGreaterThan(1);
+    expect(Math.abs(edge.y)).toBeGreaterThan(1);
+  });
+
   it('贴图默认绕中心转 90°：angle 变化，撤销复原', () => {
     setDraftImages('q1', [{ id: 'i1', src: '/assets/x.png', x: 100, y: 100, w: 200, h: 100 }]);
     const { container, canvas } = setup();
     pickTool(container, '选中');
-    // 点选贴图：中心 (200,150)；包围盒 x100..300 / y100..200 → 旋转手柄 (200,74)
+    // 点选贴图：中心 (200,150)；包围盒 x100..300 / y100..200 → 旋转手柄 (200,42)
     fireEvent.pointerDown(canvas, { pointerId: 31, pointerType: 'mouse', button: 0, clientX: 200, clientY: 150 });
     fireEvent.pointerUp(canvas, { pointerId: 31, pointerType: 'mouse', clientX: 200, clientY: 150 });
 
-    dragHandleAround({ x: 200, y: 150 }, { x: 200, y: 74 }, canvas, 32);
+    dragHandleAround({ x: 200, y: 150 }, { x: 200, y: 42 }, canvas, 32);
 
     const im = getDraftImages('q1')[0];
     expect(im.angle).toBeCloseTo(Math.PI / 2, 3);
@@ -1057,7 +1169,7 @@ describe('草稿白板：旋转', () => {
     fireEvent.pointerDown(nw, { pointerId: 34, pointerType: 'mouse', button: 0, clientX: 100, clientY: 100 });
     fireEvent.pointerUp(nw, { pointerId: 34, pointerType: 'mouse', clientX: 100, clientY: 100 });
 
-    dragHandleAround({ x: 100, y: 100 }, { x: 200, y: 74 }, canvas, 35);
+    dragHandleAround({ x: 100, y: 100 }, { x: 200, y: 42 }, canvas, 35);
 
     const im = getDraftImages('q1')[0];
     expect(im.angle).toBeCloseTo(Math.PI / 2, 3);
@@ -1871,11 +1983,18 @@ describe('草稿白板：旋转旋钮不出画板', () => {
     const h = rotateHandleFor({ x0: 500, y0: 100, x1: 700, y1: 160 }, { w: 300, h: 300 });
     expect(h.below).toBe(false);
     expect(h.x).toBeCloseTo(290, 5);
-    expect(h.y).toBeCloseTo(74, 5);
+    expect(h.y).toBeCloseTo(40, 5);
   });
 
   it('画板尺寸未知（首帧）时不夹取', () => {
     const h = rotateHandleFor({ x0: 0, y0: 20, x1: 100, y1: 60 }, { w: 0, h: 0 });
-    expect(h.y).toBeCloseTo(86, 5);
+    expect(h.y).toBeCloseTo(120, 5);
+  });
+
+  it('水平线手柄距枢轴 60px（1px ≈ 0.95°）', () => {
+    const h = rotateHandleFor({ x0: 100, y0: 100, x1: 200, y1: 100 }, { w: 400, h: 400 });
+    expect(h.x).toBeCloseTo(150, 5);
+    expect(h.y).toBeCloseTo(40, 5);
+    expect(Math.hypot(h.x - 150, h.y - 100)).toBeGreaterThanOrEqual(60 - 1e-9);
   });
 });

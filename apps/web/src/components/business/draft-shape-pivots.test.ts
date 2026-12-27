@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { convexHull, rectangleCorners, triangleCorners, strokePivots, nearestPivot } from './draft-shape-pivots';
+import { convexHull, rectangleCorners, triangleCorners, strokePivots, strokeFrameCorners, nearestPivot } from './draft-shape-pivots';
 
 type Pt = { x: number; y: number };
 
@@ -187,5 +187,38 @@ describe('nearestPivot', () => {
 
   it('超出半径返回 null', () => {
     expect(nearestPivot(pivots, 120, 100, 16)).toBeNull();
+  });
+});
+
+describe('strokeFrameCorners', () => {
+  it('水平直线 → 沿线段方向的窄框（外扩 pad）', () => {
+    const f = strokeFrameCorners([{ x: 100, y: 100 }, { x: 200, y: 100 }], 4);
+    expect(f).not.toBeNull();
+    expect(sortPts(f!)).toEqual(sortPts([
+      { x: 96, y: 96 }, { x: 204, y: 96 }, { x: 204, y: 104 }, { x: 96, y: 104 },
+    ]));
+  });
+
+  it('轴对齐矩形 → 沿四边的外扩框', () => {
+    const f = strokeFrameCorners(sampleRect(100, 100, 200, 160), 4);
+    expect(f).not.toBeNull();
+    expect(sortPts(f!)).toEqual(sortPts([
+      { x: 96, y: 96 }, { x: 204, y: 96 }, { x: 204, y: 164 }, { x: 96, y: 164 },
+    ]));
+  });
+
+  it('旋转 30° 后的矩形 → 框跟着矩形朝向转', () => {
+    const pts = rotate(sampleRect(100, 100, 200, 160), 150, 130, 30);
+    const f = strokeFrameCorners(pts, 4);
+    expect(f).not.toBeNull();
+    const expected = rotate(
+      [{ x: 96, y: 96 }, { x: 204, y: 96 }, { x: 204, y: 164 }, { x: 96, y: 164 }],
+      150, 130, 30,
+    );
+    expect(sortPts(f!)).toEqual(sortPts(expected));
+  });
+
+  it('手写乱涂/非直线非矩形返回 null（调用方仍用 AABB）', () => {
+    expect(strokeFrameCorners([{ x: 0, y: 0 }, { x: 10, y: 15 }, { x: 25, y: 5 }, { x: 40, y: 30 }], 4)).toBeNull();
   });
 });
