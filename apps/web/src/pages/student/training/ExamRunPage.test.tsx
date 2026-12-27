@@ -49,7 +49,7 @@ const SESSION: ExamSessionInfo = {
   status: 'in_progress',
   deadlineAt: new Date(Date.now() + 600000).toISOString(),
   remainingSeconds: 600,
-  questions: [{ questionId: 101, questionNo: 1, text: '1 + 1 = ?', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null }],
+  questions: [{ questionId: 101, questionNo: 1, text: '1 + 1 = ?', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, source: '2025 海淀一模' }],
 };
 
 /** RunExitGuard 用 useBlocker —— 必须是 data router；结果页与列表页给占位元素。 */
@@ -176,6 +176,8 @@ describe('ExamRunPage 交卷发分交接', () => {
     const sheet = await screen.findByTestId('print-sheet');
     expect(sheet).toHaveTextContent('数学考试 · 2025 年期末卷（1 题）');
     expect(sheet).toHaveTextContent('1 + 1 = ?');
+    // 混编试卷（从其它试卷引入题组）打印每题题源：来源卷名 + 卷内题号（2026-12-27）
+    expect(screen.getByTestId('print-source')).toHaveTextContent('来源：2025 海淀一模 · 试卷第 1 题');
     // 考试中打印不泄露答案：没有「带答案」勾选
     expect(screen.queryByRole('checkbox')).toBeNull();
   });

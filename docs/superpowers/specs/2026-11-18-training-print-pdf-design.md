@@ -148,7 +148,7 @@ interface PrintMeta {
 }
 ```
 
-- 字体：正文 10.5pt / 行高 1.75；页眉 9pt。
+- 字体：正文 12pt（小四）/ 行高 1.75；页眉 9pt。
 - 强制白底黑字：`.print-sheet` 在 `#root` 之外，拿不到主题 CSS 变量，必须**自带一套**（`--text-primary:#111`、`--text-secondary:#444`、`--bg-subtle:#d4d4d4`、`--brand-500:#111`、`--learn-card-bg:#fff`、`--learn-card-border:#ddd`），保证夜间模式导出仍是白纸。
 - **不依赖底色表达层次**：浏览器打印默认 `printBackground=false`（打印面板同理），浅色块不会印出来；材料/题目层次只用边框与字重。
 - 图片：`max-width:100%; height:auto; break-inside: avoid;`；表格 `thead` 跨页重复。

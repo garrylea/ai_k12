@@ -910,7 +910,7 @@ export class ExamsService {
   private toSessionQuestion(q: {
     questionId: number; questionNo: number; subNo: number; text: string; type: string;
     options: string | null; materialText: string | null; materialUrl: string | null;
-    subjectId: number;
+    subjectId: number; source?: string | null;
   }): SessionQuestionDto {
     return {
       questionId: q.questionId,
@@ -922,6 +922,7 @@ export class ExamsService {
       materialText: q.materialText ?? null,
       materialUrl: q.materialUrl ?? null,
       materialPosition: materialPositionFor(q.subjectId),
+      source: q.source ?? null,
     };
   }
 

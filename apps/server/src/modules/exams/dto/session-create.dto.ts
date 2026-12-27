@@ -40,6 +40,8 @@ export interface SessionQuestionDto {
   materialUrl: string | null;
   /** 材料位置：'before'=题干上方；null=题干下方。 */
   materialPosition: string | null;
+  /** 题目出处（questions.source）；混编试卷打印每题题源用（2026-12-27）。 */
+  source: string | null;
 }
 
 /** POST /api/exams/sessions 响应（新建/续考同构；续考不重置时长）。

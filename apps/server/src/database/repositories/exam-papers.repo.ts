@@ -30,6 +30,8 @@ export interface PaperQuestionRow {
   materialUrl: string | null;
   /** 学科 id：materialPosition 由它推导（见 common/subject-config.ts）。 */
   subjectId: number;
+  /** 题目出处（questions.source：原卷名或入库渠道串）；混编试卷打印每题题源用（2026-12-27）。 */
+  source: string | null;
   /** 1 = 有参考答案；0 = 空答案（判不了分，交卷时不入错题本）。 */
   hasAnswer: number;
 }
@@ -97,7 +99,7 @@ export class ExamPapersRepository {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT q.id AS questionId, pq.question_no AS questionNo, q.content AS text, q.type,
               q.options, q.material_text AS materialText, q.material_url AS materialUrl,
-              q.sub_no AS subNo, q.subject_id AS subjectId,
+              q.sub_no AS subNo, q.subject_id AS subjectId, q.source,
               (q.answer IS NOT NULL AND TRIM(q.answer) <> '') AS hasAnswer
        FROM paper_questions pq JOIN questions q ON q.id = pq.question_id
        WHERE pq.paper_id = ? AND q.is_active = 1 AND pq.in_exam = 1

@@ -177,7 +177,7 @@ describe('ExamsService.getPaperDetail', () => {
     expect(r.id).toBe(1);
     expect(r.title).toBe('2025 年期末卷');
     expect(r.questions).toHaveLength(3);
-    expect(r.questions[0]).toEqual({ questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, materialPosition: null, hasAnswer: true });
+    expect(r.questions[0]).toEqual({ questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, materialPosition: null, source: null, hasAnswer: true });
     expect(r.questions[2].options).toBeNull();
   });
 
@@ -216,13 +216,15 @@ describe('ExamsService.getPaperDetail', () => {
       examPapersRepo: {
         findById: vi.fn().mockResolvedValue(paperRow),
         findQuestionsByPaperId: vi.fn().mockResolvedValue([
-          { questionId: 10, questionNo: 1, text: '选择题', type: 'choice', options: '["A. 1"]' },
+          { questionId: 10, questionNo: 1, text: '选择题', type: 'choice', options: '["A. 1"]', source: '2025 海淀期末' },
         ]),
       },
     });
     const r = await mkSvc(deps).getPaperDetail(1);
     const q = r.questions[0];
-    expect(Object.keys(q).sort()).toEqual(['hasAnswer', 'materialPosition', 'materialText', 'materialUrl', 'options', 'questionId', 'questionNo', 'subNo', 'text', 'type']);
+    expect(Object.keys(q).sort()).toEqual(['hasAnswer', 'materialPosition', 'materialText', 'materialUrl', 'options', 'questionId', 'questionNo', 'source', 'subNo', 'text', 'type']);
+    // 题源透传：混编试卷打印每题来源用
+    expect(q.source).toBe('2025 海淀期末');
     expect(JSON.stringify(r)).not.toContain('answer');
     expect(JSON.stringify(r)).not.toContain('explanation');
   });
@@ -269,7 +271,7 @@ describe('ExamsService.createSession', () => {
     expect(r.sessionId).toBe(1);
     expect(r.paperTitle).toBe('2025 年期末卷');
     expect(r.questions).toHaveLength(3);
-    expect(r.questions[0]).toEqual({ questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, materialPosition: null });
+    expect(r.questions[0]).toEqual({ questionId: 10, questionNo: 1, subNo: 0, text: '选择题 1', type: 'choice', options: ['A. 1', 'B. 2'], materialText: null, materialUrl: null, materialPosition: null, source: null });
     expect(r.remainingSeconds).toBeGreaterThanOrEqual(1790);
     expect(r.remainingSeconds).toBeLessThanOrEqual(1800);
   });

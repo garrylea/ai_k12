@@ -2819,6 +2819,8 @@ export interface ExamQuestion {
   materialUrl: string | null;
   /** 材料位置：'before'=题干上方；null=题干下方 */
   materialPosition?: string | null;
+  /** 题目出处（questions.source，原卷名或渠道串；混编试卷打印每题题源用，2026-12-27） */
+  source?: string | null;
   /** 是否有标准答案（仅试卷详情下发；false = 不计分） */
   hasAnswer?: boolean;
 }

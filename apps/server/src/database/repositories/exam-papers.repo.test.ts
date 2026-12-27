@@ -20,13 +20,14 @@ describe('ExamPapersRepository.findQuestionsByPaperId', () => {
     expect(params).toEqual([17]);
   });
 
-  it('题目元数据带 materialUrl', async () => {
+  it('题目元数据带 materialUrl 与 source（混编试卷打印每题题源）', async () => {
     const pool = mockPool([]);
     const repo = new ExamPapersRepository(pool as any);
     await repo.findQuestionsByPaperId(17);
     const [sql] = pool.execute.mock.calls[0];
     expect(sql).toContain('q.material_text AS materialText');
     expect(sql).toContain('q.material_url AS materialUrl');
+    expect(sql).toContain('q.source');
   });
 
   it('道法小问：带 subNo/subjectId，按 (题号, 小问) 排序', async () => {

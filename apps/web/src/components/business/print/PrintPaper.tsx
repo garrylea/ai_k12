@@ -156,6 +156,7 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
         const options = optionsOf(q);
         const blank = answerSpaceClass(q.type);
         const source = formatQuestionSource(q.source);
+        const paperNo = formatPaperQuestionNo(q.questionNo, q.subNo);
 
         return (
           <section className="print-q" data-testid="print-question" key={q.n}>
@@ -212,10 +213,11 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
               </div>
             )}
 
-            {/* 题目来源（哪套卷子）：小字浅灰，紧跟题干之后、作答空白之前 */}
+            {/* 题目来源（哪套卷子 + 卷内题号）：小字浅灰，紧跟题干之后、作答空白之前；
+                与作答页（QuestionRunner）口径一致 */}
             {source && (
               <p className="print-q-source" data-testid="print-source">
-                来源：{source}
+                来源：{source}{paperNo ? ` · ${paperNo}` : ''}
               </p>
             )}
 

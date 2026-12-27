@@ -15455,7 +15455,13 @@ components:
           description: >-
             是否有标准答案（questions.answer 非空；2026-12-20）。仅试卷详情下发，
             不泄露答案正文；会话题单/结果题单不返回本字段。
-      required: [questionId, questionNo, text, type, options, materialText]
+        source:
+          type: string
+          nullable: true
+          description: >-
+            题目出处（questions.source：原卷名或入库渠道串；2026-12-27）。
+            试卷详情与会话题单均返回；混编试卷（从其它试卷引入题组）打印每题题源用。
+      required: [questionId, questionNo, text, type, options, materialText, source]
 
     ExamPaperDetail:
       type: object

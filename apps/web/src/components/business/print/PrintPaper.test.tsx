@@ -117,11 +117,11 @@ describe('PrintPaper', () => {
     expect(screen.getByText('错')).toBeTruthy();
   });
 
-  it('每道题后标注来源卷子（小字浅灰），无来源则不渲染', () => {
+  it('每道题后标注来源卷子（小字浅灰）+ 卷内题号，无来源则不渲染', () => {
     render(
       <PrintPaper
         questions={[
-          q({ n: '1', source: '北京市西城区九年级模拟测试试卷' }),
+          q({ n: '1', source: '北京市西城区九年级模拟测试试卷', questionNo: 12 }),
           q({ n: '2' }),
           q({ n: '3', source: 'auxiliary' }),
         ]}
@@ -129,7 +129,8 @@ describe('PrintPaper', () => {
     );
     const sources = screen.getAllByTestId('print-source');
     expect(sources).toHaveLength(2);
-    expect(sources[0].textContent).toBe('来源：北京市西城区九年级模拟测试试卷');
+    // 与作答页口径一致：来源：卷名 · 试卷第 N 题（无题号时只印卷名）
+    expect(sources[0].textContent).toBe('来源：北京市西城区九年级模拟测试试卷 · 试卷第 12 题');
     // 机器串换成可读标签（与作答页口径一致）
     expect(sources[1].textContent).toBe('来源：专项补充题');
     expect(sources[0].className).toContain('print-q-source');

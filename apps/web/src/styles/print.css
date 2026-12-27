@@ -80,7 +80,7 @@
   padding: 16mm 12mm 18mm;
   background: #fff;
   color: var(--text-primary);
-  font-size: 10.5pt;
+  font-size: 12pt;
   line-height: 1.75;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
 }
@@ -126,12 +126,12 @@
 .print-opt-label { flex: 0 0 5mm; font-weight: 600; }
 .print-opt-text { flex: 1 1 auto; min-width: 0; }
 
-/* 题目来源（卷子名称）：小字浅灰，与题干内容左对齐 */
+/* 题目来源（卷子名称）：小字，与题干内容左对齐。8pt/#999 在纸上太淡，正文 12pt 后调深一档 */
 .print-q-source {
   margin: 1.5mm 0 0 9mm;
-  font-size: 8pt;
+  font-size: 9pt;
   line-height: 1.4;
-  color: #999;
+  color: #666;
   break-inside: avoid;
 }
 

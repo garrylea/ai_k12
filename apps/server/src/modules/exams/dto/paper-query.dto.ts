@@ -39,6 +39,8 @@ export interface PaperDetailDto {
     materialText: string | null;
     materialUrl: string | null;
     materialPosition: string | null;
+    /** 题目出处（questions.source）；混编试卷打印每题题源用（2026-12-27）。 */
+    source: string | null;
     hasAnswer: boolean;
   }>;
 }

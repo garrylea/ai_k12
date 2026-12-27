@@ -251,6 +251,25 @@ export default function ExamRunPage() {
     [session],
   );
 
+  // 打印题单：在 questions 基础上补题源与卷内题号，印出「来源：卷名 · 试卷第 N 题」。
+  // 不直接加进 questions——作答页在卷名标题下，不重复显示每题来源。
+  const printQuestions = useMemo<RunnerQuestion[]>(
+    () =>
+      (session?.questions ?? []).map((q) => ({
+        n: paperQuestionKey(q.questionNo, q.subNo),
+        text: q.text,
+        type: q.type,
+        options: normalizeOptions(q.options),
+        material: q.materialText,
+        materialUrl: q.materialUrl,
+        materialPosition: q.materialPosition ?? null,
+        subNo: q.subNo ?? null,
+        source: q.source ?? null,
+        questionNo: q.questionNo ?? null,
+      })),
+    [session],
+  );
+
   // n（= String(questionNo)）-> questionId 映射（提交答案用后端 questionId）
   const questionIdMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -423,7 +442,7 @@ export default function ExamRunPage() {
         {/* 打印预览：整卷题干与选项，不带答案（考试中不泄露答案） */}
         <PrintPreview
           open={printOpen}
-          questions={questions}
+          questions={printQuestions}
           meta={{
             subject: subjectName(subjectId),
             title: printTitle,

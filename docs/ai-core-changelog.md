@@ -3,6 +3,14 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-27 · 打印正文改 12pt（小四）+ 题源行补卷内题号 + 真题考试每题题源
+
+- `print.css` `.print-sheet` 正文 `10.5pt → 12pt`（小四）；题源行 `.print-q-source` `8pt/#999 → 9pt/#666`（纸上太淡被当成没印）。
+- 专项打印题源行补卷内题号：`PrintPaper` 用 `formatPaperQuestionNo(q.questionNo, q.subNo)`，与作答页（`QuestionRunner`）口径一致——「来源：卷名 · 试卷第 N 题」，无题号只印卷名，无来源不渲染（`PrintPaper.test.tsx` 补断言）。
+- 真题考试打印每题题源（混编试卷——从其它试卷引入题组——需要逐题溯源）：`exam-papers.repo.findQuestionsByPaperId` 查询加 `q.source`；`SessionQuestionDto` / `toSessionQuestion` / 前端 `ExamQuestion` 带 `source`（试卷详情与会话都返回）；`ExamRunPage` 新增 `printQuestions` 只给 `PrintPreview`，作答页 `questions` 不加 `source`（卷名已在标题，不重复显示）。
+- 同步：`docs/API接口与数据流设计文档.md`、`docs/api/openapi.yaml`（`ExamQuestionMeta.source`）、`docs/constraints/专项子系统.md`（第 55 条改写 + 题源/字号条）。
+
+
 ## 2026-12-27 · 草稿白板线段/图形旋转精度与平滑度（用户要求）
 
 **现象**：旋转线段时仍带一层轴对齐虚线矩形、转过一定角度后手柄/框跳动不平滑、角度精度差。
