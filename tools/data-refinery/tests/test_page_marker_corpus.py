@@ -29,6 +29,10 @@ _TOTAL_ANY_RE = re.compile(r"共\s*[0-9０-９]{1,3}\s*页")
 _PAGE_EN_RE = re.compile(r"(?i)\bpage\s*\d{1,3}\s*(?:of|/)\s*\d{1,3}\b")
 _BARE_DIGIT_RE = re.compile(r"^\s*[—–-]?\s*\d{1,3}\s*[—–-]?\s*$")
 _FRACTION_RE = re.compile(r"\b\d{1,3}\s*/\s*\d{1,3}\b")
+# 正文里引用页码的说明文字（题目/解析里说明原卷缺页等），不是页眉/页脚
+_BODY_PAGE_REF_RE = re.compile(
+    r"请阅读|见第|参看|第\s*[0-9０-９]+\s*页的|缺失|缺页|上传|原卷|PDF|pdf"
+)
 
 
 def _is_exam(p: Path) -> bool:
@@ -48,6 +52,20 @@ def _manual_snapshot() -> set[str]:
         for line in MANUAL_SNAPSHOT.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     }
+
+
+@pytest.mark.parametrize("line", [
+    "解析：原卷第 6 页缺失（上传的 PDF 第 5 页为试卷第 5 页，"
+    "第 6 页直接为试卷第 7 页第 27 题），导致第 26 题题干缺失，无法作答。",
+    "（注：上传的 PDF 缺失原卷第 6 页，第 25 题自 (1)② 末尾起及后续小题无法作答。）",
+])
+def test_body_page_reference_is_negative(line):
+    """解析正文引用「原卷第 N 页」不得被当成页码标记删除，也不算未分类。"""
+    assert _PAGE_ANY_RE.search(line)
+    assert _BODY_PAGE_REF_RE.search(line)
+    cleaned, hits = strip_page_markers(line)
+    assert cleaned == line
+    assert not any(h.removed for h in hits)
 
 
 def test_real_case_fixtures():
@@ -117,7 +135,7 @@ def test_corpus_has_no_unclassified_page_like_lines():
 
             if has_page_any:
                 # 正文里的「第 N 页」引用：不是页脚
-                if re.search(r"请阅读|见第|参看|第\s*\d+\s*页的", s):
+                if _BODY_PAGE_REF_RE.search(s):
                     negative += 1
                     assert strip_page_markers(line)[0] == line
                     continue
