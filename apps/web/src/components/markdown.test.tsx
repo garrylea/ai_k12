@@ -103,6 +103,18 @@ describe('markdown 块级 HTML 后的内容渲染', () => {
   });
 });
 
+describe('单个波浪号不被误判为删除线', () => {
+  it('数量范围 2~3 ... 4~5 原样保留，标准 ~~...~~ 仍是删除线', () => {
+    for (const breaks of [false, true]) {
+      const html = render('温度 2~3 ℃ 到 4~5 ℃，公式 $a~b$，~~删除~~', { breaks });
+      expect(html).toContain('2~3 ℃ 到 4~5 ℃');
+      expect(html).not.toContain('3 ℃ 到 4</del>');
+      expect(html).toContain('<del>删除</del>');
+      expect(html).toContain('class="katex"');
+    }
+  });
+});
+
 describe('语文试卷标注（着重号 / 下划线）渲染', () => {
   it('span.cn-emphasis-dot 与 <u> 都按原生 HTML 保留，供 CSS 画字下点', () => {
     const html = render(

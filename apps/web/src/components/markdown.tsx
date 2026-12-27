@@ -405,19 +405,26 @@ function remarkSplitHtmlBlocks(tailPlugins: NonNullable<Options['remarkPlugins']
   };
 }
 
+// 单个 ~ 成对出现（如数量范围 `2~3 ℃ 到 4~5 ℃`）不能被 GFM 当成删除线；
+// 只保留标准的 `~~...~~` 删除线语法。
+const remarkGfmNoSingleTilde: NonNullable<Options['remarkPlugins']>[number] = [
+  remarkGfm,
+  { singleTilde: false },
+];
+
 /** 标准 remark 插件集：数学 + GFM（表格/删除线/任务列表）+ 块级 HTML 吞并修复。 */
 export const markdownRemarkPlugins: NonNullable<Options['remarkPlugins']> = [
   remarkMath,
-  remarkGfm,
-  remarkSplitHtmlBlocks([remarkMath, remarkGfm]),
+  remarkGfmNoSingleTilde,
+  remarkSplitHtmlBlocks([remarkMath, remarkGfmNoSingleTilde]),
 ];
 
 /** remark 插件集（带换行保留）：草稿预览 / 学生作答等需要尊重软换行的场景。 */
 export const markdownRemarkPluginsWithBreaks: NonNullable<Options['remarkPlugins']> = [
   remarkMath,
-  remarkGfm,
+  remarkGfmNoSingleTilde,
   remarkBreaks,
-  remarkSplitHtmlBlocks([remarkMath, remarkGfm, remarkBreaks]),
+  remarkSplitHtmlBlocks([remarkMath, remarkGfmNoSingleTilde, remarkBreaks]),
 ];
 
 /** 标准 rehype 插件集：原生 HTML 解析 + KaTeX 数学渲染。顺序见文件头注释。
