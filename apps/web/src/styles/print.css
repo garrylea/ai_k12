@@ -97,6 +97,16 @@
   break-inside: avoid;
 }
 
+/* 内嵌几何示意 <svg> 带固定像素 width/height（如 335×315），上面的 img 规则管不到，
+   只靠 global.css 的 max-width:100% 会按原寸铺开占大半页。打印时缩到原尺寸 1/4；
+   KaTeX 公式内部的 <svg> 不带 md-svg-figure，不受影响。 */
+.print-sheet .md-prose svg.md-svg-figure {
+  zoom: 0.25;
+  max-width: 100%;
+  height: auto;
+  break-inside: avoid;
+}
+
 .print-head {
   display: flex;
   align-items: baseline;
