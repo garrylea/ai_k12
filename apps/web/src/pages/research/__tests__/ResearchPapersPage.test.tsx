@@ -268,6 +268,34 @@ describe('ResearchPapersPage 创建试卷', () => {
     }));
   });
 
+  it('年份默认当前年；年级/考试类型/区县带可选建议且仍可手填', async () => {
+    renderPage();
+    await screen.findByTestId('papers-table');
+
+    fireEvent.click(screen.getByTestId('papers-create'));
+    const dialog = await screen.findByRole('dialog', { name: '创建试卷' });
+    expect(within(dialog).getByTestId('paper-create-year')).toHaveValue(String(new Date().getFullYear()));
+
+    const optionValues = (id: string) =>
+      Array.from(dialog.querySelectorAll(`#${id} option`)).map((o) => (o as HTMLOptionElement).value);
+
+    expect(optionValues('paper-create-grade-options')).toEqual(
+      expect.arrayContaining(['一年级', '初一', '初三', '高一', '高三']),
+    );
+    fireEvent.change(within(dialog).getByTestId('paper-create-grade-band'), { target: { value: 'junior' } });
+    expect(optionValues('paper-create-grade-options')).toEqual(['初一', '初二', '初三']);
+    expect(optionValues('paper-create-exam-type-options')).toEqual(
+      expect.arrayContaining(['月考', '期中', '期末', '模拟一', '模拟二', '中考', '高考']),
+    );
+    expect(optionValues('paper-create-district-options')).toEqual(
+      expect.arrayContaining(['东城', '西城', '海淀', '朝阳']),
+    );
+
+    // 仍可手填建议列表之外的文本
+    fireEvent.change(within(dialog).getByTestId('paper-create-grade'), { target: { value: '初三' } });
+    expect(within(dialog).getByTestId('paper-create-grade')).toHaveValue('初三');
+  });
+
   it('创建失败 → toast(error) 且弹窗保留', async () => {
     createMock.mockRejectedValueOnce(new ApiError(1001, '学科不存在'));
     renderPage();

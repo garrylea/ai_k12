@@ -16,6 +16,24 @@ const SEMESTER_OPTIONS = [
   { value: 'second', label: '下学期' },
 ] as const;
 
+const GRADE_OPTIONS: Record<string, readonly string[]> = {
+  primary: ['一年级', '二年级', '三年级', '四年级', '五年级', '六年级'],
+  junior: ['初一', '初二', '初三'],
+  senior: ['高一', '高二', '高三'],
+};
+const ALL_GRADE_OPTIONS = [
+  ...GRADE_OPTIONS.primary,
+  ...GRADE_OPTIONS.junior,
+  ...GRADE_OPTIONS.senior,
+];
+
+const EXAM_TYPE_OPTIONS = ['月考', '期中', '期末', '模拟一', '模拟二', '零模', '中考', '高考'];
+
+const DISTRICT_OPTIONS = [
+  '东城', '西城', '海淀', '朝阳', '丰台',
+  '石景山', '通州', '昌平', '大兴', '顺义',
+];
+
 interface FormDraft {
   title: string;
   subjectId: string;
@@ -33,7 +51,7 @@ const EMPTY_DRAFT: FormDraft = {
   gradeBand: '',
   grade: '',
   semester: '',
-  year: '',
+  year: String(new Date().getFullYear()),
   district: '',
   examType: '',
 };
@@ -209,6 +227,8 @@ export default function ResearchPaperCreateDialog({
               年级
               <input
                 data-testid="paper-create-grade"
+                list="paper-create-grade-options"
+                autoComplete="off"
                 value={draft.grade}
                 maxLength={20}
                 disabled={submitting}
@@ -252,6 +272,8 @@ export default function ResearchPaperCreateDialog({
               考试类型
               <input
                 data-testid="paper-create-exam-type"
+                list="paper-create-exam-type-options"
+                autoComplete="off"
                 value={draft.examType}
                 maxLength={30}
                 disabled={submitting}
@@ -266,6 +288,8 @@ export default function ResearchPaperCreateDialog({
               区县
               <input
                 data-testid="paper-create-district"
+                list="paper-create-district-options"
+                autoComplete="off"
                 value={draft.district}
                 maxLength={50}
                 disabled={submitting}
@@ -276,6 +300,22 @@ export default function ResearchPaperCreateDialog({
               />
             </label>
           </div>
+
+          <datalist id="paper-create-grade-options">
+            {(GRADE_OPTIONS[draft.gradeBand] ?? ALL_GRADE_OPTIONS).map((g) => (
+              <option key={g} value={g} />
+            ))}
+          </datalist>
+          <datalist id="paper-create-exam-type-options">
+            {EXAM_TYPE_OPTIONS.map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
+          <datalist id="paper-create-district-options">
+            {DISTRICT_OPTIONS.map((d) => (
+              <option key={d} value={d} />
+            ))}
+          </datalist>
 
           {error && (
             <p data-testid="paper-create-error" className="text-sm" style={{ color: 'var(--error)' }}>
