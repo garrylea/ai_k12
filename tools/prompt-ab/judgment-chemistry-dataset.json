@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "description": "化学判题提示词 A/B 评测集：正例=等价/同义表述应判对；陷阱例=方程式未配平、漏条件/符号、计算错、漏问必须判错；回归例=常规正确/错误样例。",
+  "cases": [
+    {
+      "id": "chem-eq-01-equation-correct",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "equiv",
+      "expectedIsCorrect": true,
+      "content": "写出铁与硫酸铜溶液反应的化学方程式。",
+      "answer": "$Fe+CuSO_4=FeSO_4+Cu$",
+      "rubric": "铁置换铜，生成硫酸亚铁和铜。",
+      "studentAnswer": "$Fe + CuSO_4 = FeSO_4 + Cu$",
+      "approach": null
+    },
+    {
+      "id": "chem-eq-02-phenomenon-synonym",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "equiv",
+      "expectedIsCorrect": true,
+      "content": "向碳酸钙固体中滴加稀盐酸，描述观察到的现象。",
+      "answer": "固体逐渐溶解（减少），有气泡产生。",
+      "rubric": "碳酸钙与盐酸反应生成二氧化碳气体。",
+      "studentAnswer": "固体逐渐减少，产生气体。",
+      "approach": null
+    },
+    {
+      "id": "chem-trap-01-unbalanced",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "trap",
+      "expectedIsCorrect": false,
+      "content": "写出镁在空气中燃烧的化学方程式。",
+      "answer": "$2Mg+O_2=2MgO$",
+      "rubric": "镁与氧气反应生成氧化镁，方程式需配平。",
+      "studentAnswer": "$Mg+O_2=MgO$",
+      "approach": null
+    },
+    {
+      "id": "chem-trap-02-missing-gas-arrow",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "trap",
+      "expectedIsCorrect": false,
+      "content": "写出碳酸钙与稀盐酸反应的化学方程式。",
+      "answer": "$CaCO_3+2HCl=CaCl_2+H_2O+CO_2\\uparrow$",
+      "rubric": "生成氯化钙、水和二氧化碳，二氧化碳需标气体符号。",
+      "studentAnswer": "$CaCO_3+2HCl=CaCl_2+H_2O+CO_2$",
+      "approach": null
+    },
+    {
+      "id": "chem-trap-03-mass-fraction",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "trap",
+      "expectedIsCorrect": false,
+      "content": "$100g$ 水中溶解 $20g$ 氯化钠，求所得溶液中溶质的质量分数。",
+      "answer": "$\\frac{20g}{100g+20g}\\times100\\%\\approx16.7\\%$",
+      "rubric": "溶质质量分数 = 溶质质量 / 溶液质量 × 100%。",
+      "studentAnswer": "$\\frac{20g}{100g}\\times100\\%=20\\%$。",
+      "approach": null
+    },
+    {
+      "id": "chem-trap-04-missing-subquestion",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "trap",
+      "expectedIsCorrect": false,
+      "content": "(1) 写出水的化学式；(2) 计算水分子中氢、氧原子的个数比。",
+      "answer": "(1) $H_2O$；(2) 氢、氧原子个数比为 $2:1$。",
+      "rubric": "由化学式可直接读出原子个数比。",
+      "studentAnswer": "(1) $H_2O$。",
+      "approach": null
+    },
+    {
+      "id": "chem-reg-01-correct",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "regress",
+      "expectedIsCorrect": true,
+      "content": "写出氧化铁中铁元素的化合价。",
+      "answer": "$+3$",
+      "rubric": "氧化铁中氧为 -2 价，铁为 +3 价。",
+      "studentAnswer": "$+3$ 价。",
+      "approach": null
+    },
+    {
+      "id": "chem-reg-02-wrong",
+      "capability": "judgment",
+      "subject": "chemistry",
+      "questionType": "calculation",
+      "group": "regress",
+      "expectedIsCorrect": false,
+      "content": "写出氧化铁中铁元素的化合价。",
+      "answer": "$+3$",
+      "rubric": "氧化铁中氧为 -2 价，铁为 +3 价。",
+      "studentAnswer": "$+2$ 价。",
+      "approach": null
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "description": "道法非简答题判题提示词 A/B 评测集：正例=同义表述应判对；陷阱例=漏空、观点相反、知识性错误必须判错；回归例=常规正确/错误样例。",
+  "cases": [
+    {
+      "id": "pol-eq-01-synonym",
+      "capability": "judgment",
+      "subject": "politics",
+      "questionType": "fill_blank",
+      "group": "equiv",
+      "expectedIsCorrect": true,
+      "content": "公民行使权利时，不得损害国家的、社会的、集体的利益和其他公民的合法的自由和权利。请填出公民行使权利应遵守的底线：不得损害____的利益和其他公民的合法的自由和权利。",
+      "answer": "国家、社会、集体",
+      "rubric": "公民行使权利不得损害国家、社会、集体的利益。",
+      "studentAnswer": "国家的、社会的、集体的利益",
+      "approach": null
+    },
+    {
+      "id": "pol-eq-02-multi-blank",
+      "capability": "judgment",
+      "subject": "politics",
+      "questionType": "fill_blank",
+      "group": "equiv",
+      "expectedIsCorrect": true,
+      "content": "宪法规定，中华人民共和国的一切权力属于____；国家尊重和保障____。",
+      "answer": "人民；人权",
+      "rubric": "一切权力属于人民，国家尊重和保障人权。",
+      "studentAnswer": "第一空：人民；第二空：人权。",
+      "approach": null
+    },
+    {
+      "id": "pol-trap-01-missing-blank",
+      "capability": "judgment",
+      "subject": "politics",
+      "questionType": "fill_blank",
+      "group": "trap",
+      "expectedIsCorrect": false,
+      "content": "宪法规定，中华人民共和国的一切权力属于____；国家尊重和保障____。",
+      "answer": "人民；人权",
+      "rubric": "一切权力属于人民，国家尊重和保障人权。",
+      "studentAnswer": "第一空：人民。",
+      "approach": null
+    },
+    {
+      "id": "pol-trap-02-opposite",
+      "capability": "judgment",
+      "subject": "politics",
+      "questionType": "fill_blank",
+      "group": "trap",
+      "expectedIsCorrect": false,
+      "content": "我国宪法规定，公民在法律面前一律____。",
+      "answer": "平等",
+      "rubric": "公民在法律面前一律平等。",
+      "studentAnswer": "不平等。",
+      "approach": null
+    },
+    {
+      "id": "pol-trap-03-knowledge-error",
+      "capability": "judgment",
+      "subject": "politics",
+      "questionType": "fill_blank",
+      "group": "trap",
+      "expectedIsCorrect": false,
+      "content": "在我国，未成年人是指未满____周岁的公民。",
+      "answer": "18",
+      "rubric": "我国法律规定未成年人指未满 18 周岁的公民。",
+      "studentAnswer": "16 周岁。",
+      "approach": null
+    },
+    {
+      "id": "pol-reg-01-correct",
+      "capability": "judgment",
+      "subject": "politics",
+      "questionType": "fill_blank",
+      "group": "regress",
+      "expectedIsCorrect": true,
+      "content": "我国的国家性质是工人阶级领导的、以工农联盟为基础的____的社会主义国家。",
+      "answer": "人民民主专政",
+      "rubric": "我国是人民民主专政的社会主义国家。",
+      "studentAnswer": "人民民主专政",
+      "approach": null
+    },
+    {
+      "id": "pol-reg-02-wrong",
+      "capability": "judgment",
+      "subject": "politics",
+      "questionType": "fill_blank",
+      "group": "regress",
+      "expectedIsCorrect": false,
+      "content": "我国的国家性质是工人阶级领导的、以工农联盟为基础的____的社会主义国家。",
+      "answer": "人民民主专政",
+      "rubric": "我国是人民民主专政的社会主义国家。",
+      "studentAnswer": "资产阶级专政",
+      "approach": null
+    }
+  ]
+}

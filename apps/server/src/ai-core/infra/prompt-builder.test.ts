@@ -380,9 +380,10 @@ describe('PromptBuilder', () => {
     expect((await buildFor('chinese')).messages[0].content).toContain('中学语文老师');
     expect((await buildFor('english')).messages[0].content).toContain('中学英语老师');
     expect((await buildFor('physics', '物理')).messages[0].content).toContain('中学物理老师');
+    expect((await buildFor('chemistry', '化学')).messages[0].content).toContain('中学化学老师');
   });
 
-  it('judgment 道法仅简答题走逐点核对模板，其它题型仍走通用模板', async () => {
+  it('judgment 道法仅简答题走逐点核对模板，其它题型走道法通用模板', async () => {
     const pb = new PromptBuilder(resolve(__dirname, '../prompts'));
     const buildFor = (questionType: string) => pb.build({
       capability: 'judgment',
@@ -393,7 +394,7 @@ describe('PromptBuilder', () => {
         question: { content: 'q', answer: 'a', rubric: '', material: null },
         studentAnswer: 's',
         userMessage: '请判断对错',
-        customVariables: { subjectLabel: '道法' },
+        customVariables: { subjectLabel: '道德与法治' },
       },
     } as any);
     const shortAnswer = await buildFor('short_answer');
@@ -401,6 +402,39 @@ describe('PromptBuilder', () => {
     expect(shortAnswer.messages[0].content).toContain('hitPoints');
     const calculation = await buildFor('calculation');
     expect(calculation.messages[0].content).toContain('只判对错，不打分');
+    expect(calculation.messages[0].content).not.toContain('hitPoints');
+    expect(calculation.messages[0].content).toContain('中学道德与法治阅卷老师');
+  });
+
+  it('judgment 物理模板：动态电路逐环核验、渲染阅读材料与参考思路', async () => {
+    const pb = new PromptBuilder(resolve(__dirname, '../prompts'));
+    const built = await pb.build({
+      capability: 'judgment',
+      subject: 'physics',
+      questionType: 'calculation',
+      context: {
+        student: { grade: '', gradeLevel: '' },
+        question: { content: '滑动变阻器电路题', answer: '电流表示数变小', rubric: '解析', approach: '先判断总电阻', material: '阅读材料内容' },
+        studentAnswer: '学生答',
+        userMessage: '请判断对错',
+        customVariables: { subjectLabel: '物理' },
+      },
+    } as any);
+    const sys = String(built.messages[0].content);
+    const user = String(built.messages[1].content);
+    expect(sys).toContain('中学物理老师');
+    expect(sys).toContain('动态电路');
+    expect(sys).toContain('滑动变阻器');
+    expect(sys).toContain('开关');
+    expect(sys).toContain('电路识别');
+    expect(sys).toContain('因果颠倒');
+    expect(sys).toContain('错误环节');
+    expect(sys).toContain('原因分析');
+    expect(sys).toContain('正确结论');
+    expect(user).toContain('阅读材料内容');
+    expect(user).toContain('先判断总电阻');
+    expect(user.indexOf('参考思路')).toBeLessThan(user.indexOf('参考解析'));
+    expect(user).not.toContain('{{');
   });
 
   it('judgment 数学按题型选模板：证明/计算/简答，并渲染参考思路', async () => {

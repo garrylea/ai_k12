@@ -3,6 +3,20 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-27 · 物理/化学/道法判题提示词按学科拆分 + 物理动态电路严谨核验
+
+**现象**：物理判定不准确（动态电路步骤错、因果颠倒也容易被判对），物理/化学/道法共用同一份 `judgment/general.md`，规则只写了通用「结论+关键步骤」，物理没有学科专项核验口径。
+
+**改动**：
+
+- 拆分 `apps/server/src/ai-core/prompts/judgment/general.md`：新增 `physics.md`（角色「资深的中学{{subjectLabel}}老师」；规则第 3 条要求动态电路按「电路识别→变化判断→依据推理→结论一致性」逐环核验，滑动变阻器滑片移动/开关通断/电表对象/串并联切换任一环错或结论对但推理错均判 isCorrect=false；判错 analysis 必须具体指出哪一步/哪一环节错，禁止只写"答案错误"；补充 g=10/9.8 未指定时可等价、多问全对、单位换算等价）、`chemistry.md`（角色「资深的中学化学老师」；化学用语/方程式配平/条件与↑↓/现象结论/计算步骤/实验探究核验）、`politics-general.md`（道法非 `short_answer` 通用判题，不做采分点逐点核对；`short_answer` 仍走 `politics.md`）；三份均渲染 `question.approach`（此前 general.md 缺占位符，物理/化学/道法思路文本进不了提示词）。
+- `prompt-builder.ts:71-82`：judgment 分流改为 `physics → judgment/physics.md`、`chemistry → judgment/chemistry.md`、`politics` 简答 → `politics.md`、道法其它 → `politics-general.md`；`general.md` 保留但不再被引用。
+- `tools/prompt-ab/run.ts`：基线目录缺新拆出的模板文件时，自动从基线 `general.md` 补同名副本（旧基线三科都走 general.md），否则新模板名在旧基线里 Template not found 会让旧侧全失败、A/B 失效。
+- 新增 A/B 评测集：`judgment-physics-dataset.json`（20 例：含滑变/开关/单位/g 取值/多问/等价表述 + 10 个陷阱例含因果颠倒、结论对推理错、电表测量对象错、开关短路判断错、并联误用串联公式、漏问、只写结论无过程、故障短路/断路、多重错误等 + 4 回归例）、`judgment-chemistry-dataset.json`（8 例）、`judgment-politics-dataset.json`（7 例）。
+- 物理判错 `analysis` 展示扩展（2026-12-27 用户要求「展示再多一些」）：`physics.md` 第 5 条改为按 ①②③ 写「错误环节（具体到哪一问/哪一步/引用学生错句）→ 原因分析（违反的规律 + 正确依据与关键推理链）→ 正确结论（多问逐问列出）」，控制在 3–6 句、≤200 字；`analysis` 仍是单个字符串（DB `analysis TEXT`），结果页 `AnswerResultList` / 练习记录详情按 Markdown 渲染该字符串。
+
+**验证**：`prompt-builder.test.ts` 补断言（物理模板含动态电路/电路识别/因果颠倒/错误环节/原因分析/正确结论、渲染 material 与 approach；道法通用模板不含 hitPoints）；`npx vitest run src/ai-core/infra/prompt-builder.test.ts src/ai-core/capabilities/judgment.capability.test.ts` 通过；A/B 评测（`--temperature 0`，本地 Qwen3.8-27B，physics 20 例 + chemistry 8 例 + politics 7 例）旧版/新版均全部正确、退步 0；复测物理陷阱例的新提示词 `analysis` 均按 ①②③ 具体指出错误环节（如「错误判断电压表测量对象」「把并联当串联用 R总=R1+R2」「第(2)问判断电压表示数变大」），且补充「JSON 内 LaTeX 反斜杠必须双写」后 0 解析失败。
+
 ## 2026-12-27 · 打印正文改 12pt（小四）+ 题源行补卷内题号 + 真题考试每题题源
 
 - `print.css` `.print-sheet` 正文 `10.5pt → 12pt`（小四）；题源行 `.print-q-source` `8pt/#999 → 9pt/#666`（纸上太淡被当成没印）。

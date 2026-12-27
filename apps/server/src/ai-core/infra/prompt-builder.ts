@@ -72,11 +72,12 @@ export class PromptBuilder {
       // 数学走原有模板；语文/英语/物化道按学科走通用判题模板（2026-12-13）。
       if (subject === 'chinese') return 'judgment/chinese.md';
       if (subject === 'english') return 'judgment/english.md';
-      // 道法简答题按标准答案采分点逐点核对（答对/缺少/错误）；其它题型与物化仍走通用模板。
+      // 道法简答题按标准答案采分点逐点核对（答对/缺少/错误）；
+      // 物理/化学/道法按学科各自独立模板（2026-12-27 拆分原 judgment/general.md）。
       if (subject === 'politics' && questionType === 'short_answer') return 'judgment/politics.md';
-      if (subject === 'physics' || subject === 'chemistry' || subject === 'politics') {
-        return 'judgment/general.md';
-      }
+      if (subject === 'physics') return 'judgment/physics.md';
+      if (subject === 'chemistry') return 'judgment/chemistry.md';
+      if (subject === 'politics') return 'judgment/politics-general.md';
       if (questionType === 'short_answer') return 'judgment/math-short-answer.md';
       if (questionType === 'proof') return `judgment/math-proof.md`;
       return `judgment/math-calculation.md`;

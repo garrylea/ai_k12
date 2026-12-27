@@ -5,7 +5,7 @@
 // 常用参数：--baseline <git-ref> --temperature 0.7 --runs 1 --dataset <file> --only <子串>
 // 模型：默认本地判题模型（apps/server/.env 的 LOCAL_LLM_BASE_URL，模型名 Qwen3.8-27B）。
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -190,6 +190,13 @@ async function main() {
     writeFileSync(tarPath, archive);
     execFileSync('tar', ['-xf', tarPath, '-C', tmpRoot]);
     const baselineDir = join(tmpRoot, 'apps/server/src/ai-core/prompts');
+    // 拆分新增的学科模板在旧基线里不存在，但工作区的 prompt-builder 会按新路径加载：
+    // 旧基线里这三科都走 judgment/general.md，这里在基线目录补同名副本，保证 A/B 比的是提示词内容。
+    const oldGeneral = join(baselineDir, 'judgment/general.md');
+    for (const f of ['physics.md', 'chemistry.md', 'politics-general.md']) {
+      const target = join(baselineDir, 'judgment', f);
+      if (!existsSync(target) && existsSync(oldGeneral)) copyFileSync(oldGeneral, target);
+    }
 
     const oldPass = new Map<string, number>();
     const newPass = new Map<string, number>();
