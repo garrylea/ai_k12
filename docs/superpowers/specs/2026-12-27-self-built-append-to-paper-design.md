@@ -1,6 +1,6 @@
 # 自建题追加到已有试卷（import_cli --add）— 设计 spec
 
-日期：2026-12-27 ｜ 状态：已按代码审查（qwen4）修订，待实现
+日期：2026-12-27 ｜ 状态：已按代码审查（qwen4，两轮）修订，待实现
 
 **本次范围**：只改 `tools/data-refinery`（`import_cli.py`、`db_loader_cli.py`、`db_loader.py`、对应测试、使用手册示例），**不改数据库结构、不改 Web/Server**。
 
@@ -26,14 +26,14 @@
 | `--skip-load` | 允许：跳过目标解析/确认与入库，只跑 extract/publish（与现有「只到 published」语义一致） |
 | 追加后题目 `source` | **新插入行的 `source` 改写为目标卷 `source_key` 的尾段**（卷目录名），与卷内原有题一致；后续按卷名回查题号（`PAPER_QUESTION_NO_SQL`）和「来源」显示能对上。**复用题库已有题的行不改 `source`**（见「复用已有题」） |
 | 追加后 `source_year` / `grade_band` | 新插入行优先取目标卷 `exam_papers.year` / `grade_band`（非 NULL 时），NULL 时退回新 md 切出的值 |
-| 题号（小问共号） | `group_order = 目标卷当前最大 group_order + 偏移`，`question_no = 目标卷当前最大 question_no + 同一偏移`；**偏移 = 原卷面题号（JSONL 的 `group_order`），缺失才退行序**。同一题的小问（同 `group_order`）共享同一 `group_order` 和 `question_no`，靠 `sub_no` 区分（与正常入库重排结果一致，满足「同原卷题号不得拆批」）。`sub_no` 不变 |
+| 题号（小问共号） | `group_order = 目标卷当前最大 group_order + 偏移`，`question_no = 目标卷当前最大 question_no + 同一偏移`；**偏移 = 原卷面题号（JSONL 的 `group_order`），缺失时用避开本批所有原题号的兜底偏移（不用行序——行序会撞上别行的原题号）**。同一题的小问（同 `group_order`）共享同一 `group_order` 和 `question_no`，靠 `sub_no` 区分（与正常入库重排结果一致，满足「同原卷题号不得拆批」）。`sub_no` 不变 |
 | `group_id` | 追加新题的 `group_id` 非空时改写为 `追加:{原值}`（`paper_questions.group_id` 与新建 `questions.group_id` 都写前缀；复用已有题时不改 `questions.group_id`，只在 `paper_questions` 写前缀）。避免与原卷大题标签（`一/二/…`）撞上 `paper_section_map` 的 `group_id` 关联；见「后续增强步骤」 |
 | 重复/重跑 | **只防重复、不改表**：同 `content_hash` 已挂在目标卷里的题跳过（同一批里的重复题同样跳过）；重跑同一份未改动的 md 幂等；改了题干的题会被当成新题追加（不记追加来源） |
 | 原卷其它数据 | **追加写入方法本身**绝不删除或修改目标卷原有的 `paper_questions` 关联与 `questions` 行；不新建/不更新目标卷 `exam_papers` 元数据（仅回写 `question_count`）。例外：第 5.5 步数学模型标签可能给目标卷原有未打标的在架初中数学题补写标签（仅新增、不改内容，沿用现有入口） |
 | `question_count` | 追加结束后按目标卷 `paper_questions` 实际行数回写 `exam_papers.question_count` |
 | 试卷元数据 | 追加模式**跳过第 4 步 paper_meta**，不生成新 md 的 sidecar（目标卷元数据不动），也不因 `build_self_built_meta` 交互提问 |
 | 识别问题 / 人工补题（7/8/9 步） | 追加模式**跳过**（新 md 的本地题号 1..n 与入库后的偏移题号不一致，避免补题记录对错号） |
-| 后续增强步骤 | 数学：5.5 步按目标卷 `paper_id` 对未打标题打中考模型标签（含原有未打标题）；语文：**跳过 6.5 步**（目标卷 md 不含追加题，重建会删旧 map 且映射不了追加题；追加语文题带 `追加:` 前缀 `group_id`，不自动归属板块、暂不参与板块练习，等人工复核） |
+| 后续增强步骤 | 数学：5.5 步按目标卷 `paper_id` 对未打标题打中考模型标签（含原有未打标题）；语文：**跳过 6.5 步**（目标卷 md 不含追加题，重建会删旧 map 且映射不了追加题；追加语文题带 `追加:` 前缀 `group_id`，不自动归属板块、暂不参与板块练习；不自动产生复核记录，需手动跑 `build_section_map --paper-id` 才进复核清单） |
 | 复用已有题 | 新题 `content_hash` 命中题库里别的卷的题时，沿用现有去重口径复用该 `questions` 行（不改写该行 `source`），只新增/确保 `paper_questions` 关联。该题在目标卷语境下按 `PAPER_QUESTION_NO_SQL` 仍可能显示原卷题号（既有跨卷去重语义） |
 | 幂等方式 | 追加写入为新方法，不改 `load_questions` 的正常（含清理旧关联/重排）行为，避免追加时误删原卷题 |
 | 重导目标卷 | 目标卷日后被正常重导/`--reload-paper` 时，既有 `load_questions` 清理（`DELETE ... NOT IN (linked_ids)`）会摘掉追加关联——属既有重导语义，不加保护，写进使用手册注记 |
@@ -76,7 +76,7 @@ parser.add_argument("--add", metavar="KEYWORD",
 2. `_filter_add_candidates(rows, keyword)`
    复用 `_keyword_tokens`（NFKC + 分词）与 `_matches_tokens`，匹配 `f"{title}\n{source_key}"`。
 3. `_resolve_add_target(args, cfg) -> int | None`
-   在 `_execute` 中 `_resolve_file` 之后、`_confirm_reload` 前后调用（仅 `args.add` 且非 `--skip-load`）：
+   在 `_execute` 中 `_resolve_file` 成功之后、`_confirm_reload` 之前调用（仅 `args.add` 且非 `--skip-load`；`--add` 与 `--reload-paper` 互斥，不会同时生效）：
    - 新自建题学科：`subject_code_for_parts(Path(args._resolved_rel).parts, default=None)`（**必须显式传 `default=None`**，不能吃 `DEFAULT_SUBJECT_CODE="math"` 的静默回退）；为 None → error + rc 2（宁可不猜）。
    - `rows = _filter_add_candidates(_papers_for_subject(cfg, subject_code), args.add)`。
    - 0 命中 → 打印 `[ERROR] --add「kw」没有匹配到 {学科} 试卷`（提示换关键词/确认学科），返回 None。
@@ -103,7 +103,7 @@ parser.add_argument("--add", metavar="KEYWORD",
   - `args.skip_meta = True`（不跑第 4 步）、`args.skip_sections = True`（不跑第 6.5 步板块映射）。
   - 第 7/8/9 步的入 stage 条件增加 `and not getattr(args, "add", None)`（追加模式跳过识别问题扫描/人工补题/补题入库）。
   - `_resolve_file` 之后若 `not args.skip_load`：调用 `_resolve_add_target`；返回 None → `return 2`；否则设置 `args._add_paper_id` / `args._resolved_paper_id`。
-  - **不把 load 阶段加入 stages**：`args.dry_run` 时跳过第 5 步入库并打印 `[dry-run] 跳过入库阶段：dry-run 不产出 published JSONL`（`--preview` 已互斥，不存在其它预览路径）。
+  - `args.dry_run` 时**不把 load 阶段加入 stages**，并打印 `[dry-run] 跳过入库阶段：dry-run 不产出 published JSONL`（`--preview` 已互斥，不存在其它预览路径）；非 dry-run 正常加入 load 阶段。
   - Stage 标签：load 步显示 `5/9 db_loader（追加到试卷 #{pid}，增量）`。
 - **不新增任何阶段**：extract / publish / load / 5.5 模型标签沿用现有 stage 列表与函数，只改 load 的 argv 与 skip 标记；6.5 板块映射在追加模式下跳过。
 
@@ -126,7 +126,7 @@ if getattr(args, "_add_paper_id", None) and not args.skip_load:
 ### 3.4 后续增强步骤复用情况
 
 - **5.5 数学中考模型标签：复用现有入口，无需改动**：`_model_tags_entry` → `_paper_question_ids_for_model_tags(cfg, args)` 直接使用 `args._resolved_paper_id`（已设为目标卷 pid），查询目标卷内未打标的在架初中数学题；可能顺带给目标卷原有未打标题补标签（仅新增 `model_tagged_at`/标签行，不改题干/答案）。
-- **6.5 语文板块映射：追加模式跳过**：`build_section_map.build_paper` 从目标卷自己的 md 解析大题区间并 `DELETE` + 重建该卷映射，目标卷 md 里没有追加题；跑它既会重写旧 map，也映射不了追加题。追加的新语文题带 `追加:{原组}` 前缀 `group_id`，不会误挂原卷大题 map；当前不自动归属任何板块、不进入板块练习，按现有「非空 gid 无 map」口径留待人工复核（后续若要自动归属另做）。
+- **6.5 语文板块映射：追加模式跳过**：`build_section_map.build_paper` 从目标卷自己的 md 解析大题区间并 `DELETE` + 重建该卷映射，目标卷 md 里没有追加题；跑它既会重写旧 map，也映射不了追加题。追加的新语文题带 `追加:{原组}` 前缀 `group_id`，不会误挂原卷大题 map；当前不自动归属任何板块、不进入板块练习（服务端 counts/start 按 `block IS NOT NULL` / `block IN (...)` 过滤，无映射即排除）。**追加时跳过 6.5，不会自动生成复核记录**；日后手动对该卷跑 `build_section_map --paper-id <卷> --apply`，才会按现有「非空 gid 无 map」口径生成复核项（后续若要自动归属另做）。
 - `_resolved_subject_is_math(args)` 按新 md 路径首段判断；目标卷已校验同科，一致。
 
 ### 3.5 `db_loader_cli.py`：追加模式入口
@@ -190,13 +190,28 @@ def append_questions_to_paper(
      ```
      得 `base_go`、`base_no`、`current_total`。
 2. 预取知识点字典 `kp_map`（同 `load_questions` 的 `SELECT id, subject_id, code FROM knowledge_points`）。
-3. 逐题（`i` 从 1 起按 JSONL 行序）：
+3. 循环前预收集本批兜底编号要避开的原题号：
+   ```python
+   used_offsets = {q.get("group_order") for q in questions
+                   if isinstance(q.get("group_order"), int) and q.get("group_order") > 0}
+   next_fallback = 1
+   ```
+   逐题（按 JSONL 行序）：
    - `chash = content_hash(content, opts, q.get("material_text"), q.get("material_url"))`，先做 `assert_materialized_images(...)`（与正常入库同校验，context 带 `paper_id` 与原题号）。
    - `chash in existing_hashes` → `skipped += 1`，打印 `[skip] 题{原题号} 内容已在试卷 #{paper_id} 中，跳过`，`continue`（不更新已有题）。
    - 偏移与编号（**题号与小问共号关键**）：
      ```python
      go_raw = q.get("group_order")
-     offset = go_raw if isinstance(go_raw, int) and go_raw > 0 else i
+     if isinstance(go_raw, int) and go_raw > 0:
+         offset = go_raw
+     else:
+         # 兜底不用行序：行序可能撞上别行的原题号（如 go=[2,None,3] 时行序 2 撞原题号 2）；
+         # 也不用「已用最大偏移+1」：缺号行在前时仍会撞上后面行的原题号。
+         while next_fallback in used_offsets:
+             next_fallback += 1
+         offset = next_fallback
+         used_offsets.add(offset)
+         next_fallback += 1
      new_go = base_go + offset
      new_no = base_no + offset      # 与 group_order 同一偏移；同 group_order 的小问共享 question_no
      ```
@@ -239,7 +254,8 @@ def append_questions_to_paper(
 | 新 md 路径推导不出学科 | `subject_code_for_parts(..., default=None)` 返回 None → error rc 2（不回退 math） |
 | 新 md 切出 0 题 / published 找不到或匹配多份 | error rc 2，不写库 |
 | 含 (1)(2) 小问的新题 | 两个小问 `group_order` 与 `question_no` 相同（`base + 原 group_order`），`sub_no` 分别 1/2；分段练习不拆批、选题测试选一次拿整题 |
-| 新 md 原题号有缺号/非连续 | `offset` 用原 `group_order`；缺失才用行序；`question_no` 与 `group_order` 同步 |
+| 新 md 原题号有缺号/非连续 | `offset` 用原 `group_order`；`question_no` 与 `group_order` 同步 |
+| 同批混有缺 `group_order` 的行 | 兜底偏移避开本批**所有**原题号（含后面行的），不与任何行撞号 |
 | 语文追加 | 新题 `group_id` 前缀 `追加:`；跳过 6.5 板块映射；不误挂原卷板块 map，暂不参与板块练习 |
 | 新题全部与卷内已有题重复 | 成功：`appended=0, skipped=n`，不改动原卷其他数据（`question_count` 回写实际值） |
 | 同一份新 md 重复跑同一命令 | 第二次全部跳过（同 `content_hash`），幂等 |
@@ -262,7 +278,7 @@ def append_questions_to_paper(
   - stages 装配：`--add` 下 skip meta、skip sections(6.5)、skip 7/8/9 步；`_resolved_paper_id` 指向目标卷；`--add --dry-run` 不加入 load 阶段且无报错。
 - `tools/data-refinery/tests/test_db_loader_append.py`
   - 用假连接（参考现有 `test_db_loader.py` 对 `_query/_exec` 的替身方式）验证：
-    - 题号偏移：`group_order = base_go + go`、`question_no = base_no + go`；缺失 `group_order` 退行序；
+    - 题号偏移：`group_order = base_go + go`、`question_no = base_no + go`；缺失 `group_order` 用避开本批原题号的兜底偏移（用例：`go=[2,None,3]` 与缺号行在前的混排，断言无撞号）；
     - **小问共号**：两行同 `group_order`、`sub_no=1/2` 的题得到相同 `question_no`/`group_order`；
     - `source`/`source_year`/`grade_band` 改写、`group_id` 前缀 `追加:`（空 `group_id` 保持 NULL）；
     - 重复哈希跳过、批内重复跳过、复用已有行不改原行只插关联；
@@ -280,7 +296,7 @@ def append_questions_to_paper(
   python src/import_cli.py --file "自建专项题2" --self-built --add "自建专项题1"   # 追加自建题到已有试卷
   ```
 - `docs/data-refinery-使用手册.md`：在自建专题卷说明后补 `--add` 用法、匹配/选择/确认流程、跳过步骤与重复保护；注明：
-  - 追加的语文题暂不参与板块练习（未映射板块，待人工复核）；
+  - 追加的语文题暂不参与板块练习（未映射板块；不会自动产生复核记录，需手动对该卷跑 `build_section_map --paper-id` 才进复核清单）；
   - 目标卷日后若被正常重导/`--reload-paper`，追加关联会被既有重导清理摘掉。
 - 不改 `docs/constraints/数据管线.md`（无新增硬约束）。
 
