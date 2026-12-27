@@ -6,6 +6,7 @@ import { useThemeStore } from '@/store/themeStore';
 import {
   getAdminOverview,
   getExpiredAlertStats,
+  fetchSubjects,
   getKnowledgeGraphMastery,
   getResearchFeaturedPendingCount,
   getMyLedger,
@@ -66,6 +67,7 @@ vi.mock('@/services/api', async (importOriginal) => {
   return {
     ...actual,
     getMyPoints: vi.fn(),
+    fetchSubjects: vi.fn().mockResolvedValue([]),
     probeStudentSession: vi.fn(),
     getMyLedger: vi.fn(),
     getMyRewards: vi.fn(),
@@ -131,6 +133,7 @@ const getUnreadMessageCountMock = vi.mocked(getUnreadMessageCount);
 const getParentGoalAttainmentMock = vi.mocked(getParentGoalAttainment);
 const getParentAlertsMock = vi.mocked(getParentAlerts);
 const getExpiredAlertStatsMock = vi.mocked(getExpiredAlertStats);
+const fetchSubjectsMock = vi.mocked(fetchSubjects);
 const getAdminOverviewMock = vi.mocked(getAdminOverview);
 const getParentControlsMock = vi.mocked(getParentControls);
 const putParentControlsMock = vi.mocked(putParentControls);
@@ -293,6 +296,8 @@ beforeEach(() => {
   // 顶栏 Banner 与列表页共用此端点：默认「无预警」→ Banner 不渲染
   getParentAlertsMock.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 1 });
   getExpiredAlertStatsMock.mockReset();
+  fetchSubjectsMock.mockReset();
+  fetchSubjectsMock.mockResolvedValue([]);
   getExpiredAlertStatsMock.mockResolvedValue({
     retentionDays: 30,
     cutoff: '2026-08-21T02:00:00.000Z',
@@ -1136,5 +1141,20 @@ describe('路由表：教研空间「精选题单」', () => {
     expect(await screen.findByRole('heading', { name: '智学系统' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '精选题单' })).not.toBeInTheDocument();
     expect(listResearchFeaturedSetsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('路由表：数学页', () => {
+  it('/student/math-textbooks 渲染 MathTextbooksPage（开始学习 + 九上/九下课本）', async () => {
+    setStudentSession();
+
+    renderAt('/student/math-textbooks');
+
+    expect(await screen.findByRole('heading', { name: '数学' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '开始学习' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开九年级上册' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开九年级下册' })).toBeInTheDocument();
+    // 非学习阶段学生页：写死日间主题
+    expect(document.querySelector('[data-theme="student-day"]')).not.toBeNull();
   });
 });

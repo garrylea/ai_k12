@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import SubjectSelectPage from './SubjectSelectPage';
 import { getMyPoints } from '@/services/api';
 
@@ -42,11 +42,17 @@ beforeEach(() => {
   });
 });
 
+function MathPageProbe() {
+  const location = useLocation();
+  return <div data-testid="math-page-probe">{location.pathname}</div>;
+}
+
 function renderPage() {
   return render(
     <MemoryRouter initialEntries={['/student/subjects']}>
       <Routes>
         <Route path="/student/subjects" element={<SubjectSelectPage />} />
+        <Route path="/student/math-textbooks" element={<MathPageProbe />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -61,5 +67,14 @@ describe('SubjectSelectPage 学科图标', () => {
 
     expect(icons).toHaveLength(3);
     expect(new Set(icons)).toEqual(new Set(['chinese', 'math', 'english']));
+  });
+
+  it('点击「数学」进入数学页（开始学习 + 数学课本），不再直达星图', async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '选择数学' }));
+
+    expect(await screen.findByTestId('math-page-probe')).toHaveTextContent(
+      '/student/math-textbooks',
+    );
   });
 });

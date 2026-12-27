@@ -21,10 +21,10 @@ export default function ChineseTextbooksPage() {
   return (
     <div
       data-theme="student-day"
-      className="min-h-screen flex flex-col items-center p-4"
+      className="min-h-screen flex flex-col items-center p-6 md:p-12"
       style={{ backgroundColor: 'var(--bg-page)' }}
     >
-      <div className="w-full max-w-3xl px-4 sm:px-8">
+      <div className="w-full max-w-xl">
         <PageHeader
           to="/student/subjects"
           title="语文课本"

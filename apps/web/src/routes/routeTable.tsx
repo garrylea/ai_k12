@@ -4,6 +4,7 @@ import RegisterPage from '@/pages/auth/RegisterPage';
 import ForgotPasswordPage from '@/pages/auth/ForgotPasswordPage';
 import SubjectSelectPage from '@/pages/auth/SubjectSelectPage';
 import ChineseTextbooksPage from '@/pages/student/ChineseTextbooksPage';
+import MathTextbooksPage from '@/pages/student/MathTextbooksPage';
 import EntrySelectPage from '@/pages/auth/EntrySelectPage';
 import StarMapPage from '@/pages/student/StarMapPage';
 import CourseDetailPage from '@/pages/student/CourseDetailPage';
@@ -189,6 +190,15 @@ export const routes: RouteObject[] = [
     element: (
       <RequireRole role="student">
         <ChineseTextbooksPage />
+      </RequireRole>
+    ),
+  },
+  // 数学页：点「数学」进入，「开始学习」进星图，下方是轻量数学课本列表
+  {
+    path: '/student/math-textbooks',
+    element: (
+      <RequireRole role="student">
+        <MathTextbooksPage />
       </RequireRole>
     ),
   },
