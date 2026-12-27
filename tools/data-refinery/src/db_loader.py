@@ -1369,6 +1369,178 @@ class DbLoader:
             return 0
         return 1
 
+    def append_questions_to_paper(
+        self, questions: list[dict], *, paper_id: int, source: str,
+        paper_year: int | None = None, paper_grade_band: str | None = None,
+        dry_run: bool = False,
+    ) -> dict:
+        """把新自建题追加到已有试卷（不删/不改原卷已有题与关联）。
+
+        - 题号：`group_order` 与 `question_no` 用同一偏移（原 `group_order`；
+          缺失时用避开本批所有原题号的兜底偏移），小问共享题号、靠 `sub_no` 区分；
+        - 同 `content_hash` 已挂在本卷的题跳过（同批重复也跳过）；
+        - 复用题库已有题时只新增关联，不改该 `questions` 行；
+        - 新插入行 `source` 改写为目标卷尾段、`group_id` 非空加 `追加:` 前缀；
+        - 不执行任何删除/重排，不建/不改 exam_papers 元数据（只回写 question_count）。
+        """
+        existing_hashes = {
+            str(r[0]) for r in self._query(
+                "SELECT q.content_hash FROM paper_questions pq "
+                "JOIN questions q ON q.id = pq.question_id WHERE pq.paper_id=%s",
+                (paper_id,),
+            ) if r and r[0] is not None
+        }
+        base_row = self._query(
+            "SELECT COALESCE(MAX(COALESCE(pq.group_order, q.group_order, pq.question_no)), 0), "
+            "COALESCE(MAX(pq.question_no), 0), COUNT(*) "
+            "FROM paper_questions pq JOIN questions q ON q.id = pq.question_id "
+            "WHERE pq.paper_id=%s",
+            (paper_id,),
+        )
+        if base_row:
+            base_go = int(base_row[0][0] or 0)
+            base_no = int(base_row[0][1] or 0)
+            current_total = int(base_row[0][2] or 0)
+        else:
+            base_go = base_no = current_total = 0
+
+        kp_map: dict[tuple[int, str], int] = {}
+        if not dry_run:
+            kp_map = {
+                (int(r[1]), str(r[2]).strip()): int(r[0])
+                for r in self._query("SELECT id, subject_id, code FROM knowledge_points")
+            }
+
+        used_offsets = {
+            int(q.get("group_order")) for q in questions
+            if isinstance(q.get("group_order"), int) and q.get("group_order") > 0
+        }
+        next_fallback = 1
+        new_questions = 0
+        reused = 0
+        skipped = 0
+        plan: list[dict] = []
+
+        for i, q in enumerate(questions, 1):
+            opts = q.get("options")
+            content = q.get("content") or ""
+            assert_materialized_images(
+                content=content,
+                answer=q.get("answer"),
+                approach=q.get("approach"),
+                explanation=q.get("explanation"),
+                material_text=q.get("material_text"),
+                options=opts,
+                context=f"paper={paper_id} 追加题{i}",
+            )
+            chash = content_hash(content, opts, q.get("material_text"),
+                                 q.get("material_url"))
+            go_raw = q.get("group_order")
+            raw_go = go_raw if isinstance(go_raw, int) and go_raw > 0 else None
+            if chash in existing_hashes:
+                skipped += 1
+                print(f"[skip] 题{raw_go if raw_go is not None else i} "
+                      f"内容已在试卷 #{paper_id} 中，跳过", flush=True)
+                continue
+            if raw_go is not None:
+                offset = raw_go
+            else:
+                while next_fallback in used_offsets:
+                    next_fallback += 1
+                offset = next_fallback
+                used_offsets.add(offset)
+                next_fallback += 1
+            new_go = base_go + offset
+            new_no = base_no + offset
+            raw_gid = q.get("group_id")
+            new_gid = f"追加:{raw_gid}" if raw_gid else None
+            if dry_run:
+                plan.append({
+                    "offset": offset, "group_order": new_go,
+                    "question_no": new_no, "group_id": new_gid,
+                    "preview": content[:40],
+                })
+                existing_hashes.add(chash)
+                continue
+
+            sid = self._subject_id_by_code(normalize_subject(q.get("subject_id")))
+            source_year = paper_year if paper_year is not None else q.get("source_year")
+            grade_band = paper_grade_band or q.get("grade_band")
+            qid = self._reusable_question(chash, opts)
+            if qid is None:
+                self._exec(
+                    "INSERT INTO questions (subject_id, group_id, group_order, sub_no, type, "
+                    "difficulty, full_score, content, options, answer, explanation, approach, "
+                    "material_text, material_url, grade_band, source, source_year, "
+                    "content_hash, is_active) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (sid, new_gid, new_go, q.get("sub_no") or 0,
+                     q.get("type"), q.get("difficulty"), q.get("full_score"),
+                     content,
+                     json.dumps(opts, ensure_ascii=False) if opts is not None else None,
+                     q.get("answer") or "", q.get("explanation"), q.get("approach"),
+                     q.get("material_text"), q.get("material_url"),
+                     grade_band, source, source_year, chash,
+                     0 if q.get("needs_review") else 1),
+                )
+                qid = int(self._query("SELECT LAST_INSERT_ID()")[0][0])
+                new_questions += 1
+            else:
+                reused += 1
+                print(f"[reuse] 题{raw_go if raw_go is not None else i} "
+                      f"复用题库已有题 #{qid}", flush=True)
+
+            for code in q.get("knowledge_points") or []:
+                kp_id = kp_map.get((sid, str(code).strip()))
+                if kp_id is None:
+                    print(f"[WARN] 未知知识点 code={code!r}（subject_id={sid}），跳过",
+                          flush=True)
+                    continue
+                self._exec(
+                    "INSERT IGNORE INTO question_knowledge_points "
+                    "(question_id, knowledge_point_id, role) VALUES (%s,%s,'primary')",
+                    (qid, kp_id),
+                )
+            self._exec(
+                "INSERT IGNORE INTO paper_questions "
+                "(paper_id, question_id, question_no, group_id, group_order) "
+                "VALUES (%s,%s,%s,%s,%s)",
+                (paper_id, qid, new_no, new_gid, new_go),
+            )
+            self._exec(
+                "UPDATE paper_questions SET in_exam=%s "
+                "WHERE paper_id=%s AND question_id=%s",
+                (self._in_exam_for(sid, content), paper_id, qid),
+            )
+            existing_hashes.add(chash)
+
+        appended = new_questions + reused
+        if dry_run:
+            total = current_total
+        else:
+            total_rows = self._query(
+                "SELECT COUNT(*) FROM paper_questions WHERE paper_id=%s", (paper_id,))
+            total = int(total_rows[0][0]) if total_rows else current_total
+            self._exec(
+                "UPDATE exam_papers SET question_count=%s WHERE id=%s",
+                (total, paper_id),
+            )
+            dup = self._check_duplicate_numbers(paper_id)
+            if dup:
+                print(f"[WARN] paper={paper_id} 卷内题号重复：{dup}"
+                      f"（组卷会出现同号题，请检查）", flush=True)
+            self._conn.commit()
+        return {
+            "paper_id": paper_id,
+            "appended": appended,
+            "new_questions": new_questions,
+            "reused": reused,
+            "skipped": skipped,
+            "total": total,
+            "planned": len(plan),
+            "plan": plan,
+        }
+
     def load_questions(self, questions: list[dict],
                        paper: tuple[PaperMeta, int] | None = None) -> int:
         """入库题目；paper 非 None 时同步按行序归组（写 paper_questions）。

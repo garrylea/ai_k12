@@ -10,6 +10,7 @@
     python src/import_cli.py --answers 题解.md --paper-id 362         # 卷名重名时指定卷
     python src/import_cli.py --answers "35中 期末月考"                # 关键词模糊匹配试卷 + 找答案文件
     python src/import_cli.py --subject 物理 --file "汇文" --fix-only   # 只补题，不重跑转换/切题/入库
+    python src/import_cli.py --file "自建专项题2" --self-built --add "自建专项题1"  # 自建题追加到已有试卷
 
 `--file` 是**关键词**不是文件路径，也不是一段连续子串：按空格等分隔符分词，
 所有词都出现在素材相对路径里才算命中（顺序无关）。入口会先解析一次：
@@ -60,6 +61,7 @@ from scope_filter import (
     add_scope_args, build_scope, describe, match_keyword, match_scope,
     normalize_path, scope_argv, scope_from_args, scope_prefix, split_keyword,
 )
+from subject_codes import subject_code_for_parts
 
 
 def parse_args(argv=None):
@@ -80,6 +82,7 @@ def parse_args(argv=None):
   python src/import_cli.py --answers 题解.md --dry-run                # 只看会改哪些题
   python src/import_cli.py --file "自建专项题1" --self-built --preview   # 自建专题卷（手写 md）只看切题
   python src/import_cli.py --file "自建专项题1" --self-built             # 自建专题卷：物化+建卷+入库
+  python src/import_cli.py --file "自建专项题2" --self-built --add "自建专项题1"  # 追加自建题到已有试卷（多套时终端选择 + y 确认）
   python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级"            # 语文课本图片直读：目录→正文/字词/译文→入库
   python src/import_cli.py --chinese-passages --subject 语文 --term 下册 --file "七年级" --dry-run  # 语文课本：只预览目录候选，不写库
         """,
@@ -137,6 +140,10 @@ def parse_args(argv=None):
                              "## 试卷 + ## 参考答案 + 每题 ### 答案/思路/解析"
                              "（解析写入 explanation）；自动跳过 convert（手工 md 无 PDF）"
                              "与答案回填（答案已在 md 里）。需配合 --file/--files 指定自建卷")
+    parser.add_argument("--add", metavar="KEYWORD",
+                        help="把本次自建题追加到已有试卷：按关键词模糊查找库内试卷"
+                             "（title/source_key，空格分词全命中），多套时终端选择，"
+                             "选定后 y 确认才入库。需与 --self-built + --file 同用")
     parser.add_argument("--interval", type=float, default=0.0,
                         help="extract 每次 LLM 调用后 sleep 秒数（默认 0）")
     parser.add_argument("--batch-size", type=int, default=0,
@@ -162,6 +169,24 @@ def parse_args(argv=None):
         parser.error("--self-built 需要 --file/--files 指定自建卷")
     if args.self_built and args.cards_only:
         parser.error("--self-built 只用于自建专题试卷，不能与 --cards-only 同用")
+    if args.add is not None:
+        if not str(args.add).strip():
+            parser.error("--add 关键词不能为空")
+        if not args.self_built:
+            parser.error("--add 需要与 --self-built 同用（只支持向已有试卷追加自建题）")
+        if args.files:
+            parser.error("--add 只支持单份 --file，不能与 --files 同用")
+        if not args.file:
+            parser.error("--add 需要 --file 指定新自建题")
+        for given, flag in (
+            (args.preview, "--preview"), (args.fix_only, "--fix-only"),
+            (args.cards_only, "--cards-only"), (args.questions_only, "--questions-only"),
+            (args.reload_paper, "--reload-paper"),
+            (args.chinese_passages, "--chinese-passages"),
+            (args.answers, "--answers"),
+        ):
+            if given:
+                parser.error(f"--add 不能与 {flag} 同用")
     if args.paper_id is not None:
         if not args.answers:
             parser.error("--paper-id 只用于 --answers 的 .md 答案文档；"
@@ -177,6 +202,7 @@ def parse_args(argv=None):
             (args.year, "--year"), (args.file, "--file"), (args.files, "--files"),
             (args.preview, "--preview"), (args.cards_only, "--cards-only"),
             (args.fix_only, "--fix-only"), (args.self_built, "--self-built"),
+            (args.add, "--add"),
             (args.reconvert, "--reconvert"), (args.re_extract, "--re-extract"),
             (args.re_publish, "--re-publish"), (args.redo, "--redo"),
         ):
@@ -193,6 +219,7 @@ def parse_args(argv=None):
         for given, flag in (            (args.answers, "--answers"),
             (args.cards_only, "--cards-only"),
             (args.self_built, "--self-built"),
+            (args.add, "--add"),
             (args.reconvert, "--reconvert"),
             (args.re_extract, "--re-extract"),
             (args.re_publish, "--re-publish"),
@@ -216,7 +243,8 @@ def parse_args(argv=None):
         conflicts = []
         for given, flag in (
             (args.answers, "--answers"), (args.fix_only, "--fix-only"),
-            (args.self_built, "--self-built"), (args.preview, "--preview"),
+            (args.self_built, "--self-built"), (args.add, "--add"),
+            (args.preview, "--preview"),
             (args.reload_paper, "--reload-paper"), (args.cards_only, "--cards-only"),
             (args.questions_only, "--questions-only"),
         ):
@@ -332,6 +360,15 @@ def load_argv(args) -> list[str]:
         argv += ["--reload-source", Path(args.file or "").stem, "--purge-paper-data"]
         if args.dry_run:
             argv.append("--dry-run")
+        return argv
+    if getattr(args, "_add_paper_id", None) and not args.skip_load:
+        argv = _common(args)
+        exact = getattr(args, "_resolved_rel", None)
+        if exact:
+            argv += ["--file-exact", exact]
+        elif args.file:
+            argv += ["--file", args.file]
+        argv += ["--append-paper-id", str(args._add_paper_id)]
         return argv
     exact = getattr(args, "_resolved_rel", None)
     if exact:
@@ -806,6 +843,101 @@ def _lookup_paper_id(cfg, keyword: str) -> int | None:
     """唯一命中才返回 paper_id（保留给非 --answers 的旧调用点）。"""
     rows = _lookup_paper_rows(cfg, keyword)
     return rows[0][0] if len(rows) == 1 else None
+
+
+def _papers_for_subject(cfg, subject_code: str) -> list[tuple[int, str, str, int]]:
+    """同科全部试卷及实际卷内题数（不信任可能滞后的 question_count 列）。"""
+    conn = _connect_db(cfg)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT ep.id, ep.title, ep.source_key, "
+                "(SELECT COUNT(*) FROM paper_questions pq WHERE pq.paper_id = ep.id) "
+                "FROM exam_papers ep JOIN subjects s ON s.id = ep.subject_id "
+                "WHERE s.code = %s ORDER BY ep.id",
+                (subject_code,),
+            )
+            return [(int(r[0]), r[1] or "", r[2] or "", int(r[3] or 0))
+                    for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def _filter_add_candidates(rows, keyword: str):
+    """--add 关键词筛选：空格分词（NFKC）、所有词都命中 title 或 source_key。"""
+    tokens = _keyword_tokens(keyword)
+    if not tokens:
+        return []
+    return [r for r in rows if _matches_tokens(f"{r[1]}\n{r[2]}", tokens)]
+
+
+def _resolve_add_target(args, cfg) -> int | None:
+    """--add 目标试卷：同科查询 → 关键词筛选 → 多命中终端选择 → y 确认。
+
+    返回目标 paper_id；取消/失败返回 None。--dry-run 只解析打印、不要求确认；
+    多命中在非交互终端/--dry-run 下直接报错退出（不猜）。
+    """
+    rel = getattr(args, "_resolved_rel", None)
+    if not rel:
+        print("[ERROR] 未能解析出新自建题，无法定位追加目标", flush=True)
+        return None
+    subject_code = subject_code_for_parts(Path(rel).parts, default=None)
+    if not subject_code:
+        print(f"[ERROR] 无法从路径推导新自建题学科：{rel}（路径首段须为学科名）",
+              flush=True)
+        return None
+    try:
+        rows = _papers_for_subject(cfg, subject_code)
+    except Exception as exc:
+        print(f"[ERROR] 查询 {subject_code} 试卷失败：{exc}", flush=True)
+        return None
+    cands = _filter_add_candidates(rows, args.add)
+    if not cands:
+        print(f"[ERROR] --add「{args.add}」没有匹配到 {subject_code} 学科的试卷"
+              f"（关键词需全部出现在 title/source_key 中）", flush=True)
+        return None
+
+    if len(cands) == 1:
+        chosen = cands[0]
+        print(f"[匹配] --add「{args.add}」→ 试卷 #{chosen[0]} "
+              f"{_paper_label(chosen[1], chosen[2])}（当前 {chosen[3]} 题）", flush=True)
+    else:
+        print(f"[匹配] --add「{args.add}」命中 {len(cands)} 份试卷：", flush=True)
+        for i, (pid, title, sk, cur) in enumerate(cands, 1):
+            print(f"  {i}. #{pid} {_paper_label(title, sk)}  当前 {cur} 题", flush=True)
+        if args.dry_run or not sys.stdin.isatty():
+            print("[ERROR] 非交互终端无法选择，请用更精确的 --add 关键词；"
+                  "或在交互终端运行", flush=True)
+            return None
+        chosen = None
+        while True:
+            print(f"输入编号 1-{len(cands)}（直接回车取消）› ", end="", flush=True)
+            raw = (sys.stdin.readline() or "").strip()
+            if not raw:
+                print("[取消] 未选择试卷，未做任何改动", flush=True)
+                return None
+            if raw.isdigit() and 1 <= int(raw) <= len(cands):
+                chosen = cands[int(raw) - 1]
+                break
+            print(f"请输入 1–{len(cands)} 之间的编号", flush=True)
+
+    pid, title, sk, cur = chosen
+    if args.dry_run:
+        print(f"[dry-run] 将追加到试卷 #{pid} {_paper_label(title, sk)}"
+              f"（当前 {cur} 题）；跳过确认与入库", flush=True)
+        return pid
+    if not sys.stdin.isatty():
+        print("[ERROR] 非交互终端无法确认追加，未做任何改动", flush=True)
+        return None
+    print(f"[确认] 将把自建题「{Path(rel).name}」追加到试卷 #{pid}："
+          f"{_paper_label(title, sk)}", flush=True)
+    print(f"        source_key={sk}，当前 {cur} 题", flush=True)
+    print("        确认追加？ y=确认 / 其他=取消 › ", end="", flush=True)
+    ans = (sys.stdin.readline() or "").strip().lower()
+    if ans not in ("y", "yes"):
+        print("[取消] 未追加，未做任何改动", flush=True)
+        return None
+    return pid
 
 
 def _lookup_paper_question_numbers(cfg, paper_id: int) -> list[int]:
@@ -1339,6 +1471,13 @@ def _execute(args) -> int:
         args.skip_answers = True
         print("=== 自建专题卷（--self-built）：跳过 convert 与答案回填 ===",
               flush=True)
+    if args.add:
+        # 追加模式：目标卷元数据不动（不写新卷 sidecar），也不重建板块映射；
+        # 7/8/9 步的新 md 本地题号与入库偏移题号不一致，下方直接跳过。
+        args.skip_meta = True
+        args.skip_sections = True
+        print(f"=== 自建题追加模式（--add「{args.add}」）：跳过元数据/板块映射/人工补题 ===",
+              flush=True)
     if args.preview:
         # --preview：只跑 convert（必要时生成 md）+ extract --dry-run（打印切题），
         # 其余阶段全关；不调 LLM、不写库。
@@ -1372,6 +1511,13 @@ def _execute(args) -> int:
     if resolve_rc is not None:
         return resolve_rc
 
+    if args.add and not args.skip_load:
+        add_pid = _resolve_add_target(args, RefineryConfig.from_env())
+        if add_pid is None:
+            return 2
+        args._add_paper_id = add_pid
+        args._resolved_paper_id = add_pid
+
     reload_rc = _confirm_reload(args)
     if reload_rc is not None:
         return reload_rc
@@ -1393,7 +1539,12 @@ def _execute(args) -> int:
         stages.append(("4/9 试卷元数据（卷面 → output/meta sidecar）",
                        paper_meta_main, meta_argv(args)))
     if not args.skip_load:
-        stages.append(("5/9 db_loader（published → MySQL，增量）", db_loader_main, load_argv(args)))
+        if args.add and args.dry_run:
+            print("[dry-run] 跳过入库阶段：dry-run 不产出 published JSONL", flush=True)
+        else:
+            label = (f"5/9 db_loader（追加到试卷 #{args._add_paper_id}，增量）"
+                     if args.add else "5/9 db_loader（published → MySQL，增量）")
+            stages.append((label, db_loader_main, load_argv(args)))
     # 数学中考模型标签：入库后对本卷未打标的题增量打标（新题/重灌重建后的题
     # model_tagged_at 为 NULL 才会命中）。只在真正写库时跑；失败不阻断后续阶段。
     if (not args.cards_only and not answers_only and not getattr(args, "_preview", False)
@@ -1418,7 +1569,8 @@ def _execute(args) -> int:
     # 识别问题扫描：缺号 / 被吞 / 内容不完整 / 前后题合并 / 卷首页脚被当题，
     # 落 output/recognition_issues.jsonl，供 src/fix_question_cli.py 逐条人工确认
     # （不阻塞入库，可随时补跑）
-    if not args.cards_only and not answers_only and not getattr(args, "_preview", False):
+    if (not args.cards_only and not answers_only and not getattr(args, "_preview", False)
+            and not getattr(args, "add", None)):
         stages.append(("7/9 识别问题扫描（缺号/被吞/内容不完整/前后题合并/噪声题）",
                        _scan_entry(args), []))
         # 扫完直接引导人工补题：交互终端下会逐条问，非交互（CI/管道）只打印命令，

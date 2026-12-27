@@ -1108,6 +1108,22 @@ python src/import_cli.py --subject 物理 --file "汇文" --fix-only --skip-revi
 
 `--fix-only` 与 `--answers` / `--cards-only` / `--reconvert` / `--re-extract` / `--re-publish` / `--redo` 互斥，同给直接报错。
 
+#### 自建题追加到已有试卷（`--add`，2026-12-27）
+
+已有同一专项试卷时，把新的手写自建题（`--self-built --file`）追加进这套已有试卷，不再新建另一套卷：
+
+```bash
+python src/import_cli.py --file "自建专项题2" --self-built --add "自建专项题1"
+```
+
+- `--add <关键词>`：按空格分词（NFKC 归一），所有词都出现在 `exam_papers.title` 或 `source_key` 中才算命中，且只匹配与新手写 md **同科**（路径首段）的试卷。必须与 `--self-built` + 单份 `--file` 同用；与 `--files / --preview / --answers / --fix-only / --cards-only / --questions-only / --reload-paper / --chinese-passages` 互斥。
+- 0 命中报错退出；1 命中打印目标；多命中列编号在终端选择；选定后必须输入 `y` 确认才继续（非交互终端拒绝选择/确认，不猜、不写库）。确认在 extract 之前，取消不会消耗 LLM 调用。
+- 追加时跳过试卷元数据（4）、语文板块映射（6.5）、识别问题扫描与人工补题（7/8/9）；`--dry-run` 只解析目标 + 干跑 extract/publish，**跳过入库**（不要求确认）；`--skip-load` 不解析目标不入库。
+- 题号接在目标卷现有题之后：`group_order` / `question_no` 都偏移「目标卷当前最大值 + 新题原卷面题号」（缺原题号用避开本批所有原题号的兜底偏移）；同一题的小问共享题号、靠 `sub_no` 区分。新题 `source` 记为目标卷来源尾段；`group_id` 非空时加 `追加:` 前缀。
+- 重复保护：同 `content_hash` 已在本卷的题跳过（重跑同一份未改动的 md 幂等）；改了题干再跑会当作新题追加。复用题库里别卷已有的同题时只新增 `paper_questions` 关联（不改原题）。
+- 追加语文题带 `追加:` 前缀 `group_id`，当前不自动归属板块、不进入板块练习；不会自动产生复核记录（需手动对该卷跑 `build_section_map --paper-id <卷> --apply` 才会进现有「非空 gid 无 map」复核清单）。
+- 目标卷日后若被正常重导 / `--reload-paper`，既有重导清理会摘掉追加的 `paper_questions` 关联（既有重导语义，不另加保护）。
+
 ### 4.12 emphasis_cli — 语文试卷着重号/下划线回填（2026-10-28）
 
 **问题**：MinerU 输出 Markdown 没有下划线语义；着重号只能偶尔被识别成 `<sub>．．</sub>`。语文卷的「文段中加点词语」「画横线句」一旦丢标记，题目就无法作答。

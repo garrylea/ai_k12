@@ -410,3 +410,142 @@ class TestScopeFilters:
             main(["--input-dir", str(published), "--subject", "语文"])
         out = capsys.readouterr().out
         assert "只能配合 --load-cards" in out
+
+
+class TestAppendPaperMode:
+    """--append-paper-id：把新自建题追加到已有试卷，不新建/不改目标卷元数据。"""
+
+    def _write(self, tmp_path, rel="数学/初中/自建题/自建专项题2.jsonl",
+               lines=None):
+        published = tmp_path / "published"
+        p = published / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        lines = lines or [
+            '{"subject_id":"math","type":"choice","difficulty":1,'
+            '"content":"新题1","answer":"A","group_order":1}',
+        ]
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return published
+
+    def _mock_loader(self, paper_row=(999, "自建专项题1", "数学/初中/自建题/自建专项题1",
+                                      2026, "junior", "math")):
+        loader = _mock_loader()
+        loader._query.return_value = [paper_row]
+        loader.append_questions_to_paper.return_value = {
+            "paper_id": 999, "appended": 1, "new_questions": 1, "reused": 0,
+            "skipped": 0, "total": 6, "planned": 1,
+            "plan": [{"offset": 1, "group_order": 6, "question_no": 6,
+                      "group_id": None, "preview": "新题1"}],
+        }
+        return loader
+
+    def _run(self, tmp_path, published, loader, extra=()):
+        from unittest.mock import MagicMock
+        from db_loader_cli import main
+        mock_cfg = MagicMock()
+        mock_cfg.output_dir = tmp_path
+        mock_cfg.db_host = "h"
+        mock_cfg.db_port = 3306
+        mock_cfg.db_user = "u"
+        mock_cfg.db_pass = "p"
+        mock_cfg.db_name = "d"
+        with patch("db_loader_cli.RefineryConfig") as cfg_cls, \
+             patch("db_loader_cli.DbLoader", return_value=loader):
+            cfg_cls.from_env.return_value = mock_cfg
+            rc = main(["--append-paper-id", "999",
+                       "--file-exact", "数学/初中/自建题/自建专项题2",
+                       *extra])
+        return rc
+
+    def test_append_calls_loader_and_prints_ok(self, tmp_path, capsys):
+        published = self._write(tmp_path)
+        loader = self._mock_loader()
+        rc = self._run(tmp_path, published, loader)
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "追加到试卷 #999" in out and "本卷现共 6 题" in out
+        caller = loader.append_questions_to_paper
+        caller.assert_called_once()
+        args, kwargs = caller.call_args
+        assert kwargs["paper_id"] == 999
+        assert kwargs["source"] == "自建专项题1"
+        assert kwargs["paper_year"] == 2026
+        assert kwargs["paper_grade_band"] == "junior"
+        loader.load_questions.assert_not_called()
+        loader.reset_questions.assert_not_called()
+        loader.close.assert_called_once()
+
+    def test_append_dry_run_no_write(self, tmp_path, capsys):
+        self._write(tmp_path)
+        loader = self._mock_loader()
+        rc = self._run(tmp_path, tmp_path / "published", loader, ["--dry-run"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "[dry-run] 计划追加 1 题" in out
+        assert loader.append_questions_to_paper.call_args.kwargs["dry_run"] is True
+
+    def test_append_missing_published_returns_2(self, tmp_path, capsys):
+        published = tmp_path / "published"
+        published.mkdir(parents=True, exist_ok=True)
+        loader = self._mock_loader()
+        rc = self._run(tmp_path, published, loader)
+        assert rc == 2
+        assert "没有匹配到要追加" in capsys.readouterr().out
+        loader.append_questions_to_paper.assert_not_called()
+        loader.close.assert_not_called()
+
+    def test_append_subject_mismatch_returns_2(self, tmp_path, capsys):
+        published = self._write(tmp_path, rel="语文/初中/自建题/自建专项题2.jsonl")
+        loader = self._mock_loader()
+        from unittest.mock import MagicMock
+        from db_loader_cli import main
+        mock_cfg = MagicMock()
+        mock_cfg.output_dir = tmp_path
+        for attr in ("db_host", "db_port", "db_user", "db_pass", "db_name"):
+            setattr(mock_cfg, attr, "x")
+        with patch("db_loader_cli.RefineryConfig") as cfg_cls, \
+             patch("db_loader_cli.DbLoader", return_value=loader):
+            cfg_cls.from_env.return_value = mock_cfg
+            rc = main(["--append-paper-id", "999", "--input-dir", str(published),
+                       "--file-exact", "语文/初中/自建题/自建专项题2"])
+        out = capsys.readouterr().out
+        assert rc == 2 and "学科不一致" in out
+        loader.append_questions_to_paper.assert_not_called()
+        loader.close.assert_called_once()
+
+    def test_append_unknown_subject_does_not_fallback_math(self, tmp_path, capsys):
+        published = self._write(tmp_path, rel="自建题/自建专项题2.jsonl")
+        loader = self._mock_loader()
+        from unittest.mock import MagicMock
+        from db_loader_cli import main
+        mock_cfg = MagicMock()
+        mock_cfg.output_dir = tmp_path
+        for attr in ("db_host", "db_port", "db_user", "db_pass", "db_name"):
+            setattr(mock_cfg, attr, "x")
+        with patch("db_loader_cli.RefineryConfig") as cfg_cls, \
+             patch("db_loader_cli.DbLoader", return_value=loader):
+            cfg_cls.from_env.return_value = mock_cfg
+            rc = main(["--append-paper-id", "999", "--input-dir", str(published),
+                       "--file-exact", "自建题/自建专项题2"])
+        out = capsys.readouterr().out
+        assert rc == 2 and "学科不一致" in out and "无法推导" in out
+        loader.append_questions_to_paper.assert_not_called()
+
+    def test_append_multiple_published_returns_2(self, tmp_path, capsys):
+        published = self._write(tmp_path)
+        self._write(tmp_path, rel="数学/初中/自建题/自建专项题3.jsonl")
+        loader = self._mock_loader()
+        from unittest.mock import MagicMock
+        from db_loader_cli import main
+        mock_cfg = MagicMock()
+        mock_cfg.output_dir = tmp_path
+        for attr in ("db_host", "db_port", "db_user", "db_pass", "db_name"):
+            setattr(mock_cfg, attr, "x")
+        with patch("db_loader_cli.RefineryConfig") as cfg_cls, \
+             patch("db_loader_cli.DbLoader", return_value=loader):
+            cfg_cls.from_env.return_value = mock_cfg
+            rc = main(["--append-paper-id", "999", "--input-dir", str(published),
+                       "--file", "自建专项题"])
+        out = capsys.readouterr().out
+        assert rc == 2 and "命中 2 份 JSONL" in out
+        loader.append_questions_to_paper.assert_not_called()

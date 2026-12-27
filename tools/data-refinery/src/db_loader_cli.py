@@ -17,6 +17,7 @@ from material_kind import SCOPE_KIND, kind_of_jsonl
 from paper_head import apply_sidecar, load_sidecar, meta_from_sidecar
 from paper_meta import parse_paper_meta
 from scope_filter import describe, match_scope, scope_from_args
+from subject_codes import subject_code_for_parts
 
 
 def parse_args(argv=None):
@@ -45,11 +46,15 @@ def parse_args(argv=None):
     parser.add_argument("--year", help="年份过滤（4 位，仅试卷素材，如 2025），逗号分隔多个")
     parser.add_argument("--file", help="关键词（空格等分隔符分词，所有词都命中相对路径，如 '2025 海淀'）")
     parser.add_argument("--file-exact", help=argparse.SUPPRESS)
+    parser.add_argument("--append-paper-id", type=int, help=argparse.SUPPRESS)
     kind_group = parser.add_mutually_exclusive_group()
     kind_group.add_argument("--questions-only", action="store_true", help="只加载试卷题，不碰教材卡")
     kind_group.add_argument("--cards-only", action="store_true", help="只加载教材卡，不碰试卷题")
     parser.add_argument("--dry-run", action="store_true", help="只打印，不入库")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.append_paper_id is not None and args.append_paper_id <= 0:
+        parser.error("--append-paper-id 必须是正整数")
+    return args
 
 
 def _match_kind(path: Path, args) -> bool:
@@ -123,9 +128,84 @@ def _match_source(name: str, source: str) -> bool:
     return False
 
 
+def _run_append_paper(args, cfg) -> int:
+    """把 published 的新自建题 JSONL 追加到已有试卷（不新建 exam_papers）。"""
+    published_dir = Path(args.input_dir) if args.input_dir else cfg.output_dir / "published"
+    scope = scope_from_args(args)
+    files = [
+        p for p in sorted(published_dir.rglob("*.jsonl"))
+        if _match_source(p.name, args.source)
+        and match_scope(p.relative_to(published_dir), scope)
+        and _match_kind(p, args)
+    ]
+    if len(files) != 1:
+        if not files:
+            print("[ERROR] published 下没有匹配到要追加的自建题 JSONL"
+                  "（--file-exact / --file 无命中）", flush=True)
+        else:
+            print(f"[ERROR] published 下命中 {len(files)} 份 JSONL，追加模式只支持一份：",
+                  flush=True)
+            for p in files:
+                print(f"  - {p.relative_to(published_dir).as_posix()}", flush=True)
+        return 2
+    path = files[0]
+    rel = path.relative_to(published_dir).as_posix()
+    qs = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+          if line.strip()]
+    if not qs:
+        print(f"[ERROR] 新自建题切出 0 题，未追加：{rel}", flush=True)
+        return 2
+
+    pid = int(args.append_paper_id)
+    loader = DbLoader(cfg.db_host, cfg.db_port, cfg.db_user, cfg.db_pass, cfg.db_name)
+    try:
+        rows = loader._query(
+            "SELECT ep.id, ep.title, ep.source_key, ep.year, ep.grade_band, s.code "
+            "FROM exam_papers ep JOIN subjects s ON s.id = ep.subject_id "
+            "WHERE ep.id = %s",
+            (pid,),
+        )
+        if not rows:
+            print(f"[ERROR] 目标试卷 #{pid} 不存在，未追加", flush=True)
+            return 2
+        row = rows[0]
+        paper_code = str(row[5] or "")
+        subject_code = subject_code_for_parts(Path(rel).parts, default=None)
+        if not subject_code or subject_code != paper_code:
+            print(f"[ERROR] 学科不一致，未追加：JSONL 推导={subject_code or '无法推导'}，"
+                  f"目标试卷 #{pid} 学科={paper_code or '未知'}", flush=True)
+            return 2
+        source_leaf = str(row[2] or "").rstrip("/").rsplit("/", 1)[-1]
+        result = loader.append_questions_to_paper(
+            qs, paper_id=pid, source=source_leaf,
+            paper_year=row[3], paper_grade_band=row[4],
+            dry_run=args.dry_run,
+        )
+        if args.dry_run:
+            for item in result.get("plan") or []:
+                print(f"[dry-run] 偏移 {item['offset']} → "
+                      f"group_order={item['group_order']} "
+                      f"question_no={item['question_no']} "
+                      f"group_id={item['group_id']}  {item['preview']}", flush=True)
+            print(f"[dry-run] 计划追加 {result['planned']} 题"
+                  f"（跳过已存在 {result['skipped']} 题），"
+                  f"当前本卷共 {result['total']} 题", flush=True)
+        else:
+            extra = f"，其中复用已有题 {result['reused']} 道" if result["reused"] else ""
+            print(f"[ok] 追加到试卷 #{pid}「{row[1]}」{result['appended']} 题"
+                  f"（跳过已存在 {result['skipped']} 题{extra}），"
+                  f"本卷现共 {result['total']} 题", flush=True)
+        return 0
+    finally:
+        loader.close()
+
+
 def main(argv=None):
     args = parse_args(argv)
     cfg = RefineryConfig.from_env()
+
+    if args.append_paper_id:
+        return _run_append_paper(args, cfg)
 
     # === TOC mode: build skeleton only (needs DB) ===
     if args.load_toc:
@@ -355,4 +435,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
