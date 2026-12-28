@@ -67,6 +67,24 @@ class TestBuildFilters:
         ])
         assert crawler_cli._build_filters(args) == {"grades": {"初三"}, "subjects": {"数学"}}
 
+    def test_splits_chinese_comma_and_trims_spaces(self):
+        args = parse_args([
+            "--site", "zgkao", "--url", "https://e.com",
+            "--subject", "数学，物理, 语文",
+        ])
+        assert crawler_cli._build_filters(args) == {
+            "subjects": {"数学", "物理", "语文"},
+        }
+
+    def test_splits_comma_space_and_pipe(self):
+        args = parse_args([
+            "--site", "zgkao", "--url", "https://e.com",
+            "--subject", "数学，物理 语文|英语, 化学",
+        ])
+        assert crawler_cli._build_filters(args) == {
+            "subjects": {"数学", "物理", "语文", "英语", "化学"},
+        }
+
     def test_empty_when_no_filters(self):
         args = parse_args(["--site", "zgkao", "--url", "https://e.com"])
         assert crawler_cli._build_filters(args) == {}

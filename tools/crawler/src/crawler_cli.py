@@ -86,7 +86,13 @@ def _build_filters(args):
                 "title_contain", "title_exclude"]:
         value = getattr(args, key, None)
         if value:
-            filters[key + "s"] = set(value.split(","))
+            # 分隔符统一成英文逗号：支持 , ， 空格 |，避免多个值被当成一个字符串导致全部过滤掉
+            normalized = value
+            for sep in ("，", "|", " ", "\t", "\n"):
+                normalized = normalized.replace(sep, ",")
+            parts = [p.strip() for p in normalized.split(",") if p.strip()]
+            if parts:
+                filters[key + "s"] = set(parts)
     return filters
 
 
