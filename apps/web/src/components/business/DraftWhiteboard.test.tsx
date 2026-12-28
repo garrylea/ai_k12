@@ -1538,14 +1538,19 @@ describe('草稿白板：选中工具的点选命中', () => {
 });
 
 describe('草稿白板：手写笔光标', () => {
-  it('手写笔用笔形光标（不再是十字准星），图形工具仍保留十字准星', () => {
+  it('手写笔用笔形光标；图形工具用中心留空的十字准星（不遮挡起点/终点）', () => {
     const { container, canvas } = setup();
     // 默认工具即手写笔
     expect(canvas.style.cursor).toContain('data:image/svg+xml');
     expect(canvas.style.cursor).not.toBe('crosshair');
 
     pickTool(container, '直线');
-    expect(canvas.style.cursor).toBe('crosshair');
+    expect(canvas.style.cursor).toContain('data:image/svg+xml');
+    expect(canvas.style.cursor).not.toBe('crosshair');
+    const cursor = decodeURIComponent(canvas.style.cursor);
+    expect(cursor).toContain('12 12'); // 热点对齐准星中心
+    expect(cursor).toContain('M12 2v6M12 16v6M2 12h6M16 12h6'); // 四段短线，中心留空
+    expect(cursor).not.toMatch(/M12 2v20|M2 12h20/); // 中心不画线
   });
 
   it('橡皮用圆圈光标（圈出擦除范围），选中仍用系统光标', () => {

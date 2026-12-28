@@ -85,13 +85,27 @@ function eraserCursor(size: number): string {
   )}") ${c} ${c}, crosshair`;
 }
 
-/** 各工具的画布光标（手写笔用笔形光标，橡皮用圆圈圈出擦除范围，其余绘制工具用十字准星对齐落点） */
+/** 图形工具光标：中心留空的十字准星。
+ *  系统 crosshair 的交叉点正好压在落点上，会挡住起点/终点；这里四段短线在中心留出空白，
+ *  白底描边保证深浅画板都看得清，热点在正中心 (12,12)，与准星中心对齐。 */
+const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round">'
+  + '<g stroke="#ffffff" stroke-width="4">'
+  + '<path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'
+  + '</g>'
+  + '<g stroke="#1f2937" stroke-width="1.5">'
+  + '<path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'
+  + '</g>'
+  + '</svg>',
+)}") 12 12, crosshair`;
+
+/** 各工具的画布光标（手写笔用笔形光标，橡皮用圆圈圈出擦除范围，图形工具用中心留空的十字准星对齐落点） */
 function cursorForTool(t: Tool, eraserSize: number): string {
   if (t === 'select') return 'default';
   if (t === 'text') return 'text';
   if (t === 'eraser') return eraserCursor(eraserSize);
   if (t === 'pen') return PEN_CURSOR;
-  return 'crosshair';
+  return CROSSHAIR_CURSOR;
 }
 
 /** 这次复制的内容是否来自草稿之外（题干选字 / 输入框里选中文字）。
@@ -1591,7 +1605,7 @@ export function DraftWhiteboard({
   const triangleUp = () => {
     triDragRef.current = null;
     const canvas = canvasRef.current;
-    if (canvas) canvas.style.cursor = 'crosshair';
+    if (canvas) canvas.style.cursor = CROSSHAIR_CURSOR;
   };
 
   /** 确认提交：三点采样为闭合笔画（与矩形同款加密防削角），回 idle */
