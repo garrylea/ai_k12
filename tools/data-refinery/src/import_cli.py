@@ -72,6 +72,7 @@ def parse_args(argv=None):
 示例:
   python src/import_cli.py --subject 语文 --year 2025 --dry-run
   python src/import_cli.py --subject 语文 --year 2025
+  python src/import_cli.py --subject 数学 --file "202407-西城-模拟二"  # 转换阶段自动带 --model vlm（MinerU）
   python src/import_cli.py --file "202507-海淀-模拟二-试卷"
   python src/import_cli.py --subject 物理 --files "一零一中学,人大附中,北师大实验"
   python src/import_cli.py --subject 语文 --re-extract --re-publish   # 只重抽+重发布
@@ -297,6 +298,7 @@ def convert_argv(args) -> list[str]:
         argv.append("--dry-run")
     if args.reconvert or args.redo:
         argv.append("--reconvert")
+    argv += ["--model", "vlm"]
     return argv
 
 
@@ -1183,7 +1185,7 @@ def _pdf_answer_md(cfg, pdf: Path) -> tuple[Path, Path]:
     problem = token_problem_message(cfg.mineru_token)
     if problem:
         raise ValueError(problem)
-    runner = MineruRunner(cfg.mineru_bin, cfg.mineru_timeout, cfg.mineru_token)
+    runner = MineruRunner(cfg.mineru_bin, cfg.mineru_timeout, cfg.mineru_token, model="vlm")
     Converter(runner, cfg.output_dir / "md").convert(
         Material(kind="pdf", source_dir=pdf.parent, rel_path=rel, input_paths=[pdf])
     )

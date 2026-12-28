@@ -24,6 +24,7 @@ def test_convert_maps_file_to_materials_and_scope():
     assert "--materials" in argv and "海淀" in argv
     assert "--file" not in argv  # convert 没有 --file
     assert "--dry-run" in argv and "--reconvert" in argv
+    assert argv[argv.index("--model") + 1] == "vlm"
 
 
 def test_extract_keeps_file_and_throttle():
@@ -1056,6 +1057,40 @@ class TestAnswersFileEntry:
             monkeypatch, tmp_path, rows=[])
         assert rc == 2
         assert extract_calls == [] and import_calls == []  # 定位失败不浪费 MinerU
+
+    def test_pdf_answer_convert_uses_vlm_model(self, monkeypatch, tmp_path):
+        import convert as convert_mod
+
+        input_dir = tmp_path / "crawler" / "data"
+        rel = Path("数学") / "初中" / "second" / "2024" / "某卷答案"
+        pdf = input_dir / rel.with_suffix(".pdf")
+        pdf.parent.mkdir(parents=True, exist_ok=True)
+        pdf.write_bytes(b"%PDF-1.3\n")
+        cfg = SimpleNamespace(
+            input_dir=input_dir, output_dir=tmp_path / "out",
+            mineru_bin="mineru", mineru_timeout=1, mineru_token="sk-abcdef",
+        )
+        seen = {}
+
+        class FakeRunner:
+            def __init__(self, *args, **kwargs):
+                seen["kwargs"] = kwargs
+
+        class FakeConverter:
+            def __init__(self, runner, output_dir):
+                pass
+
+            def convert(self, material):
+                md = tmp_path / "out" / "md" / rel / f"{rel.name}.md"
+                md.parent.mkdir(parents=True, exist_ok=True)
+                md.write_text("md", encoding="utf-8")
+
+        monkeypatch.setattr(convert_mod, "MineruRunner", FakeRunner)
+        monkeypatch.setattr(convert_mod, "Converter", FakeConverter)
+
+        md, _ = import_cli._pdf_answer_md(cfg, pdf)
+        assert md.exists()
+        assert seen["kwargs"].get("model") == "vlm"
 
     def test_pdf_answers_passes_database_question_numbers(
         self, monkeypatch, tmp_path

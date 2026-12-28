@@ -268,6 +268,9 @@ python src/convert_cli.py --source smartedu --stage junior --term 下册
 # 重新转换（删除已有输出 + 清 checkpoint）
 python src/convert_cli.py --reconvert
 
+# 指定 MinerU 模型版本（vlm / pipeline；不传用 CLI 默认）
+python src/convert_cli.py --source zgkao --materials "202407 西城 模拟二" --reconvert --model vlm
+
 # 试运行：查看待处理素材（配合 --materials 可先确认命中哪些书）
 python src/convert_cli.py --dry-run
 ```
@@ -283,6 +286,7 @@ python src/convert_cli.py --dry-run
 | `--stage` | str | 空 | 学段过滤，第 2 段（`初中`/`小学`/`高中`，或 `junior`/`primary`/`senior`），逗号分隔多个 |
 | `--term` | str | 空 | 学期过滤：试卷用 `first`/`second`（可写 `上`/`下`），教材用 `上册`/`下册`，逗号分隔多个 |
 | `--year` | str | 空 | 年份过滤（4 位，仅试卷，如 `2025`），逗号分隔多个（如 `2026,2024`） |
+| `--model` | vlm / pipeline | 空（用 MinerU CLI 默认） | MinerU 模型版本；`import_cli` 调用转换时固定传 `--model vlm` |
 | `--force` | flag | 否 | 忽略 checkpoint，处理所有未完成的 |
 | `--reconvert` | flag | 否 | 删除已有输出 + 清 checkpoint，全部重转 |
 | `--dry-run` | flag | 否 | 只打印不转换 |

@@ -112,12 +112,13 @@ def token_problem_message(token: str | None) -> str | None:
 
 
 class MineruRunner:
-    def __init__(self, bin_path: str = "mineru-open-api", timeout: int = 600, token: str | None = None, max_retries: int = 3, retry_delay: int = 70):
+    def __init__(self, bin_path: str = "mineru-open-api", timeout: int = 600, token: str | None = None, max_retries: int = 3, retry_delay: int = 70, model: str | None = None):
         self._bin = bin_path
         self._timeout = timeout
         self._token = token
         self._max_retries = max_retries
         self._retry_delay = retry_delay
+        self._model = model
 
     _BATCH_SIZE = 10  # MinerU API rate limit: 50 files/min
 
@@ -160,6 +161,8 @@ class MineruRunner:
                 # 同一次调用顺手产出 JSON（块级 page_idx + bbox）：语文加点/画线
                 # 只识别「材料块」而不是整页，必须先有块坐标。不增加 API 次数。
                 cmd += ["-f", "md,json"]
+            if self._model:
+                cmd += ["--model", self._model]
             self._run(cmd)
             if is_document:
                 # 文档按份提交，一份一个任务；不再假装是「第 1-1/1 页」

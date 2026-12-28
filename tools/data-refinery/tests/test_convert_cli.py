@@ -35,6 +35,37 @@ def _run_dry_run(tmp_path, scanned, argv, capsys) -> str:
     return capsys.readouterr().out
 
 
+def test_main_passes_model_to_runner(tmp_path):
+    from types import SimpleNamespace
+
+    seen = {}
+
+    class FakeRunner:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+    class FakeConverter:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    class FakeScanner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def scan(self):
+            return []
+
+    with patch("convert_cli.RefineryConfig") as mock_config:
+        mock_config.from_env.return_value = SimpleNamespace(
+            input_dir=tmp_path, output_dir=tmp_path / "out",
+            mineru_bin="mineru", mineru_timeout=10, mineru_token=None)
+        with patch("convert_cli.MaterialScanner", FakeScanner), \
+             patch("convert_cli.MineruRunner", FakeRunner), \
+             patch("convert_cli.Converter", FakeConverter):
+            main(["--model", "vlm"])
+    assert seen["model"] == "vlm"
+
+
 class TestDryRunInputFormat:
     """dry-run 要显示真实输入格式：Office 文档别被写成 (pdf) 让人以为找到的是 PDF。"""
 

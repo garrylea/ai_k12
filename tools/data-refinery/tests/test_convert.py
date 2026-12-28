@@ -108,6 +108,20 @@ class TestMineruRunner:
             "-f", "md,json",
         ]
 
+    def test_builds_extract_command_with_model(self, tmp_path):
+        runner = MineruRunner(bin_path="mineru", timeout=60, model="vlm")
+        pdf = tmp_path / "a.pdf"
+        output_dir = tmp_path / "out"
+
+        calls = []
+        runner._run = lambda cmd: calls.append(cmd)
+        runner.run([pdf], output_dir)
+
+        assert calls[0] == [
+            "mineru", "extract", str(pdf), "-o", str(output_dir),
+            "-f", "md,json", "--model", "vlm",
+        ]
+
     def test_builds_extract_command_for_docx(self, tmp_path):
         """Word 文件名原样进 MinerU extract，不做扩展名过滤。"""
         runner = MineruRunner(bin_path="mineru", timeout=60)

@@ -133,6 +133,7 @@ card 分析发现的新小节由 `toc_merge` 在入库前合并进
 
 > **只导试卷（zgkao）请用 `import_cli`**：它在同样四步之后多一个第 5 步「答案回填」
 > （试卷 md → `questions.answer`，默认只补空答案）。见使用手册 §4.11 / §5.0。
+> `import_cli` 调用 MinerU 转换时固定带 `--model vlm`。
 
 ### 0.1 自建专题卷（`--self-built`）
 
@@ -200,7 +201,11 @@ python src/meaning_cli.py --apply  --input inputs/meaning/七年级.md          
 ```bash
 python src/convert_cli.py --source zgkao --dry-run
 python src/convert_cli.py --source smartedu
+python src/convert_cli.py --source zgkao --model vlm   # 指定 MinerU 模型版本（也可用 pipeline）
 ```
+
+`--model` 指定 MinerU 模型版本（`vlm` / `pipeline`；不传则用 MinerU CLI 自己的默认）。
+`import_cli` 调用的转换（含 `--answers` 的 PDF 答案转换）固定传 `--model vlm`，不用手动加。
 
 `src/scanner.py` 是**唯一**素材发现入口：除 `*.pdf` 外也收 `.doc` / `.docx` / `.ppt` / `.pptx`（整份文档，MinerU `extract` 原生支持），教材拆页图片仍走 `page_*.jpg`。手工放进 `tools/crawler/data` 的 Word/PPT 卷子会与 PDF 一样被转换。**口径**：`--source smartedu` 只认拆页图片（`kind="images"`），Word 卷请用默认 `--source all`，或卷名带「试卷/答案」时走 `--source zgkao`；同目录同名不同后缀（`foo.pdf` + `foo.docx`）会撞输出目录，PDF 保留原名、Office 那份的 rel_path 加 `_docx` 等后缀区分。新增输入格式须同时改 `scanner.py` 的 `DOCUMENT_SUFFIXES` 与 `convert.py` 的 `MineruRunner._DOCUMENT_SUFFIXES`（两处必须一致，`tests/test_scanner.py` 有对账护栏）。
 

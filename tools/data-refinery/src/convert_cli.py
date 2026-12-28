@@ -12,7 +12,15 @@ from scope_filter import parse_dimensions as _parse_dimensions  # 兼容旧引�
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="将素材（PDF / Word / PPT / 图片）转换为 Markdown")
+    parser = argparse.ArgumentParser(
+        description="将素材（PDF / Word / PPT / 图片）转换为 Markdown",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+示例:
+  python src/convert_cli.py --source zgkao --model vlm   # 用 MinerU vlm 模型转换
+  python src/convert_cli.py --source zgkao --materials "202407 西城 模拟二" --reconvert --model vlm
+        """,
+    )
     parser.add_argument("--input-dir", help="素材输入目录（默认 tools/crawler/data）")
     parser.add_argument("--output-dir", help="输出根目录（MD 落 {该目录}/md/ 下；默认 tools/data-refinery/output）")
     parser.add_argument("--source", choices=["all", "zgkao", "smartedu"], default="all", help="素材来源过滤")
@@ -27,6 +35,7 @@ def parse_args(argv=None):
     parser.add_argument("--stage", help="学段过滤，第 2 段（初中/小学/高中，或 junior/primary/senior），逗号分隔多个")
     parser.add_argument("--term", help="学期过滤：试卷用 first/second（可写 上/下），教材用 上册/下册，逗号分隔多个")
     parser.add_argument("--year", help="年份过滤（4 位，仅试卷素材，如 2025），逗号分隔多个")
+    parser.add_argument("--model", help="MinerU 模型版本（vlm / pipeline；不传用 CLI 默认）")
     return parser.parse_args(argv)
 
 
@@ -119,7 +128,7 @@ def main(argv=None):
     checkpoint = RefineryCheckpoint(config.output_dir / ".checkpoint.json")
     checkpoint.load()
 
-    runner = MineruRunner(bin_path=config.mineru_bin, timeout=config.mineru_timeout, token=config.mineru_token)
+    runner = MineruRunner(bin_path=config.mineru_bin, timeout=config.mineru_timeout, token=config.mineru_token, model=args.model)
     converter = Converter(runner=runner, output_dir=output_md_dir)
 
     scanned = scanner.scan()
