@@ -6,6 +6,7 @@ import { DEFAULT_RULES } from '../points/default-rules.js';
 
 const defaultQuestionsRepo = {
   findById: vi.fn(),
+  fillApproachIfEmpty: vi.fn().mockResolvedValue(true),
   findAnswersByIds: vi.fn().mockResolvedValue([]),
   findRandomByKpAndType: vi.fn().mockResolvedValue([]),
   findByIds: vi.fn().mockResolvedValue([]),
@@ -483,7 +484,58 @@ describe('TrainingService.getHint', () => {
     expect(deps.hint.generate).not.toHaveBeenCalled();
   });
 
-  it('未命中 -> generate + upsert + cached:false', async () => {
+  it('缓存与题目思路都有 → 两者合并展示，不调 AI、不写回', async () => {
+    const deps = mk({
+      questionHintsRepo: { findByQuestionId: vi.fn().mockResolvedValue({ hint: '旧提示' }), upsert: vi.fn() },
+      hint: { generate: vi.fn() },
+      questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, content: '题面', type: 'choice', approach: '第一步：移项；第二步：合并同类项' }) },
+    });
+    const r = await mkSvc(deps).getHint({ questionId: 10 });
+    expect(r).toEqual({
+      hint: '**提示**\n\n旧提示\n\n**解题思路**\n\n第一步：移项；第二步：合并同类项',
+      cached: true,
+    });
+    expect(deps.hint.generate).not.toHaveBeenCalled();
+    expect(deps.questionHintsRepo.upsert).not.toHaveBeenCalled();
+  });
+
+  it('缓存与题目思路内容相同 → 去重只显示一份', async () => {
+    const deps = mk({
+      questionHintsRepo: { findByQuestionId: vi.fn().mockResolvedValue({ hint: '同一份提示' }), upsert: vi.fn() },
+      hint: { generate: vi.fn() },
+      questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, content: '题面', type: 'choice', approach: '同一份提示' }) },
+    });
+    const r = await mkSvc(deps).getHint({ questionId: 10 });
+    expect(r).toEqual({ hint: '同一份提示', cached: true });
+    expect(deps.hint.generate).not.toHaveBeenCalled();
+  });
+
+  it('缓存为空 → 用题目思路 approach 直返，不调 AI、不写回', async () => {
+    const deps = mk({
+      questionHintsRepo: { findByQuestionId: vi.fn().mockResolvedValue(null), upsert: vi.fn() },
+      hint: { generate: vi.fn() },
+      questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, content: '题面', type: 'choice', approach: '第一步：移项；第二步：合并同类项' }) },
+    });
+    const r = await mkSvc(deps).getHint({ questionId: 10 });
+    expect(r).toEqual({ hint: '第一步：移项；第二步：合并同类项', cached: true });
+    expect(deps.hint.generate).not.toHaveBeenCalled();
+    expect(deps.questionHintsRepo.upsert).not.toHaveBeenCalled();
+  });
+
+  it('缓存是空白且 approach 是空白 → 视为两者都没有，走 AI', async () => {
+    const deps = mk({
+      questionHintsRepo: { findByQuestionId: vi.fn().mockResolvedValue({ hint: '   ' }), upsert: vi.fn().mockResolvedValue(undefined) },
+      hint: { generate: vi.fn().mockResolvedValue({ content: 'AI 新提示', reasoning: null }) },
+      questionsRepo: { findById: vi.fn().mockResolvedValue({ id: 10, content: '题面', type: 'choice', approach: '  ' }) },
+    });
+    const r = await mkSvc(deps).getHint({ questionId: 10 });
+    expect(r).toEqual({ hint: 'AI 新提示', cached: false });
+    expect(deps.hint.generate).toHaveBeenCalledWith({ questionContent: '题面', subject: 'math' });
+    expect(deps.questionHintsRepo.upsert).toHaveBeenCalledWith(10, 'AI 新提示');
+    expect(deps.questionsRepo.fillApproachIfEmpty).toHaveBeenCalledWith(10, 'AI 新提示');
+  });
+
+  it('未命中且无 approach -> generate + upsert + cached:false', async () => {
     const deps = mk({
       questionHintsRepo: { findByQuestionId: vi.fn().mockResolvedValue(null), upsert: vi.fn().mockResolvedValue(undefined) },
       hint: { generate: vi.fn().mockResolvedValue({ content: '新提示', reasoning: null }) },
@@ -493,6 +545,20 @@ describe('TrainingService.getHint', () => {
     expect(r).toEqual({ hint: '新提示', cached: false });
     expect(deps.hint.generate).toHaveBeenCalledWith({ questionContent: '题面', subject: 'math' });
     expect(deps.questionHintsRepo.upsert).toHaveBeenCalledWith(10, '新提示');
+    expect(deps.questionsRepo.fillApproachIfEmpty).toHaveBeenCalledWith(10, '新提示');
+  });
+
+  it('fillApproachIfEmpty 失败不阻断返回（best-effort 回填思路）', async () => {
+    const deps = mk({
+      questionHintsRepo: { findByQuestionId: vi.fn().mockResolvedValue(null), upsert: vi.fn().mockResolvedValue(undefined) },
+      hint: { generate: vi.fn().mockResolvedValue({ content: '新提示', reasoning: null }) },
+      questionsRepo: {
+        findById: vi.fn().mockResolvedValue({ id: 10, content: '题面', type: 'choice' }),
+        fillApproachIfEmpty: vi.fn().mockRejectedValue(new Error('db down')),
+      },
+    });
+    const r = await mkSvc(deps).getHint({ questionId: 10 });
+    expect(r).toEqual({ hint: '新提示', cached: false });
   });
 
   it('upsert 失败不阻断返回（best-effort 写回）', async () => {

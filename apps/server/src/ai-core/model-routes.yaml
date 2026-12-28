@@ -162,17 +162,17 @@ routes:
       primary: deepseek-flash
 
   hint:
-    # 课堂练习提示：轻量启发任务，用快模型（同 judgment/grading），无需重 reasoner。
+    # 2026-12-28：理科（数/物/化）提示用 qwen4-max 主、deepseek-flash 兜底；
+    # 文科（语/英/道）仍 deepseek-flash 主、qwen3.8-max 兜底。
     - subject: math
-      primary: deepseek-flash
-      fallback: qwen3.8-max
-    # 2026-11-01：物化道各自成档（训练轨提示）。
+      primary: qwen4-max
+      fallback: deepseek-flash
     - subject: physics
-      primary: deepseek-flash
-      fallback: qwen3.8-max
+      primary: qwen4-max
+      fallback: deepseek-flash
     - subject: chemistry
-      primary: deepseek-flash
-      fallback: qwen3.8-max
+      primary: qwen4-max
+      fallback: deepseek-flash
     - subject: politics
       primary: deepseek-flash
       fallback: qwen3.8-max

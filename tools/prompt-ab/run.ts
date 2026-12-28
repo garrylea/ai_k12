@@ -20,14 +20,21 @@ interface DatasetCase {
   capability: string;
   subject: string;
   questionType?: string;
-  group: string; // equiv | trap | regress | ...
+  group: string; // equiv | trap | regress | stepwise | ...
   expectedIsCorrect: boolean;
   content: string;
   answer: string;
   rubric?: string;
   approach?: string | null;
   material?: string | null;
-  studentAnswer: string;
+  studentAnswer?: string;
+  // hint capability 专用：命中任一别名即视为覆盖该关键点；minKeyPoints 为至少需覆盖组数（缺省 2）。
+  keyPoints?: string[][];
+  minKeyPoints?: number;
+  mustNotContain?: string[];
+  minChars?: number;
+  /** 为 true 时要求提示里出现内联 <svg> 示意图。 */
+  expectSvg?: boolean;
 }
 
 interface CliOptions {
@@ -85,36 +92,93 @@ const SUBJECT_LABELS: Record<string, string> = {
   math: '数学', chinese: '语文', english: '英语', physics: '物理', chemistry: '化学', politics: '道法',
 };
 
-async function callModel(opts: CliOptions, messages: Array<{ role: string; content: string }>) {
+async function callChat(
+  opts: CliOptions,
+  messages: Array<{ role: string; content: string }>,
+  jsonMode: boolean,
+): Promise<string> {
+  const body: Record<string, unknown> = {
+    model: opts.model,
+    messages,
+    temperature: opts.temperature,
+    max_tokens: 1024,
+    chat_template_kwargs: { enable_thinking: false },
+  };
+  if (jsonMode) body.response_format = { type: 'json_object' };
   const res = await fetch(`${opts.baseUrl}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer local' },
-    body: JSON.stringify({
-      model: opts.model,
-      messages,
-      temperature: opts.temperature,
-      max_tokens: 1024,
-      response_format: { type: 'json_object' },
-      chat_template_kwargs: { enable_thinking: false },
-    }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(60000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json() as any;
-  const content: string = data.choices?.[0]?.message?.content ?? '';
+  return data.choices?.[0]?.message?.content ?? '';
+}
+
+function parseJsonContent(content: string): { isCorrect?: boolean; analysis?: string | null } | null {
   let parsed: any;
   try {
     parsed = JSON.parse(content);
   } catch {
     const m = content.match(/\{[\s\S]*\}/);
-    parsed = m ? JSON.parse(m[0]) : null;
+    if (!m) return null;
+    try {
+      parsed = JSON.parse(m[0]);
+    } catch {
+      return null;
+    }
   }
-  return parsed as { isCorrect?: boolean; analysis?: string | null } | null;
+  return parsed;
+}
+
+function normalizeForCheck(s: string): string {
+  return s.replace(/\s+/g, '').replace(/[$\\{}]/g, '').toLowerCase();
+}
+
+/** hint 评分：需同时满足 ①字数下限 ②至少 2 个分步编号 ③关键步骤点覆盖 ④不泄露限定答案串。 */
+function evaluateHint(c: DatasetCase, text: string): { ok: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  const raw = text.trim();
+  const minChars = c.minChars ?? 100;
+  if (raw.length < minChars) reasons.push(`tooShort(${raw.length}<${minChars})`);
+  const stepMarkers = raw.match(/(第[一二三四五1-5]步|步骤\s*[一二三四五1-5]|[①②③④⑤]|(?:^|\n)\s*[1-5][.、．)）])/g) ?? [];
+  if (stepMarkers.length < 2) reasons.push(`noSteps(${stepMarkers.length})`);
+  if (c.keyPoints?.length) {
+    const normalized = normalizeForCheck(raw);
+    const hit = c.keyPoints.filter((alts) => alts.some((k) => normalized.includes(normalizeForCheck(k)))).length;
+    const need = Math.min(c.keyPoints.length, c.minKeyPoints ?? 2);
+    if (hit < need) reasons.push(`keyPoints(${hit}/${need})`);
+  }
+  const normalized = normalizeForCheck(raw);
+  for (const bad of c.mustNotContain ?? []) {
+    if (normalized.includes(normalizeForCheck(bad))) reasons.push(`leak(${bad})`);
+  }
+  if (c.expectSvg && !/<svg[\s>]/i.test(raw)) reasons.push('noSvg');
+  return { ok: reasons.length === 0, reasons };
 }
 
 async function judgeOne(opts: CliOptions, promptsDir: string, c: DatasetCase) {
-  if (c.capability !== 'judgment') throw new Error(`unsupported capability: ${c.capability}`);
   const pb = new PromptBuilder(promptsDir);
+  if (c.capability === 'hint') {
+    const prompt = await pb.build({
+      capability: 'hint',
+      subject: c.subject,
+      context: {
+        student: { grade: '', gradeLevel: '' },
+        question: { content: c.content },
+        userMessage: '请给我一个提示，列出解题的关键步骤。',
+      },
+    } as any);
+    const messages = prompt.messages.map((m: any) => ({ role: m.role, content: m.content }));
+    const text = await callChat(opts, messages, false);
+    const verdict = evaluateHint(c, text);
+    return {
+      isCorrect: verdict.ok,
+      analysis: `${text}${verdict.reasons.length ? `\n[未通过: ${verdict.reasons.join(', ')}]` : ''}`,
+    };
+  }
+  if (c.capability !== 'judgment') throw new Error(`unsupported capability: ${c.capability}`);
   const prompt = await pb.build({
     capability: 'judgment',
     subject: c.subject,
@@ -128,13 +192,13 @@ async function judgeOne(opts: CliOptions, promptsDir: string, c: DatasetCase) {
         approach: c.approach ?? null,
         material: c.material ?? null,
       },
-      studentAnswer: c.studentAnswer,
+      studentAnswer: c.studentAnswer ?? '',
       userMessage: '请判断对错',
       customVariables: { subjectLabel: SUBJECT_LABELS[c.subject] ?? '' },
     },
   } as any);
   const messages = prompt.messages.map((m: any) => ({ role: m.role, content: m.content }));
-  return callModel(opts, messages);
+  return parseJsonContent(await callChat(opts, messages, true));
 }
 
 interface Outcome { isCorrect: boolean | null; analysis?: string | null; error?: string }

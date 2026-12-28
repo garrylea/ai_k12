@@ -6044,7 +6044,7 @@ paths:
       description: >-
         学生在 practice 卡片答题前点「提示」调用。先查 cards.hints 缓存（JSON：
         { "<题目文本>": "<提示文本>" }）命中直返（不调 AI）；未命中则调
-        HintCapability 生成苏格拉底式提示（只启发不给答案）并写回 cards.hints，
+        HintCapability 生成分步关键步骤提示（仍不直接给最终答案）并写回 cards.hints，
         供后续复用（Card 级共享，不分学生）。AI 生成失败返回 503（code=5001，
         前端降级显示静态文案，不阻断答题）。
       operationId: getPracticeHint
@@ -6723,13 +6723,14 @@ paths:
   /training/hint:
     post:
       tags: [Training]
-      summary: 训练提示（AI 生成 + 题级缓存）
+      summary: 训练提示（题级缓存 + 题目思路 / AI 生成）
       description: >-
-        训练答题前点「提示」调用（student JWT）。与 /practice/hint 的 Card 级缓存
-        不同，这里走题级 question_hints 表缓存（题级共享，不分学生）：命中直返
-        （不调 AI）；未命中调 HintCapability 生成苏格拉底式提示（只启发不给答案）
-        并写回缓存（写回失败不阻断返回）。题目不存在 404；AI 生成失败 503
-        （code=5001）。
+        训练答题前点「提示」调用（student JWT）。取 question_hints 题级缓存与
+        题目思路 questions.approach（空白视为无）：两者都有时合并展示（带「提示」
+        「解题思路」小标题，不调 AI）；只有其一时直接返回（不调 AI）；两者都没有
+        才调 HintCapability 生成分步关键步骤提示（仍不直接给最终答案），并同时写回
+        question_hints 缓存与 questions.approach（写回失败不阻断返回）。题目不存在 404；
+        AI 生成失败 503（code=5001）。
       operationId: getTrainingHint
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -13577,7 +13578,7 @@ components:
       properties:
         hint:
           type: string
-          description: 苏格拉底式提示文本（只启发不给答案，公式用 $...$ LaTeX）
+          description: 提示文本（分步关键步骤，仍不直接给最终答案，公式用 $...$ LaTeX）
         cached:
           type: boolean
           description: true=命中 cards.hints 缓存直返（未调 AI）；false=本次 AI 新生成并已写回缓存
@@ -13993,10 +13994,10 @@ components:
       properties:
         hint:
           type: string
-          description: 苏格拉底式提示文本（只启发不给答案）
+          description: 提示文本（分步关键步骤，仍不直接给最终答案）
         cached:
           type: boolean
-          description: true=命中 question_hints 题级缓存直返（未调 AI）；false=本次 AI 新生成并已写回缓存
+          description: true=未调 AI（命中 question_hints 缓存和/或直接取题目思路 questions.approach）；false=本次 AI 新生成并已写回缓存
 
     TrainingKnowledgePoint:
       type: object

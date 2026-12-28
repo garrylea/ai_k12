@@ -200,6 +200,18 @@ export class QuestionsRepository {
   }
 
   /**
+   * 回填题目思路（questions.approach）：仅当原值为空时写入，避免覆盖人工/已有思路。
+   * 训练提示由大模型生成后同步沉淀到这里（下次可直接复用，也供解析/判题参考）。
+   */
+  async fillApproachIfEmpty(id: number, approach: string): Promise<boolean> {
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE questions SET approach = ? WHERE id = ? AND (approach IS NULL OR TRIM(approach) = '')`,
+      [approach, id],
+    );
+    return result.affectedRows > 0;
+  }
+
+  /**
    * 打印带答案：按题号批量取「答案 + 思路 + 解析」。
    *
    * 只服务「打印时勾选带答案」这一条路径，**不得**并入开练题单——开练序列化

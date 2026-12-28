@@ -855,9 +855,12 @@ export class TrainingService {
   }
 
   /**
-   * 训练「提示」：题级缓存三段式（镜像 PracticeService.getHint 语义）：
-   * 查 question_hints 缓存（命中直返，省 AI）→ 未命中调 HintCapability 生成
-   * 苏格拉底式提示 → 写回缓存（best-effort，失败不阻断返回）。
+   * 训练「提示」：按以下顺序取：
+   *   1) question_hints 题级缓存；
+   *   2) 题目思路 questions.approach；
+   *   两者都有时合并展示（带「提示」「解题思路」小标题；内容相同则只显示一份）；只有其一时直接返回；都不调 AI。
+   *   3) 两者都没有 → 调 HintCapability 生成分步提示 → 同时写回 question_hints 与 questions.approach
+   *      （都 best-effort，失败不阻断返回）。
    * 缓存是题级共享（不分学生）；题目不存在 -> 404；AI 失败 -> 503（code 5001）。
    */
   async getHint(input: { questionId: number }): Promise<{ hint: string; cached: boolean }> {
@@ -867,26 +870,47 @@ export class TrainingService {
       throw new NotFoundException(`题目不存在：${input.questionId}`);
     }
 
-    // 1. 查缓存
+    // 1. 题级提示缓存 + 题目思路（空白串视为无内容）；两者都有时合并展示
     const cachedRow = await this.questionHintsRepo.findByQuestionId(input.questionId);
-    if (cachedRow) {
-      return { hint: cachedRow.hint, cached: true };
+    const cachedHint = cachedRow?.hint?.trim();
+    const approach = q.approach?.trim();
+    if (cachedHint && approach) {
+      // 大模型生成的提示会同时写入两处，内容相同则去重只显示一份
+      return {
+        hint: cachedHint === approach
+          ? cachedHint
+          : `**提示**\n\n${cachedHint}\n\n**解题思路**\n\n${approach}`,
+        cached: true,
+      };
+    }
+    if (cachedHint) {
+      return { hint: cachedHint, cached: true };
+    }
+    if (approach) {
+      return { hint: approach, cached: true };
     }
 
-    // 2. 未命中 -> AI 生成
+    // 2. 都没有 -> AI 生成
     try {
       const result = await this.hint.generate({
         questionContent: q.content,
         // 2026-11-01：按题目学科取路由档位（此前写死 math，物化道走默认档）。
         subject: subjectCodeOf(q.subject_id),
       });
-      // 3. 写回缓存（失败不阻断返回，仅记日志）
+      const generatedHint = result.content;
+      // 3. 写回题级提示缓存（失败不阻断返回，仅记日志）
       try {
-        await this.questionHintsRepo.upsert(input.questionId, result.content);
+        await this.questionHintsRepo.upsert(input.questionId, generatedHint);
       } catch (err) {
         this.logger.error(`questionHintsRepo.upsert failed (questionId=${input.questionId}): ${err}`);
       }
-      return { hint: result.content, cached: false };
+      // 4. 同时回填 questions.approach（仅当原值为空；失败不阻断返回，仅记日志）
+      try {
+        await this.questionsRepo.fillApproachIfEmpty(input.questionId, generatedHint);
+      } catch (err) {
+        this.logger.error(`questionsRepo.fillApproachIfEmpty failed (questionId=${input.questionId}): ${err}`);
+      }
+      return { hint: generatedHint, cached: false };
     } catch (err) {
       this.logger.error(`hint.generate failed: ${err}`);
       throw new HttpException(

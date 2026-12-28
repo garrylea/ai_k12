@@ -607,3 +607,27 @@ describe('QuestionsRepository 的出处字段查询', () => {
     expect(sql).toContain('LIMIT ?');
   });
 });
+
+describe('QuestionsRepository.fillApproachIfEmpty', () => {
+  it('仅当 approach 为空时写入（WHERE 带空值守卫），返回是否写入', async () => {
+    const pool = {
+      execute: vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]),
+      query: vi.fn(),
+    };
+    const repo = new QuestionsRepository(pool as any);
+    expect(await repo.fillApproachIfEmpty(10, '第一步：移项')).toBe(true);
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain('UPDATE questions SET approach = ?');
+    expect(sql).toContain("approach IS NULL OR TRIM(approach) = ''");
+    expect(params).toEqual(['第一步：移项', 10]);
+  });
+
+  it('已有 approach 时 affectedRows=0 返回 false', async () => {
+    const pool = {
+      execute: vi.fn().mockResolvedValue([{ affectedRows: 0 }, []]),
+      query: vi.fn(),
+    };
+    const repo = new QuestionsRepository(pool as any);
+    expect(await repo.fillApproachIfEmpty(10, '提示')).toBe(false);
+  });
+});

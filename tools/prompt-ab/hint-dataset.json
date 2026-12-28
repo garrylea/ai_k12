@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "description": "六科课堂提示提示词 A/B 评测集：判据=①字数达标 ②至少列出 2 个分步编号 ③覆盖关键步骤点 ④不泄露限定答案串。每次调整提示词须追加新遇到的正例与陷阱例。",
+  "cases": [
+    {
+      "id": "hint-math-01-quadratic",
+      "capability": "hint",
+      "subject": "math",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "解方程：$x^2-4x+3=0$。",
+      "answer": "$x_1=1, x_2=3$",
+      "keyPoints": [
+        ["因式分解", "十字相乘", "求根公式", "公式法", "配方法"],
+        ["(x-1)(x-3)", "判别式", "配方", "求根公式"],
+        ["积为0", "因式为0", "每个因式", "等于0"]
+      ],
+      "mustNotContain": ["x=1", "x=3", "x_1=1", "x_2=3", "1和3", "1、3"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-math-02-x-intercept",
+      "capability": "hint",
+      "subject": "math",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "已知一次函数 $y=2x-3$，求它的图象与 $x$ 轴交点的坐标。",
+      "answer": "($\\frac{3}{2}, 0)$",
+      "keyPoints": [
+        ["与x轴", "x轴交点", "y=0", "纵坐标为0"],
+        ["解方程", "2x-3=0", "代入"],
+        ["横坐标", "纵坐标", "坐标"]
+      ],
+      "mustNotContain": ["3/2", "frac32", "1.5", "(3/2,0)", "（3/2，0）", "x=3/2"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-physics-01-newton",
+      "capability": "hint",
+      "subject": "physics",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "质量为 $2\\,\\text{kg}$ 的物体放在水平面上，受到 $6\\,\\text{N}$ 的水平拉力，同时受到 $2\\,\\text{N}$ 的阻力，求物体的加速度。",
+      "answer": "$2\\,\\text{m/s}^2$",
+      "keyPoints": [
+        ["合力", "合外力", "F_合", "F合", "水平方向"],
+        ["牛顿第二定律", "F=ma", "a=F/m"],
+        ["6-2", "6N-2N", "4N", "6\\,N-2"]
+      ],
+      "mustNotContain": ["2m/s", "2 m/s", "a=2", "2m/s^2"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-physics-02-ohm",
+      "capability": "hint",
+      "subject": "physics",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "一个阻值为 $10\\,\\Omega$ 的定值电阻两端电压为 $3\\,\\text{V}$，求通过它的电流。",
+      "answer": "$0.3\\,\\text{A}$",
+      "keyPoints": [
+        ["欧姆定律", "I=U/R", "I = U/R"],
+        ["电压", "U=3", "3V", "3\\,V"],
+        ["电阻", "R=10", "10Ω", "10\\,\\Omega"]
+      ],
+      "mustNotContain": ["0.3", "3/10", "0.3A"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-chem-01-h2o2",
+      "capability": "hint",
+      "subject": "chemistry",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "写出实验室用过氧化氢溶液和二氧化锰制取氧气的化学方程式。",
+      "answer": "$2H_2O_2 \\xrightarrow{MnO_2} 2H_2O + O_2\\uparrow$",
+      "keyPoints": [
+        ["过氧化氢", "H2O2", "H_2O_2"],
+        ["二氧化锰", "MnO2", "催化剂"],
+        ["配平", "配平系数", "气体符号", "条件"]
+      ],
+      "mustNotContain": ["2H2O2", "2H_2O_2", "2H2O+O2", "2H_2O+O_2"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-chem-02-mass-fraction",
+      "capability": "hint",
+      "subject": "chemistry",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "将 $20\\,\\text{g}$ 溶质质量分数为 $10\\%$ 的氯化钠溶液蒸发掉 $10\\,\\text{g}$ 水，求所得溶液的溶质质量分数。",
+      "answer": "20%",
+      "keyPoints": [
+        ["溶质", "溶质质量", "2g", "2\\,\\text{g}"],
+        ["溶液", "溶液质量", "10g", "20-10"],
+        ["质量分数", "溶质质量分数", "溶质/溶液", "溶质的质量除以"]
+      ],
+      "mustNotContain": ["20%", "20％"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-english-01-grammar",
+      "capability": "hint",
+      "subject": "english",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "He ____ to school by bike every day.\nA. go   B. goes   C. going   D. went",
+      "answer": "B",
+      "keyPoints": [
+        ["一般现在时", "every day", "习惯", "经常"],
+        ["三单", "第三人称单数", "主语He", "主语是He", "He是第三人称"],
+        ["词尾", "加es", "goes", "动词形式"]
+      ],
+      "mustNotContain": ["B.goes", "选B", "B选项", "答案是B", "答案B"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-english-02-translation",
+      "capability": "hint",
+      "subject": "english",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "翻译句子：The book is worth reading.",
+      "answer": "这本书值得一读。",
+      "keyPoints": [
+        ["worth", "be worth", "值得"],
+        ["reading", "动名词", "主动形式"],
+        ["主语", "The book", "这本书"]
+      ],
+      "mustNotContain": ["值得一读", "这本书值得"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-chinese-01-poetry",
+      "capability": "hint",
+      "subject": "chinese",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "请赏析“大漠孤烟直，长河落日圆”中“直”“圆”二字的表达效果。",
+      "answer": "“直”写出孤烟的劲拔坚毅，“圆”写出落日的苍茫圆润，画面雄浑壮阔，富有立体感。",
+      "keyPoints": [
+        ["直", "孤烟", "劲拔", "笔直", "挺拔"],
+        ["圆", "落日", "苍茫", "圆润", "浑圆"],
+        ["画面", "意境", "雄浑", "壮阔", "构图", "线条"]
+      ],
+      "mustNotContain": ["劲拔坚毅", "苍茫圆润"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-chinese-02-back",
+      "capability": "hint",
+      "subject": "chinese",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "《背影》中父亲穿过铁道买橘子时的动作描写有什么作用？",
+      "answer": "通过“攀”“缩”“倾”等动作，刻画父亲动作艰难、爱子情深的形象，表达作者对父亲的感动与愧疚。",
+      "keyPoints": [
+        ["动作", "攀", "缩", "倾", "蹒跚", "动词"],
+        ["父爱", "关爱", "爱子", "深情", "艰难"],
+        ["铺垫", "形象", "主题", "情感", "感动", "愧疚"]
+      ],
+      "mustNotContain": ["爱子情深", "感动与愧疚"],
+      "minChars": 100
+    },
+    {
+      "id": "hint-politics-01-rule-of-law",
+      "capability": "hint",
+      "subject": "politics",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "请运用“法治”的有关知识，说明为什么要坚持依法治国。",
+      "answer": "依法治国是党领导人民治理国家的基本方略，是社会主义民主政治的基本要求，有利于维护社会稳定、实现公平正义。",
+      "keyPoints": [
+        ["依法治国", "法治", "基本方略"],
+        ["人民", "当家作主", "民主政治", "党的领导"],
+        ["国家治理", "社会稳定", "公平正义", "依法办事"]
+      ],
+      "minChars": 100
+    },
+    {
+      "id": "hint-politics-02-green",
+      "capability": "hint",
+      "subject": "politics",
+      "group": "stepwise",
+      "expectedIsCorrect": true,
+      "content": "某地推行垃圾分类，请从“绿色发展”的角度说明这一做法的意义。",
+      "answer": "有利于节约资源、保护环境，推动绿色发展，促进人与自然和谐共生、实现可持续发展。",
+      "keyPoints": [
+        ["绿色", "生态文明", "可持续发展", "和谐共生"],
+        ["资源", "环境", "节约", "保护"],
+        ["分类", "回收", "利用", "意义", "有利于"]
+      ],
+      "minChars": 100
+    },
+    {
+      "id": "hint-math-03-triangle-svg",
+      "capability": "hint",
+      "subject": "math",
+      "group": "svg",
+      "expectedIsCorrect": true,
+      "content": "在 $\\triangle ABC$ 中，$AB=AC=5$，$BC=6$，求 $BC$ 边上的高 $AD$。",
+      "answer": "4",
+      "keyPoints": [
+        ["等腰", "中线", "三线合一", "AB=AC"],
+        ["勾股定理", "BD=3", "BC=6", "中点"],
+        ["直角三角形", "5^2-3^2", "AD^2", "未知边"]
+      ],
+      "mustNotContain": ["AD=4", "高为4", "等于4"],
+      "minChars": 100,
+      "expectSvg": true
+    },
+    {
+      "id": "hint-physics-03-circuit-svg",
+      "capability": "hint",
+      "subject": "physics",
+      "group": "svg",
+      "expectedIsCorrect": true,
+      "content": "电阻 $R_1=4\\,\\Omega$ 与 $R_2=6\\,\\Omega$ 串联接在 $6\\,\\text{V}$ 的电源上，求 $R_1$ 两端的电压。",
+      "answer": "$2.4\\,\\text{V}$",
+      "keyPoints": [
+        ["串联", "电流相等", "串联电路"],
+        ["总电阻", "R1+R2", "10Ω", "10\\,\\Omega"],
+        ["欧姆定律", "I=U/R", "分压", "U1=IR1"]
+      ],
+      "mustNotContain": ["2.4", "2.4V"],
+      "minChars": 100,
+      "expectSvg": true
+    },
+    {
+      "id": "hint-chem-03-apparatus-svg",
+      "capability": "hint",
+      "subject": "chemistry",
+      "group": "svg",
+      "expectedIsCorrect": true,
+      "content": "实验室用高锰酸钾制取并收集氧气，请说明实验装置和操作步骤。",
+      "answer": "用酒精灯加热试管中的高锰酸钾，用排水法收集氧气，实验结束先移出导管再熄灭酒精灯。",
+      "keyPoints": [
+        ["高锰酸钾", "加热", "试管"],
+        ["集气瓶", "排水法", "向上排空气"],
+        ["导管", "酒精灯", "移出", "熄灭", "预热"]
+      ],
+      "minChars": 100,
+      "expectSvg": true
+    }
+  ]
+}

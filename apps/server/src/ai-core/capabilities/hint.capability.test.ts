@@ -30,9 +30,11 @@ describe('HintCapability', () => {
       subject: 'math',
     });
 
-    // hint/math.md system prompt enforces "绝对不能给出答案" / Socratic 启发
+    // hint/math.md system prompt enforces "绝对不能给出答案" / 分步关键步骤
     expect(capturedMessages[0].content).toContain('提示');
     expect(capturedMessages[0].content).toContain('不能');
+    expect(capturedMessages[0].content).toContain('关键步骤');
+    expect(capturedMessages[0].content).toContain('<svg');
     // user message carries the question content
     expect(capturedMessages[1].content).toContain('5x^{2}-1=4x');
     expect(result.content).toContain('一般形式');
@@ -87,7 +89,7 @@ describe('HintCapability', () => {
     const capability = new HintCapability({ modelClient: mockModelClient });
     const result = await capability.generate({ questionContent: '题目', subject: 'math' });
 
-    expect(calledModels).toEqual(['deepseek-flash', 'qwen3.8-max']);
+    expect(calledModels).toEqual(['qwen4-max', 'deepseek-flash']);
     expect(result.content).toBe('试试从已知条件入手。');
   });
 });

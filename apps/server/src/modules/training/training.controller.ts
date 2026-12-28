@@ -187,7 +187,7 @@ export class TrainingController {
     return this.trainingService.bumpErrorLevels(dto.errorBookIds, user.sub);
   }
 
-  /** 训练「提示」：题级 question_hints 缓存（命中直返，未命中 AI 生成 + 写回）。 */
+  /** 训练「提示」：question_hints 缓存 + 题目思路 questions.approach（都有则合并展示）→ 都没有则 AI 生成，并同时写回两处。 */
   @Post('hint')
   async hint(@Body() dto: { questionId: number }, @CurrentUser() user: JwtUser) {
     // 埋点（Phase 2，ops tier）：训练要提示。dto 只有 questionId、无 source 字段——
