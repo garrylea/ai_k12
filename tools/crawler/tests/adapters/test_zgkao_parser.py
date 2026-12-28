@@ -5,6 +5,7 @@
 """
 
 import pytest
+from bs4 import BeautifulSoup
 
 from parser import IndexParser, DetailParser, PaperItem, PdfLink
 
@@ -400,6 +401,94 @@ class TestSummaryTableWithoutTitleRow:
         assert items[0].district == "海淀"
         assert items[0].grade == "初三"
         assert items[0].exam_type == "期末"
+
+
+# 中考真题汇总页：真实页面 https://www.zgkao.com/shitiku/89531.html
+# 表头是「科目 | 试卷 | 解析」，年份在表标题里，没有区县列；混有作文题目/收集中行。
+ZHONGKAO_HTML = """
+<html><head><title>2026北京中考真题及答案汇总！附近8年中考试卷_北京中考在线</title></head><body>
+<table>
+  <tr><td colspan="3"><strong>2026年北京中考真题&答案汇总</strong></td></tr>
+  <tr><td>科目</td><td>试卷</td><td>解析</td></tr>
+  <tr>
+    <td>语文</td>
+    <td><a href="https://www.zgkao.com/shitiku/90762.html">试卷 | 答案</a></td>
+    <td><a href="https://www.zgkao.com/zhongkao/91211.html">点击查看</a></td>
+  </tr>
+  <tr>
+    <td rowspan="2">英语</td>
+    <td><a href="https://www.zgkao.com/shitiku/91246.html">作文题目</a></td>
+    <td rowspan="2"><a href="https://www.zgkao.com/shitiku/91258.html">点击查看</a></td>
+  </tr>
+  <tr>
+    <td><a href="https://www.zgkao.com/shitiku/90764.html">试卷 | 答案</a></td>
+  </tr>
+</table>
+<table>
+  <tr><td colspan="3"><strong>2025年北京中考真题&答案汇总</strong></td></tr>
+  <tr><td>科目</td><td>试卷</td><td>解析</td></tr>
+  <tr>
+    <td rowspan="2">语文</td>
+    <td><a href="https://www.zgkao.com/shitiku/83888.html">试卷 | 答案</a></td>
+    <td rowspan="2"><a href="https://www.zgkao.com/zhongkao/83130.html">点击查看</a></td>
+  </tr>
+  <tr>
+    <td><a href="https://www.zgkao.com/shitiku/82983.html">作文题公布</a></td>
+  </tr>
+  <tr>
+    <td>道法</td>
+    <td>试卷 | 答案</td>
+    <td><a href="https://www.zgkao.com/zhongkao/83186.html">点击查看</a></td>
+  </tr>
+</table>
+</body></html>
+"""
+
+
+class TestZhongkaoSummaryPage:
+    """中考真题汇总页（`89531.html`）：`科目 | 试卷 | 解析`，年份在表标题，无年级字样。"""
+
+    def test_extracts_items(self):
+        items = IndexParser.parse(ZHONGKAO_HTML)
+        assert len(items) == 3
+
+    def test_grade_and_exam_type_are_inferred_from_zhongkao(self):
+        items = IndexParser.parse(ZHONGKAO_HTML)
+        assert all(item.grade == "初三" for item in items)
+        assert all(item.exam_type == "中考" for item in items)
+
+    def test_year_comes_from_table_title(self):
+        items = IndexParser.parse(ZHONGKAO_HTML)
+        assert {item.year for item in items} == {"2026", "2025"}
+
+    def test_district_stays_empty_for_citywide_exam(self):
+        items = IndexParser.parse(ZHONGKAO_HTML)
+        assert all(item.district == "" for item in items)
+
+    def test_uses_paper_column_links_and_ignores_analysis_column(self):
+        items = IndexParser.parse(ZHONGKAO_HTML)
+        urls = [item.detail_url for item in items]
+        assert urls == [
+            "https://www.zgkao.com/shitiku/90762.html",
+            "https://www.zgkao.com/shitiku/90764.html",
+            "https://www.zgkao.com/shitiku/83888.html",
+        ]
+        assert all("/zhongkao/" not in url for url in urls)
+
+    def test_skips_essay_rows_and_rows_without_link(self):
+        items = IndexParser.parse(ZHONGKAO_HTML)
+        by_url = {item.detail_url: item for item in items}
+        assert by_url["https://www.zgkao.com/shitiku/90764.html"].subject == "英语"
+        assert by_url["https://www.zgkao.com/shitiku/83888.html"].subject == "语文"
+        assert "https://www.zgkao.com/shitiku/91246.html" not in by_url
+        assert "https://www.zgkao.com/shitiku/82983.html" not in by_url
+
+    def test_site_suffix_in_page_title_is_not_a_zhongkao_header(self):
+        """`_北京中考在线` 是站点名，不能把普通页判成中考页。"""
+        assert IndexParser._parse_zhongkao_header("北京各区汇总_北京中考在线") is None
+        assert IndexParser._parse_page_header(BeautifulSoup(
+            "<html><head><title>北京各区汇总_北京中考在线</title></head></html>", "html.parser"
+        )) is None
 
 
 class TestDetailParser:

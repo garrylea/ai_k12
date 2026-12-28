@@ -14,6 +14,12 @@ from bs4 import BeautifulSoup
 
 _GRADE_PATTERN = re.compile(r"(\d{4})(.+?)(初一|初二|初三|高一|高二|高三)(.+?)试卷")
 
+# 中考真题汇总页：表标题/页面标题形如「2026年北京中考真题&答案汇总」。
+# 页面里没有「初三」字样，年份也不在列头而在表标题；中考 = 初三、中考真题。
+# 必须要求 `中考` 后紧跟真题/试卷/试题/答案 —— zgkao 页面标题末尾都带「_北京中考在线」，
+# 只认 `中考` 会把站点名误判成中考页。
+_ZHONGKAO_PATTERN = re.compile(r"(\d{4})年?.*?中考(?:真题|试卷|试题|答案)")
+
 # 表头里这些不是区县：「北京各区」汇总表只是说“全北京各区的卷子都在这里”。
 # 早期版本把它们当区县写进文件名，于是出现了 `…-北京各-…`（`北京各区` 去掉尾「区」剩下的碎片）。
 _GENERIC_DISTRICTS = frozenset({
@@ -87,16 +93,17 @@ class IndexParser:
             if not text:
                 continue
             grade_match = _PAGE_GRADE.search(text)
-            if not grade_match:
-                continue
-            exam_type = next((m for m in _EXAM_TYPE_MARKERS if m in text), "")
-            if not exam_type:
-                continue
-            return {
-                "district": IndexParser._clean_region(text[: grade_match.start()]),
-                "grade": grade_match.group(1),
-                "exam_type": exam_type,
-            }
+            if grade_match:
+                exam_type = next((m for m in _EXAM_TYPE_MARKERS if m in text), "")
+                if exam_type:
+                    return {
+                        "district": IndexParser._clean_region(text[: grade_match.start()]),
+                        "grade": grade_match.group(1),
+                        "exam_type": exam_type,
+                    }
+            zhongkao = IndexParser._parse_zhongkao_header(text)
+            if zhongkao:
+                return zhongkao
         return None
 
     @staticmethod
@@ -108,7 +115,7 @@ class IndexParser:
         header: dict | None = None
         header_from_page = False
         column_header_seen = False
-        subject_col = region_col = school_col = None
+        subject_col = region_col = school_col = paper_col = None
         year_cols: dict[int, str] = {}
         items: list[PaperItem] = []
 
@@ -142,11 +149,16 @@ class IndexParser:
                         region_col = i
                     elif t == "学校":
                         school_col = i
+                    elif t.startswith("试卷"):
+                        paper_col = i
                     else:
                         year = IndexParser._extract_year(t)
                         if year:
                             year_cols[i] = year
                 column_header_seen = subject_col is not None
+                if column_header_seen and paper_col is not None and not year_cols and header.get("year"):
+                    # 中考真题汇总表：列头是 `科目 | 试卷 | 解析`，年份在表标题里
+                    year_cols[paper_col] = header["year"]
                 continue
 
             if subject_col is None or subject_col >= len(cells):
@@ -172,6 +184,9 @@ class IndexParser:
                     continue
                 link = cells[col][1].find("a") if cells[col][1] is not None else None
                 if not link or not link.get("href"):
+                    continue
+                if header.get("year") and not IndexParser._looks_like_paper_cell(texts, col):
+                    # 中考汇总表里混有「作文题目/作文题公布/作文评析」等非试卷行
                     continue
                 items.append(PaperItem(
                     subject=subject,
@@ -265,10 +280,28 @@ class IndexParser:
         return cleaner(cells[index][0])
 
     @staticmethod
+    def _looks_like_paper_cell(texts: list[str], col: int) -> bool:
+        text = texts[col] if col < len(texts) else ""
+        return "试卷" in text or "答案" in text
+
+    @staticmethod
+    def _parse_zhongkao_header(text: str) -> dict | None:
+        match = _ZHONGKAO_PATTERN.search(text)
+        if not match:
+            return None
+        before = text[: text.find("中考")]
+        return {
+            "district": IndexParser._clean_region(before),
+            "grade": "初三",
+            "exam_type": "中考",
+            "year": match.group(1),
+        }
+
+    @staticmethod
     def _parse_header(text: str) -> dict | None:
         match = _GRADE_PATTERN.search(text)
         if not match:
-            return None
+            return IndexParser._parse_zhongkao_header(text)
         return {
             "district": IndexParser._extract_district(text, match),
             "grade": match.group(3),
