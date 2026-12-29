@@ -86,19 +86,22 @@ function eraserCursor(size: number): string {
 }
 
 /** 图形工具光标：空心圆环 + 圆心实心小点（定位落笔起点），不画十字线。
- *  圆心点默认红色；指针下方已有红色（笔迹/贴图）时换成白点，红线上更显眼。
- *  热点在圆心 (12,12)，白底描边保证深浅画板都看得清。 */
-function shapeCursor(dotColor: string): string {
+ *  圆心点默认红色（无描边）；指针下方已有红色（笔迹/贴图）时换成亮黄点 + 深灰描边，红线上也能看清。
+ *  热点在圆心 (12,12)，外圈白底描边保证深浅画板都看得清。 */
+function shapeCursor(dotColor: string, dotStroke?: string): string {
+  const dot = dotStroke
+    ? `<circle cx="12" cy="12" r="2" fill="${dotColor}" stroke="${dotStroke}" stroke-width="1"/>`
+    : `<circle cx="12" cy="12" r="2" fill="${dotColor}"/>`;
   return `url("data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">'
     + '<circle cx="12" cy="12" r="7" stroke="#ffffff" stroke-width="4"/>'
     + '<circle cx="12" cy="12" r="7" stroke="#1f2937" stroke-width="1.5"/>'
-    + `<circle cx="12" cy="12" r="1.2" fill="${dotColor}"/>`
+    + dot
     + '</svg>',
   )}") 12 12, crosshair`;
 }
-const CROSSHAIR_CURSOR = shapeCursor('#dc2626'); // 圆心红点（非红底）
-const CROSSHAIR_CURSOR_WHITE_DOT = shapeCursor('#ffffff'); // 圆心白点（红底上）
+const CROSSHAIR_CURSOR = shapeCursor('#dc2626'); // 圆心红点（非红底，不描边）
+const CROSSHAIR_CURSOR_YELLOW_DOT = shapeCursor('#fde047', '#4b5563'); // 圆心亮黄点（红底上，深灰描边）
 
 /** 使用圆环光标（非笔/橡皮/文本/系统光标）的工具，也是唯一需要检测指针下方是否红色的工具组 */
 const SHAPE_CURSOR_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['dot', 'compass', 'line', 'rect', 'ellipse', 'triangle']);
@@ -114,7 +117,7 @@ function cursorForTool(t: Tool, eraserSize: number, shapeDotRed = true): string 
   if (t === 'text') return 'text';
   if (t === 'eraser') return eraserCursor(eraserSize);
   if (t === 'pen') return PEN_CURSOR;
-  return shapeDotRed ? CROSSHAIR_CURSOR : CROSSHAIR_CURSOR_WHITE_DOT;
+  return shapeDotRed ? CROSSHAIR_CURSOR : CROSSHAIR_CURSOR_YELLOW_DOT;
 }
 
 /** 这次复制的内容是否来自草稿之外（题干选字 / 输入框里选中文字）。
@@ -991,7 +994,7 @@ export function DraftWhiteboard({
   const [lineDashed, setLineDashed] = useState<boolean>(DEFAULT_INK_STYLE.dashed);
   // 橡皮直径：与笔迹线宽各存一份，滑杆按工具切换绑定（见属性条）；ref 供 dep-free 的擦除手势读取
   const [eraserSize, setEraserSize] = useState<number>(ERASER_SIZE_DEFAULT);
-  // 图形光标圆心点颜色：指针下方是红色时切白点（否则红点），state 供样式渲染、ref 供事件同步时去重
+  // 图形光标圆心点颜色：指针下方是红色时切亮黄点（否则红点），state 供样式渲染、ref 供事件同步时去重
   const [shapeDotRed, setShapeDotRed] = useState(true);
   const shapeDotRedRef = useRef(true);
   const eraserSizeRef = useRef(ERASER_SIZE_DEFAULT);
@@ -1617,7 +1620,7 @@ export function DraftWhiteboard({
   const triangleUp = () => {
     triDragRef.current = null;
     const canvas = canvasRef.current;
-    if (canvas) canvas.style.cursor = shapeDotRedRef.current ? CROSSHAIR_CURSOR : CROSSHAIR_CURSOR_WHITE_DOT;
+    if (canvas) canvas.style.cursor = shapeDotRedRef.current ? CROSSHAIR_CURSOR : CROSSHAIR_CURSOR_YELLOW_DOT;
   };
 
   /** 确认提交：三点采样为闭合笔画（与矩形同款加密防削角），回 idle */
@@ -2754,7 +2757,7 @@ export function DraftWhiteboard({
   };
 
   /** 采样指针正下方是否红色：先看 canvas 上的笔迹/图形预览，canvas 全透明处再看其下的贴图。
-   *  供图形光标圆心点开关色（红底→白点，其他→红点）。采样取指针周围约 2 CSS px，细线/抗锯齿也命中。 */
+   *  供图形光标圆心点开关色（红底→亮黄点，其他→红点）。采样取指针周围约 2 CSS px，细线/抗锯齿也命中。 */
   const isRedUnderPointer = (clientX: number, clientY: number): boolean => {
     const canvas = canvasRef.current;
     if (!canvas) return false;

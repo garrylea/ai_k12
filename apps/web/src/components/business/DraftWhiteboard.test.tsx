@@ -1558,11 +1558,11 @@ describe('草稿白板：手写笔光标', () => {
     const cursor = decodeURIComponent(canvas.style.cursor);
     expect(cursor).toContain('12 12'); // 热点对齐圆心
     expect(cursor).toContain('<circle cx="12" cy="12" r="7"'); // 圆环
-    expect(cursor).toContain('<circle cx="12" cy="12" r="1.2" fill="#dc2626"/>'); // 圆心红点
+    expect(cursor).toContain('<circle cx="12" cy="12" r="2" fill="#dc2626"/>'); // 圆心红点（无描边）
     expect(cursor).not.toContain('<path'); // 不画十字线
   });
 
-  it('图形光标圆心点随指针下方颜色切换：红色→白点，否则→红点', () => {
+  it('图形光标圆心点随指针下方颜色切换：红色→亮黄点，否则→红点', () => {
     const { container, canvas } = setup();
     // jsdom getBoundingClientRect 全 0，给个可采样尺寸（canvas.width/height 默认 300×150 → 比例 1）
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
@@ -1574,9 +1574,9 @@ describe('草稿白板：手写笔光标', () => {
 
     sampledRgba = [220, 38, 38, 255]; // 下方是红色笔迹
     fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 50, clientY: 50 });
-    const whiteCursor = decodeURIComponent(canvas.style.cursor);
-    expect(whiteCursor).toContain('fill="#ffffff"');
-    expect(whiteCursor).not.toContain('fill="#dc2626"');
+    const yellowCursor = decodeURIComponent(canvas.style.cursor);
+    expect(yellowCursor).toContain('<circle cx="12" cy="12" r="2" fill="#fde047" stroke="#4b5563" stroke-width="1"/>');
+    expect(yellowCursor).not.toContain('fill="#dc2626"');
 
     sampledRgba = [255, 255, 255, 255]; // 下方是白底
     fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 60, clientY: 60 });
