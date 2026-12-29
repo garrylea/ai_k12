@@ -222,11 +222,38 @@ const escapeBlankUnderscores = (s: string): string => {
   return out + (depth > 0 ? tail : escapeRuns(tail));
 };
 
+// ── Markdown 表格吞并修复（splitMarkdownTables）──
+// GFM 表格没有显式结束标记：规范上要遇到空行（或另一个块级结构）才结束，否则后面紧接的
+// 普通文本行会被当作表格新行（单格 td）吞进表格里。LLM 抽取的题面常在表格最后一行后
+// 直接接正文（如「北京市这些便民举措」无空行），这里在表格最后一行与后续非表格行之间
+// 补一个空行，让正文恢复为普通段落。只处理行首为 `|` 的表格行（与材料段落化口径一致）。
+const MD_TABLE_LINE_RE = /^\s*\|/;
+const MD_TABLE_SEP_RE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+
+const splitMarkdownTables = (s: string): string => {
+  if (!s.includes('|')) return s;
+  const out: string[] = [];
+  let inTable = false;
+  for (const line of s.split('\n')) {
+    if (!line.trim()) {
+      inTable = false;
+    } else if (inTable && !MD_TABLE_LINE_RE.test(line)) {
+      out.push(''); // 表格结束：补空行隔开后续正文
+      inTable = false;
+    }
+    out.push(line);
+    if (MD_TABLE_LINE_RE.test(line) && MD_TABLE_SEP_RE.test(line)) inTable = true;
+  }
+  return out.join('\n');
+};
+
 export const preprocessMarkdown = (s: string | undefined | null): string => {
   if (!s) return '';
   const restored = repairHtml(s.replace(/\\n(?![a-zA-Z])/g, '\n'));
   return mapOutsideFences(unwrapSvgFences(restored), (t) =>
-    escapeBlankUnderscores(normalizeMathDelimiters(normalizeLatexBrackets(t))),
+    splitMarkdownTables(
+      escapeBlankUnderscores(normalizeMathDelimiters(normalizeLatexBrackets(t))),
+    ),
   );
 };
 

@@ -672,3 +672,32 @@ describe('缩进的块级公式与有序列表', () => {
     expect(html.match(/katex-display/g)).toHaveLength(3);
   });
 });
+
+describe('Markdown 表格后面的正文不被吞进表格', () => {
+  // 用户报告：试卷 1959 第 2 题，表格最后一行后直接跟「北京市这些便民举措」，没有空行。
+  // GFM 表格要遇到空行才结束，否则后续文本行会被当成新的表格行吞进去。
+  const src = [
+    '近年来，北京市推出了一系列便民举措。',
+    '| 公交便民驿站 | 公交便民驿站 | 共享停车位 |',
+    '| :--- | :--- | :--- |',
+    '| 甲 | 乙 | 丙 |',
+    '北京市这些便民举措',
+    '①已经解决了当前我国社会主要矛盾',
+  ].join('\n');
+
+  it('表格后紧跟非表格行（无空行）时自动补空行，正文按段落渲染', () => {
+    expect(preprocessMarkdown(src)).toContain('| 甲 | 乙 | 丙 |\n\n北京市这些便民举措');
+    const html = render(src, { breaks: true });
+    expect(html).toContain('<table');
+    // 正文不在 <td> 里
+    expect(html).not.toMatch(/<td[^>]*>[^<]*北京市这些便民举措/);
+    expect(html.indexOf('北京市这些便民举措')).toBeGreaterThan(html.indexOf('</table>'));
+  });
+
+  it('已有空行不重复添加，表格行之间不拆', () => {
+    const ok = '| 甲 | 乙 |\n|---|---|\n| 1 | 2 |\n\n正文。';
+    expect(preprocessMarkdown(ok)).toBe(ok);
+    const kept = preprocessMarkdown('| 甲 | 乙 |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |');
+    expect(kept).toBe('| 甲 | 乙 |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |');
+  });
+});
