@@ -636,6 +636,38 @@ describe('ResearchQuestionsRepository.updateQuestionInPaperWithAudit / forkQuest
     expect(conn.rollback).toHaveBeenCalledTimes(1);
   });
 
+  it('共享题选 update_original：原地更新原题、不查门禁/不克隆/不切关联，审计无 clonedFrom', async () => {
+    const conn = sharedConn();
+    const audit = mockAudit();
+    const repo = mkRepo({ getConnection: vi.fn().mockResolvedValue(conn) }, audit);
+    const res = await repo.updateQuestionInPaperWithAudit({
+      ...UPDATE_INPUT,
+      sharedEditMode: 'update_original',
+      fields: { answer: 'A' },
+      markVerified: true,
+      audit: {
+        actor: ACTOR, note: null,
+        beforeJson: { answer: 'D' }, afterJson: { answer: 'A' },
+      },
+    });
+
+    expect(res).toEqual({ ok: true, questionId: 9, cloned: false });
+    const sqls = conn.execute.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => s.includes('exam_sessions'))).toBe(false);
+    expect(sqls.some((s) => s.startsWith('INSERT INTO questions'))).toBe(false);
+    expect(sqls.some((s) => s.startsWith('UPDATE paper_questions'))).toBe(false);
+    const upd = conn.execute.mock.calls.find((c) =>
+      String(c[0]) === 'UPDATE questions SET answer = ?, answer_verified = 1 WHERE id = ?')!;
+    expect(upd[1]).toEqual(['A', 9]);
+    expect(audit.appendOnConnection).toHaveBeenCalledWith(conn, expect.objectContaining({
+      action: 'question.update', targetId: 9, paperId: 42,
+      afterJson: { answer: 'A' },
+    }));
+    const auditEntry = audit.appendOnConnection.mock.calls[0][1] as Record<string, unknown>;
+    expect(auditEntry.afterJson as Record<string, unknown>).not.toHaveProperty('clonedFromQuestionId');
+    expect(conn.commit).toHaveBeenCalledTimes(1);
+  });
+
   it('独占分支原地更新：不查门禁、不重算 hash、不插副本，审计无 clonedFrom', async () => {
     const conn = sharedConn({ shared: false });
     const audit = mockAudit();

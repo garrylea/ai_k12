@@ -1422,17 +1422,22 @@ export function updateResearchQuestion(
   return fetchApi(`/research/questions/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 }
 
+export interface ResearchPaperQuestionUpdateBody extends ResearchQuestionUpdateBody {
+  /** 共享题保存方式：clone=本卷生成新题（默认）；update_original=原地更新原题（所有引用卷同步）。 */
+  sharedEditMode?: 'clone' | 'update_original';
+}
+
 export interface ResearchPaperQuestionUpdateResult extends ResearchQuestionUpdateResult {
   /** 共享题=副本 id；独占题=原题 id */
   questionId: number;
   cloned: boolean;
 }
 
-/** 写时复制编辑本卷题目：共享题保存自动在本卷生成副本（原题不变），独占题原地更新。 */
+/** 编辑本卷题目：共享题按 sharedEditMode 生成新题或更新原题，独占题原地更新。 */
 export function updateResearchPaperQuestion(
   paperId: number,
   questionId: number,
-  body: ResearchQuestionUpdateBody,
+  body: ResearchPaperQuestionUpdateBody,
 ): Promise<ResearchPaperQuestionUpdateResult> {
   return fetchApi(`/research/papers/${paperId}/questions/${questionId}`, {
     method: 'PUT',

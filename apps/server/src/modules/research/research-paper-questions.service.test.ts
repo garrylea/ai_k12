@@ -255,6 +255,7 @@ describe('ResearchPaperQuestionsService.update（写时复制编辑）', () => {
       fields: { content: '新题干' },
       markVerified: false,
       tagChanges: undefined,
+      sharedEditMode: 'clone',
       audit: {
         actor: USER,
         note: '改编',
@@ -316,6 +317,20 @@ describe('ResearchPaperQuestionsService.update（写时复制编辑）', () => {
     expect(res.question.modelTags).toEqual([
       { category: 'geometry_synthesis', model: 'median_doubling' },
     ]);
+  });
+
+  it('sharedEditMode=update_original 透传仓储；非法取值 → 400', async () => {
+    const { svc, repo } = mkSvc();
+    await svc.update(42, 9, {
+      answer: 'A', confirmedSource: true, sharedEditMode: 'update_original',
+    }, USER);
+    expect(repo.updateQuestionInPaperWithAudit).toHaveBeenCalledWith(expect.objectContaining({
+      sharedEditMode: 'update_original',
+    }));
+
+    await expect(svc.update(42, 9, {
+      answer: 'A', confirmedSource: true, sharedEditMode: 'bad',
+    }, USER)).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('独占保存：cloned=false、id 不变，answerVerified 按旧值/是否改 answer', async () => {

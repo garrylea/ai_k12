@@ -1326,7 +1326,7 @@ describe('ResearchQuestionEditDrawer 写时复制编辑与共享资料 fork', ()
   it('shared=true 显示副本提示；shared 未传/false 或新建模式不显示', () => {
     renderDrawer(q(), vi.fn(), vi.fn(), undefined, vi.fn(), { shared: true });
     expect(screen.getByTestId('paper-question-clone-notice'))
-      .toHaveTextContent('本题被其它试卷引用，保存后将在本卷生成副本，原题不变');
+      .toHaveTextContent('本题被其它试卷引用，保存时可选择生成新题或更新原题');
     cleanup();
 
     renderDrawer(q());
@@ -1345,6 +1345,42 @@ describe('ResearchQuestionEditDrawer 写时复制编辑与共享资料 fork', ()
       />,
     );
     expect(screen.queryByTestId('paper-question-clone-notice')).not.toBeInTheDocument();
+  });
+
+  it('共享题保存先弹窗选择：生成新题传 sharedEditMode=clone，更新原题传 update_original', async () => {
+    renderDrawer(q(), vi.fn(), vi.fn(), undefined, vi.fn(), { shared: true });
+    fireEvent.change(field('标准答案'), { target: { value: 'A' } });
+    fireEvent.click(saveButton());
+
+    expect(screen.getByTestId('shared-save-dialog')).toBeInTheDocument();
+    expect(updateMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('shared-save-clone'));
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
+      answer: 'A', confirmedSource: true, sharedEditMode: 'clone',
+    }));
+    cleanup();
+
+    updateMock.mockClear();
+    renderDrawer(q(), vi.fn(), vi.fn(), undefined, vi.fn(), { shared: true });
+    fireEvent.change(field('标准答案'), { target: { value: 'A' } });
+    fireEvent.click(saveButton());
+    fireEvent.click(screen.getByTestId('shared-save-update'));
+
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith(7, 42, {
+      answer: 'A', confirmedSource: true, sharedEditMode: 'update_original',
+    }));
+  });
+
+  it('共享题保存弹窗取消 → 不发请求、留在编辑态', () => {
+    renderDrawer(q(), vi.fn(), vi.fn(), undefined, vi.fn(), { shared: true });
+    fireEvent.change(field('标准答案'), { target: { value: 'A' } });
+    fireEvent.click(saveButton());
+    fireEvent.click(within(screen.getByTestId('shared-save-dialog')).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByTestId('shared-save-dialog')).not.toBeInTheDocument();
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-status', 'editing');
   });
 
   it('编辑保存走 updateResearchPaperQuestion(paperId, questionId, body)，旧 PATCH 不被调用', async () => {

@@ -9702,17 +9702,23 @@ paths:
   /research/papers/{paperId}/questions/{questionId}:
     put:
       tags: [Research]
-      summary: 写时复制编辑本卷题目（教研）
+      summary: 编辑本卷题目（教研，共享题可选生成新题或更新原题）
       operationId: updateResearchPaperQuestion
       description: >-
-        Body 复用 UpdateQuestionBody（与 PATCH /research/questions/{id} 一致，confirmedSource=true）。
-        事务内判定共享：共享题（paper_questions 中除本卷外仍有其它卷关联）保存自动克隆为本卷副本
+        Body 复用 UpdateQuestionBody（与 PATCH /research/questions/{id} 一致，confirmedSource=true），
+        另可带本端点专用字段 sharedEditMode（仅控制共享题保存方式；独占题无论传何值都原地更新）：
+        clone（默认，未传等价）在本卷生成新题并切换本卷关联、原题不变（受在途会话门禁约束，命中 409/4202，
+        返回 questionId=副本 id、cloned=true，审计 target_id=副本 id 且 after_json.clonedFromQuestionId=原题 id）；
+        update_original 原地更新原题、所有引用卷同步（不换 question_id、不查在途会话门禁、不克隆，
+        返回 questionId=原题 id、cloned=false，审计 target_id=原题 id 且无 clonedFromQuestionId）；其它取值 400/1001。
+        事务内判定共享：共享题选 clone（或未传）时自动克隆为本卷副本
         （content_hash 按 db_loader.py::content_hash 同算法重算、冲突退 NULL；source/source_year/grade_band 取本卷；
         answer_verified=1；复制知识点含 weight/模型标签/question_section_override/student_hidden_questions；
-        paper_questions 只把 question_id 切到副本），再应用本次变更；独占题原地更新。
-        共享分支在途会话门禁：本卷存在 exam_sessions.status='in_progress' AND deadline_at > NOW(3)（已超时、尚未被访问路径或定时扫描收卷的不算在途）或未完成分段练习
+        paper_questions 只把 question_id 切到副本），再应用本次变更；独占题或共享题选 update_original 时原地更新
+        （update_original 直接改原题，所有引用卷同步看到新内容，不换 question_id、不查在途会话门禁、cloned=false）。
+        clone 分支在途会话门禁：本卷存在 exam_sessions.status='in_progress' AND deadline_at > NOW(3)（已超时、尚未被访问路径或定时扫描收卷的不算在途）或未完成分段练习
         （special_practice_sessions.paper_id=本卷 AND completed_at IS NULL）时返回 409/4202。
-        审计复用 question.update（target_id=副本id、after_json.clonedFromQuestionId=旧id）。
+        审计复用 question.update（clone：target_id=副本id、after_json.clonedFromQuestionId=旧id；原地：target_id=原id）。
         图片清理仅 commit 后执行；失败只记日志。
       parameters:
         - { name: paperId, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -9722,7 +9728,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateQuestionBody'
+              $ref: '#/components/schemas/UpdatePaperQuestionBody'
       responses:
         '200':
           description: OK
@@ -9737,7 +9743,7 @@ paths:
                         $ref: '#/components/schemas/UpdatePaperQuestionResult'
         '400': { description: 入参 / 无实际变更 / 知识点 / 模型标签 / approach 相对路径图 / confirmedSource 非 true（code=1001） }
         '404': { description: 题目不存在 / 试卷不存在 / 题目不在本卷 }
-        '409': { description: 本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本（code=4202） }
+        '409': { description: 本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本（code=4202，仅 sharedEditMode=clone） }
         '403': { description: 非 researcher（code=1005） }
     delete:
       tags: [Research]
@@ -11205,6 +11211,22 @@ components:
             [] = 人工清空全部并锁定；不传保持原值
         confirmedSource: { type: boolean, enum: [true], description: "必须为 true，否则 400/1001" }
         note: { type: string, maxLength: 255, description: 写入审计 }
+    UpdatePaperQuestionBody:
+      allOf:
+        - $ref: '#/components/schemas/UpdateQuestionBody'
+        - type: object
+          properties:
+            sharedEditMode:
+              type: string
+              enum: [clone, update_original]
+              default: clone
+              description: >-
+                仅控制共享题保存方式（独占题无论传何值都原地更新）：clone=在本卷生成新题并切换本卷关联
+                （原题及其它引用卷不变，受在途会话门禁约束，返回 questionId=副本 id、cloned=true，
+                审计 target_id=副本 id 且 after_json.clonedFromQuestionId=原题 id）；
+                update_original=原地更新原题（所有引用卷同步，不换 question_id、不查在途会话门禁、不克隆，
+                返回 questionId=原题 id、cloned=false，审计 target_id=原题 id 且无 clonedFromQuestionId）；
+                未传等价 clone；其它取值 400/1001。
     UpdateQuestionResult:
       type: object
       required: [question, changedFields, deletedImages]
@@ -11227,10 +11249,10 @@ components:
       properties:
         questionId:
           type: integer
-          description: 共享题=副本 id；独占题=原题 id
+          description: clone 共享题=副本 id；独占或 update_original=原题 id
         cloned:
           type: boolean
-          description: 是否发生了写时复制克隆
+          description: 是否发生了写时复制克隆（update_original 为 false）
         question:
           type: object
           description: 形状同 UpdateQuestionResult.question；共享题 answerVerified 恒为 true

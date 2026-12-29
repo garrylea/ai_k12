@@ -5707,3 +5707,17 @@ MDM 描述文件（`com.apple.applicationaccess` 的 `allowAssistant=false`，ma
 **改动**：图注改为按「图片后下一行」逐项收集 ReactNode（文本 + 行内元素），到换行/`<br>` 为止；长度上限用节点的可见文字（`reactNodeText`，KaTeX `output: 'html'` 只取一层）计算，首尾空白单独裁剪。「图5 / 乙」合成逻辑保留：同节点下一行走 `rest` 分支、硬换行跨 item 走原搜索分支。`ParaBlock.figure.caption` 类型改为 `ReactNode[] | null`。
 
 **验证**：`markdown.test.tsx` 补 4 条（纯公式图注、文字+公式不截断且公式唯一、加粗图注、公式图注 >20 字仍按正文）；web 全量 211 文件 / 2249 用例通过，`tsc` 通过。
+
+---
+
+## 2026-12-29 · 教研共享题保存改为弹窗二选一（生成新题 / 更新原题）
+
+**背景**：引用其它试卷的题后，原实现保存一律写时复制成本卷副本，便于把原题微调成新题做加强训练，但导入有问题的原题内容无法顺手回写修正。两者冲突，改为保存时由教研明确选择。
+
+**改动**：
+
+- 后端 `PUT /api/research/papers/:paperId/questions/:questionId` Body 新增 `sharedEditMode?: 'clone' | 'update_original'`（默认 `clone`，非法值 400/1001）。共享题选 `update_original` 时走原地更新分支：直接改原题（所有引用卷同步）、不换 `question_id`、不查在途会话门禁、不克隆，`cloned=false`；审计 `target_id=原题 id`、无 `clonedFromQuestionId`。独占题不受影响。
+- 前端 `ResearchQuestionEditDrawer`：共享题保存时弹窗「本题被其它试卷引用」，两个动作「生成新题：在本卷生成新题，原题不变」「更新原题：所有引用该题的试卷同步更新」+ 取消；确认后分别带 `sharedEditMode=clone|update_original` 提交。顶部提示改为「保存时可选择生成新题或更新原题」。
+- API 文档 §4.31 §2.5、openapi.yaml（新增 `UpdatePaperQuestionBody`）、spec 顶部修订注记同步。
+
+**验证**：见本次提交的 server/web 测试与构建。

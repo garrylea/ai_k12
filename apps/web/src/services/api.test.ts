@@ -464,12 +464,14 @@ describe('教研 API：路径、方法与请求体', () => {
 
     await updateResearchPaperQuestion(12, 34, {
       content: '新题干', knowledgePointIds: [3], confirmedSource: true, note: '改编',
+      sharedEditMode: 'update_original',
     });
 
     expect(f.mock.calls[0][0]).toBe('/api/research/papers/12/questions/34');
     expect(requestInit(f).method).toBe('PUT');
     expect(requestBody(f)).toEqual({
       content: '新题干', knowledgePointIds: [3], confirmedSource: true, note: '改编',
+      sharedEditMode: 'update_original',
     });
   });
 

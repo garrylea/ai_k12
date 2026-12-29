@@ -56,7 +56,7 @@ export interface ResearchQuestionEditDrawerProps {
   subjectName: string;
   /** 与本题共享同一 materialUrl 的其它题号（详情页算好传入），用于共享材料的影响面提示 */
   sharedWith?: number[];
-  /** 本题被其它试卷引用：保存后将在本卷生成副本（原题不变） */
+  /** 本题被其它试卷引用：保存时选择生成新题或更新原题 */
   shared?: boolean;
   /** 本卷共用同一 materialUrl 且自身跨卷共享的其它题 id（不含当前题，由抽屉自己 fork） */
   materialCohortSharedIds?: number[];
@@ -449,6 +449,7 @@ export default function ResearchQuestionEditDrawer({
   const materialUrl = question?.materialUrl ?? null;
   const [activeQuestionId, setActiveQuestionId] = useState<number | null>(question?.id ?? null);
   const [isShared, setIsShared] = useState(shared === true);
+  const [sharedSavePromptOpen, setSharedSavePromptOpen] = useState(false);
   const [questionNoDraft, setQuestionNoDraft] = useState(() => String(createQuestionNo ?? 1));
   const [drafts, setDrafts] = useState<Drafts>(() => initialDrafts(question));
   // 题型单独成 state：可纠正管线误判（如 short_answer 被识别成 true_false）。
@@ -691,6 +692,7 @@ export default function ResearchQuestionEditDrawer({
     setModelDraft(freshTags);
     setActiveQuestionId(question?.id ?? null);
     setIsShared(shared === true);
+    setSharedSavePromptOpen(false);
     setMaterialEditing(false);
     setMaterialDraft(null);
     setMaterialConfirm(false);
@@ -949,7 +951,7 @@ export default function ResearchQuestionEditDrawer({
     />
   );
 
-  const handleSave = async () => {
+  const handleSave = async (sharedEditMode?: 'clone' | 'update_original') => {
     if (saveDisabled) return;
     setStatus('validating');
 
@@ -1025,8 +1027,15 @@ export default function ResearchQuestionEditDrawer({
       return;
     }
 
+    if (isShared && sharedEditMode === undefined) {
+      setStatus('editing');
+      setSharedSavePromptOpen(true);
+      return;
+    }
+
     const initial = initialRef.current;
     const body: Parameters<typeof updateResearchPaperQuestion>[2] = { confirmedSource: true };
+    if (isShared && sharedEditMode) body.sharedEditMode = sharedEditMode;
     if (typeDraft !== initialTypeRef.current) body.type = typeDraft;
     if (kpChanged) body.knowledgePointIds = kpDraft.slice().sort((a, b) => a - b);
     if (modelChanged) {
@@ -1189,7 +1198,7 @@ export default function ResearchQuestionEditDrawer({
               className="static-notice mt-2 text-sm"
               style={{ color: 'var(--text-secondary)' }}
             >
-              本题被其它试卷引用，保存后将在本卷生成副本，原题不变
+              本题被其它试卷引用，保存时可选择生成新题或更新原题
             </p>
           )}
 
@@ -1565,6 +1574,69 @@ export default function ResearchQuestionEditDrawer({
         onCancel={() => setStatus('editing')}
         onConfirm={() => void discard()}
       />
+      {sharedSavePromptOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="保存方式"
+          data-testid="shared-save-dialog"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSharedSavePromptOpen(false);
+          }}
+        >
+          <div className="w-[92vw] max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+            <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+              是更新原题还是生成新题？
+            </p>
+            <div className="mt-6 flex justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => setSharedSavePromptOpen(false)}
+                title="取消"
+                aria-label="取消"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 text-[var(--text-tertiary)] hover:bg-gray-50"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                data-testid="shared-save-clone"
+                onClick={() => {
+                  setSharedSavePromptOpen(false);
+                  void handleSave('clone');
+                }}
+                title="生成新题"
+                aria-label="生成新题"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 text-[var(--text-secondary)] hover:bg-gray-50"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                data-testid="shared-save-update"
+                onClick={() => {
+                  setSharedSavePromptOpen(false);
+                  void handleSave('update_original');
+                }}
+                title="更新原题"
+                aria-label="更新原题"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--brand-500)] text-white hover:opacity-90"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <ConfirmDialog
         open={materialConfirm}
         title="确认修改："

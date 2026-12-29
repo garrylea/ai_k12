@@ -163,6 +163,12 @@ export class ResearchPaperQuestionsService {
   }> {
     this.assertPaperId(paperId);
     this.assertQuestionId(questionId);
+    const { sharedEditMode } = parseBody(
+      z.object({
+        sharedEditMode: z.enum(['clone', 'update_original']).optional(),
+      }),
+      raw,
+    );
     const prepared = await prepareQuestionUpdate(this.repo, questionId, raw);
     const outcome = await this.repo.updateQuestionInPaperWithAudit({
       paperId,
@@ -170,6 +176,7 @@ export class ResearchPaperQuestionsService {
       fields: prepared.changed,
       markVerified: prepared.markVerified,
       tagChanges: prepared.tagChanges,
+      sharedEditMode: sharedEditMode ?? 'clone',
       audit: {
         actor,
         note: prepared.note,

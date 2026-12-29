@@ -34,7 +34,7 @@ export class ResearchPaperQuestionsController {
     return this.service.reference(paperId, body, user);
   }
 
-  /** 写时复制编辑本卷题目（共享题保存自动生成副本，独占题原地更新）。 */
+  /** 编辑本卷题目：共享题按 sharedEditMode 生成新题或更新原题，独占题原地更新。 */
   @Put(':questionId')
   update(
     @Param('paperId', ParseIntPipe) paperId: number,

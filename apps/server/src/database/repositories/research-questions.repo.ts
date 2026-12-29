@@ -84,6 +84,8 @@ export interface UpdatePaperQuestionTxInput {
   fields: Record<string, string | null>;
   markVerified: boolean;
   tagChanges?: QuestionTagChanges;
+  /** 共享题保存方式：clone=本卷生成副本（默认）；update_original=原地更新原题（所有引用卷同步）。 */
+  sharedEditMode?: 'clone' | 'update_original';
   audit: {
     actor: AuditActor;
     note: string | null;
@@ -599,7 +601,9 @@ export class ResearchQuestionsRepository {
         return locked;
       }
       const shared = await this.isSharedForUpdate(conn, input.paperId, input.questionId);
-      if (!shared) {
+      // 共享题选「更新原题」时与独占题走同一原地更新分支：不换 question_id，
+      // 因此不受在途会话门禁约束，所有引用卷同步看到新内容。
+      if (!shared || input.sharedEditMode === 'update_original') {
         const hasFieldKeys = Object.keys(input.fields).length > 0;
         const hasTags = input.tagChanges?.knowledgePointIds !== undefined
           || input.tagChanges?.modelTags !== undefined;
