@@ -87,14 +87,15 @@ function eraserCursor(size: number): string {
 
 /** 图形工具光标：中心留空的十字准星。
  *  系统 crosshair 的交叉点正好压在落点上，会挡住起点/终点；这里四段短线在中心留出空白，
- *  白底描边保证深浅画板都看得清，热点在正中心 (12,12)，与准星中心对齐。 */
+ *  白底描边保证深浅画板都看得清，热点在正中心 (12,12)，与准星中心对齐。
+ *  中心留空 12px（x/y 6→18），比首版 8px 更大，落点处更少遮挡。 */
 const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round">'
   + '<g stroke="#ffffff" stroke-width="4">'
-  + '<path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'
+  + '<path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'
   + '</g>'
   + '<g stroke="#1f2937" stroke-width="1.5">'
-  + '<path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>'
+  + '<path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'
   + '</g>'
   + '</svg>',
 )}") 12 12, crosshair`;

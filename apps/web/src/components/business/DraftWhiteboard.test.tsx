@@ -1549,7 +1549,7 @@ describe('草稿白板：手写笔光标', () => {
     expect(canvas.style.cursor).not.toBe('crosshair');
     const cursor = decodeURIComponent(canvas.style.cursor);
     expect(cursor).toContain('12 12'); // 热点对齐准星中心
-    expect(cursor).toContain('M12 2v6M12 16v6M2 12h6M16 12h6'); // 四段短线，中心留空
+    expect(cursor).toContain('M12 2v4M12 18v4M2 12h4M18 12h4'); // 四段短线，中心留空 12px
     expect(cursor).not.toMatch(/M12 2v20|M2 12h20/); // 中心不画线
   });
 
