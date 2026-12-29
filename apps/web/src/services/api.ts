@@ -3021,6 +3021,29 @@ export interface PaperPracticeSummary {
   unscoredCount: number;
 }
 
+export interface PaperPracticeActiveGroup {
+  questionIds: number[];
+  deadlineAt: string;
+  remainingSeconds: number;
+}
+
+export interface PaperPracticeResultRecord {
+  questionId: number;
+  isCorrect: boolean;
+  method: string;
+  studentAnswer: string;
+  referenceAnswer: string | null;
+  analysis: string | null;
+  needsSelfAssess: boolean;
+  selfAssessment: 'correct' | 'incorrect' | null;
+}
+
+export interface PaperPracticeGroupResult {
+  timedOut: boolean;
+  questions: PaperPracticeQuestion[];
+  records: PaperPracticeResultRecord[];
+}
+
 export interface PaperPracticeSession {
   sessionId: number;
   sessionUid: string;
@@ -3032,6 +3055,10 @@ export interface PaperPracticeSession {
   completedQuestionCount: number;
   totalQuestionCount: number;
   questions: PaperPracticeQuestion[];
+  defaultDurationMinutes?: number;
+  activeGroup?: PaperPracticeActiveGroup;
+  activeRecords?: PaperPracticeResultRecord[];
+  groupResult?: PaperPracticeGroupResult;
   needsCompletion: boolean;
   summary?: PaperPracticeSummary;
 }
@@ -3065,6 +3092,17 @@ export function startPaperPractice(
 
 export function getPaperPracticeSession(sessionId: number): Promise<PaperPracticeSession> {
   return fetchApi<PaperPracticeSession>(`/training/paper-practice/sessions/${sessionId}`);
+}
+
+/** 开始当前组计时；durationMinutes 不传用服务端按题型算出的默认时长。 */
+export function startPaperPracticeGroup(
+  sessionId: number,
+  durationMinutes?: number,
+): Promise<PaperPracticeSession> {
+  return fetchApi<PaperPracticeSession>(`/training/paper-practice/sessions/${sessionId}/groups/start`, {
+    method: 'POST',
+    body: JSON.stringify(durationMinutes == null ? {} : { durationMinutes }),
+  });
 }
 
 export function updatePaperPracticeBatchSize(

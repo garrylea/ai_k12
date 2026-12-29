@@ -86,6 +86,18 @@ export class PaperPracticeController {
     return this.service.complete(user.sub, id);
   }
 
+  @Post('sessions/:id/groups/start')
+  @HttpCode(200)
+  async startGroup(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: { durationMinutes?: number },
+    @CurrentUser() user: JwtUser,
+  ) {
+    return this.service.startGroup(user.sub, id, {
+      durationMinutes: dto?.durationMinutes,
+    });
+  }
+
   @Post('sessions/:id/groups/complete')
   @HttpCode(200)
   async recordGroup(

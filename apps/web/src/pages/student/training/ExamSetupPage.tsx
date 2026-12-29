@@ -198,7 +198,7 @@ export default function ExamSetupPage() {
 
   const modes: Array<{ key: SetupMode; title: string; desc: string; badge?: string }> = [
     { key: 'full', title: '全卷模拟', desc: '整卷限时，交卷出分', badge: activeFull ? `进行中 · 剩余 ${remainingMinutes(activeFull)} 分钟` : undefined },
-    { key: 'segment', title: '分段练习', desc: '每次 1–3 题，随做随判', badge: practiceStatus?.status === 'in_progress' ? `已完成 ${practiceStatus.completedQuestionCount}/${practiceStatus.totalQuestionCount}` : practiceStatus?.status === 'completed' ? '已完成' : undefined },
+    { key: 'segment', title: '分段练习', desc: '每次 1–3 题，分组限时', badge: practiceStatus?.status === 'in_progress' ? `已完成 ${practiceStatus.completedQuestionCount}/${practiceStatus.totalQuestionCount}` : practiceStatus?.status === 'completed' ? '已完成' : undefined },
     ...(supportsSelectedExam
       ? [{ key: 'selected' as const, title: '选题测试', desc: '自选题目，限时小卷', badge: activeSelected.length > 0 ? (activeSelected.length === 1 ? `进行中 · 剩余 ${remainingMinutes(activeSelected[0])} 分钟` : `进行中 ${activeSelected.length} 场`) : undefined }]
       : []),

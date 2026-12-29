@@ -11,6 +11,7 @@ import { DraftIconButton, DraftPanel } from '@/components/business/DraftPanel';
 import RecommendFeaturedSetButton from '@/components/business/RecommendFeaturedSetButton';
 import type { PracticeQuestion } from '@/components/business/AnswerModal';
 import {
+  ApiError,
   completePaperPractice,
   getPaperPracticeSession,
   getTrainingHint,
@@ -18,8 +19,11 @@ import {
   judgeTraining,
   recordPaperPracticeGroup,
   selfAssessTraining,
+  startPaperPracticeGroup,
   updatePaperPracticeBatchSize,
   type PaperPracticeCompletion,
+  type PaperPracticeGroupResult,
+  type PaperPracticeQuestion,
   type PaperPracticeSession,
   type PaperPracticeSummary,
 } from '@/services/api';
@@ -29,7 +33,50 @@ import { formatPaperQuestionNo, paperQuestionKey } from '@/utils/questionSource'
 import { normalizeOptions } from './normalizeOptions';
 import { usePointsFeedback } from './points-feedback';
 
-type Phase = 'loading' | 'answering' | 'batch_result' | 'completed' | 'error';
+type Phase = 'loading' | 'pre_start' | 'answering' | 'batch_result' | 'completed' | 'error';
+
+interface DeadlineAnchor {
+  deadlineAtMs: number;
+  /** 服务端时钟 - 浏览器时钟；按会话响应重算，避免本机时钟偏差影响倒计时。 */
+  clockOffsetMs: number;
+}
+
+function remainingFromDeadline(anchor: DeadlineAnchor): number {
+  return Math.max(0, Math.ceil((anchor.deadlineAtMs - (Date.now() + anchor.clockOffsetMs)) / 1000));
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function runnerQuestionOf(q: PaperPracticeQuestion): RunnerQuestion {
+  return {
+    n: String(q.questionId),
+    text: q.text,
+    type: q.type,
+    options: normalizeOptions(q.options),
+    material: q.materialText,
+    materialUrl: q.materialUrl,
+    materialPosition: q.materialPosition ?? null,
+    questionNo: q.questionNo,
+    subNo: q.subNo,
+    source: q.source ?? undefined,
+  };
+}
+
+function runnerRecordOf(
+  record: NonNullable<PaperPracticeSession['activeRecords']>[number],
+): RunnerAnswerRecord {
+  return {
+    isCorrect: record.isCorrect,
+    method: record.method,
+    studentAnswer: record.studentAnswer,
+    referenceAnswer: record.referenceAnswer,
+    analysis: record.analysis,
+    needsSelfAssess: record.needsSelfAssess,
+    selfAssessment: record.selfAssessment,
+  };
+}
 
 const SPINNER = (
   <svg
@@ -132,25 +179,47 @@ export default function PaperPracticeRunPage() {
   const [completing, setCompleting] = useState(false);
   const [recordingBatch, setRecordingBatch] = useState(false);
   const [recordError, setRecordError] = useState(false);
+  const [groupDurationInput, setGroupDurationInput] = useState('5');
+  const [startingGroup, setStartingGroup] = useState(false);
+  const [groupStartError, setGroupStartError] = useState<string | null>(null);
+  const [groupTimedOut, setGroupTimedOut] = useState(false);
+  const [deadlineAnchor, setDeadlineAnchor] = useState<DeadlineAnchor | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [expiredFinalizing, setExpiredFinalizing] = useState(false);
+  const [timeoutError, setTimeoutError] = useState<string | null>(null);
   const guardRef = useRef(true);
   const bootRef = useRef(false);
+  const expiredRef = useRef(false);
+  const finalizingRef = useRef(false);
   const { award, celebrationProps } = usePointsFeedback();
 
   const questions = useMemo<RunnerQuestion[]>(
-    () => (session?.questions ?? []).map((q) => ({
-      n: String(q.questionId),
-      text: q.text,
-      type: q.type,
-      options: normalizeOptions(q.options),
-      material: q.materialText,
-      materialUrl: q.materialUrl,
-      materialPosition: q.materialPosition ?? null,
-      questionNo: q.questionNo,
-      subNo: q.subNo,
-      source: q.source ?? undefined,
-    })),
+    () => (session?.questions ?? []).map(runnerQuestionOf),
     [session],
   );
+
+  const restoredInitialResults = useMemo<Record<string, RunnerAnswerRecord> | undefined>(() => {
+    const records = session?.activeRecords ?? [];
+    if (records.length === 0) return undefined;
+    const map: Record<string, RunnerAnswerRecord> = {};
+    for (const record of records) map[String(record.questionId)] = runnerRecordOf(record);
+    return map;
+  }, [session]);
+
+  const restoredInitialAnswers = useMemo<Record<string, string> | undefined>(() => {
+    const records = session?.activeRecords ?? [];
+    const map: Record<string, string> = {};
+    for (const record of records) {
+      if (record.studentAnswer) map[String(record.questionId)] = record.studentAnswer;
+    }
+    return Object.keys(map).length > 0 ? map : undefined;
+  }, [session]);
+
+  const restoredStartIndex = useMemo(() => {
+    const records = new Set((session?.activeRecords ?? []).map((record) => record.questionId));
+    const index = (session?.questions ?? []).findIndex((q) => !records.has(q.questionId));
+    return index < 0 ? 0 : index;
+  }, [session]);
 
   const questionById = useMemo(() => {
     const map = new Map<number, PaperPracticeSession['questions'][number]>();
@@ -210,6 +279,57 @@ export default function PaperPracticeRunPage() {
     return map;
   }, [session, batchQuestions]);
 
+  // 结果页先渲染；解析只读库中已有内容，到达后再合并，不能挡住“继续下一组”。
+  // 所有题都显示查看解析：题库已有思路/解析的题全部预取，否则答对题会被误判成无解析。
+  const prefetchSolutions = useCallback((batch: RunnerQuestion[]) => {
+    const questionIds = batch
+      .map((q) => Number(q.n))
+      .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
+    if (questionIds.length === 0) return;
+    void getTrainingExplanations(questionIds)
+      .then(({ explanations: fetchedExplanations, approaches: fetchedApproaches }) => {
+        const explanationByN: Record<string, string | null> = {};
+        const approachByN: Record<string, string | null> = {};
+        for (const q of batch) {
+          const questionId = Number(q.n);
+          if (fetchedExplanations[questionId]) {
+            explanationByN[q.n] = fetchedExplanations[questionId];
+          }
+          if (fetchedApproaches[questionId]) {
+            approachByN[q.n] = fetchedApproaches[questionId];
+          }
+        }
+        setExplanations(explanationByN);
+        setApproaches(approachByN);
+      })
+      .catch(() => {
+        // 解析拉取失败只影响“查看解析”入口，不影响结果列表与继续作答。
+      });
+  }, []);
+
+  const applyGroupResult = useCallback((groupResult: PaperPracticeGroupResult) => {
+    guardRef.current = false;
+    finalizingRef.current = false;
+    setExpiredFinalizing(false);
+    setTimeoutError(null);
+    const completedBatch = groupResult.questions.map(runnerQuestionOf);
+    const results: Record<string, RunnerAnswerRecord> = {};
+    for (const record of groupResult.records) {
+      results[String(record.questionId)] = runnerRecordOf(record);
+    }
+    setBatchQuestions(completedBatch);
+    setBatchResults(results);
+    setExplanations({});
+    setApproaches({});
+    setError(null);
+    setRecordError(false);
+    setGroupTimedOut(groupResult.timedOut);
+    setDeadlineAnchor(null);
+    setRemainingSeconds(null);
+    setPhase('batch_result');
+    prefetchSolutions(completedBatch);
+  }, [prefetchSolutions]);
+
   const runComplete = useCallback(async () => {
     setCompleting(true);
     setError(null);
@@ -244,31 +364,107 @@ export default function PaperPracticeRunPage() {
     }
   }, [award, sid]);
 
+  const applySession = useCallback((next: PaperPracticeSession) => {
+    setSession(next);
+    setRunnerKey((key) => key + 1);
+    setGroupTimedOut(false);
+    setTimeoutError(null);
+    setExpiredFinalizing(false);
+    finalizingRef.current = false;
+    expiredRef.current = false;
+    if (next.status === 'completed') {
+      setCompletion(next.summary ? { completed: true, summary: next.summary } : null);
+      setPhase('completed');
+      return;
+    }
+    if (next.groupResult) {
+      applyGroupResult(next.groupResult);
+      return;
+    }
+    if (next.needsCompletion) {
+      void runComplete();
+      return;
+    }
+    if (next.activeGroup) {
+      const deadlineAtMs = Date.parse(next.activeGroup.deadlineAt);
+      const anchor: DeadlineAnchor = {
+        deadlineAtMs: Number.isFinite(deadlineAtMs)
+          ? deadlineAtMs
+          : Date.now() + next.activeGroup.remainingSeconds * 1000,
+        clockOffsetMs: Number.isFinite(deadlineAtMs)
+          ? (deadlineAtMs - next.activeGroup.remainingSeconds * 1000) - Date.now()
+          : 0,
+      };
+      setDeadlineAnchor(anchor);
+      setRemainingSeconds(remainingFromDeadline(anchor));
+      setGroupStartError(null);
+      guardRef.current = true;
+      setPhase('answering');
+      return;
+    }
+    setDeadlineAnchor(null);
+    setRemainingSeconds(null);
+    setGroupDurationInput(String(next.defaultDurationMinutes ?? 5));
+    setGroupStartError(null);
+    guardRef.current = true;
+    setPhase('pre_start');
+  }, [applyGroupResult, runComplete]);
+
   const load = useCallback(async () => {
     setPhase('loading');
     setError(null);
     try {
       const next = await getPaperPracticeSession(sid);
-      setSession(next);
-      setRunnerKey((key) => key + 1);
-      if (next.status === 'completed') {
-        setCompletion(next.summary ? {
-          completed: true,
-          summary: next.summary,
-        } : null);
-        setPhase('completed');
-      } else if (next.needsCompletion) {
-        setSession(next);
-        await runComplete();
-      } else {
-        guardRef.current = true;
-        setPhase('answering');
-      }
+      applySession(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载分段练习失败');
       setPhase('error');
     }
-  }, [runComplete, sid]);
+  }, [applySession, sid]);
+
+  const finalizeExpiredGroup = useCallback(async () => {
+    if (finalizingRef.current) return;
+    finalizingRef.current = true;
+    expiredRef.current = true;
+    setExpiredFinalizing(true);
+    setTimeoutError(null);
+    try {
+      const next = await getPaperPracticeSession(sid);
+      if (next.groupResult) {
+        applyGroupResult(next.groupResult);
+      } else {
+        applySession(next);
+      }
+    } catch (err) {
+      finalizingRef.current = false;
+      setExpiredFinalizing(false);
+      setTimeoutError(err instanceof Error ? err.message : '本组交卷失败，请重试');
+    }
+  }, [applyGroupResult, applySession, sid]);
+
+  // 本组倒计时：按服务端截止时间反推；离开页面/隐藏标签页不暂停（服务端 deadline 权威）。
+  useEffect(() => {
+    if (phase !== 'answering' || deadlineAnchor == null) return;
+    const tick = () => {
+      const left = remainingFromDeadline(deadlineAnchor);
+      setRemainingSeconds(left);
+      if (left <= 0 && !expiredRef.current) {
+        expiredRef.current = true;
+        void finalizeExpiredGroup();
+      }
+    };
+    tick();
+    const t = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    window.addEventListener('pageshow', tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+      window.removeEventListener('pageshow', tick);
+    };
+  }, [phase, deadlineAnchor, finalizeExpiredGroup]);
 
   useEffect(() => {
     if (bootRef.current) return;
@@ -278,19 +474,45 @@ export default function PaperPracticeRunPage() {
     void useJudgeConsentStore.getState().ensure(subjectId);
   }, [load, subjectId]);
 
+  const handleStartGroup = useCallback(async () => {
+    if (startingGroup) return;
+    const minutes = Number(groupDurationInput);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 300) {
+      setGroupStartError('请输入 1–300 的整数分钟');
+      return;
+    }
+    setStartingGroup(true);
+    setGroupStartError(null);
+    try {
+      const next = await startPaperPracticeGroup(sid, minutes);
+      applySession(next);
+    } catch (err) {
+      setGroupStartError(err instanceof Error ? err.message : '开始本组失败，请重试');
+    } finally {
+      setStartingGroup(false);
+    }
+  }, [applySession, groupDurationInput, sid, startingGroup]);
+
   const handleSubmit = useCallback(async (q: RunnerQuestion, answer: string) => {
     const source = questionById.get(Number(q.n));
     if (!source || !session) throw new Error('题目数据异常');
-    return judgeTraining({
-      questionId: source.questionId,
-      subjectId: session.subjectId,
-      studentAnswer: answer,
-      source: 'paper_practice',
-      judgeConsent: useJudgeConsentStore.getState().consent ?? undefined,
-      sessionUid: session.sessionUid,
-      questionOrder: source.questionNo,
-    });
-  }, [questionById, session]);
+    try {
+      return await judgeTraining({
+        questionId: source.questionId,
+        subjectId: session.subjectId,
+        studentAnswer: answer,
+        source: 'paper_practice',
+        judgeConsent: useJudgeConsentStore.getState().consent ?? undefined,
+        sessionUid: session.sessionUid,
+        questionOrder: source.questionNo,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 4102) {
+        void finalizeExpiredGroup();
+      }
+      throw err;
+    }
+  }, [finalizeExpiredGroup, questionById, session]);
 
   const handleSelfAssess = useCallback(async (
     q: RunnerQuestion,
@@ -345,6 +567,8 @@ export default function PaperPracticeRunPage() {
   }, [sid]);
 
   const handleFinish = useCallback((results: Record<string, RunnerAnswerRecord>) => {
+    // 超时已由服务端收口：本地判题可能因 4102 失败并触发 onFinish，不能覆盖超时结果页。
+    if (expiredRef.current) return;
     guardRef.current = false;
     const completedBatch = questions;
     setBatchQuestions(completedBatch);
@@ -352,39 +576,16 @@ export default function PaperPracticeRunPage() {
     setExplanations({});
     setApproaches({});
     setError(null);
+    setGroupTimedOut(false);
+    setDeadlineAnchor(null);
+    setRemainingSeconds(null);
     setPhase('batch_result');
 
     // 只负责渲染结果页与拉解析；保存本组记录、抽下一组/整卷结算一律推迟到
     // 结果页自评完成、学生点“继续下一组”之后（见 advanceAfterResult）。
     // 自评模式下未确认的 default_incorrect 仍属未完成，提前记组会 409 并重抽同组。
-
-    // 结果页先渲染；解析只读库中已有内容，到达后再合并，不能挡住“继续下一组”。
-    // 所有题都显示查看解析：题库已有思路/解析的题全部预取，否则答对题会被误判成无解析。
-    const questionIds = completedBatch
-      .map((q) => Number(q.n))
-      .filter((questionId) => Number.isInteger(questionId) && questionId > 0);
-    if (questionIds.length > 0) {
-      void getTrainingExplanations(questionIds)
-        .then(({ explanations: fetchedExplanations, approaches: fetchedApproaches }) => {
-          const explanationByN: Record<string, string | null> = {};
-          const approachByN: Record<string, string | null> = {};
-          for (const q of completedBatch) {
-            const questionId = Number(q.n);
-            if (fetchedExplanations[questionId]) {
-              explanationByN[q.n] = fetchedExplanations[questionId];
-            }
-            if (fetchedApproaches[questionId]) {
-              approachByN[q.n] = fetchedApproaches[questionId];
-            }
-          }
-          setExplanations(explanationByN);
-          setApproaches(approachByN);
-        })
-        .catch(() => {
-          // 解析拉取失败只影响“查看解析”入口，不影响结果列表与继续作答。
-        });
-    }
-  }, [questions]);
+    prefetchSolutions(completedBatch);
+  }, [prefetchSolutions, questions]);
 
   // 判题失败时“重新作答本组”：不保存记录、不取下一组，原题重新跑一遍。
   const resetBatchForRetry = useCallback(() => {
@@ -407,20 +608,12 @@ export default function PaperPracticeRunPage() {
     if (!saved) return; // 留在结果页，BatchRecordNotice 提供重试
     try {
       const next = await getPaperPracticeSession(sid);
-      setSession(next);
-      if (next.status === 'completed') {
-        setCompletion(next.summary ? { completed: true, summary: next.summary } : null);
-        setPhase('completed');
-      } else if (next.needsCompletion) {
-        await runComplete();
-      } else {
-        resetBatchForRetry();
-      }
+      applySession(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
       // 留在结果页，主按钮显示“重试加载”。
     }
-  }, [batchQuestions, recordingBatch, resetBatchForRetry, runComplete, saveBatchRecord, sid]);
+  }, [applySession, batchQuestions, recordingBatch, saveBatchRecord, sid]);
 
   const exitToList = () => {
     guardRef.current = false;
@@ -438,6 +631,31 @@ export default function PaperPracticeRunPage() {
     }
     navigate(`/student/training/exam?subjectId=${subjectId}`);
   };
+
+  const changeBatchSize = useCallback((batchSize: 1 | 2 | 3) => {
+    if (!session) return;
+    const previous = session.batchSize;
+    setSession((current) => current ? { ...current, batchSize } : current);
+    void updatePaperPracticeBatchSize(session.sessionId, batchSize)
+      .then((next) => {
+        if (phase === 'pre_start') {
+          setSession((current) => current ? {
+            ...current,
+            batchSize: next.batchSize,
+            questions: next.questions,
+            defaultDurationMinutes: next.defaultDurationMinutes,
+            completedQuestionCount: next.completedQuestionCount,
+            totalQuestionCount: next.totalQuestionCount,
+          } : current);
+          if (next.defaultDurationMinutes != null) {
+            setGroupDurationInput(String(next.defaultDurationMinutes));
+          }
+        }
+      })
+      .catch(() => {
+        setSession((current) => current ? { ...current, batchSize: previous } : current);
+      });
+  }, [phase, session]);
 
   if (phase === 'loading') {
     return (
@@ -605,8 +823,11 @@ export default function PaperPracticeRunPage() {
           onSelfAssess={handleResultSelfAssess}
           referenceAnswers={referenceAnswers}
           headerExtra={
-            error || hasFailed || recordError || pendingSelfAssessCount > 0 ? (
+            error || hasFailed || recordError || pendingSelfAssessCount > 0 || groupTimedOut ? (
               <div className="space-y-2 px-5 py-3 text-sm">
+                {groupTimedOut && (
+                  <p className="text-[var(--warning)]">本组时间到，已自动交卷</p>
+                )}
                 {recordError && (
                   <BatchRecordNotice
                     recording={recordingBatch}
@@ -677,6 +898,87 @@ export default function PaperPracticeRunPage() {
     );
   }
 
+  if (phase === 'pre_start') {
+    const nos = [...new Set(questions.map((q) => q.questionNo).filter((no): no is number => no != null))];
+    const rangeLabel = nos.length === 0
+      ? '分段练习'
+      : nos.length === 1
+        ? `第 ${nos[0]} 题`
+        : `第 ${nos[0]}–${nos[nos.length - 1]} 题`;
+    return (
+      <div className="student-theme-container" data-theme="student-day" data-school="junior">
+        <div className="relative flex h-screen flex-col bg-[var(--bg-page)] p-4 text-[var(--text-primary)] sm:p-6">
+          <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
+            <BackButton
+              to={`/student/training/exam?subjectId=${subjectId}`}
+              label="退出"
+              ariaLabel="退出分段练习"
+            />
+            <div className="flex items-center gap-3">
+              <span className="text-sm text-[var(--text-secondary)]">
+                已完成 {session.completedQuestionCount}/{session.totalQuestionCount}
+              </span>
+              <label className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
+                后续题量
+                <select
+                  aria-label="后续题量"
+                  value={session.batchSize}
+                  onChange={(event) => {
+                    const batchSize = Number(event.target.value);
+                    if (batchSize !== 1 && batchSize !== 2 && batchSize !== 3) return;
+                    changeBatchSize(batchSize);
+                  }}
+                  className="h-8 rounded-lg border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] px-2 text-[var(--text-secondary)]"
+                >
+                  <option value={1}>1 题</option>
+                  <option value={2}>2 题</option>
+                  <option value={3}>3 题</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div className="flex flex-1 items-center justify-center">
+            <Card className="w-full max-w-lg space-y-5">
+              <div>
+                <h1 className="text-xl font-bold text-[var(--text-primary)]">{rangeLabel}</h1>
+                <p className="mt-1 text-sm text-[var(--text-secondary)]">{session.paperTitle}</p>
+              </div>
+              <div>
+                <label
+                  htmlFor="paper-practice-group-duration"
+                  className="text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  本组限时
+                </label>
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    id="paper-practice-group-duration"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={300}
+                    value={groupDurationInput}
+                    onChange={(event) => setGroupDurationInput(event.target.value)}
+                    className="h-10 w-28 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-100)]"
+                  />
+                  <span className="text-sm text-[var(--text-secondary)]">分钟</span>
+                </div>
+              </div>
+              {groupStartError && <p className="text-sm text-[var(--error)]">{groupStartError}</p>}
+              <div className="flex justify-end">
+                <Button variant="primary" size="md" loading={startingGroup} onClick={() => void handleStartGroup()}>
+                  开始答题
+                </Button>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const remaining = remainingSeconds ?? 0;
+
   return (
     <div className="student-theme-container" data-theme="student-day" data-school="junior">
       <div className="relative flex h-screen flex-col bg-[var(--bg-page)] p-4 text-[var(--text-primary)] sm:p-6">
@@ -685,6 +987,9 @@ export default function PaperPracticeRunPage() {
             <QuestionRunner
               key={`${session.sessionId}-${runnerKey}`}
               questions={questions}
+              startIndex={restoredStartIndex}
+              initialAnswers={restoredInitialAnswers}
+              initialResults={restoredInitialResults}
               subjectId={subjectId}
               draftKeyPrefix={`paper-practice-${session.sessionId}`}
               variant="embedded"
@@ -718,10 +1023,7 @@ export default function PaperPracticeRunPage() {
                       onChange={(event) => {
                         const batchSize = Number(event.target.value);
                         if (batchSize !== 1 && batchSize !== 2 && batchSize !== 3) return;
-                        setSession((current) => current ? { ...current, batchSize } : current);
-                        void updatePaperPracticeBatchSize(session.sessionId, batchSize).catch(() => {
-                          setSession((current) => current ? { ...current, batchSize: session.batchSize } : current);
-                        });
+                        changeBatchSize(batchSize);
                       }}
                       className="h-8 rounded-lg border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] px-2 text-[var(--text-secondary)]"
                     >
@@ -730,6 +1032,13 @@ export default function PaperPracticeRunPage() {
                       <option value={3}>3 题</option>
                     </select>
                   </label>
+                  <span
+                    className="font-mono text-2xl font-bold tabular-nums"
+                    style={{ color: remaining < 300 ? 'var(--error)' : 'var(--text-primary)' }}
+                    aria-label="本组剩余时间"
+                  >
+                    {pad2(Math.floor(remaining / 60))}:{pad2(remaining % 60)}
+                  </span>
                 </div>
               )}
               onSubmit={handleSubmit}
@@ -751,10 +1060,43 @@ export default function PaperPracticeRunPage() {
           )}
         </div>
 
+        {(expiredFinalizing || timeoutError || (remainingSeconds != null && remainingSeconds <= 0)) && (
+          <div
+            className="fixed inset-0 z-[55] flex items-center justify-center bg-[var(--bg-page)]/95"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex flex-col items-center gap-3 text-center">
+              {timeoutError ? (
+                <>
+                  <p className="text-sm text-[var(--error)]">{timeoutError}</p>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    onClick={() => {
+                      finalizingRef.current = false;
+                      expiredRef.current = true;
+                      void finalizeExpiredGroup();
+                    }}
+                  >
+                    重试
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {SPINNER}
+                  <p className="text-base font-semibold text-[var(--text-primary)]">本组时间到，正在交卷</p>
+                  <p className="text-sm text-[var(--text-secondary)]">正在保存已提交的答案，请稍候</p>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         <RunExitGuard
           guardRef={guardRef}
           title="离开分段练习"
-          message="已提交的题目会保留，下次从第一道未完成题继续。"
+          message="离开后本组计时不会暂停，可回来继续本组作答。"
           confirmLabel="确认离开"
           cancelLabel="继续练习"
         />

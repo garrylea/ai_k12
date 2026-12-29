@@ -13,6 +13,7 @@ import {
   recordPaperPracticeGroup,
   recommendFeaturedSet,
   selfAssessTraining,
+  startPaperPracticeGroup,
   updatePaperPracticeBatchSize,
   type JudgeResult,
   type PaperPracticeQuestion,
@@ -33,6 +34,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     getTrainingExplanations: vi.fn(),
     recordPaperPracticeGroup: vi.fn(),
     recommendFeaturedSet: vi.fn(),
+    startPaperPracticeGroup: vi.fn(),
     // 作答页挂载即查询判题模式：默认无需同意，别在 jsdom 里真发 fetch
     getJudgeMode: vi.fn().mockResolvedValue({
       localAvailable: true,
@@ -53,6 +55,7 @@ const getMyPointsMock = vi.mocked(getMyPoints);
 const explanationsMock = vi.mocked(getTrainingExplanations);
 const recordGroupMock = vi.mocked(recordPaperPracticeGroup);
 const recommendMock = vi.mocked(recommendFeaturedSet);
+const startGroupMock = vi.mocked(startPaperPracticeGroup);
 
 // 捕获 AnswerResultList 收到的 props（仍渲染真实组件，不影响既有用例）
 const resultListProps = vi.hoisted(() => ({
@@ -89,6 +92,16 @@ function question(overrides: Partial<PaperPracticeQuestion> = {}): PaperPractice
 }
 
 function session(overrides: Partial<PaperPracticeSession> = {}): PaperPracticeSession {
+  const qs = overrides.questions ?? [question()];
+  const activeGroup = 'activeGroup' in overrides
+    ? overrides.activeGroup
+    : qs.length > 0
+      ? {
+          questionIds: qs.map((q) => q.questionId),
+          deadlineAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+          remainingSeconds: 15 * 60,
+        }
+      : undefined;
   return {
     sessionId: 88,
     sessionUid: 'paper-practice:7:12:1',
@@ -99,9 +112,12 @@ function session(overrides: Partial<PaperPracticeSession> = {}): PaperPracticeSe
     batchSize: 2,
     completedQuestionCount: 0,
     totalQuestionCount: 3,
-    questions: [question()],
-    needsCompletion: false,
+    defaultDurationMinutes: 10,
+    activeRecords: [],
     ...overrides,
+    questions: qs,
+    activeGroup,
+    needsCompletion: overrides.needsCompletion ?? false,
   };
 }
 
@@ -155,6 +171,8 @@ beforeEach(() => {
   recordGroupMock.mockResolvedValue({ recordId: 41, created: true });
   recommendMock.mockReset();
   recommendMock.mockResolvedValue({ setId: 3, alreadyRecommended: false });
+  startGroupMock.mockReset();
+  startGroupMock.mockResolvedValue(session());
   getSessionMock.mockResolvedValue(session());
   judgeMock.mockResolvedValue(judged());
   selfAssessMock.mockResolvedValue({});
@@ -593,5 +611,102 @@ describe('PaperPracticeRunPage', () => {
       resolveJudge(judged());
     });
     expect(await screen.findByText('答题结果')).toBeInTheDocument();
+  });
+
+  it('开始前展示默认时长并可修改，点击开始时携带修改后的分钟数', async () => {
+    getSessionMock.mockResolvedValue(session({
+      activeGroup: undefined,
+      defaultDurationMinutes: 15,
+    }));
+    renderPage();
+
+    const input = await screen.findByLabelText('本组限时') as HTMLInputElement;
+    expect(input.value).toBe('15');
+    fireEvent.change(input, { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: '开始答题' }));
+
+    await waitFor(() => expect(startGroupMock).toHaveBeenCalledWith(88, 20));
+    expect(await screen.findByText('第 1 题')).toBeInTheDocument();
+  });
+
+  it('不修改时长直接开始则使用默认分钟数', async () => {
+    getSessionMock.mockResolvedValue(session({
+      activeGroup: undefined,
+      defaultDurationMinutes: 10,
+    }));
+    renderPage();
+
+    expect((await screen.findByLabelText('本组限时') as HTMLInputElement).value).toBe('10');
+    fireEvent.click(screen.getByRole('button', { name: '开始答题' }));
+
+    await waitFor(() => expect(startGroupMock).toHaveBeenCalledWith(88, 10));
+  });
+
+  it('刷新恢复当前组：已答题回填、从第一道未答题继续', async () => {
+    getSessionMock.mockResolvedValue(session({
+      questions: [
+        question({ questionId: 101, questionNo: 1 }),
+        question({ questionId: 102, questionNo: 2, text: '2 + 2 = ?' }),
+      ],
+      activeRecords: [{
+        questionId: 101,
+        isCorrect: true,
+        method: 'exact',
+        studentAnswer: 'B',
+        referenceAnswer: 'B',
+        analysis: null,
+        needsSelfAssess: false,
+        selfAssessment: null,
+      }],
+    }));
+    renderPage();
+
+    expect(await screen.findByText('2 + 2 = ?')).toBeInTheDocument();
+    expect(screen.getByLabelText('本组剩余时间').textContent).toMatch(/14:\d\d|15:00/);
+  });
+
+  it('本组超时自动交组并展示结果页，未作答题可看正确答案且可查看解析', async () => {
+    const past = new Date(Date.now() - 1000).toISOString();
+    getSessionMock
+      .mockResolvedValueOnce(session({
+        activeGroup: { questionIds: [101, 102], deadlineAt: past, remainingSeconds: 0 },
+        questions: [
+          question({ questionId: 101, questionNo: 1 }),
+          question({ questionId: 102, questionNo: 2, text: '2 + 2 = ?' }),
+        ],
+      }))
+      .mockResolvedValueOnce(session({
+        activeGroup: undefined,
+        questions: [],
+        groupResult: {
+          timedOut: true,
+          questions: [
+            question({ questionId: 101, questionNo: 1 }),
+            question({ questionId: 102, questionNo: 2, text: '2 + 2 = ?' }),
+          ],
+          records: [
+            {
+              questionId: 101, isCorrect: true, method: 'exact', studentAnswer: 'B',
+              referenceAnswer: 'B', analysis: null, needsSelfAssess: false, selfAssessment: null,
+            },
+            {
+              questionId: 102, isCorrect: false, method: 'not_answered', studentAnswer: '',
+              referenceAnswer: 'C', analysis: null, needsSelfAssess: false, selfAssessment: null,
+            },
+          ],
+        },
+      }));
+    explanationsMock.mockResolvedValue({
+      explanations: { 102: '未作答也能看解析' },
+      approaches: {},
+    });
+    renderPage();
+
+    expect(await screen.findByText('本组时间到，已自动交卷')).toBeInTheDocument();
+    expect(screen.getByText('答题结果')).toBeInTheDocument();
+    expect(await screen.findByTestId('result-status-102')).toHaveAttribute('data-status', 'no_answer');
+    expect(screen.getByTestId('result-correct-answer-102')).toHaveTextContent('C');
+    await waitFor(() => expect(explanationsMock).toHaveBeenCalledWith([101, 102]));
+    expect(screen.getAllByRole('button', { name: '查看解析' }).length).toBeGreaterThan(0);
   });
 });

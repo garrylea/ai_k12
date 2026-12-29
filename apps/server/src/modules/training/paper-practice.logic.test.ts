@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculatePaperPracticeProgress,
+  defaultGroupDurationMinutes,
   groupPaperQuestions,
+  isPaperQuestionGroupAnswered,
   selectNextPaperPracticeGroups,
   type PaperPracticeAnswerState,
   type PaperPracticeQuestionRow,
@@ -103,5 +105,32 @@ describe('paper-practice logic', () => {
     ]), 2);
 
     expect(selected.map((g) => g.questionNo)).toEqual([2, 3]);
+  });
+
+  it('computes group default duration as sum of each original question type duration', () => {
+    const groups = groupPaperQuestions([
+      row({ questionId: 1, questionNo: 1, type: 'choice' }),
+      row({ questionId: 2, questionNo: 2, type: 'fill_blank' }),
+      row({ questionId: 3, questionNo: 3, type: 'new_definition' }),
+    ]);
+
+    expect(defaultGroupDurationMinutes(groups.slice(0, 2))).toBe(15);
+    expect(defaultGroupDurationMinutes(groups.slice(2))).toBe(25);
+    expect(defaultGroupDurationMinutes([
+      ...groups.slice(0, 1),
+      ...groupPaperQuestions([
+        row({ questionId: 4, questionNo: 4, subNo: 1, type: 'proof' }),
+        row({ questionId: 5, questionNo: 4, subNo: 2, type: 'proof' }),
+      ]),
+    ])).toBe(20);
+  });
+
+  it('treats an answered-but-unconfirmed self-assessment group as answered', () => {
+    const [group] = groupPaperQuestions([row({ questionId: 1, questionNo: 1, type: 'proof' })]);
+
+    expect(isPaperQuestionGroupAnswered(group, new Map([
+      [1, done({ method: 'self_assess', selfAssessState: 'default_incorrect' })],
+    ]))).toBe(true);
+    expect(isPaperQuestionGroupAnswered(group, new Map())).toBe(false);
   });
 });

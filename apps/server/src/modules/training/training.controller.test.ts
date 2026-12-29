@@ -212,7 +212,7 @@ describe('TrainingController.judge — paper_practice 来源', () => {
       sessionUid: 'paper-practice:7:12:1',
       subjectId: 1,
       questionId: 10,
-    });
+    }, { purpose: 'judge' });
     expect(service.judgeTraining).toHaveBeenCalledWith(expect.objectContaining({
       source: 'paper_practice',
       sessionUid: 'paper-practice:7:12:1',

@@ -7218,9 +7218,12 @@ paths:
   /training/paper-practice/sessions/{id}:
     get:
       tags: [Training]
-      summary: 读取分段练习会话与下一组
+      summary: 读取分段练习会话与当前状态
       description: >-
-        返回下一组未完成原卷题号组的小问行；不含答案、解析或对错。
+        无当前组时返回下一组未完成原卷题号组的小问行与 defaultDurationMinutes；
+        当前组计时中返回 activeGroup 与 activeRecords；已答完或超时自动交组时返回
+        groupResult（含全组题面与作答记录，timedOut 表示超时自动交组）。questions
+        不含答案、解析或对错（已作答记录里的 referenceAnswer 仅用于结果页）。
         全部答完但尚未结算时 needsCompletion=true；已完成时返回 summary。
       operationId: getPaperPracticeSession
       security: [{ bearerAuth: [] }]
@@ -7308,6 +7311,47 @@ paths:
           description: 会话不存在或不属于当前学生
         '409':
           description: 整卷尚未完成（code=1001）
+
+  /training/paper-practice/sessions/{id}/groups/start:
+    post:
+      tags: [Training]
+      summary: 开始当前分段练习组计时
+      description: >-
+        **200**。请求体可选 durationMinutes（1–300 整数；不传使用按题型累计的默认时长：
+        choice/multi_choice/true_false 5 分钟、fill_blank/calculation/short_answer 10 分钟、
+        proof/circle_synthesis 15 分钟、algebra_synthesis/geometry_synthesis 20 分钟、
+        new_definition 25 分钟）。已有未过期的当前组时幂等返回当前状态；已超时则自动交组。
+      operationId: startPaperPracticeGroup
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaperPracticeStartGroupRequest'
+      responses:
+        '200':
+          description: 最新分段练习会话（含 activeGroup 或 groupResult）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CommonResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaperPracticeSession'
+        '400':
+          description: durationMinutes 非法或试卷暂无可练习题目
+        '404':
+          description: 会话不存在或不属于当前学生
+        '409':
+          description: 会话已完成或状态已变化
 
   /training/paper-practice/sessions/{id}/groups/complete:
     post:
@@ -13881,6 +13925,60 @@ components:
         batchSize: { type: integer, enum: [1, 2, 3] }
       required: [batchSize]
 
+    PaperPracticeStartGroupRequest:
+      type: object
+      properties:
+        durationMinutes:
+          type: integer
+          minimum: 1
+          maximum: 300
+          description: 本组限时分钟数；不传使用按题型累计的默认时长
+
+    PaperPracticeActiveGroup:
+      type: object
+      properties:
+        questionIds:
+          type: array
+          items: { type: integer }
+        deadlineAt: { type: string, format: date-time }
+        remainingSeconds: { type: integer }
+      required: [questionIds, deadlineAt, remainingSeconds]
+
+    PaperPracticeResultRecord:
+      type: object
+      properties:
+        questionId: { type: integer }
+        isCorrect: { type: boolean }
+        method: { type: string }
+        studentAnswer: { type: string }
+        referenceAnswer: { type: string, nullable: true }
+        analysis: { type: string, nullable: true }
+        needsSelfAssess: { type: boolean }
+        selfAssessment: { type: string, enum: [correct, incorrect], nullable: true }
+      required:
+        - questionId
+        - isCorrect
+        - method
+        - studentAnswer
+        - referenceAnswer
+        - analysis
+        - needsSelfAssess
+        - selfAssessment
+
+    PaperPracticeGroupResult:
+      type: object
+      properties:
+        timedOut: { type: boolean }
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaperPracticeQuestion'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaperPracticeResultRecord'
+      required: [timedOut, questions, records]
+
     PaperPracticeQuestion:
       type: object
       properties:
@@ -13939,6 +14037,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PaperPracticeQuestion'
+        defaultDurationMinutes:
+          type: integer
+          description: 下一组（尚未开始）按题型累计的默认限时分钟数
+        activeGroup:
+          $ref: '#/components/schemas/PaperPracticeActiveGroup'
+        activeRecords:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaperPracticeResultRecord'
+        groupResult:
+          $ref: '#/components/schemas/PaperPracticeGroupResult'
         needsCompletion: { type: boolean }
         summary:
           $ref: '#/components/schemas/PaperPracticeSummary'

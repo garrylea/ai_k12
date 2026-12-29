@@ -368,9 +368,13 @@ export function AnswerResultList({
   }).length;
   const correctCount = questions.filter(q => {
     const r = answers[q.n];
-    return !!r && !r.unscored && r.isCorrect && !r.failed && r.method !== 'self_assess' && !r.needsSelfAssess && r.method !== 'unanswered';
+    return !!r && !r.unscored && r.isCorrect && !r.failed && r.method !== 'self_assess' && !r.needsSelfAssess && r.method !== 'unanswered' && r.method !== 'not_answered';
   }).length;
-  const wrongCount = questions.length - correctCount - failedCount - subjectiveCount - unscoredCount;
+  const notAnsweredCount = questions.filter(q => {
+    const r = answers[q.n];
+    return !!r && !r.unscored && !r.failed && r.method === 'not_answered';
+  }).length;
+  const wrongCount = questions.length - correctCount - failedCount - subjectiveCount - unscoredCount - notAnsweredCount;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" role="dialog" aria-modal="true">
@@ -398,6 +402,12 @@ export function AnswerResultList({
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[var(--brand-500)]" />
                 <span className="text-[13px] text-[var(--text-secondary)]">待自评 {subjectiveCount}</span>
+              </div>
+            )}
+            {notAnsweredCount > 0 && (
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[var(--text-tertiary)]" />
+                <span className="text-[13px] text-[var(--text-secondary)]">未作答 {notAnsweredCount}</span>
               </div>
             )}
             {unscoredCount > 0 && (
@@ -428,7 +438,8 @@ export function AnswerResultList({
               const unscored = rec?.unscored === true;
               const subjective = !unscored && (!!rec?.needsSelfAssess || rec?.method === 'self_assess');
               const noAnswer = !unscored && rec?.method === 'unanswered';
-              const objectiveWrong = !correct && !noAnswer && !unscored;
+              const notAnswered = !unscored && rec?.method === 'not_answered';
+              const objectiveWrong = !correct && !noAnswer && !notAnswered && !unscored;
               // 主观题：待自评 = 还没给结论；有 selfAssessment 时以它为准（后端 isCorrect 不回填）。
               // 训练轨自评即时写入 selfAssessment；旧记录没有该字段时才回退 isCorrect。
               const pendingSelfAssess =
@@ -442,12 +453,12 @@ export function AnswerResultList({
                   ? 'unscored'
                   : subjective
                     ? (pendingSelfAssess ? 'pending' : subjectiveCorrect ? 'correct' : 'wrong')
-                    : noAnswer
+                    : noAnswer || notAnswered
                       ? 'no_answer'
                       : correct ? 'correct' : 'wrong';
               // 非自评题（method='exact' 客观题 / method='ai' 模型判题）答错时直接给正确答案：
               // 结果页是唯一反馈点（作答时 fire-and-forget 直接切下一题，且多数题没有解析可展开）。
-              const correctAnswerText = objectiveWrong && !failed && !subjective
+              const correctAnswerText = (objectiveWrong || notAnswered) && !failed && !subjective
                 ? (rec?.referenceAnswer ?? referenceAnswers?.[q.n] ?? '').trim()
                 : '';
               const gen = genByN[q.n] ?? { phase: 'idle' };
@@ -458,7 +469,7 @@ export function AnswerResultList({
                 ? hasSolutionContent && !unscored && !noAnswer
                 : (!failed && hasSolutionContent && (subjective || objectiveWrong));
               // 主观题无思路/解析时直接展示参考答案（自评需要对照），不再用单独的「查看参考答案」按钮
-              const referenceAnswerText = subjective && !failed && !hasSolutionContent
+              const referenceAnswerText = (subjective || notAnswered) && !failed && !hasSolutionContent
                 ? (referenceAnswers?.[q.n] ?? '').trim()
                 : '';
               // 模型判错时的出错原因（简答/证明等非客观题）：判错直接展示，不依赖「查看解析」

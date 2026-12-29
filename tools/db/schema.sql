@@ -1769,7 +1769,7 @@ CREATE TABLE IF NOT EXISTS featured_question_set_reads (
 -- ============================================================
 -- 17.5 专项练习作答历史（2026-11-01，专项作答历史一期）
 -- ============================================================
--- 与 exam_sessions / exam_answers 对称，但专项不限时；试卷分段练习会写 paper_id。
+-- 与 exam_sessions / exam_answers 对称，但专项不限时；试卷分段练习按组限时（paper_group_deadline_at），会写 paper_id。
 -- special_practice_sessions = 一次专项练习会话；special_answer_records = 逐题作答（含答案原文）。
 -- 语文三专项/英语背词：question_id 为 NULL（靠 ref_type+ref_id+sentence_index 定位）；
 -- 数学/物理/化学薄弱点：question_id 非空，挂 questions 外键。
@@ -1785,6 +1785,9 @@ CREATE TABLE IF NOT EXISTS special_practice_sessions (
   question_count SMALLINT     NOT NULL DEFAULT 0,
   paper_id       BIGINT       DEFAULT NULL COMMENT '分段练习对应 exam_papers.id；普通专项为 NULL（有意不建外键）',
   paper_batch_size TINYINT    DEFAULT NULL COMMENT '分段练习每次原卷题号组数；仅允许 1/2/3',
+  paper_group_question_ids VARCHAR(512) DEFAULT NULL COMMENT '分段练习当前组题目ID（升序逗号拼接）；NULL=尚未开始或已结束本组',
+  paper_group_deadline_at DATETIME(3) DEFAULT NULL COMMENT '分段练习当前组截止时间',
+  paper_group_timed_out_at DATETIME(3) DEFAULT NULL COMMENT '分段练习当前组超时自动交组时刻；NULL=非超时',
   started_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   completed_at   DATETIME(3)  DEFAULT NULL,
   created_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -1811,7 +1814,7 @@ CREATE TABLE IF NOT EXISTS special_answer_records (
   answer_text     TEXT,
   is_correct      TINYINT(1)  DEFAULT NULL COMMENT 'NULL=在途/未判',
   score           DECIMAL(3,2) DEFAULT NULL,
-  method          VARCHAR(20) DEFAULT NULL COMMENT 'exact|ai|self_assess|unanswered|failed',
+  method          VARCHAR(20) DEFAULT NULL COMMENT 'exact|ai|self_assess|unanswered|failed|not_answered（分段练习超时未作答）',
   self_assess_state VARCHAR(24) DEFAULT NULL COMMENT 'default_incorrect|confirmed_correct|confirmed_incorrect；NULL=非本设计/旧数据',
   analysis        TEXT,
   judged_at       DATETIME(3) DEFAULT NULL,

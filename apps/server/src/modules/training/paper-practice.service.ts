@@ -17,7 +17,9 @@ import { parseOptions } from '../../common/utils/parse-options.util.js';
 import { PointsService } from '../points/points.service.js';
 import {
   calculatePaperPracticeProgress,
+  defaultGroupDurationMinutes,
   groupPaperQuestions,
+  isPaperQuestionGroupAnswered,
   isPaperQuestionGroupComplete,
   selectNextPaperPracticeGroups,
   type PaperPracticeAnswerState,
@@ -25,14 +27,27 @@ import {
   type PaperQuestionGroup,
 } from './paper-practice.logic.js';
 import type {
+  PaperPracticeActiveGroupDto,
   PaperPracticeBatchSize,
+  PaperPracticeGroupResultDto,
   PaperPracticeQuestionDto,
+  PaperPracticeResultRecordDto,
   PaperPracticeCompletionDto,
   PaperPracticeSessionDto,
   PaperPracticeStatusesDto,
   PaperPracticeBatchCompleteDto,
   PaperPracticeBatchCompleteResponseDto,
 } from './dto/paper-practice.dto.js';
+
+const MAX_GROUP_DURATION_MINUTES = 300;
+
+function parseActiveQuestionIds(raw: string | null | undefined): number[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((value) => Number(value.trim()))
+    .filter((id) => Number.isInteger(id) && id > 0);
+}
 
 function isBatchSize(value: unknown): value is PaperPracticeBatchSize {
   return value === 1 || value === 2 || value === 3;
@@ -152,9 +167,65 @@ export class PaperPracticeService {
     return this.getSession(studentId, sessionId);
   }
 
+  /**
+   * 开始当前组计时：可选传入本组时长（不传用题型默认时长之和）。
+   * 已有运行中的组时幂等返回当前会话状态；已过期的组由 getSession 路径自动交组。
+   */
+  async startGroup(
+    studentId: number,
+    sessionId: number,
+    input: { durationMinutes?: number },
+  ): Promise<PaperPracticeSessionDto> {
+    const session = await this.repo.findSessionByIdOwned(sessionId, studentId);
+    if (!session) throw new NotFoundException({ code: 1002, message: '分段练习会话不存在' });
+    if (session.completed_at) {
+      throw new ConflictException({ code: 4101, message: '分段练习已完成，不能再作答' });
+    }
+    if (parseActiveQuestionIds(session.paper_group_question_ids).length > 0) {
+      return this.toSessionDto(session);
+    }
+    const [rows, answers] = await Promise.all([
+      this.repo.findPaperQuestions(Number(session.paper_id)),
+      this.repo.findAnswers(sessionId),
+    ]);
+    if (rows.length === 0) throw new BadRequestException('试卷暂无可练习题目');
+    const groups = groupPaperQuestions(rows);
+    const states = answerMap(answers);
+    const nextGroups = selectNextPaperPracticeGroups(
+      groups,
+      states,
+      normalizeBatchSize(session.paper_batch_size),
+    );
+    if (nextGroups.length === 0) return this.toSessionDto(session);
+
+    const defaultMinutes = defaultGroupDurationMinutes(nextGroups);
+    let minutes = defaultMinutes;
+    if (input.durationMinutes !== undefined && input.durationMinutes !== null) {
+      if (
+        !Number.isInteger(input.durationMinutes)
+        || input.durationMinutes < 1
+        || input.durationMinutes > MAX_GROUP_DURATION_MINUTES
+      ) {
+        throw new BadRequestException(`本组时长仅允许 1-${MAX_GROUP_DURATION_MINUTES} 的整数分钟`);
+      }
+      minutes = input.durationMinutes;
+    }
+    const questionIds = [...new Set(
+      nextGroups.flatMap((group) => group.questions.map((q) => Number(q.questionId))),
+    )].sort((a, b) => a - b);
+    const deadlineAt = new Date(Date.now() + minutes * 60000);
+    const affected = await this.repo.startGroup(sessionId, studentId, questionIds, deadlineAt);
+    if (affected === 0) throw new ConflictException({ code: 4101, message: '分段练习状态已变化，请刷新重试' });
+    session.paper_group_question_ids = questionIds.join(',');
+    session.paper_group_deadline_at = deadlineAt;
+    session.paper_group_timed_out_at = null;
+    return this.toSessionDto(session);
+  }
+
   async resolveJudgeContext(
     studentId: number,
     input: { sessionUid?: string; subjectId: number; questionId: number },
+    options: { purpose?: 'judge' | 'self_assess' } = {},
   ): Promise<{
     sessionId: number;
     subjectId: number;
@@ -181,6 +252,23 @@ export class PaperPracticeService {
     );
     if (!belongs) {
       throw new BadRequestException('题目不在该分段练习试卷中');
+    }
+    const activeIds = parseActiveQuestionIds(session.paper_group_question_ids);
+    if (activeIds.length === 0) {
+      throw new ConflictException({ code: 1001, message: '请先开始本组答题，再提交答案' });
+    }
+    if (!activeIds.includes(Number(input.questionId))) {
+      throw new BadRequestException('题目不在当前答题组中');
+    }
+    if (session.paper_group_timed_out_at != null) {
+      throw new ConflictException({ code: 4101, message: '本组时间已到，不能再作答' });
+    }
+    const deadline = session.paper_group_deadline_at
+      ? new Date(session.paper_group_deadline_at).getTime()
+      : null;
+    if (options.purpose !== 'self_assess' && deadline != null && deadline <= Date.now()) {
+      await this.finalizeActiveGroupIfExpired(session);
+      throw new ConflictException({ code: 4102, message: '本组答题时间已到，已自动交组' });
     }
     return {
       sessionId: Number(session.id),
@@ -333,6 +421,16 @@ export class PaperPracticeService {
       batchGroups,
       answers,
     );
+    // 本组记录确认即视为结束当前组（结果页“继续下一组”/“今天到这里”都会走到这里）。
+    const activeIds = parseActiveQuestionIds(session.paper_group_question_ids);
+    if (activeIds.length > 0) {
+      const batchIds = new Set(
+        batchGroups.flatMap((group) => group.questions.map((q) => Number(q.questionId))),
+      );
+      if (activeIds.every((id) => batchIds.has(id))) {
+        await this.repo.clearGroup(sessionId, studentId);
+      }
+    }
     return { recordId: recorded.id, created: recorded.created };
   }
 
@@ -422,7 +520,99 @@ export class PaperPracticeService {
     }
   }
 
-  private async toSessionDto(session: PaperPracticeSessionRow): Promise<PaperPracticeSessionDto> {
+  /** 判题入口发现当前组已过截止时间：自动交组（幂等）后由调用方返回 409。 */
+  private async finalizeActiveGroupIfExpired(session: PaperPracticeSessionRow): Promise<void> {
+    const activeIds = new Set(parseActiveQuestionIds(session.paper_group_question_ids));
+    if (activeIds.size === 0) return;
+    const [rows, answers] = await Promise.all([
+      this.repo.findPaperQuestions(Number(session.paper_id)),
+      this.repo.findAnswers(Number(session.id)),
+    ]);
+    const activeRows = rows.filter((row) => activeIds.has(Number(row.questionId)));
+    if (activeRows.length === 0) return;
+    await this.finalizeActiveGroupTimeout(session, activeRows, answers);
+  }
+
+  /**
+   * 本组超时自动交组：
+   * - 已判定/已确认作答原样保留；
+   * - 待确认自评（default_incorrect）按「不表态默认错」收口；
+   * - 未作答题落终态：有标准答案记 method='not_answered'（不改写答案、不进错题本），
+   *   无标准答案记 method='unanswered'（与既有空答案守卫口径一致）。
+   */
+  private async finalizeActiveGroupTimeout(
+    session: PaperPracticeSessionRow,
+    activeRows: PaperPracticeQuestionRow[],
+    answers: PaperPracticeAnswerRow[],
+  ): Promise<void> {
+    const answerByQuestion = new Map(answers.map((row) => [Number(row.question_id), row]));
+    for (const row of activeRows) {
+      const questionId = Number(row.questionId);
+      const answer = answerByQuestion.get(questionId);
+      const judged = !!answer?.judged_at && answer.method != null && answer.method !== '';
+      if (judged) {
+        if (
+          answer.method === 'self_assess'
+          && answer.self_assess_state !== 'confirmed_correct'
+          && answer.self_assess_state !== 'confirmed_incorrect'
+        ) {
+          await this.repo.confirmPendingSelfAssessOnTimeout(Number(session.id), questionId);
+        }
+        continue;
+      }
+      const hasStandardAnswer = Number(row.hasAnswer) !== 0;
+      await this.repo.upsertTimeoutUnanswered({
+        sessionId: Number(session.id),
+        questionId,
+        questionOrder: Number(row.questionNo),
+        method: hasStandardAnswer ? 'not_answered' : 'unanswered',
+        isCorrect: hasStandardAnswer ? 0 : null,
+      });
+    }
+    await this.repo.markGroupTimedOut(Number(session.id), Number(session.student_id));
+  }
+
+  /** 把作答行整理成结果页记录；active running 时只带已作答行，结果页时带全组。 */
+  private async buildResultRecords(
+    activeRows: PaperPracticeQuestionRow[],
+    answers: PaperPracticeAnswerRow[],
+    answeredOnly: boolean,
+  ): Promise<PaperPracticeResultRecordDto[]> {
+    const answerByQuestion = new Map(answers.map((row) => [Number(row.question_id), row]));
+    const referenceAnswers = await this.repo.findQuestionAnswersByIds(
+      activeRows.map((row) => Number(row.questionId)),
+    );
+    const records: PaperPracticeResultRecordDto[] = [];
+    for (const row of activeRows) {
+      const questionId = Number(row.questionId);
+      const answer = answerByQuestion.get(questionId);
+      if (!answer) continue;
+      const judged = !!answer.judged_at && answer.method != null && answer.method !== '';
+      if (answeredOnly && !judged) continue;
+      const method = answer.method ?? 'not_answered';
+      const state = answer.self_assess_state;
+      records.push({
+        questionId,
+        isCorrect: Number(answer.is_correct) === 1,
+        method,
+        studentAnswer: answer.answer_text ?? '',
+        referenceAnswer: referenceAnswers.get(questionId) ?? null,
+        analysis: answer.analysis ?? null,
+        needsSelfAssess: method === 'self_assess'
+          && state !== 'confirmed_correct'
+          && state !== 'confirmed_incorrect',
+        selfAssessment: state === 'confirmed_correct'
+          ? 'correct'
+          : state === 'confirmed_incorrect'
+            ? 'incorrect'
+            : null,
+      });
+    }
+    return records;
+  }
+
+  private async toSessionDto(sessionInput: PaperPracticeSessionRow): Promise<PaperPracticeSessionDto> {
+    let session = sessionInput;
     const [paper, rows, answers] = await Promise.all([
       this.repo.findPaper(Number(session.paper_id)),
       this.repo.findPaperQuestions(Number(session.paper_id)),
@@ -447,27 +637,113 @@ export class PaperPracticeService {
     const answerStates = answerMap(answers);
     const progress = calculatePaperPracticeProgress(groups, answerStates);
     const completed = session.completed_at != null;
-    const nextGroups = completed
-      ? []
-      : selectNextPaperPracticeGroups(
-          groups,
-          answerStates,
-          normalizeBatchSize(session.paper_batch_size),
-        );
-    const needsCompletion = !completed && nextGroups.length === 0;
-    return {
+    const base = {
       sessionId: Number(session.id),
       sessionUid: session.session_uid,
       paperId: Number(session.paper_id),
       paperTitle: paper?.title ?? session.title ?? '',
       subjectId: Number(session.subject_id),
-      status: completed ? 'completed' : 'in_progress',
+      status: completed ? 'completed' as const : 'in_progress' as const,
       batchSize: normalizeBatchSize(session.paper_batch_size),
       completedQuestionCount: progress.completedQuestionCount,
       totalQuestionCount: progress.totalQuestionCount,
+    };
+    if (completed) {
+      return {
+        ...base,
+        questions: [],
+        needsCompletion: false,
+        summary: this.buildSummary(rows, answers, progress),
+      };
+    }
+
+    const activeIds = parseActiveQuestionIds(session.paper_group_question_ids);
+    if (activeIds.length > 0) {
+      const activeSet = new Set(activeIds);
+      const activeRows = rows.filter((row) => activeSet.has(Number(row.questionId)));
+      if (activeRows.length > 0) {
+        const activeGroups = groupPaperQuestions(activeRows);
+        const complete = activeGroups.every((group) => isPaperQuestionGroupComplete(group, answerStates));
+        const allAnswered = activeGroups.every((group) => isPaperQuestionGroupAnswered(group, answerStates));
+        const deadlineMs = session.paper_group_deadline_at
+          ? new Date(session.paper_group_deadline_at).getTime()
+          : null;
+        const expired = deadlineMs != null && deadlineMs <= Date.now();
+
+        if (!complete && !allAnswered && expired) {
+          await this.finalizeActiveGroupTimeout(session, activeRows, answers);
+          const freshAnswers = await this.repo.findAnswers(Number(session.id));
+          const freshProgress = calculatePaperPracticeProgress(groups, answerMap(freshAnswers));
+          const records = await this.buildResultRecords(activeRows, freshAnswers, false);
+          return {
+            ...base,
+            completedQuestionCount: freshProgress.completedQuestionCount,
+            totalQuestionCount: freshProgress.totalQuestionCount,
+            questions: [],
+            groupResult: {
+              timedOut: true,
+              questions: questionDto(activeRows),
+              records,
+            },
+            needsCompletion: false,
+          };
+        }
+
+        if (complete || allAnswered) {
+          const records = await this.buildResultRecords(activeRows, answers, false);
+          const groupResult: PaperPracticeGroupResultDto = {
+            timedOut: session.paper_group_timed_out_at != null,
+            questions: questionDto(activeRows),
+            records,
+          };
+          return {
+            ...base,
+            questions: [],
+            groupResult,
+            needsCompletion: false,
+          };
+        }
+
+        const activeRecords = await this.buildResultRecords(activeRows, answers, true);
+        return {
+          ...base,
+          questions: questionDto(activeRows),
+          activeGroup: {
+            questionIds: activeRows.map((row) => Number(row.questionId)),
+            deadlineAt: session.paper_group_deadline_at
+              ? new Date(session.paper_group_deadline_at).toISOString()
+              : new Date().toISOString(),
+            remainingSeconds: deadlineMs != null
+              ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000))
+              : 0,
+          },
+          activeRecords,
+          needsCompletion: false,
+        };
+      }
+      // 当前组题目已不可用：清掉失效组状态，继续按下一组处理。
+      await this.repo.clearGroup(Number(session.id), Number(session.student_id));
+      session = {
+        ...session,
+        paper_group_question_ids: null,
+        paper_group_deadline_at: null,
+        paper_group_timed_out_at: null,
+      };
+    }
+
+    const nextGroups = selectNextPaperPracticeGroups(
+      groups,
+      answerStates,
+      normalizeBatchSize(session.paper_batch_size),
+    );
+    const needsCompletion = nextGroups.length === 0;
+    return {
+      ...base,
       questions: nextGroups.flatMap((group) => questionDto(group.questions)),
+      ...(nextGroups.length > 0
+        ? { defaultDurationMinutes: defaultGroupDurationMinutes(nextGroups) }
+        : {}),
       needsCompletion,
-      ...(completed ? { summary: this.buildSummary(rows, answers, progress) } : {}),
     };
   }
 

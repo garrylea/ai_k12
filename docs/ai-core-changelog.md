@@ -3,6 +3,20 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-29 · 分段练习按组限时 + 超时自动交组出结果页
+
+**用户反馈**：真题考试中的分段练习没有时间限制不对（没有时间限制的不能算考试）；且超时未作答应仍显示结果页，让学生能查看题解。
+
+**改动**：
+- 限时口径：每组（原卷顺序自动组成的 1–3 个原卷题号组）独立计时；默认时长按原卷题号组题型累加——choice/multi_choice/true_false 5、fill_blank/calculation/short_answer 10、proof/circle_synthesis 15、algebra_synthesis/geometry_synthesis 20、new_definition 25 分钟（未知题型 10）；同题号多小问只计一次。每组可单独设置时长（开始前输入 1–300 整数分钟，不改用默认）。
+- 数据面：`special_practice_sessions` 新增 `paper_group_question_ids`（当前组题目 ID 升序逗号串）、`paper_group_deadline_at`、`paper_group_timed_out_at`；迁移 `tools/db/migrations/2026-12-29_paper_practice_group_timer.sql`（幂等）+ `schema.sql` 同步。
+- 后端：`paper-practice.logic.ts` 加 `PAPER_PRACTICE_TYPE_MINUTES` / `questionDefaultMinutes` / `defaultGroupDurationMinutes` / `isPaperQuestionGroupAnswered`；`PaperPracticeService` 新增 `startGroup`（POST `/sessions/{id}/groups/start`，200，幂等/过期自动交组）、`getSession` 按无当前组（带 `defaultDurationMinutes`）/计时中（`activeGroup`+`activeRecords` 恢复）/已答完或超时（`groupResult`）三种状态返回、超时自动交组（未作答有标准答案记 `method='not_answered'`、无答案记 `method='unanswered'`，待确认自评收口 confirmed_incorrect；不改写已答行、不入错题本、无新表）；`groups/complete` 保存本组记录后清空当前组；`resolveJudgeContext` 校验题目必须在当前组、未开始拒绝、超时先自动交组再 409/`4102`（自评放行已答题）。
+- 前端：`PaperPracticeRunPage` 新增开始前确认页（本组题号范围 + 可改的默认时长 + 开始答题）、答题页倒计时（服务端 deadline 反推、≤5 分钟标红、离开/刷新不停表）、超时自动交组结果页（顶部「本组时间到，已自动交卷」）、刷新恢复当前组与已答记录；`AnswerResultList` 支持 `method='not_answered'`（头部「未作答 N」、中性状态、展示参考答案与查看解析）。
+- 测试：server `paper-practice.logic/service` 新增默认时长、开始本组、超时交组、恢复、清空当前组与判题归属用例；web `PaperPracticeRunPage` 新增开始前改时长、刷新恢复、超时结果页/未作答可看题解用例。
+- 文档：PRD §6.3、API 设计文档 §4.18.1/§5.16.2/v4.73、openapi.yaml、UX §5.16、constraints `试卷分段练习.md`/`真题考试模式.md`。
+
+**未做**：未改动整卷模拟/选题测试的 `exam_sessions` 语义；未改写作答记录历史口径（超时未作答在练习记录详情里显示「未作答」、不回填题库答案）；本机开发库迁移需另行执行。
+
 ## 2026-12-29 · 考试过期兜底自动收卷（deadline + 5 分钟）
 
 **需求**：考试限时，学生提交则交卷结束；中途退出/关闭页面未提交的，应在 deadline + 5 分钟后由服务端结束考试，不留 `in_progress` 僵尸会话（此前只有访问路径懒收卷，660 那条 11-19 过期会话因此永远挂着）。

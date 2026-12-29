@@ -566,19 +566,21 @@
 | POST | `/api/training/variations/answers` | 变式逐题提交。请求体：`{questionId, studentAnswer, judgeConsent?}`；`questionId` 须正整数、`studentAnswer` 须 string（否则 400）。`judgeConsent?`（2026-12-14 会话级）：`'allowed'\|'denied'`，非法值 400；本地离线时只有 `allowed` 才走云端，缺省/`denied` 一律自评；随请求携带、不落库。判题复用 `JudgeCoreService`（`source='variation'`，**纯加练完全隔离：不入错题本、不清零原错题、不发 error_fix**）。**一次作答即落定**（2026-10-11 用户裁决）：判对判错都写 `variation_questions.is_correct` + `answered_at`（CAS，affectedRows=0 = 并发已答 → 400），**答错不重出**；主观题（`isCorrect=null`）不落定、原样带回等自评。400：不在待练清单/已作答/参数非法。**201**。响应：`{isCorrect(nullable), method, errorType(nullable), needsSelfAssessment, referenceAnswer(nullable), explanation(nullable), remainingCount}` —— **无 `points`/`setCompleted` 字段**（不发分，与补偿套题返回形状的差异点）。 | MVP |
 | POST | `/api/training/variations/self-assess` | 变式内主观题自评。请求体：`{questionId, assessment}`；`assessment` 枚举 `correct\|incorrect`（非法 400）。**刻意不经 `judgeCore`**（镜像补偿套题裁决：`recordSelfAssessment` 无 variation 分支且会碰错题本），只做变式行落定；不写 `question_self_assessments` 留痕、不校验题型；但**回写掌握度**（2026-11-07，走 `MasteryService.recordFromSelfAssessment`）。400：不在待练清单/已作答/CAS 竞态/参数非法。**201**。响应：`{isCorrect, method:'self_assess', errorType:null, needsSelfAssessment:false, referenceAnswer:null, explanation:null, remainingCount}`。 | MVP |
 
-#### 4.18.1 数学 / 语文 / 物理 / 道法真题卷分段练习（2026-12-02；2026-12-24 起开放道法；2026-12-26 起开放语文）
+#### 4.18.1 数学 / 语文 / 物理 / 道法真题卷分段练习（2026-12-02；2026-12-24 起开放道法；2026-12-26 起开放语文；2026-12-29 起按组限时）
 
 仅 `subjectId=1|2|4|9`。一次分段练习对应 `special_practice_sessions` 一行，module 为
 `math_paper_practice|chinese_paper_practice|physics_paper_practice|politics_paper_practice`；题目按原卷 `question_no` 分组，同题小问不拆批。
+**按组限时（2026-12-29）**：每组（1–3 个原卷题号组）独立计时，默认时长 = 组内各原卷题号组按题型累计（choice/multi_choice/true_false 5 分钟、fill_blank/calculation/short_answer 10 分钟、proof/circle_synthesis 15 分钟、algebra_synthesis/geometry_synthesis 20 分钟、new_definition 25 分钟；未知题型按 10 分钟）；开始前可改本组时长（1–300 整数分钟）；截止时间存 `special_practice_sessions.paper_group_deadline_at`，离开/刷新/关闭页面计时不暂停，刷新回到当前组剩余时间；超时由服务端自动交组（未作答题有答案记 `method='not_answered'`、无答案记 `method='unanswered'`，待确认自评按默认错收口），返回本组结果（含未作答题，可看参考答案/解析），本组算完成可继续下一组。
 
 | 方法 | 路径 | 说明 | 阶段 |
 |---|---|---|---|
 | GET | `/api/training/paper-practice/status?subjectId={1\|2\|4\|9}` | 批量返回该生各卷最近一次分段练习状态：`{items:[{paperId,status:'not_started'\|'in_progress'\|'completed',sessionId?,completedQuestionCount,totalQuestionCount}]}`。存在未完成会话时优先返回未完成会话。非法学科 400。 | MVP |
 | POST | `/api/training/paper-practice/start` | 请求 `{paperId,batchSize}`；`batchSize` 仅 1/2/3。有未完成会话则复用并更新题量，否则创建新尝试。返回 `{sessionId}`。试卷不存在 404，学科不支持 400。 | MVP |
-| GET | `/api/training/paper-practice/sessions/{id}` | 读取本人会话与下一组：`{sessionId,sessionUid,paperId,paperTitle,subjectId,status,batchSize,completedQuestionCount,totalQuestionCount,questions,needsCompletion,summary?}`。`questions` 只含下一组未完成原卷题号组的小问行，不含答案/解析，每行带 `source`（题目出处 `questions.source`，可为 null，2026-12-14）；全部答完但未结算时 `needsCompletion=true`；已完成时返回 `summary`。非本人/不存在 404。 | MVP |
+| GET | `/api/training/paper-practice/sessions/{id}` | 读取本人会话与当前状态：`{sessionId,sessionUid,paperId,paperTitle,subjectId,status,batchSize,completedQuestionCount,totalQuestionCount,questions,defaultDurationMinutes?,activeGroup?,activeRecords?,groupResult?,needsCompletion,summary?}`。无进行中组时 `questions` 为下一组未完成原卷题号组的小问行，并带 `defaultDurationMinutes`（按题型累计默认时长）；当前组计时中返回 `activeGroup:{questionIds,deadlineAt,remainingSeconds}`、当前组全部 `questions` 与已作答 `activeRecords`（刷新恢复用）；当前组已答完或已超时自动交组时返回 `groupResult:{timedOut,questions,records}`（`questions` 为空）。`questions` 不含答案/解析，每行带 `source`（题目出处 `questions.source`，可为 null，2026-12-14）；全部答完但未结算时 `needsCompletion=true`；已完成时返回 `summary`。发现当前组超过 `paper_group_deadline_at` 且尚未答完时服务端自动交组后返回 `groupResult.timedOut=true`。非本人/不存在 404。 | MVP |
+| POST | `/api/training/paper-practice/sessions/{id}/groups/start` | 显式 200。请求 `{durationMinutes?: number}`（可选，1–300 整数；不传用题型默认时长）。开始当前组计时并返回最新会话（含 `activeGroup`/`questions`）；已有未过期的当前组时幂等返回当前状态；当前组已超时则自动交组返回结果。未开始当前组或已超时时判题/自评拒绝。 | MVP |
 | PATCH | `/api/training/paper-practice/sessions/{id}` | 请求 `{batchSize:1\|2\|3}`，只影响后续未下发题组；返回更新后的会话。状态迁移类请求显式 200。 | MVP |
-| POST | `/api/training/paper-practice/sessions/{id}/complete` | 显式 200。校验全部题组完成（含主观题已确认自评）；未完成 409/1001。所有题组完成后置 `completed_at`，按学科 `math_paper/cn_paper/physics_paper/politics_paper` 发一次分，幂等键 `paper-practice:<studentId>:<paperId>`。返回 `{completed:true,summary,points?,pointsAwardFailed?}`；重复调用本次 `pointsAwarded=0`；发分故障时完成状态保留并带 `pointsAwardFailed:true`，再次调用可补发。 | MVP |
-| POST | `/api/training/paper-practice/sessions/{id}/groups/complete` | 显式 200。请求 `{questionIds:number[]}`；自动补齐同原卷题号下的全部小问，校验本批题组均已完成，再写一条 `paper_practice_batch_records`。返回 `{recordId,created}`；同会话同批重复上报幂等。该调用失败不阻断答题，结果页可重试。 | MVP |
+| POST | `/api/training/paper-practice/sessions/{id}/complete` | 显式 200。校验全部题组完成（含主观题已确认自评；超时自动交组记为完成）；未完成 409/1001。所有题组完成后置 `completed_at`，按学科 `math_paper/cn_paper/physics_paper/politics_paper` 发一次分，幂等键 `paper-practice:<studentId>:<paperId>`。返回 `{completed:true,summary,points?,pointsAwardFailed?}`；重复调用本次 `pointsAwarded=0`；发分故障时完成状态保留并带 `pointsAwardFailed:true`，再次调用可补发。 | MVP |
+| POST | `/api/training/paper-practice/sessions/{id}/groups/complete` | 显式 200。请求 `{questionIds:number[]}`；自动补齐同原卷题号下的全部小问，校验本批题组均已完成，再写一条 `paper_practice_batch_records`；若该批覆盖当前组则清空当前组状态（进入下一组）。返回 `{recordId,created}`；同会话同批重复上报幂等。该调用失败不阻断答题，结果页可重试。 | MVP |
 
 `paper_practice` 是新增错题来源，归家长端训练轨；判题与自评的 source 扩展同样见 §4.18。
 
@@ -1859,19 +1861,23 @@ TargetedRunPage 逐题作答 -> POST /api/training/judge（source='targeted'）
 PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   ├─ 加载当前可考题（paper_questions.in_exam=1 + questions.is_active=1）
   ├─ 按 question_no 分组；同题全部 sub_no 整组进入同一批
-  ├─ 从第一组未完成题开始，取 batchSize 个题号组
+  ├─ 从第一组未完成题开始，取 batchSize 个题号组；返回 defaultDurationMinutes（题型默认累加）
+  ├─ 开始前学生可改本组分钟数 -> POST /groups/start {durationMinutes?}
+  ├─ 计时中：activeGroup(deadlineAt/remainingSeconds) + 当前组题 + activeRecords（刷新恢复）
+  ├─ 到点自动交组：未作答记 not_answered/unanswered，返回 groupResult(timedOut=true)
   └─ 进度只按题号组计；自评 default_incorrect 不算完成
   ▼
 逐题提交 -> POST /api/training/judge
   ├─ source='paper_practice' + sessionUid
-  ├─ 服务端校验会话归属 / module / paper_id / subjectId / questionId 属于该卷
+  ├─ 服务端校验会话归属 / module / paper_id / subjectId / questionId 属于该卷且在当前组
+  ├─ 未开始本组或本组已超时拒绝作答（超时 409/4102 并自动交组）
   ├─ 客观题 exact；物理/道法/语文主观题沿用 self_assess 默认错 + 确认状态机
   ├─ 答错写 main_error_books(source='paper_practice', source_ref_id=会话 id)
   └─ 无参考答案题提交后 method='unanswered'，不计对错、不入错题本，但算已提交
   ▼
-本组完成 -> 前端显示本组结果
-  ├─ POST /groups/complete {questionIds} -> 写一条 paper_practice_batch_records（幂等）
-  ├─ 「继续下一组」-> GET session，取下一条未完成题号组
+本组完成或超时 -> 前端显示本组结果（超时未作答题标「未作答」，可看参考答案/解析）
+  ├─ POST /groups/complete {questionIds} -> 写一条 paper_practice_batch_records（幂等）并清空当前组
+  ├─ 「继续下一组」-> GET session，取下一条未完成题号组（再次展示开始前时长确认）
   └─ 「今天到这里」-> 返回试卷列表；下次仍从第一道未完成题继续
   ▼
 所有题号组完成 -> POST /api/training/paper-practice/sessions/{id}/complete
@@ -1880,8 +1886,9 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   └─ dedupeKey=paper-practice:<studentId>:<paperId>，同一学生同一张卷只发一次
 ```
 
-**与限时考试隔离**：本流程不创建 `exam_sessions`，没有倒计时或自动收卷；原
-`/student/training/exam/run/:sessionId` 的整卷模拟行为完全不变。
+**与限时考试隔离**：本流程不创建 `exam_sessions`；按组计时状态写
+`special_practice_sessions.paper_group_question_ids/paper_group_deadline_at/paper_group_timed_out_at`，
+原 `/student/training/exam/run/:sessionId` 的整卷模拟行为完全不变。
 
 ### 5.16.3 按题型专项（2026-12-08）
 
@@ -2980,6 +2987,7 @@ POST /api/error-book/items/{errorItemId}/redo
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v4.73 | 2026-12-29 | **分段练习按组限时**：① 新增 `POST /api/training/paper-practice/sessions/{id}/groups/start`（200，Body `{durationMinutes?}` 1–300 整数，不传按题型默认：选择 5 / 填空·计算·简答 10 / 证明·圆综 15 / 代综·几综 20 / 新定义 25 分钟，组内各原卷题号组累加）；② `GET /api/training/paper-practice/sessions/{id}` 响应新增 `defaultDurationMinutes`、`activeGroup{questionIds,deadlineAt,remainingSeconds}`、`activeRecords`、`groupResult{timedOut,questions,records}`；超时自动交组，未作答有答案记 `method='not_answered'`、无答案记 `method='unanswered'`，待确认自评按默认错收口，结果页展示全组并允许查看参考答案/解析；③ `groups/complete` 确认本组记录后清空当前组状态；④ 判题/自评 `paper_practice` 归属校验要求题目在当前组，未开始本组拒绝、超时先自动交组再 409/4102。数据面：`special_practice_sessions` 加 `paper_group_question_ids`/`paper_group_deadline_at`/`paper_group_timed_out_at`（迁移 `2026-12-29_paper_practice_group_timer.sql`）。openapi.yaml 同步 1 个 path 与 4 个 schema/字段。 |
 | v4.72 | 2026-12-26 | **教研引入题写时复制编辑**：① 试卷详情 `questions[]` 新增 `shared`（`EXISTS(... pq2.paper_id <> pq.paper_id)`）；② 新增 `PUT /api/research/papers/{id}/questions/{questionId}`（200）：共享题保存自动克隆为本卷副本（`content_hash` 按 `db_loader` 同算法重算、冲突退 NULL；`source/source_year/grade_band` 取本卷；`answer_verified=1`；复制知识点含 weight/模型标签/override/学生屏蔽；本卷关联切到副本）再应用变更，独占题原地更新；共享分支受在途会话门禁约束——本卷有 `exam_sessions.status='in_progress'` 或未完成分段练习时返回 409/`4202`；③ 新增 `POST /api/research/papers/{id}/questions/{questionId}/fork`（201，单题幂等纯克隆，共享资料保存前由前端对本卷共享 cohort 逐个调用）；④ 审计复用 `question.update`（`target_id=副本id`、`after_json.clonedFromQuestionId`）；⑤ `cleanupUnreferenced` 的 questions 引用检查补 `material_text`；⑥ 教研抽屉共享题显示副本提示、保存切新端点、404 触发 `onStale` 关抽屉重拉、409 留抽屉可重试；共享资料保存前逐个 fork 本卷共用该文档且 `shared=true` 的题（任一失败中止不调材料接口）。无表结构变更、不改 data-refinery；openapi.yaml 同步 2 个 operation、2 个 schema 与 `shared` 字段。 |
 | v4.71 | 2026-12-26 | **语文默写配置页新增「原文」卡片**：新增 `GET /api/training/dictation/passages/content?passageIds=1,2`（student JWT；`passageIds` 逗号分隔正整数，缺参/非法 400；复用默写抽题池闸门 `verified=1 AND memorize_required=1 AND is_active=1`），响应 `{passages: [{passageId, workTitle, author, dynasty, body}]}`。`GET /api/training/dictation/passages` 仍只出篇名+年级+册次、不下发答案字段；配置页顶部为「默写 / 原文」两张模式卡（默认默写），原文卡按当前所选篇目拉原文展示（未选则当前范围全部），与默写共用同一份选诗状态。openapi.yaml 同步。 |
 | v4.70 | 2026-12-26 | **语文真题开放分段练习**：`GET /api/training/paper-practice/status`、`POST /api/training/paper-practice/start` 与判题/自评的 `paper_practice` 上下文放开 `subjectId=2`（module 新增 `chinese_paper_practice`）；试卷准备页语文仅展示全卷模拟 + 分段练习（`supportsSelectedExam` 仍仅数学/物理）；成绩发放走 `cn_paper`（幂等键不变）；练习记录/家长端/错题来源沿用既有 `paper_practice` 口径。openapi.yaml 同步 subjectId 枚举与说明。 |

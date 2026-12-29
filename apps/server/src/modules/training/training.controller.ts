@@ -99,7 +99,7 @@ export class TrainingController {
           sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
           subjectId: dto.subjectId,
           questionId: dto.questionId,
-        })
+        }, { purpose: 'judge' })
       : null;
     const result = await this.trainingService.judgeTraining({
       studentId: user.sub,
@@ -163,7 +163,7 @@ export class TrainingController {
           sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
           subjectId: dto.subjectId,
           questionId: dto.questionId,
-        })
+        }, { purpose: 'self_assess' })
       : null;
     return this.trainingService.selfAssess({
       studentId: user.sub,

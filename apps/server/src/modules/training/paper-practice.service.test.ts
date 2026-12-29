@@ -37,6 +37,12 @@ function makeService() {
     questionBelongsToPaper: vi.fn().mockResolvedValue(true),
     listPapers: vi.fn().mockResolvedValue([]),
     listPaperPracticeSessions: vi.fn().mockResolvedValue([]),
+    findQuestionAnswersByIds: vi.fn().mockResolvedValue(new Map()),
+    startGroup: vi.fn().mockResolvedValue(1),
+    markGroupTimedOut: vi.fn().mockResolvedValue(1),
+    clearGroup: vi.fn().mockResolvedValue(1),
+    upsertTimeoutUnanswered: vi.fn().mockResolvedValue(undefined),
+    confirmPendingSelfAssessOnTimeout: vi.fn().mockResolvedValue(1),
   };
   const sessions = {
     createPaperPracticeSession: vi.fn().mockResolvedValue(88),
@@ -267,6 +273,9 @@ describe('PaperPracticeService', () => {
       question_count: 3,
       paper_id: 12,
       paper_batch_size: 2,
+      paper_group_question_ids: '1,2',
+      paper_group_deadline_at: new Date(Date.now() + 600000),
+      paper_group_timed_out_at: null,
       started_at: new Date(),
       completed_at: null,
     });
@@ -631,5 +640,227 @@ describe('PaperPracticeService', () => {
       pointsAwardFailed: true,
     });
     expect(repo.markCompleted).toHaveBeenCalledWith(77, 7);
+  });
+
+  it('starts a group with default duration summed by question type and returns active timer state', async () => {
+    const { service, repo } = makeService();
+    repo.findPaperQuestions.mockResolvedValue([
+      question({ questionId: 1, questionNo: 1, type: 'choice' }),
+      question({ questionId: 2, questionNo: 2, type: 'short_answer' }),
+      question({ questionId: 3, questionNo: 3, type: 'new_definition' }),
+    ]);
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      paper_group_question_ids: null,
+      paper_group_deadline_at: null,
+      paper_group_timed_out_at: null,
+      started_at: new Date(),
+      completed_at: null,
+    });
+
+    const state = await service.startGroup(7, 77, {});
+
+    expect(repo.startGroup).toHaveBeenCalledWith(77, 7, [1, 2], expect.any(Date));
+    const deadline = repo.startGroup.mock.calls[0]![3] as Date;
+    expect(deadline.getTime()).toBeGreaterThan(Date.now() + 14 * 60000);
+    expect(state.activeGroup?.questionIds).toEqual([1, 2]);
+    expect(state.activeGroup?.remainingSeconds).toBeGreaterThan(14 * 60);
+    expect(state.questions.map((q) => q.questionNo)).toEqual([1, 2]);
+  });
+
+  it('allows overriding group duration and validates range', async () => {
+    const { service, repo } = makeService();
+    const sessionRow = {
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      paper_group_question_ids: null,
+      paper_group_deadline_at: null,
+      paper_group_timed_out_at: null,
+      started_at: new Date(),
+      completed_at: null,
+    };
+    repo.findSessionByIdOwned.mockResolvedValue(sessionRow);
+
+    await expect(service.startGroup(7, 77, { durationMinutes: 0 })).rejects.toMatchObject({ status: 400 });
+    await service.startGroup(7, 77, { durationMinutes: 20 });
+    expect(repo.startGroup).toHaveBeenCalledWith(77, 7, [1, 2], expect.any(Date));
+  });
+
+  it('auto-submits an expired active group and returns group results with unanswered rows', async () => {
+    const { service, repo } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      paper_group_question_ids: '1,2',
+      paper_group_deadline_at: new Date(Date.now() - 60000),
+      paper_group_timed_out_at: null,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findPaperQuestions.mockResolvedValue([
+      question({ questionId: 1, questionNo: 1, type: 'calc' }),
+      question({ questionId: 2, questionNo: 2, type: 'choice' }),
+      question({ questionId: 3, questionNo: 3, hasAnswer: 1 }),
+    ]);
+    const initialAnswers = [
+      {
+        question_id: 1, judged_at: new Date(), is_correct: 0, method: 'self_assess',
+        self_assess_state: 'default_incorrect', answer_text: '我的证明', analysis: null,
+      },
+    ];
+    const freshAnswers = [
+      {
+        question_id: 1, judged_at: new Date(), is_correct: 0, method: 'self_assess',
+        self_assess_state: 'confirmed_incorrect', answer_text: '我的证明', analysis: null,
+      },
+      {
+        question_id: 2, judged_at: new Date(), is_correct: 0, method: 'not_answered',
+        self_assess_state: null, answer_text: null, analysis: null,
+      },
+    ];
+    repo.findAnswers
+      .mockResolvedValueOnce(initialAnswers)
+      .mockResolvedValueOnce(freshAnswers);
+    repo.findQuestionAnswersByIds.mockResolvedValue(new Map([[1, '证明过程'], [2, 'B']]));
+
+    const state = await service.getSession(7, 77);
+
+    expect(repo.confirmPendingSelfAssessOnTimeout).toHaveBeenCalledWith(77, 1);
+    expect(repo.upsertTimeoutUnanswered).toHaveBeenCalledWith({
+      sessionId: 77,
+      questionId: 2,
+      questionOrder: 2,
+      method: 'not_answered',
+      isCorrect: 0,
+    });
+    expect(repo.markGroupTimedOut).toHaveBeenCalledWith(77, 7);
+    expect(state.groupResult?.timedOut).toBe(true);
+    expect(state.groupResult?.questions.map((q) => q.questionId)).toEqual([1, 2]);
+    expect(state.groupResult?.records).toEqual([
+      expect.objectContaining({ questionId: 1, method: 'self_assess', selfAssessment: 'incorrect' }),
+      expect.objectContaining({ questionId: 2, method: 'not_answered', referenceAnswer: 'B' }),
+    ]);
+  });
+
+  it('restores active group questions, timer and answered records before timeout', async () => {
+    const { service, repo } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      paper_group_question_ids: '1,2',
+      paper_group_deadline_at: new Date(Date.now() + 300000),
+      paper_group_timed_out_at: null,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      {
+        question_id: 1, judged_at: new Date(), is_correct: 1, method: 'exact',
+        self_assess_state: null, answer_text: 'B', analysis: null,
+      },
+    ]);
+    repo.findQuestionAnswersByIds.mockResolvedValue(new Map([[1, 'B'], [2, null]]));
+
+    const state = await service.getSession(7, 77);
+
+    expect(state.activeGroup?.questionIds).toEqual([1, 2]);
+    expect(state.questions.map((q) => q.questionId)).toEqual([1, 2]);
+    expect(state.activeRecords).toEqual([
+      expect.objectContaining({ questionId: 1, studentAnswer: 'B', isCorrect: true, referenceAnswer: 'B' }),
+    ]);
+    expect(state.groupResult).toBeUndefined();
+  });
+
+  it('clears the active group when its batch record is confirmed', async () => {
+    const { service, repo, batchRecords } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      paper_group_question_ids: '1,2',
+      paper_group_deadline_at: new Date(Date.now() + 300000),
+      paper_group_timed_out_at: null,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers.mockResolvedValue([
+      { question_id: 1, judged_at: new Date(), method: 'exact', self_assess_state: null, is_correct: 1 },
+      { question_id: 2, judged_at: new Date(), method: 'exact', self_assess_state: null, is_correct: 0 },
+    ]);
+
+    await service.recordCompletedBatch(7, 77, [1, 2]);
+
+    expect(batchRecords.createOrGet).toHaveBeenCalled();
+    expect(repo.clearGroup).toHaveBeenCalledWith(77, 7);
+  });
+
+  it('rejects judging before a group is started and after its deadline', async () => {
+    const { service, repo } = makeService();
+    const baseSession = {
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      paper_group_question_ids: null,
+      paper_group_deadline_at: null,
+      paper_group_timed_out_at: null,
+      started_at: new Date(),
+      completed_at: null,
+    };
+    repo.findSessionByUidOwned.mockResolvedValue(baseSession);
+    await expect(service.resolveJudgeContext(7, {
+      sessionUid: 'paper-practice:7:12:1', subjectId: 1, questionId: 1,
+    })).rejects.toMatchObject({ status: 409 });
+
+    repo.findSessionByUidOwned.mockResolvedValue({
+      ...baseSession,
+      paper_group_question_ids: '1,2',
+      paper_group_deadline_at: new Date(Date.now() - 1000),
+    });
+    repo.findAnswers.mockResolvedValue([]);
+    await expect(service.resolveJudgeContext(7, {
+      sessionUid: 'paper-practice:7:12:1', subjectId: 1, questionId: 1,
+    })).rejects.toMatchObject({ status: 409 });
+    expect(repo.upsertTimeoutUnanswered).toHaveBeenCalled();
   });
 });

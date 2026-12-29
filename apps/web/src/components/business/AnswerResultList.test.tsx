@@ -446,6 +446,29 @@ describe('AnswerResultList 无参考答案（method=no_standard_answer）', () =
     expect(screen.getByText(/对\s*1/)).toBeTruthy();
     expect(screen.getByText(/错\s*1/)).toBeTruthy();
   });
+
+  it('超时未作答（not_answered）显示未作答、可看正确答案与查看解析', () => {
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '超时没做的题' }]}
+        answers={{
+          '1': {
+            isCorrect: false,
+            method: 'not_answered',
+            studentAnswer: '',
+            referenceAnswer: 'C',
+          },
+        }}
+        initialExplanations={{ '1': '题库解析' }}
+        explanationQuestionIdByN={{ '1': 101 }}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('result-status-1')).toHaveAttribute('data-status', 'no_answer');
+    expect(screen.getByText(/未作答\s*1/)).toBeTruthy();
+    expect(screen.getByTestId('result-correct-answer-1')).toHaveTextContent('C');
+    expect(screen.getByRole('button', { name: '查看解析' })).toBeTruthy();
+  });
 });
 
 describe('AnswerResultList 导出入口', () => {
