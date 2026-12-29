@@ -18,4 +18,7 @@ export interface SelfAssessTrainingDto {
   /** 单题重做（2026-11-06）：自评对仍清零错题，但不发错题订正分。
    *  客户端布尔值，**不是安全边界**（只压制调用者自己的分数）；缺省/false 行为不变。 */
   suppressErrorFixPoints?: boolean;
+  /** 分段练习判题失败题（从未落库）自评时补带的原作答与卷内题号：服务端先补默认错行再结算。 */
+  studentAnswer?: string;
+  questionOrder?: number;
 }

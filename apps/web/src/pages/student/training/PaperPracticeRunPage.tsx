@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnswerResultList } from '@/components/business/AnswerResultList';
-import { CloseIcon, NextGroupIcon } from '@/components/business/answer/resultNavIcons';
+import { CloseIcon } from '@/components/business/answer/resultNavIcons';
 import { QuestionRunner } from '@/components/business/answer/QuestionRunner';
 import { RunExitGuard } from '@/components/business/answer/RunExitGuard';
 import type { RunnerAnswerRecord, RunnerQuestion } from '@/components/business/answer/types';
-import { BackButton, Button, Card, toast } from '@/components/base';
+import { BackButton, Button, Card } from '@/components/base';
 import { CelebrationOverlay } from '@/components/business';
 import { DraftIconButton, DraftPanel } from '@/components/business/DraftPanel';
-import RecommendFeaturedSetButton from '@/components/business/RecommendFeaturedSetButton';
 import type { PracticeQuestion } from '@/components/business/AnswerModal';
 import {
   ApiError,
@@ -19,7 +18,6 @@ import {
   judgeTraining,
   recordPaperPracticeGroup,
   selfAssessTraining,
-  startPaperPracticeGroup,
   updatePaperPracticeBatchSize,
   type PaperPracticeCompletion,
   type PaperPracticeGroupResult,
@@ -33,7 +31,7 @@ import { formatPaperQuestionNo, paperQuestionKey } from '@/utils/questionSource'
 import { normalizeOptions } from './normalizeOptions';
 import { usePointsFeedback } from './points-feedback';
 
-type Phase = 'loading' | 'pre_start' | 'answering' | 'batch_result' | 'completed' | 'error';
+type Phase = 'loading' | 'answering' | 'batch_result' | 'completed' | 'error';
 
 interface DeadlineAnchor {
   deadlineAtMs: number;
@@ -179,9 +177,6 @@ export default function PaperPracticeRunPage() {
   const [completing, setCompleting] = useState(false);
   const [recordingBatch, setRecordingBatch] = useState(false);
   const [recordError, setRecordError] = useState(false);
-  const [groupDurationInput, setGroupDurationInput] = useState('5');
-  const [startingGroup, setStartingGroup] = useState(false);
-  const [groupStartError, setGroupStartError] = useState<string | null>(null);
   const [groupTimedOut, setGroupTimedOut] = useState(false);
   const [deadlineAnchor, setDeadlineAnchor] = useState<DeadlineAnchor | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
@@ -258,13 +253,6 @@ export default function PaperPracticeRunPage() {
       Object.entries(batchResults ?? {}).map(([n, r]) => [n, r.referenceAnswer ?? null]),
     ),
     [batchResults],
-  );
-
-  const batchQuestionIds = useMemo(
-    () => batchQuestions
-      .map((q) => Number(q.n))
-      .filter((questionId) => Number.isInteger(questionId) && questionId > 0),
-    [batchQuestions],
   );
 
   // 结果页按需生成解析：q.n 就是 String(questionId)。整卷完成后会话 questions 会被清空，
@@ -397,18 +385,14 @@ export default function PaperPracticeRunPage() {
       };
       setDeadlineAnchor(anchor);
       setRemainingSeconds(remainingFromDeadline(anchor));
-      setGroupStartError(null);
       guardRef.current = true;
       setPhase('answering');
       return;
     }
-    setDeadlineAnchor(null);
-    setRemainingSeconds(null);
-    setGroupDurationInput(String(next.defaultDurationMinutes ?? 5));
-    setGroupStartError(null);
-    guardRef.current = true;
-    setPhase('pre_start');
-  }, [applyGroupResult, runComplete]);
+    // 没有进行中的组且还有下一组：绝不自动开组计时（计时必须由用户明确点击触发）。
+    // 例如做完一组后退出、再从历史/书签重新进入运行页，应回到试卷准备页设好本组限时再点「开始」。
+    navigate(`/student/training/exam/setup/${next.paperId}?subjectId=${next.subjectId}`, { replace: true });
+  }, [applyGroupResult, navigate, runComplete]);
 
   const load = useCallback(async () => {
     setPhase('loading');
@@ -474,25 +458,6 @@ export default function PaperPracticeRunPage() {
     void useJudgeConsentStore.getState().ensure(subjectId);
   }, [load, subjectId]);
 
-  const handleStartGroup = useCallback(async () => {
-    if (startingGroup) return;
-    const minutes = Number(groupDurationInput);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 300) {
-      setGroupStartError('请输入 1–300 的整数分钟');
-      return;
-    }
-    setStartingGroup(true);
-    setGroupStartError(null);
-    try {
-      const next = await startPaperPracticeGroup(sid, minutes);
-      applySession(next);
-    } catch (err) {
-      setGroupStartError(err instanceof Error ? err.message : '开始本组失败，请重试');
-    } finally {
-      setStartingGroup(false);
-    }
-  }, [applySession, groupDurationInput, sid, startingGroup]);
-
   const handleSubmit = useCallback(async (q: RunnerQuestion, answer: string) => {
     const source = questionById.get(Number(q.n));
     if (!source || !session) throw new Error('题目数据异常');
@@ -530,12 +495,18 @@ export default function PaperPracticeRunPage() {
   }, [questionById, session]);
 
   // 结果页统一自评：落库后 patch batchResults（resultAnswers 由它派生），
-  // 让结果页即时消除「待自评」并刷新对错状态。
+  // 让结果页即时消除「待自评/判题失败」并刷新对错状态。
+  // 判题失败题从未落库：补带原作答与卷内题号，服务端据此补行并按自评结算。
   const handleResultSelfAssess = useCallback(async (n: string, assessment: 'correct' | 'incorrect') => {
     if (!session) throw new Error('会话数据异常');
+    const rec = batchResults?.[n];
+    const sourceQ = batchQuestions.find((b) => b.n === n);
     await selfAssessTraining({
       questionId: Number(n), subjectId: session.subjectId, assessment,
       source: 'paper_practice', sessionUid: session.sessionUid,
+      ...(rec?.failed
+        ? { studentAnswer: rec.studentAnswer ?? '', questionOrder: sourceQ?.questionNo ?? 0 }
+        : {}),
     });
     setBatchResults((prev) => prev ? {
       ...prev,
@@ -544,10 +515,11 @@ export default function PaperPracticeRunPage() {
         isCorrect: assessment === 'correct',
         method: 'self_assess',
         needsSelfAssess: false,
+        failed: false,
         selfAssessment: assessment,
       },
     } : prev);
-  }, [session]);
+  }, [batchQuestions, batchResults, session]);
 
   const saveBatchRecord = useCallback(async (batch: RunnerQuestion[]): Promise<boolean> => {
     const questionIds = questionIdsOf(batch);
@@ -581,54 +553,69 @@ export default function PaperPracticeRunPage() {
     setRemainingSeconds(null);
     setPhase('batch_result');
 
-    // 只负责渲染结果页与拉解析；保存本组记录、抽下一组/整卷结算一律推迟到
-    // 结果页自评完成、学生点“继续下一组”之后（见 advanceAfterResult）。
+    // 只负责渲染结果页与拉解析；保存本组记录、完成整卷/回准备页一律推迟到
+    // 结果页点底部 X 关闭之后（见 closeGroupResult）。
     // 自评模式下未确认的 default_incorrect 仍属未完成，提前记组会 409 并重抽同组。
     prefetchSolutions(completedBatch);
   }, [prefetchSolutions, questions]);
 
-  // 判题失败时“重新作答本组”：不保存记录、不取下一组，原题重新跑一遍。
-  const resetBatchForRetry = useCallback(() => {
-    guardRef.current = true;
-    setBatchResults(null);
-    setBatchQuestions([]);
-    setExplanations({});
-    setApproaches({});
-    setError(null);
-    setRecordError(false);
-    setRunnerKey((key) => key + 1);
-    setPhase('answering');
-  }, []);
-
-  // 结果页主操作：自评已确认后保存本组记录 → 抽下一组 / 完成整卷 / 进入下一组。
-  const advanceAfterResult = useCallback(async () => {
-    if (recordingBatch) return;
-    // 必须先保存：服务端要求本组每道题都已确认（主观题未确认视为未完成）。
+  // 结果页底部唯一操作 X：关闭结果页 → 未自评按错题处理 → 保存本组记录 → 回准备页
+  // （可重新选题量/本组限时再开始下一组）；若这是最后一组则直接结算整卷进入完成结果。
+  const closeGroupResult = useCallback(async () => {
+    if (recordingBatch || !session) return;
+    guardRef.current = false;
+    // 判题失败题从未落库：未自评的按错题补一条自评（correct/incorrect 由学生选择，未选默认错）。
+    const failedUnassessed = Object.entries(batchResults ?? {}).filter(
+      ([, r]) => r.failed && r.selfAssessment == null,
+    );
+    if (failedUnassessed.length > 0) {
+      try {
+        for (const [n, rec] of failedUnassessed) {
+          const sourceQ = batchQuestions.find((b) => b.n === n);
+          await selfAssessTraining({
+            questionId: Number(n),
+            subjectId: session.subjectId,
+            assessment: 'incorrect',
+            source: 'paper_practice',
+            sessionUid: session.sessionUid,
+            studentAnswer: rec.studentAnswer ?? '',
+            questionOrder: sourceQ?.questionNo ?? 0,
+          });
+        }
+        setBatchResults((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev };
+          for (const [n] of failedUnassessed) {
+            next[n] = {
+              ...next[n],
+              isCorrect: false,
+              method: 'self_assess',
+              needsSelfAssess: false,
+              failed: false,
+              selfAssessment: 'incorrect',
+            };
+          }
+          return next;
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '判题失败题按错题处理失败，请重试');
+        return;
+      }
+    }
+    // 未确认的自评（default_incorrect）由服务端在保存记录时自动收口为错，不强制学生自评。
     const saved = await saveBatchRecord(batchQuestions);
     if (!saved) return; // 留在结果页，BatchRecordNotice 提供重试
     try {
       const next = await getPaperPracticeSession(sid);
+      // needsCompletion → 结算整卷；否则 applySession 无进行中组会跳回试卷准备页。
       applySession(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载下一组失败，请重试');
-      // 留在结果页，主按钮显示“重试加载”。
+    } catch {
+      navigate(`/student/training/exam/setup/${session.paperId}?subjectId=${session.subjectId}`);
     }
-  }, [applySession, batchQuestions, recordingBatch, saveBatchRecord, sid]);
+  }, [applySession, batchQuestions, batchResults, navigate, recordingBatch, saveBatchRecord, session, sid]);
 
   const exitToList = () => {
     guardRef.current = false;
-    // 结果页直接点“今天到这里”/返回：也要把刚做完的这一组写进练习记录，
-    // 不能只在“继续下一组”时才保存。自评未确认或有题判题失败的本组不算完成，跳过。
-    if (phase === 'batch_result' && batchQuestions.length > 0) {
-      const records = Object.values(batchResults ?? {});
-      const canSave = !records.some((r) => r.failed || r.needsSelfAssess === true);
-      const questionIds = questionIdsOf(batchQuestions);
-      if (canSave && questionIds.length > 0) {
-        void recordPaperPracticeGroup(sid, questionIds).catch(() => {
-          // 退出时保存失败不阻断离开；下次进入会话由服务端补齐批次记录。
-        });
-      }
-    }
     navigate(`/student/training/exam?subjectId=${subjectId}`);
   };
 
@@ -638,24 +625,12 @@ export default function PaperPracticeRunPage() {
     setSession((current) => current ? { ...current, batchSize } : current);
     void updatePaperPracticeBatchSize(session.sessionId, batchSize)
       .then((next) => {
-        if (phase === 'pre_start') {
-          setSession((current) => current ? {
-            ...current,
-            batchSize: next.batchSize,
-            questions: next.questions,
-            defaultDurationMinutes: next.defaultDurationMinutes,
-            completedQuestionCount: next.completedQuestionCount,
-            totalQuestionCount: next.totalQuestionCount,
-          } : current);
-          if (next.defaultDurationMinutes != null) {
-            setGroupDurationInput(String(next.defaultDurationMinutes));
-          }
-        }
+        setSession((current) => current ? { ...current, batchSize: next.batchSize } : current);
       })
       .catch(() => {
         setSession((current) => current ? { ...current, batchSize: previous } : current);
       });
-  }, [phase, session]);
+  }, [session]);
 
   if (phase === 'loading') {
     return (
@@ -722,13 +697,8 @@ export default function PaperPracticeRunPage() {
                 )}
               </div>
             )}
-            footerExtra={(
-              <div data-testid="paper-practice-featured-slot">
-                <RecommendFeaturedSetButton questionIds={batchQuestionIds} iconOnly />
-              </div>
-            )}
             onClose={exitToList}
-            primaryLabel="返回试卷列表"
+            primaryLabel="关闭"
             primaryIcon={<CloseIcon />}
             primaryIconOnly
           />
@@ -836,52 +806,22 @@ export default function PaperPracticeRunPage() {
                 )}
                 {pendingSelfAssessCount > 0 && (
                   <p className="text-[var(--warning)]">
-                    还有 {pendingSelfAssessCount} 题未自评，完成后才能继续
+                    还有 {pendingSelfAssessCount} 题未自评，不选将按错题处理
                   </p>
                 )}
                 {error && <p className="text-[var(--error)]">{error}</p>}
                 {hasFailed && (
                   <p className="text-[var(--text-secondary)]">
-                    有题目未完成判定，请重新作答本组。
+                    有题目判定失败，请自评；不选将按错题处理。
                   </p>
                 )}
               </div>
             ) : undefined
           }
-          footerExtra={(
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                aria-label="今天到这里"
-                title="今天到这里"
-                onClick={exitToList}
-                className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[var(--bg-subtle)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-base)] hover:text-[var(--text-primary)]"
-              >
-                <CloseIcon />
-              </button>
-              <div data-testid="paper-practice-featured-slot">
-                <RecommendFeaturedSetButton questionIds={batchQuestionIds} iconOnly />
-              </div>
-            </div>
-          )}
-          onClose={() => {
-            if (error) {
-              void advanceAfterResult();
-              return;
-            }
-            if (pendingSelfAssessCount > 0) {
-              toast('info', '请先完成本组自评');
-              return;
-            }
-            if (hasFailed) {
-              resetBatchForRetry();
-              return;
-            }
-            void advanceAfterResult();
-          }}
-          primaryLabel={error ? '重试加载' : hasFailed ? '重新作答本组' : '继续下一组'}
-          primaryIcon={error || hasFailed ? undefined : <NextGroupIcon />}
-          primaryIconOnly={!error && !hasFailed}
+          onClose={() => void closeGroupResult()}
+          primaryLabel="关闭"
+          primaryIcon={<CloseIcon />}
+          primaryIconOnly
         />
       </div>
     );
@@ -893,85 +833,6 @@ export default function PaperPracticeRunPage() {
         <div className="flex h-screen flex-col items-center justify-center gap-4 bg-[var(--bg-page)]">
           <p className="text-sm text-[var(--text-secondary)]">暂无可作答题目</p>
           <Button variant="secondary" onClick={exitToList}>返回试卷列表</Button>
-        </div>
-      </div>
-    );
-  }
-
-  if (phase === 'pre_start') {
-    const nos = [...new Set(questions.map((q) => q.questionNo).filter((no): no is number => no != null))];
-    const rangeLabel = nos.length === 0
-      ? '分段练习'
-      : nos.length === 1
-        ? `第 ${nos[0]} 题`
-        : `第 ${nos[0]}–${nos[nos.length - 1]} 题`;
-    return (
-      <div className="student-theme-container" data-theme="student-day" data-school="junior">
-        <div className="relative flex h-screen flex-col bg-[var(--bg-page)] p-4 text-[var(--text-primary)] sm:p-6">
-          <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
-            <BackButton
-              to={`/student/training/exam?subjectId=${subjectId}`}
-              label="退出"
-              ariaLabel="退出分段练习"
-            />
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-[var(--text-secondary)]">
-                已完成 {session.completedQuestionCount}/{session.totalQuestionCount}
-              </span>
-              <label className="flex items-center gap-1.5 text-xs text-[var(--text-tertiary)]">
-                后续题量
-                <select
-                  aria-label="后续题量"
-                  value={session.batchSize}
-                  onChange={(event) => {
-                    const batchSize = Number(event.target.value);
-                    if (batchSize !== 1 && batchSize !== 2 && batchSize !== 3) return;
-                    changeBatchSize(batchSize);
-                  }}
-                  className="h-8 rounded-lg border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] px-2 text-[var(--text-secondary)]"
-                >
-                  <option value={1}>1 题</option>
-                  <option value={2}>2 题</option>
-                  <option value={3}>3 题</option>
-                </select>
-              </label>
-            </div>
-          </div>
-          <div className="flex flex-1 items-center justify-center">
-            <Card className="w-full max-w-lg space-y-5">
-              <div>
-                <h1 className="text-xl font-bold text-[var(--text-primary)]">{rangeLabel}</h1>
-                <p className="mt-1 text-sm text-[var(--text-secondary)]">{session.paperTitle}</p>
-              </div>
-              <div>
-                <label
-                  htmlFor="paper-practice-group-duration"
-                  className="text-xs font-medium text-[var(--text-secondary)]"
-                >
-                  本组限时
-                </label>
-                <div className="mt-2 flex items-center gap-2">
-                  <input
-                    id="paper-practice-group-duration"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={300}
-                    value={groupDurationInput}
-                    onChange={(event) => setGroupDurationInput(event.target.value)}
-                    className="h-10 w-28 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-100)]"
-                  />
-                  <span className="text-sm text-[var(--text-secondary)]">分钟</span>
-                </div>
-              </div>
-              {groupStartError && <p className="text-sm text-[var(--error)]">{groupStartError}</p>}
-              <div className="flex justify-end">
-                <Button variant="primary" size="md" loading={startingGroup} onClick={() => void handleStartGroup()}>
-                  开始答题
-                </Button>
-              </div>
-            </Card>
-          </div>
         </div>
       </div>
     );

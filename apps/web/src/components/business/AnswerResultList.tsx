@@ -456,21 +456,22 @@ export function AnswerResultList({
                     : noAnswer || notAnswered
                       ? 'no_answer'
                       : correct ? 'correct' : 'wrong';
-              // 非自评题（method='exact' 客观题 / method='ai' 模型判题）答错时直接给正确答案：
-              // 结果页是唯一反馈点（作答时 fire-and-forget 直接切下一题，且多数题没有解析可展开）。
-              const correctAnswerText = (objectiveWrong || notAnswered) && !failed && !subjective
-                ? (rec?.referenceAnswer ?? referenceAnswers?.[q.n] ?? '').trim()
+              // 统一口径：有答案/思路/详解的题，无论学生是否作答都能看详情。
+              // 非自评题答错或未作答（含超时未作答）直接给正确答案。
+              const referenceAnswerForN = (referenceAnswers?.[q.n] ?? rec?.referenceAnswer ?? '').trim();
+              const correctAnswerText = (objectiveWrong || notAnswered || noAnswer) && !failed && !subjective && !unscored
+                ? referenceAnswerForN
                 : '';
               const gen = genByN[q.n] ?? { phase: 'idle' };
               const questionId = explanationQuestionIdByN?.[q.n] ?? null;
-              const canGenerate = onDemandEnabled && questionId != null && !unscored && !noAnswer;
-              // 旧页面（未传 prop）保持原口径；按需生成页面有内容即展示入口，无参考答案/未作答题除外。
+              const canGenerate = onDemandEnabled && questionId != null && !unscored;
+              // 旧页面（未传 prop）保持原口径（并放行未作答）；按需生成页面有内容即展示入口。
               const showExistingButton = onDemandEnabled
-                ? hasSolutionContent && !unscored && !noAnswer
-                : (!failed && hasSolutionContent && (subjective || objectiveWrong));
+                ? hasSolutionContent && !unscored
+                : (!failed && hasSolutionContent && !unscored && (subjective || objectiveWrong || notAnswered || noAnswer));
               // 主观题无思路/解析时直接展示参考答案（自评需要对照），不再用单独的「查看参考答案」按钮
-              const referenceAnswerText = (subjective || notAnswered) && !failed && !hasSolutionContent
-                ? (referenceAnswers?.[q.n] ?? '').trim()
+              const referenceAnswerText = subjective && !failed && !unscored && !hasSolutionContent
+                ? referenceAnswerForN
                 : '';
               // 模型判错时的出错原因（简答/证明等非客观题）：判错直接展示，不依赖「查看解析」
               const errorAnalysis = !correct && !failed && !unscored && !noAnswer
@@ -488,8 +489,8 @@ export function AnswerResultList({
               const showGenerateEntry = canGenerate && !hasSolutionContent;
               const showGenButton = showExistingButton || showGenerateEntry;
               const explanationExpanded = onDemandEnabled
-                ? expanded && hasSolutionContent && !unscored && !noAnswer
-                : expanded && !failed && hasSolutionContent && (subjective || !correct);
+                ? expanded && hasSolutionContent && !unscored
+                : expanded && !failed && hasSolutionContent && !unscored && (subjective || !correct);
               const handleGenButtonClick = () => {
                 if (hasSolutionContent) {
                   setExpandedN(expanded ? null : q.n);
@@ -601,17 +602,19 @@ export function AnswerResultList({
                           </div>
                         </div>
                       )}
-                      {/* 主观题：无对错状态；自评按钮独立于解析是否存在 */}
-                      {subjective && !failed && (
+                      {/* 主观题 / 判题失败题：可自评（不选按错题处理） */}
+                      {(subjective || failed) && !unscored && (
                         <div className="mt-2.5 flex flex-col gap-2">
                           {rec?.selfAssessment && (
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-[var(--text-tertiary)]">已自评：{rec.selfAssessment === 'correct' ? '做对了' : '做错了'}</span>
                             </div>
                           )}
-                          {rec?.needsSelfAssess && onSelfAssess && (
+                          {(rec?.needsSelfAssess || (failed && rec?.selfAssessment == null)) && onSelfAssess && (
                             <div className="flex items-center gap-2">
-                              <span className="text-xs text-[var(--text-secondary)]">对照参考答案，这题你做对了还是做错了？</span>
+                              {!failed && (
+                                <span className="text-xs text-[var(--text-secondary)]">对照参考答案，这题你做对了还是做错了？</span>
+                              )}
                               <button
                                 onClick={() => void handleSelfAssess(q.n, 'incorrect')}
                                 disabled={assessingN != null}
@@ -645,10 +648,12 @@ export function AnswerResultList({
                           <span className="text-xs text-[var(--text-tertiary)]">该题暂无标准答案，不计入对错</span>
                         </div>
                       )}
-                      {/* 判定失败提示 */}
+                      {/* 判定失败提示（有自评回调时显示可自评说明，下方有自评按钮） */}
                       {failed && (
                         <div className="mt-2 px-3 py-2 bg-[var(--bg-base)] rounded-lg">
-                          <span className="text-xs text-[var(--text-tertiary)]">AI 判定失败，请稍后重试</span>
+                          <span className="text-xs text-[var(--text-tertiary)]">
+                            {onSelfAssess ? 'AI 判定失败，请自评；不选按错题处理' : 'AI 判定失败，请稍后重试'}
+                          </span>
                         </div>
                       )}
                       {/* 思路/解析：只展示题库中已有内容；按需生成页对无内容题提供生成入口。 */}
@@ -758,14 +763,14 @@ export function AnswerResultList({
                     </div>
                   </div>
                   {/* 主观题展开：参考答案在上（无内容时参考答案已在卡片内直接展示，不重复） */}
-                  {expanded && subjective && hasSolutionContent && referenceAnswers?.[q.n] && (
+                  {expanded && subjective && hasSolutionContent && referenceAnswerForN && (
                     <div className="px-4 pb-1 pt-3.5 pl-[50px]">
                       <div className="p-3.5 bg-[var(--bg-base)] rounded-[10px]">
                         <div className="text-xs font-semibold text-[var(--text-tertiary)] mb-1.5">参考答案</div>
                         <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]">
                           {/* 与「你的答案」同口径：保留换行 + 裸 LaTeX 自动补 $（题库答案多为一行一步） */}
                           <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
-                            {preprocessMarkdown(normalizeAnswerMath(referenceAnswers[q.n]!))}
+                            {preprocessMarkdown(normalizeAnswerMath(referenceAnswerForN))}
                           </ReactMarkdown>
                         </div>
                       </div>

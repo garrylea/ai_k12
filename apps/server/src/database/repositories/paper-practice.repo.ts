@@ -250,6 +250,26 @@ export class PaperPracticeRepository {
     return result.affectedRows;
   }
 
+  /**
+   * 关闭分组结果页保存本组记录时，把组内仍未确认的 self_assess 行按「不表态默认错」收口：
+   * 未自评按错题处理，不强制学生自评。
+   */
+  async confirmPendingSelfAssessForQuestions(sessionId: number, questionIds: number[]): Promise<number> {
+    if (questionIds.length === 0) return 0;
+    const placeholders = questionIds.map(() => '?').join(',');
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE special_answer_records
+          SET self_assess_state = 'confirmed_incorrect',
+              is_correct = 0,
+              judged_at = COALESCE(judged_at, NOW(3))
+        WHERE session_id = ? AND question_id IN (${placeholders})
+          AND method = 'self_assess'
+          AND (self_assess_state IS NULL OR self_assess_state = 'default_incorrect')`,
+      [sessionId, ...questionIds],
+    );
+    return result.affectedRows;
+  }
+
   async updateBatchSize(sessionId: number, studentId: number, batchSize: 1 | 2 | 3): Promise<number> {
     const [result] = await this.pool.execute<ResultSetHeader>(
       `UPDATE special_practice_sessions

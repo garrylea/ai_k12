@@ -584,6 +584,26 @@ describe('PracticeHistoryService.getDetail', () => {
     expect(h.questionsRepo.findKpRefsByQuestionIds).toHaveBeenLastCalledWith([]);
   });
 
+  it('专项：已结束的未作答（not_answered，如超时自动交组）仍回放答案/思路/解析', async () => {
+    h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession({ subject_id: 1 }));
+    h.specialAnswersRepo.listBySession.mockResolvedValue([{
+      id: 1, session_id: 5, question_id: 200, ref_type: 'question', ref_id: null,
+      sentence_index: null, question_order: 1, answer_text: null,
+      is_correct: 0, score: null, method: 'not_answered', analysis: null,
+      judged_at: new Date('2026-11-01T06:05:00Z'),
+      question_content: '超时未做题题干', question_answer: 'A', question_analysis: '未做题解析',
+      question_approach: '未做题思路', question_source: null, question_paper_no: null,
+      question_is_active: 1, question_subject_id: 1, question_material_text: null,
+    }]);
+
+    const r = await h.service.getDetail({ studentId: 7, source: 'special', sessionId: 5 });
+
+    expect(r!.questions[0]).toMatchObject({
+      answerText: null, method: 'not_answered',
+      questionAnswer: 'A', questionAnalysis: '未做题解析', questionApproach: '未做题思路',
+    });
+  });
+
   it('专项：未作答占位行不回填标准答案/思路/解析（防整条题单提前泄题）', async () => {
     h.specialSessionsRepo.findByIdOwned.mockResolvedValue(mkSpecialSession({ subject_id: 1 }));
     h.specialAnswersRepo.listBySession.mockResolvedValue([

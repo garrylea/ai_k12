@@ -3,6 +3,43 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-29 · 分段练习未自评按错处理 + 判题失败题可自评
+
+**用户反馈**：未自评按错误处理，不要强制用户自评；判题失败的需要让用户自评，如果用户不自评按错题处理。
+
+**改动**：
+- 后端 `paper-practice.repo.ts` 新增 `confirmPendingSelfAssessForQuestions`：`recordCompletedBatch` 保存本组记录前把组内待确认自评（`self_assess_state` 为 `NULL`/`default_incorrect`）自动收口为 `confirmed_incorrect`（`is_correct=0`），未自评不再阻塞关闭/保存。
+- 后端 `self-assessment-settlement.service.ts`：`confirmSelfAssessment` 对 `source='paper_practice'` 且作答行不存在的判题失败题（带 `studentAnswer/questionOrder`）先补默认错行（错题本 + 掌握度 error+1）再走正常自评结算；`self-assess.dto.ts`/controller/training.service/api.ts 透传这两个可选字段。
+- 前端 `PaperPracticeRunPage`：结果页关闭不再拦未自评；判题失败题未自评的，关闭时按错题调用 `selfAssessTraining(incorrect, studentAnswer, questionOrder)` 后保存记录；提示文案改为「未自评，不选将按错题处理」「有题目判定失败，请自评；不选将按错题处理」。
+- 前端 `AnswerResultList`：判题失败题也渲染「我做对了/我做错了」自评按钮与说明；自评成功后清除 `failed` 态。
+- 测试：server `paper-practice.service.test.ts` 新增自动收口用例；web `PaperPracticeRunPage.test.tsx` 更新未自评直接关闭、判题失败题自评/按错处理用例；`AnswerResultList.test.tsx` 新增判题失败自评用例。
+- 文档：PRD §6.3、UX §5.16、constraints `试卷分段练习.md`、API 设计文档 v4.75、openapi.yaml。
+
+## 2026-12-29 · 分段练习结果页只留 X 关闭 + 统一结果组件放行未作答解析
+
+**用户反馈**：分组结果页只展示结果，底部只有一个 X 图标关闭按钮；关闭后回准备页可重新选题量、调本组限时再开始下一组；「以前的结果页」未作答时看不了答案、思路和详解，要求统一组件、有答案无论是否作答都能点详情看思路和详解。
+
+**改动**：
+- `PaperPracticeRunPage`：分组结果页去掉「继续下一组」「今天到这里」「推荐这套题」，底部仅一个 X（`primaryLabel="关闭"`、`CloseIcon`、`primaryIconOnly`）；点 X 先保存本组记录，再 `getSession`：最后一组 `needsCompletion` → 结算整卷进入完成结果页（同样仅 X 关闭回列表），否则 `applySession` 无进行中组跳回试卷准备页（可重新选每次题量/本组限时）；判题失败直接回准备页；未自评仍提示先完成自评。
+- `AnswerResultList`：放行未作答（`method='unanswered'/'not_answered'`）的「查看解析」与展开思路/详解（`canGenerate`/`showExistingButton`/`explanationExpanded` 不再排除 `noAnswer`），未作答也展示正确答案（`correctAnswerText` 覆盖 `noAnswer`，`referenceAnswerText` 仅主观题避免重复）；`unscored` 仍不展示；底部按钮由调用方传，分段结果页传 X 关闭。
+- 后端 `practice-history.service.ts`：历史详情仅对未作答占位行（`answer_text` 与 `method` 均 NULL）隐藏 `questionAnswer/questionAnalysis/questionApproach`，已结束的未作答（`not_answered`/`unanswered`）照常回放。
+- 测试：`PaperPracticeRunPage.test.tsx` 改为断言仅 X 关闭、关闭保存记录并回准备页、最后一组关闭结算整卷、自评/判题失败路径；`AnswerResultList.test.tsx` 更新未作答可见性并新增展开思路详解用例；server `practice-history.service.test.ts` 新增 `not_answered` 回放用例。
+- 文档：PRD §6.3、UX §5.16、constraints `试卷分段练习.md`、API 设计文档 §4.29/§5.17/v4.74、openapi.yaml。
+
+**未做**：`AnswerResultList` 入口文案仍为「查看解析」；练习记录详情页保持内联展示（不改为弹窗）。
+
+## 2026-12-29 · 分段练习限时设置移到试卷准备页，去掉开始前确认页
+
+**用户反馈**：不要专门加一页 `paper-practice/run/:sessionId` 在中间——选了分段还要再进一页设时间再点「开始答题」太啰嗦，且与选题测试风格不一致；分段练习按钮就叫「开始」，不要写那么多字。
+
+**改动**：
+- 前端 `ExamSetupPage`：分段练习配置面板新增「本组限时」（与选题测试同款：三档预设 默认/×2/×3 + 自定义分钟 1–300、越界提示并禁用），默认时长按下一组题型在本地算出（新增 `paperPracticeDuration.ts`，与后端 `PAPER_PRACTICE_TYPE_MINUTES` 同口径）；按钮统一为「开始」；开始流程改为 `startPaperPractice` → `startPaperPracticeGroup(sessionId, minutes)` → 跳运行页。
+- 前端 `PaperPracticeRunPage`：删除 `pre_start` 开始前确认页及限时设置状态；**不隐式开组计时**——加载到无进行中组（如做完一组退出后重进运行页）跳回试卷准备页由学生点「开始」，只有结果页点「继续下一组」才显式 `startPaperPracticeGroup(sid)` 按服务端默认时长开下一组；`changeBatchSize` 只更新 batchSize。
+- 测试：`ExamSetupPage.test.tsx` 断言开始携带所选分钟、新增本组限时预设/自定义/越界用例；`PaperPracticeRunPage.test.tsx` 删除开始前确认页 4 条，新增无进行中组跳回准备页不自动开组、结果页停留不自动开组、点继续下一组才显式开组 3 条；新增 `paperPracticeDuration.test.ts`。
+- 文档：PRD §6.3、UX §5.16、constraints `试卷分段练习.md`。
+
+**未做**：后端接口与 `exam_sessions`/分段计时语义未改；后续组的限时走服务端默认时长（准备页设置的仅作用于即将开始的这一组）。
+
 ## 2026-12-29 · 分段练习按组限时 + 超时自动交组出结果页
 
 **用户反馈**：真题考试中的分段练习没有时间限制不对（没有时间限制的不能算考试）；且超时未作答应仍显示结果页，让学生能查看题解。
@@ -11,7 +48,7 @@
 - 限时口径：每组（原卷顺序自动组成的 1–3 个原卷题号组）独立计时；默认时长按原卷题号组题型累加——choice/multi_choice/true_false 5、fill_blank/calculation/short_answer 10、proof/circle_synthesis 15、algebra_synthesis/geometry_synthesis 20、new_definition 25 分钟（未知题型 10）；同题号多小问只计一次。每组可单独设置时长（开始前输入 1–300 整数分钟，不改用默认）。
 - 数据面：`special_practice_sessions` 新增 `paper_group_question_ids`（当前组题目 ID 升序逗号串）、`paper_group_deadline_at`、`paper_group_timed_out_at`；迁移 `tools/db/migrations/2026-12-29_paper_practice_group_timer.sql`（幂等）+ `schema.sql` 同步。
 - 后端：`paper-practice.logic.ts` 加 `PAPER_PRACTICE_TYPE_MINUTES` / `questionDefaultMinutes` / `defaultGroupDurationMinutes` / `isPaperQuestionGroupAnswered`；`PaperPracticeService` 新增 `startGroup`（POST `/sessions/{id}/groups/start`，200，幂等/过期自动交组）、`getSession` 按无当前组（带 `defaultDurationMinutes`）/计时中（`activeGroup`+`activeRecords` 恢复）/已答完或超时（`groupResult`）三种状态返回、超时自动交组（未作答有标准答案记 `method='not_answered'`、无答案记 `method='unanswered'`，待确认自评收口 confirmed_incorrect；不改写已答行、不入错题本、无新表）；`groups/complete` 保存本组记录后清空当前组；`resolveJudgeContext` 校验题目必须在当前组、未开始拒绝、超时先自动交组再 409/`4102`（自评放行已答题）。
-- 前端：`PaperPracticeRunPage` 新增开始前确认页（本组题号范围 + 可改的默认时长 + 开始答题）、答题页倒计时（服务端 deadline 反推、≤5 分钟标红、离开/刷新不停表）、超时自动交组结果页（顶部「本组时间到，已自动交卷」）、刷新恢复当前组与已答记录；`AnswerResultList` 支持 `method='not_answered'`（头部「未作答 N」、中性状态、展示参考答案与查看解析）。
+- 前端：`PaperPracticeRunPage` 新增开始前确认页（本组题号范围 + 限时设置：参考选题测试按默认时长派生三档预设按钮 + 自定义分钟输入、越界提示并禁用开始，不修改则用默认档；+ 开始答题）、答题页倒计时（服务端 deadline 反推、≤5 分钟标红、离开/刷新不停表）、超时自动交组结果页（顶部「本组时间到，已自动交卷」）、刷新恢复当前组与已答记录；`AnswerResultList` 支持 `method='not_answered'`（头部「未作答 N」、中性状态、展示参考答案与查看解析）。
 - 测试：server `paper-practice.logic/service` 新增默认时长、开始本组、超时交组、恢复、清空当前组与判题归属用例；web `PaperPracticeRunPage` 新增开始前改时长、刷新恢复、超时结果页/未作答可看题解用例。
 - 文档：PRD §6.3、API 设计文档 §4.18.1/§5.16.2/v4.73、openapi.yaml、UX §5.16、constraints `试卷分段练习.md`/`真题考试模式.md`。
 

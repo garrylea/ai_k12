@@ -158,6 +158,12 @@ export class TrainingController {
     if (!Number.isInteger(dto.questionId) || dto.questionId < 1 || !Number.isInteger(dto.subjectId) || dto.subjectId < 1) {
       throw new BadRequestException('questionId 与 subjectId 须为正整数');
     }
+    if (dto.studentAnswer !== undefined && typeof dto.studentAnswer !== 'string') {
+      throw new BadRequestException('studentAnswer 须为字符串');
+    }
+    if (dto.questionOrder !== undefined && (!Number.isInteger(dto.questionOrder) || dto.questionOrder < 0)) {
+      throw new BadRequestException('questionOrder 须为非负整数');
+    }
     const paperContext = dto.source === 'paper_practice'
       ? await this.paperPractice!.resolveJudgeContext(user.sub, {
           sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
@@ -175,6 +181,8 @@ export class TrainingController {
       sessionUid: typeof dto.sessionUid === 'string' ? dto.sessionUid : undefined,
       // 单题重做（2026-11-06）：只接受真正的 true，其它值一律按不压制处理。
       suppressErrorFixPoints: dto.suppressErrorFixPoints === true,
+      studentAnswer: typeof dto.studentAnswer === 'string' ? dto.studentAnswer : undefined,
+      questionOrder: Number.isInteger(dto.questionOrder) ? dto.questionOrder : undefined,
     });
   }
 

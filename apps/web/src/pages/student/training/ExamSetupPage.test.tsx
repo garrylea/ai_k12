@@ -5,8 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ExamSetupPage from './ExamSetupPage';
 import {
   createExamSession, getExamPaperDetail, getInProgressExamSessions, getJudgeMode,
-  getPaperPracticeStatuses, startPaperPractice,
-  type ExamPaperDetail, type ExamSessionInfo,
+  getPaperPracticeStatuses, startPaperPractice, startPaperPracticeGroup,
+  type ExamPaperDetail, type ExamSessionInfo, type PaperPracticeSession,
 } from '@/services/api';
 import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 
@@ -18,6 +18,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     getPaperPracticeStatuses: vi.fn(),
     getInProgressExamSessions: vi.fn(),
     startPaperPractice: vi.fn(),
+    startPaperPracticeGroup: vi.fn(),
     createExamSession: vi.fn(),
     getJudgeMode: vi.fn(),
   };
@@ -61,6 +62,8 @@ beforeEach(() => {
   vi.mocked(getInProgressExamSessions).mockResolvedValue({ items: [] });
   vi.mocked(startPaperPractice).mockReset();
   vi.mocked(startPaperPractice).mockResolvedValue({ sessionId: 88 });
+  vi.mocked(startPaperPracticeGroup).mockReset();
+  vi.mocked(startPaperPracticeGroup).mockResolvedValue({} as PaperPracticeSession);
   vi.mocked(createExamSession).mockReset();
   vi.mocked(createExamSession).mockResolvedValue({ sessionId: 99, deadlineAt: new Date().toISOString(), remainingSeconds: 900, questions: [] } as unknown as ExamSessionInfo);
 });
@@ -75,6 +78,29 @@ describe('ExamSetupPage', () => {
     await user.click(screen.getByRole('button', { name: '3 题' }));
     await user.click(screen.getByRole('button', { name: '开始' }));
     await waitFor(() => expect(startPaperPractice).toHaveBeenCalledWith(12, 3));
+    // 题号 12（proof 15）+ 26（choice 5）= 20 分钟默认本组限时
+    await waitFor(() => expect(startPaperPracticeGroup).toHaveBeenCalledWith(88, 20));
+    expect(await screen.findByText('分段练习页')).toBeTruthy();
+  });
+
+  it('分段练习：本组限时与选题测试同款预设，自定义优先且越界禁用开始', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    // 默认 1 题：下一组为第 12 题（proof 15 分钟）→ 预设 15/30/45
+    expect(screen.getByRole('button', { name: '15 分钟' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '30 分钟' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '45 分钟' })).toBeTruthy();
+    const custom = screen.getByLabelText('自定义本组时长');
+    await user.type(custom, '301');
+    expect(screen.getByText('请输入 1–300 的整数分钟')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '开始' })).toHaveProperty('disabled', true);
+    await user.clear(custom);
+    await user.type(custom, '25');
+    expect(screen.getByRole('button', { name: '15 分钟' })).toHaveAttribute('aria-pressed', 'false');
+    await user.click(screen.getByRole('button', { name: '开始' }));
+    await waitFor(() => expect(startPaperPractice).toHaveBeenCalledWith(12, 1));
+    await waitFor(() => expect(startPaperPracticeGroup).toHaveBeenCalledWith(88, 25));
     expect(await screen.findByText('分段练习页')).toBeTruthy();
   });
 
@@ -149,6 +175,7 @@ describe('ExamSetupPage', () => {
     expect(screen.getByRole('button', { name: '1 题' })).toHaveAttribute('aria-pressed', 'true');
     await user.click(screen.getByRole('button', { name: '开始' }));
     await waitFor(() => expect(startPaperPractice).toHaveBeenCalledWith(12, 1));
+    await waitFor(() => expect(startPaperPracticeGroup).toHaveBeenCalledWith(88, 15));
     expect(await screen.findByText('分段练习页')).toBeTruthy();
   });
 
@@ -163,6 +190,7 @@ describe('ExamSetupPage', () => {
     expect(screen.queryByRole('radio', { name: /选题测试/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: '开始' }));
     await waitFor(() => expect(startPaperPractice).toHaveBeenCalledWith(12, 1));
+    await waitFor(() => expect(startPaperPracticeGroup).toHaveBeenCalledWith(88, 15));
     expect(await screen.findByText('分段练习页')).toBeTruthy();
   });
 

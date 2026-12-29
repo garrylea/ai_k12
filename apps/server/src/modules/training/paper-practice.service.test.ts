@@ -43,6 +43,7 @@ function makeService() {
     clearGroup: vi.fn().mockResolvedValue(1),
     upsertTimeoutUnanswered: vi.fn().mockResolvedValue(undefined),
     confirmPendingSelfAssessOnTimeout: vi.fn().mockResolvedValue(1),
+    confirmPendingSelfAssessForQuestions: vi.fn().mockResolvedValue(0),
   };
   const sessions = {
     createPaperPracticeSession: vi.fn().mockResolvedValue(88),
@@ -329,6 +330,38 @@ describe('PaperPracticeService', () => {
       correctCount: 1,
       unscoredCount: 0,
     });
+  });
+
+  it('auto-confirms pending self-assess as incorrect before recording batch', async () => {
+    const { service, repo, batchRecords } = makeService();
+    repo.findSessionByIdOwned.mockResolvedValue({
+      id: 77,
+      session_uid: 'paper-practice:7:12:1',
+      student_id: 7,
+      subject_id: 1,
+      module: 'math_paper_practice',
+      title: '分段练习：2025 海淀一模',
+      question_count: 3,
+      paper_id: 12,
+      paper_batch_size: 2,
+      started_at: new Date(),
+      completed_at: null,
+    });
+    repo.findAnswers
+      .mockResolvedValueOnce([
+        { question_id: 1, judged_at: new Date(), method: 'self_assess', self_assess_state: 'default_incorrect', is_correct: 0 },
+      ])
+      .mockResolvedValueOnce([
+        { question_id: 1, judged_at: new Date(), method: 'self_assess', self_assess_state: 'confirmed_incorrect', is_correct: 0 },
+      ]);
+    repo.confirmPendingSelfAssessForQuestions.mockResolvedValue(1);
+
+    await expect(service.recordCompletedBatch(7, 77, [1])).resolves.toEqual({
+      recordId: 41,
+      created: true,
+    });
+    expect(repo.confirmPendingSelfAssessForQuestions).toHaveBeenCalledWith(77, [1]);
+    expect(batchRecords.createOrGet).toHaveBeenCalledWith(expect.objectContaining({ correctCount: 0 }));
   });
 
   it('expands an original question number to all of its sub-questions', async () => {

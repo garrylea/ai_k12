@@ -610,6 +610,25 @@ describe('AnswerResultList 客观题正确答案', () => {
   });
 });
 
+describe('AnswerResultList 判题失败自评', () => {
+  it('判题失败题显示自评按钮；点击后回调 onSelfAssess 并消除失败态', async () => {
+    const onSelfAssess = vi.fn().mockResolvedValue(undefined);
+    render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '题面' }]}
+        answers={{ '1': { isCorrect: false, method: 'ai', studentAnswer: 'B', failed: true } }}
+        onClose={() => {}}
+        onSelfAssess={onSelfAssess}
+      />,
+    );
+    expect(screen.getByText('AI 判定失败，请自评；不选按错题处理')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '我做对了' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '我做错了' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '我做对了' }));
+    await waitFor(() => expect(onSelfAssess).toHaveBeenCalledWith('1', 'correct'));
+  });
+});
+
 describe('AnswerResultList 结果页自评失败反馈', () => {
   it('onSelfAssess reject：错误只显示在失败的那一道题下，按钮恢复可重试', async () => {
     const onSelfAssess = vi.fn()
@@ -649,7 +668,7 @@ describe('AnswerResultList 按需生成解析', () => {
   const q = [{ n: '1', text: '题面' }];
   const prop = { explanationQuestionIdByN: { '1': 101 } };
 
-  it('可见性：传 prop 后无内容/失败/主观/答对也显示查看解析，unscored/unanswered 不显示；不传 prop 保持旧口径', () => {
+  it('可见性：传 prop 后无内容/失败/主观/答对/未作答都显示查看解析，unscored 不显示；不传 prop 保持旧口径', () => {
     render(
       <AnswerResultList
         questions={q}
@@ -710,12 +729,25 @@ describe('AnswerResultList 按需生成解析', () => {
     render(
       <AnswerResultList
         questions={q}
+        answers={{ '1': { isCorrect: false, method: 'unanswered', studentAnswer: '', referenceAnswer: 'C' } }}
+        initialExplanations={{ '1': '未作答也能看解析' }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '查看解析' })).toBeInTheDocument();
+    expect(screen.getByTestId('result-correct-answer-1')).toHaveTextContent('C');
+    cleanup();
+
+    render(
+      <AnswerResultList
+        questions={q}
         answers={{ '1': { isCorrect: false, method: 'unanswered', studentAnswer: '' } }}
         onClose={() => {}}
         {...prop}
       />,
     );
-    expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
+    expect(screen.getByRole('button', { name: '查看解析' })).toBeInTheDocument();
     cleanup();
 
     render(
@@ -726,6 +758,23 @@ describe('AnswerResultList 按需生成解析', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: '查看解析' })).toBeNull();
+  });
+
+  it('未作答（含超时 not_answered）也能点查看解析展开思路与详解', async () => {
+    render(
+      <AnswerResultList
+        questions={q}
+        answers={{ '1': { isCorrect: false, method: 'not_answered', studentAnswer: '', referenceAnswer: 'C' } }}
+        initialApproaches={{ '1': '先找等量关系' }}
+        initialExplanations={{ '1': '详细过程' }}
+        onClose={() => {}}
+        {...prop}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '查看解析' }));
+    expect(screen.getByTestId('result-correct-answer-1')).toHaveTextContent('C');
+    expect(screen.getByTestId('result-approach-1')).toHaveTextContent('先找等量关系');
+    expect(screen.getByTestId('result-explanation-1')).toHaveTextContent('详细过程');
   });
 
   it('题库解析晚到：先点「查看解析」进入模型选择，解析到达后自动展开已有内容并收起选择', async () => {

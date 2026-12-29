@@ -146,12 +146,38 @@ export class SelfAssessmentSettlementService {
     studentId: number; subjectId: number; questionId: number;
     assessment: 'correct' | 'incorrect';
     source: string; sessionUid: string;
+    sourceRefId?: number | null;
+    /** 判题失败题从未落库时，由前端补带的原作答与题号：先补一条默认错行再走正常自评结算。 */
+    fallback?: { studentAnswer: string; questionOrder: number };
   }): Promise<{ errorBookId?: number; idempotent?: boolean }> {
     const conn = await this.pool.getConnection();
     try {
       await conn.beginTransaction();
       const sessionId = await this.sessions.findIdByUid(input.sessionUid, input.studentId, conn);
-      const row = await this.answers.findForUpdate(sessionId, input.questionId, conn);
+      let row = await this.answers.findForUpdate(sessionId, input.questionId, conn);
+      if (!row && input.source === 'paper_practice' && input.fallback) {
+        // 判题请求失败（网络/5xx）时题目未落库：先按默认错补行并记错题本/掌握度，
+        // 再走下面的正常自评结算（自评对则清零回退，自评错则保留错题）。
+        await this.answers.insertDefaultIncorrect({
+          sessionId,
+          questionId: input.questionId,
+          questionOrder: input.fallback.questionOrder,
+          answerText: input.fallback.studentAnswer,
+          method: 'self_assess',
+        }, conn);
+        await this.errorBooks.findOrCreateUncleared({
+          studentId: input.studentId,
+          subjectId: input.subjectId,
+          questionId: input.questionId,
+          source: input.source,
+          sourceRefId: input.sourceRefId ?? null,
+        }, conn);
+        const kpIds = await this.questions.findKnowledgePointIdsByQuestion(input.questionId);
+        for (const kpId of kpIds) {
+          await this.mastery.upsertOnJudge(input.studentId, kpId, false, conn);
+        }
+        row = await this.answers.findForUpdate(sessionId, input.questionId, conn);
+      }
       if (!row) throw new HttpException({ code: 1002, message: '作答记录不存在或已失效，请重新提交' }, 409);
       const state = row.self_assess_state;
       // 迁移前旧行（spec §4.5）：没有 self_assess_state 的专项作答行，首次收到带 uid 的

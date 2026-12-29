@@ -6633,7 +6633,7 @@ paths:
       description: >-
         主观题学生对照参考答案自评对错（student JWT）。请求体：
         {questionId, subjectId, assessment, source, sourceRefId?, sessionUid?,
-        suppressErrorFixPoints?}；assessment 枚举 correct|incorrect；source 枚举
+        suppressErrorFixPoints?, studentAnswer?, questionOrder?}；assessment 枚举 correct|incorrect；source 枚举
         targeted|error_practice|paper_practice|exam（非法值 400）；sourceRefId 仅
         source='exam' 时传 sessionId，其余来源不传。题目不存在 404。
         带 sessionUid 且 source≠'exam'（2026-11-26 默认错结算）：交
@@ -6644,7 +6644,9 @@ paths:
         不发 error_fix 订正分；default_incorrect + incorrect：只追加留痕 incorrect、
         状态迁 confirmed_incorrect（is_correct=0），不再入本/不再改掌握度
         （首次提交已按错结算）。同结论重复点幂等成功；相反结论已确认 409/code=1001；
-        作答行不存在/状态异常（含会话 uid 非本人）409/code=1002。
+        作答行不存在/状态异常（含会话 uid 非本人）409/code=1002（例外：source='paper_practice'
+        且带 studentAnswer/questionOrder 的判题失败题，服务端先补默认错行——错题本 + 掌握度
+        error+1——再按上述状态机结算，2026-12-29）。
         掌握度回退直接调仓储 revertOneError，异常冒泡回滚、0 行只 warn。
         迁移前 self_assess_state=NULL 的旧行首次带 uid 自评按旧语义补做副作用并补写
         confirmed_* 终态，不做批量历史回填。
@@ -10431,8 +10433,9 @@ components:
           description: >-
             标准答案。考试取自 questions.answer；语文含义专项按句回查题库重建
             （key_terms 该句字词释义 + sentence_meanings 的深层含义/作者情感），
-            不复制进作答记录。其余专项为 null。专项未作答行（answerText=null 或
-            method='unanswered'）恒为 null（2026-12-15，防提前泄题）。
+            不复制进作答记录。其余专项为 null。未作答占位行（answerText=null 且 method=null）
+            恒为 null（2026-12-15，防提前泄题）；已结束的未作答（method='unanswered'/'not_answered'）
+            照常返回（2026-12-29）。
         questionAnalysis:
           type: string
           nullable: true
@@ -13892,6 +13895,14 @@ components:
           description: >-
             可选（2026-11-06）：仅当 true 生效，语义同 judge——自评对仍清零错题本，
             只是不发错题订正分。客户端发送，不是安全边界
+        studentAnswer:
+          type: string
+          description: >-
+            可选（2026-12-29）：仅 source='paper_practice' 且判题失败题从未落库时由前端补带；
+            服务端发现作答行不存在时先补默认错行再结算
+        questionOrder:
+          type: integer
+          description: 可选（2026-12-29）：与 studentAnswer 配合，补默认错行用的卷内题号
 
     PaperPracticeStatusItem:
       type: object

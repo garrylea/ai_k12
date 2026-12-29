@@ -410,7 +410,14 @@ export class PaperPracticeService {
     const batchGroups = groupPaperQuestions(
       rows.filter((row) => selectedQuestionNos.has(Number(row.questionNo))),
     );
-    const states = answerMap(answers);
+    // 未自评按错题处理：先把本组待确认自评（default_incorrect / 旧 NULL 行）收口为错，
+    // 再做完成度校验与批次记录，不强制学生逐题自评。
+    const batchQuestionIds = [...new Set(
+      batchGroups.flatMap((group) => group.questions.map((q) => Number(q.questionId))),
+    )];
+    const confirmed = await this.repo.confirmPendingSelfAssessForQuestions(sessionId, batchQuestionIds);
+    const currentAnswers = confirmed > 0 ? await this.repo.findAnswers(sessionId) : answers;
+    const states = answerMap(currentAnswers);
     if (batchGroups.some((group) => !isPaperQuestionGroupComplete(group, states))) {
       throw new ConflictException({ code: 1001, message: '本组尚未完成，不能生成练习记录' });
     }
@@ -419,7 +426,7 @@ export class PaperPracticeService {
       session,
       paper.title,
       batchGroups,
-      answers,
+      currentAnswers,
     );
     // 本组记录确认即视为结束当前组（结果页“继续下一组”/“今天到这里”都会走到这里）。
     const activeIds = parseActiveQuestionIds(session.paper_group_question_ids);

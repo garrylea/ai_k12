@@ -8,6 +8,7 @@ import {
   getInProgressExamSessions,
   getPaperPracticeStatuses,
   startPaperPractice,
+  startPaperPracticeGroup,
   type ExamPaperDetail,
   type InProgressExamSession,
   type PaperPracticeBatchSize,
@@ -17,12 +18,15 @@ import { getTrainingSubject, parseSubjectId } from '@/constants';
 import { useJudgeConsentStore } from '@/store/judgeConsentStore';
 import { ExamQuestionPicker } from './ExamQuestionPicker';
 import { formatPaperQuestionNo } from '@/utils/questionSource';
+import { nextBatchDefaultMinutes } from './paperPracticeDuration';
 
 const DURATION_OPTIONS = [60, 75, 90, 120] as const;
 const SELECTED_DURATION_PRESETS = [15, 20, 30] as const;
 const PRACTICE_BATCH_OPTIONS = [1, 2, 3] as const;
 const SELECTED_MIN = 5;
 const SELECTED_MAX = 180;
+const SEGMENT_MIN = 1;
+const SEGMENT_MAX = 300;
 
 type SetupMode = 'full' | 'segment' | 'selected';
 
@@ -61,6 +65,8 @@ export default function ExamSetupPage() {
   const [selectedNos, setSelectedNos] = useState<Set<number>>(() => new Set());
   const [presetDuration, setPresetDuration] = useState<number>(15);
   const [customDuration, setCustomDuration] = useState('');
+  const [segmentPresetDuration, setSegmentPresetDuration] = useState<number>(10);
+  const [segmentCustomDuration, setSegmentCustomDuration] = useState('');
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -109,6 +115,32 @@ export default function ExamSetupPage() {
 
   const selectedQuestions = useMemo(() => detail?.questions ?? [], [detail]);
 
+  // 分段练习：本组限时（与选题测试同款预设 + 自定义），默认值按下一组题型在本地算出。
+  const segmentBaseMinutes = useMemo(() => nextBatchDefaultMinutes(
+    selectedQuestions,
+    batchSize,
+    practiceStatus?.status === 'in_progress' ? practiceStatus.completedQuestionCount : 0,
+  ), [selectedQuestions, batchSize, practiceStatus]);
+  const segmentDurationPresets = useMemo(() => {
+    const raw = [segmentBaseMinutes, segmentBaseMinutes * 2, segmentBaseMinutes * 3];
+    return [...new Set(raw)].filter((m) => m >= SEGMENT_MIN && m <= SEGMENT_MAX);
+  }, [segmentBaseMinutes]);
+  useEffect(() => {
+    setSegmentPresetDuration(segmentBaseMinutes);
+    setSegmentCustomDuration('');
+  }, [segmentBaseMinutes]);
+  const segmentCustomTrimmed = segmentCustomDuration.trim();
+  const segmentCustomNum = Number(segmentCustomTrimmed);
+  const segmentCustomInvalid = segmentCustomTrimmed !== '' && (
+    !Number.isInteger(segmentCustomNum)
+    || segmentCustomNum < SEGMENT_MIN
+    || segmentCustomNum > SEGMENT_MAX
+  );
+  const segmentDuration = segmentCustomTrimmed === '' ? segmentPresetDuration : segmentCustomNum;
+  const segmentDurationValid = segmentCustomTrimmed === ''
+    ? segmentPresetDuration >= SEGMENT_MIN && segmentPresetDuration <= SEGMENT_MAX
+    : !segmentCustomInvalid;
+
   const handOffExam = useCallback((session: Awaited<ReturnType<typeof createExamSession>>) => {
     sessionStorage.setItem('exam:session', JSON.stringify(session));
     navigate(`/student/training/exam/run/${session.sessionId}?subjectId=${subjectId}`);
@@ -133,10 +165,17 @@ export default function ExamSetupPage() {
     handOffExam(session);
   });
 
-  const startSegment = () => runStart(async () => {
-    const { sessionId } = await startPaperPractice(paperId, batchSize);
-    navigate(`/student/training/paper-practice/run/${sessionId}?subjectId=${subjectId}`);
-  });
+  const startSegment = () => {
+    if (!segmentDurationValid) {
+      setStartError(`请输入 ${SEGMENT_MIN}–${SEGMENT_MAX} 的整数分钟`);
+      return;
+    }
+    void runStart(async () => {
+      const { sessionId } = await startPaperPractice(paperId, batchSize);
+      await startPaperPracticeGroup(sessionId, segmentDuration);
+      navigate(`/student/training/paper-practice/run/${sessionId}?subjectId=${subjectId}`);
+    });
+  };
 
   const startSelected = () => runStart(async (consent) => {
     const nos = [...selectedNos].sort((a, b) => a - b);
@@ -329,19 +368,66 @@ export default function ExamSetupPage() {
                       </button>
                     ))}
                   </div>
-                  {practiceStatus?.status === 'in_progress' && (
-                    <p className="mt-3 text-sm text-[var(--learn-text-secondary)]">
-                      已完成 {practiceStatus.completedQuestionCount}/{practiceStatus.totalQuestionCount}，下次从未完成题继续
-                    </p>
-                  )}
-                  {practiceStatus?.status === 'completed' && (
-                    <p className="mt-3 text-sm text-[var(--learn-text-secondary)]">已完成，可再次练习</p>
+                </div>
+                <div>
+                  <div className="text-xs font-medium text-[var(--learn-text-secondary)]">本组限时</div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {segmentDurationPresets.map((m) => {
+                      const active = segmentCustomTrimmed === '' && segmentPresetDuration === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => { setSegmentCustomDuration(''); setSegmentPresetDuration(m); }}
+                          className={
+                            'h-9 rounded-full border px-3 text-sm font-medium transition-colors '
+                            + (active
+                              ? 'border-[var(--brand-500)] bg-[var(--brand-500)] text-[var(--text-on-brand)]'
+                              : 'border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] text-[var(--learn-text-secondary)] hover:border-[var(--brand-500)]')
+                          }
+                        >
+                          {m} 分钟
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="mt-3 flex items-center gap-2">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={SEGMENT_MIN}
+                      max={SEGMENT_MAX}
+                      value={segmentCustomDuration}
+                      onChange={(e) => setSegmentCustomDuration(e.target.value)}
+                      placeholder="自定义分钟"
+                      aria-label="自定义本组时长"
+                      className="h-10 w-32 rounded-[var(--radius-button)] border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] px-3 text-sm text-[var(--learn-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-100)]"
+                    />
+                    <span className="text-sm text-[var(--learn-text-secondary)]">分钟</span>
+                  </label>
+                  {segmentCustomInvalid && (
+                    <p className="mt-1.5 text-xs text-[var(--error)]">请输入 {SEGMENT_MIN}–{SEGMENT_MAX} 的整数分钟</p>
                   )}
                 </div>
+                {practiceStatus?.status === 'in_progress' && (
+                  <p className="text-sm text-[var(--learn-text-secondary)]">
+                    已完成 {practiceStatus.completedQuestionCount}/{practiceStatus.totalQuestionCount}，下次从未完成题继续
+                  </p>
+                )}
+                {practiceStatus?.status === 'completed' && (
+                  <p className="text-sm text-[var(--learn-text-secondary)]">已完成，可再次练习</p>
+                )}
                 {startError && <p className="text-sm text-[var(--error)]">{startError}</p>}
                 <div className="flex justify-end">
-                  <Button variant="primary" size="md" loading={starting} onClick={() => void startSegment()}>
-                    {practiceStatus?.status === 'in_progress' ? '继续分段练习' : practiceStatus?.status === 'completed' ? '重新分段练习' : '开始'}
+                  <Button
+                    variant="primary"
+                    size="md"
+                    loading={starting}
+                    disabled={!segmentDurationValid}
+                    onClick={startSegment}
+                  >
+                    开始
                   </Button>
                 </div>
               </div>

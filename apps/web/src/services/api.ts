@@ -1780,6 +1780,9 @@ export function selfAssessTraining(payload: {
   sessionUid?: string;
   /** 单题重做 / 精选题单：不发错题订正积分（与作答记录无关，见 `judgeTraining` 同名参数）。 */
   suppressErrorFixPoints?: boolean;
+  /** 分段练习判题失败题（从未落库）自评时补带的原作答与卷内题号。 */
+  studentAnswer?: string;
+  questionOrder?: number;
 }): Promise<{ errorBookId?: number }> {
   return fetchApi<{ errorBookId?: number }>('/training/self-assess', {
     method: 'POST',

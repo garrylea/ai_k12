@@ -818,6 +818,9 @@ export class TrainingService {
     sessionUid?: string;
     /** 单题重做（2026-11-06）：自评对仍清零错题，但不发错题订正分（透传给 JudgeCore）。 */
     suppressErrorFixPoints?: boolean;
+    /** 分段练习判题失败题（从未落库）自评时补带的原作答与卷内题号。 */
+    studentAnswer?: string;
+    questionOrder?: number;
   }) {
     const q = await this.questionsRepo.findById(input.questionId);
     if (!q) {
@@ -833,6 +836,10 @@ export class TrainingService {
         assessment: input.assessment,
         source: input.source,
         sessionUid: input.sessionUid,
+        ...(input.sourceRefId != null ? { sourceRefId: input.sourceRefId } : {}),
+        ...(input.source === 'paper_practice' && typeof input.studentAnswer === 'string'
+          ? { fallback: { studentAnswer: input.studentAnswer, questionOrder: input.questionOrder ?? 0 } }
+          : {}),
       });
     } else {
       // 无 uid（旧客户端）/ exam：保持 recordSelfAssessment 旧语义。
