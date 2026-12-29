@@ -317,8 +317,10 @@ describe('作答内容的大图 Markdown 配置', () => {
 describe('preprocessMarkdown：\\[…\\] / \\(…\\) 归一为 $ 系定界符', () => {
   it('\\[…\\] 渲染成 KaTeX 块级公式，不再显示字面方括号', () => {
     const html = render('因此，锯条温度升高主要是因为：\n\n\\[\n\\text{做功改变内能}\n\\]\n\n而不是吸收热量。');
-    expect(html).not.toContain('\\text{做功改变内能}');
-    expect(html).not.toContain('[ \\text');
+    // data-tex 是给「复制转 Markdown」保留的公式源码，不属于页面可见文字
+    const visible = html.replace(/ data-tex="[^"]*"/g, '');
+    expect(visible).not.toContain('\\text{做功改变内能}');
+    expect(visible).not.toContain('[ \\text');
     expect(html).toContain('katex');
   });
 
@@ -330,7 +332,7 @@ describe('preprocessMarkdown：\\[…\\] / \\(…\\) 归一为 $ 系定界符', 
 
   it('\\[\\boxed{B}\\] 这类带花括号的写法也能渲染', () => {
     const html = render('正确答案是：\n\n\\[\n\\boxed{B}\n\\]');
-    expect(html).not.toContain('\\boxed{B}');
+    expect(html.replace(/ data-tex="[^"]*"/g, '')).not.toContain('\\boxed{B}');
     expect(html).toContain('katex');
   });
 

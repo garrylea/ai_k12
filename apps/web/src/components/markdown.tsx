@@ -581,9 +581,61 @@ function rehypeMathInHtml() {
   };
 }
 
+/** 取节点纯文本（数学节点内容都是 text 子节点）。 */
+function hastText(node: HastLike): string {
+  if (node.type === 'text') return node.value ?? '';
+  return (node.children ?? []).map(hastText).join('');
+}
+
+function hastClassList(node: HastLike): string[] {
+  const cls = node.properties?.className;
+  if (Array.isArray(cls)) return cls.map(String);
+  if (typeof cls === 'string') return cls.split(/\s+/).filter(Boolean);
+  return [];
+}
+
+/**
+ * 在 rehype-katex 之前给每个公式节点包一层带 `data-tex` 的包装元素。
+ *
+ * rehype-katex 会把 math 节点整体替换成 KaTeX 渲染出的 HTML，原始 TeX 源码随之
+ * 丢失，页面复制出来的公式只是排版字形。复制转 Markdown（markdown-copy.ts）
+ * 依赖这里的 `data-tex` 还原 `$…$` / `$$…$$`。
+ *
+ * 用包装层而不是直接挂在 math 节点上：rehype-katex 替换时不会保留原节点属性。
+ * 行内公式包 `<span>`，块级包 `<div>`，不改 className，避免影响布局与 KaTeX 选择器。
+ */
+function rehypeWrapMathSource() {
+  return (tree: HastLike) => {
+    const walk = (node: HastLike) => {
+      const children = node.children;
+      if (!children) return;
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (child.type === 'element') {
+          const classes = hastClassList(child);
+          const display = classes.includes('math-display');
+          const inline = classes.includes('math-inline');
+          if (display || inline) {
+            children[i] = {
+              type: 'element',
+              tagName: display ? 'div' : 'span',
+              properties: { dataTex: hastText(child) },
+              children: [child],
+            };
+            continue;
+          }
+        }
+        walk(child);
+      }
+    };
+    walk(tree as unknown as HastLike);
+  };
+}
+
 export const markdownRehypePlugins: NonNullable<Options['rehypePlugins']> = [
   rehypeRaw,
   rehypeMathInHtml,
+  rehypeWrapMathSource,
   [rehypeKatex, { output: 'html' }],
   rehypeSvgAttrNames,
   rehypeTagSvgFigures,
@@ -595,6 +647,7 @@ export const draftMarkdownRehypePlugins: NonNullable<Options['rehypePlugins']> =
   rehypeRaw,
   rehypeSanitizeDraftText,
   rehypeMathInHtml,
+  rehypeWrapMathSource,
   [rehypeKatex, { output: 'html' }],
   rehypeSvgAttrNames,
   rehypeTagSvgFigures,
