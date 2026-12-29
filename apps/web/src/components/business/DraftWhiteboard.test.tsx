@@ -1538,7 +1538,7 @@ describe('草稿白板：选中工具的点选命中', () => {
 });
 
 describe('草稿白板：手写笔光标', () => {
-  it('手写笔用笔形光标；图形工具用中心留空的十字准星（不遮挡起点/终点）', () => {
+  it('手写笔用笔形光标；图形工具用中心镂空的圆圈光标（不遮挡起点/终点）', () => {
     const { container, canvas } = setup();
     // 默认工具即手写笔
     expect(canvas.style.cursor).toContain('data:image/svg+xml');
@@ -1548,10 +1548,10 @@ describe('草稿白板：手写笔光标', () => {
     expect(canvas.style.cursor).toContain('data:image/svg+xml');
     expect(canvas.style.cursor).not.toBe('crosshair');
     const cursor = decodeURIComponent(canvas.style.cursor);
-    expect(cursor).toContain('12 12'); // 热点对齐准星中心
-    expect(cursor).toContain('M12 2v5M12 17v5M2 12h5M17 12h5'); // 四段短线，中心留空 10px
-    expect(cursor).toContain('<circle cx="12" cy="12" r="2.5"'); // 中点小圆圈，标出精确落点
-    expect(cursor).not.toMatch(/M12 2v20|M2 12h20/); // 中心不画线
+    expect(cursor).toContain('12 12'); // 热点对齐圆心
+    expect(cursor).toContain('<circle cx="12" cy="12" r="7"'); // 仅圆环，圆心透明
+    expect(cursor).toContain('fill="none"'); // 圈内不填充，能看见落点
+    expect(cursor).not.toContain('<path'); // 不再画十字线
   });
 
   it('橡皮用圆圈光标（圈出擦除范围），选中仍用系统光标', () => {

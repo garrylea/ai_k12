@@ -85,20 +85,12 @@ function eraserCursor(size: number): string {
   )}") ${c} ${c}, crosshair`;
 }
 
-/** 图形工具光标：中心带小圆圈的十字准星。
- *  系统 crosshair 的交叉点正好压在落点上，会挡住起点/终点；这里四段短线在中心留出空白，
- *  空白处再画一个小圆圈标出精确落点（圆心镂空，仍能看见下方内容）；白底描边保证深浅画板都看得清，
- *  热点在正中心 (12,12)，与圆心对齐。中心留空 10px（x/y 7→17），比上一版 12px 略小。 */
+/** 图形工具光标：中心镂空的圆圈（只留圆环，不画十字线）。
+ *  圆心透明、热点在圆心 (12,12)，落下的起点/终点不会被光标挡住；白底描边保证深浅画板都看得清。 */
 const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round">'
-  + '<g stroke="#ffffff" stroke-width="4">'
-  + '<path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>'
-  + '<circle cx="12" cy="12" r="2.5"/>'
-  + '</g>'
-  + '<g stroke="#1f2937" stroke-width="1.5">'
-  + '<path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>'
-  + '<circle cx="12" cy="12" r="2.5" fill="none"/>'
-  + '</g>'
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">'
+  + '<circle cx="12" cy="12" r="7" stroke="#ffffff" stroke-width="4"/>'
+  + '<circle cx="12" cy="12" r="7" stroke="#1f2937" stroke-width="1.5"/>'
   + '</svg>',
 )}") 12 12, crosshair`;
 
