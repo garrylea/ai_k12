@@ -23,7 +23,7 @@
 |---|---|
 | 触发时机 | 编辑抽屉保存（非新建）时由后端自动判定，前端不传「是否复制」标志 |
 | 「共享题」判定 | 事务内**锁定读** `paper_questions` 中存在 `question_id = ? AND paper_id <> 本卷` 的行 → 共享题 → 写时复制；否则本卷独占 → 原地更新 |
-| **在途会话门禁** | 共享题要改 `paper_questions.question_id` 前，事务内检查本卷是否存在**未交卷考试会话**（`exam_sessions.paper_id=? AND status='in_progress'`）或**未完成分段练习**（`special_practice_sessions.paper_id=? AND completed_at IS NULL AND module IN (...paper_practice)`）；任一命中 → 回滚并返回 **409 / code 4202**：`本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本；请先交卷或完成练习后再试`。独占题原地更新不涉及题目 id，不受此门禁影响。`PUT` 与 `fork` 共用 |
+| **在途会话门禁** | 共享题要改 `paper_questions.question_id` 前，事务内检查本卷是否存在**未交卷考试会话**（`exam_sessions.paper_id=? AND status='in_progress' AND deadline_at > NOW(3)`，已超时未收卷的不算在途）或**未完成分段练习**（`special_practice_sessions.paper_id=? AND completed_at IS NULL AND module IN (...paper_practice)`）；任一命中 → 回滚并返回 **409 / code 4202**：`本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本；请先交卷或完成练习后再试`。独占题原地更新不涉及题目 id，不受此门禁影响。`PUT` 与 `fork` 共用 |
 | 复制时机 | 保存时克隆，不是引用时复制；引用仍保持共享关联，不增加题量 |
 | 副本字段 | 复制 `questions` 内容与元信息（含 `group_id`/`group_order`/`sub_no`/`difficulty`/`full_score`/`material_text`/`material_url`/`is_active`/`model_tagged_at`/`model_tag_source`）；**`source` / `source_year` / `grade_band` 写本卷试卷的值**（`source=本卷标题`、`source_year=本卷年份`、`grade_band=本卷学段`）；**`answer_verified` 固定写 `1`**；**`content_hash` 按 `db_loader.py::content_hash` 同算法重算**（见下）；本次变更写在副本上 |
 | **content_hash 重算** | 新增 TS `computeQuestionContentHash(content, options, materialText, materialUrl)` 对齐 `db_loader.py::content_hash`（归一题干 + `\x1f` + options 签名 + `\x1fmat:` + 材料指纹，SHA-256；差异点：options 签名按 Python `json.dumps(ensure_ascii=False)` 的分隔格式，材料指纹按码点切片）。克隆时用**最终值**（旧行 + 本次变更）重算；事务内先 `SELECT 1 FROM questions WHERE content_hash=? LIMIT 1` 命中 → 改存 NULL 并 `logger.warn`；INSERT 仍捕获 `ER_DUP_ENTRY` → 改存 NULL 重试一次并 warn。hash 冲突只剩「新内容与某一已有题完全相同」（如仅改答案/标签）的情形，此时退 NULL |
@@ -85,7 +85,7 @@
    - 锁本卷关联行并取旧题重算 hash 所需字段：`SELECT pq.question_no, q.content, q.options, q.material_text, q.material_url FROM paper_questions pq JOIN questions q ON q.id = pq.question_id WHERE pq.paper_id = ? AND pq.question_id = ? FOR UPDATE`，不存在 → `link_not_found`（404「题目不在本卷」）。**注意**：InnoDB 该 `JOIN ... FOR UPDATE` 会同时锁住命中的 `questions` 行，跨卷编辑同一共享题在此串行（结果仍正确，见 §5「并发」）；
    - 共享判定（**锁定读**）：`SELECT 1 FROM paper_questions WHERE question_id = ? AND paper_id <> ? LIMIT 1 FOR UPDATE`；
    - **共享分支（写时复制）**：
-     1. **在途会话门禁**：`SELECT 1 FROM exam_sessions WHERE paper_id = ? AND status = 'in_progress' LIMIT 1` 或 `SELECT 1 FROM special_practice_sessions WHERE paper_id = ? AND completed_at IS NULL AND module IN ('math_paper_practice','chinese_paper_practice','physics_paper_practice','politics_paper_practice') LIMIT 1` 命中 → 回滚，返回 `{ ok: false, reason: 'in_flight_sessions' }`（service → 409/4202，文案见 §2）；未命中继续；
+     1. **在途会话门禁**：`SELECT 1 FROM exam_sessions WHERE paper_id = ? AND status = 'in_progress' AND deadline_at > NOW(3) LIMIT 1` 或 `SELECT 1 FROM special_practice_sessions WHERE paper_id = ? AND completed_at IS NULL AND module IN ('math_paper_practice','chinese_paper_practice','physics_paper_practice','politics_paper_practice') LIMIT 1` 命中 → 回滚，返回 `{ ok: false, reason: 'in_flight_sessions' }`（service → 409/4202，文案见 §2）；未命中继续；
      2. **重算 `content_hash`**：用最终值（`changed` 覆盖到旧行字段：`content`、`options`、`material_text`；`material_url` 取旧行），调 `computeQuestionContentHash`；事务内 `SELECT 1 FROM questions WHERE content_hash = ? LIMIT 1` 命中 → `content_hash` 取 NULL 并 `logger.warn`；
      3. 克隆：
 
@@ -240,11 +240,11 @@
 
 - **未登录/非教研**：401/1003、403/1005（沿用 guard 测试）。
 - **在途会话门禁（P0）**：
-  - 命中条件：本卷存在 `exam_sessions.status='in_progress'`（含选题/整卷、含已超时未懒收卷的会话）或 `special_practice_sessions` 中 `paper_id=本卷 AND completed_at IS NULL`（分段练习未完成）。
+  - 命中条件：本卷存在未超时的 `exam_sessions`（`status='in_progress' AND deadline_at > NOW(3)`，含选题/整卷；**已超时未收卷的会话不算在途**——学生已无法再作答，收卷可能尚未触发（访问路径懒收卷 / 定时扫描兜底），若把它算在途会永久卡住教研编辑）或 `special_practice_sessions` 中 `paper_id=本卷 AND completed_at IS NULL`（分段练习未完成）。
   - 命中时 `PUT`（仅共享克隆分支）与 `fork`（仅共享克隆分支）均返回 409 / `{ code: 4202, message: '本卷存在未交卷的考试或未完成的分段练习，暂不能在本卷生成副本；请先交卷或完成练习后再试' }`；独占原地更新不检查、不受影响。
   - 门禁检查在事务内、判定共享之后（独占分支不碰会话表）；学生端 `sessionStorage` 缓存的 session 必对应库里一条 `in_progress` 会话（`POST /api/exams/sessions` 已创建），因此同样被拦截。
   - 已交卷考试 / 已完成分段练习的历史不受影响：结果页与批次详情按存储的旧 `question_id` 直接 `JOIN questions`，旧题行原样存在，不会变空白；只是历史展示旧版本题目内容。
-  - **门禁覆盖范围已核**：`exam_sessions` 只有 `in_progress` / `submitted` 两个状态，故 `status='in_progress'` 覆盖全部未收卷会话（含超时未懒收卷）；按题型 / 按板块 / 按试卷定位专项走 `training_sessions`（`ref_type='paper_type'` 等），**不在门禁内也不需要**——它们的提交路径没有卷内成员校验（全仓只有 `paper-practice.service.ts` 有），换 id 不会 400/500，只落进下面「按 question_id 派生的学生状态」的新题身份语义。
+  - **门禁覆盖范围已核**：`exam_sessions` 只有 `in_progress` / `submitted` 两个状态，故 `status='in_progress'` 覆盖全部未收卷会话（含超时未收卷）；按题型 / 按板块 / 按试卷定位专项走 `training_sessions`（`ref_type='paper_type'` 等），**不在门禁内也不需要**——它们的提交路径没有卷内成员校验（全仓只有 `paper-practice.service.ts` 有），换 id 不会 400/500，只落进下面「按 question_id 派生的学生状态」的新题身份语义。
   - **已知竞态（本次接受，不修）**：门禁是事务内普通 SELECT（RR 快照），学生端开考路径（`exams.service` / `exam-sessions.repo` / `exam-papers.repo`）全仓无 `FOR UPDATE`，因此「门禁通过后、commit 前学生恰好开考」的新会话仍会持旧 id。窗口极小；彻底挡住需让学生端开考也锁同一份 `exam_papers` 行，会碰学生考试路径，超出本次范围。
 - **管线重导：假设记录，不是本次要保证的性质**：
   - **前提（用户澄清）**：一套试卷经 data-refinery 基本只导入一次，导入有问题走手工调整，之后若无特殊情况不再重导。本次**不改 data-refinery**，也不为「万一重导」设计保护机制或加管线测试。
@@ -293,7 +293,7 @@
 
 - `apps/server/src/common/utils/content-hash.util.spec.ts`：`computeQuestionContentHash` 与 Python `db_loader.content_hash` 的 fixture 一致（无选项无材料 / 带选项 / 带 material_text + material_url / 长材料中点切片 / 全角与空白归一）；相同题干不同选项/不同材料哈希不同。**期望 hex 由只读调用 Python 生成后写死**（`cd tools/data-refinery && python3 -c "from db_loader import content_hash; print(...)"`），不手写期望值、不改管线文件；`normalizeForHash` 已与 `normalize_content` 对齐，本次只补选项签名与材料指纹两段。
 - `research-questions.repo.test.ts`：`updateQuestionInPaperWithAudit` 与 `forkQuestionInPaper`
-  - 共享分支：在途会话检查 SQL（`exam_sessions.status='in_progress'` 与 `special_practice_sessions.completed_at IS NULL + module IN`）命中 → 回滚返回 `in_flight_sessions`、不执行克隆与切关联；独占分支不查这两张表。
+  - 共享分支：在途会话检查 SQL（`exam_sessions.status='in_progress' AND deadline_at > NOW(3)` 与 `special_practice_sessions.completed_at IS NULL + module IN`）命中 → 回滚返回 `in_flight_sessions`、不执行克隆与切关联；独占分支不查这两张表。
   - INSERT SELECT 的列清单/取值（`content_hash` 用重算后的参数、`answer_verified` 字面量 1、`source/source_year/grade_band` 取本卷）；重算 hash 用「旧行 + changed 覆盖」的最终值；预查命中已有 hash → 传 NULL 并 warn；INSERT 抛 `ER_DUP_ENTRY` → 以 NULL 重试一次成功；`insertId <= 0` → `question_not_found` 且不继续切关联；UPDATE 副本变更；知识点复制 SQL 含 `weight`；标签复制/新写两分支；override 复制；`student_hidden_questions` 复制 SQL；`UPDATE paper_questions` 仅切 `question_id`；审计 `target_id=副本id` 且 `after_json.clonedFromQuestionId=旧id`；不更新 `question_count`；共享判定 SQL 带 `FOR UPDATE`。
   - 独占分支：原地 UPDATE + 审计 `target_id=旧id` 且无 `clonedFromQuestionId`；不产生副本、不重算 hash。
   - fork：共享 → 门禁检查 + 用旧行当前值重算 hash + 克隆并返回 `{questionId: 副本id, cloned: true}`、审计 `before_json={}`；非共享 → 不查门禁、不写任何 SQL、返回 `{questionId: 旧id, cloned: false}`；在途会话 → `in_flight_sessions`；试卷不存在/关联不存在/`question_not_found`；异常回滚。

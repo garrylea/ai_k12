@@ -481,6 +481,11 @@ describe('ResearchQuestionsRepository.updateQuestionInPaperWithAudit / forkQuest
     expect(gateIdx).toBeLessThan(insertIdx);
     expect(sqls.some((s) => s.startsWith('SELECT 1 FROM special_practice_sessions'))).toBe(true);
 
+    // 已超时未懒收卷的考试会话不再算在途（学生无法再作答；只在本人再次进入时才被自动收卷）。
+    const examGate = conn.execute.mock.calls.find((c) =>
+      String(c[0]).startsWith('SELECT 1 FROM exam_sessions'))!;
+    expect(String(examGate[0])).toContain('deadline_at > NOW(3)');
+
     const sharedCheck = conn.execute.mock.calls
       .find((c) => String(c[0]).startsWith('SELECT 1 FROM paper_questions WHERE question_id = ? AND paper_id <> ?'))!;
     expect(String(sharedCheck[0])).toContain('FOR UPDATE');

@@ -3,6 +3,26 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-29 · 考试过期兜底自动收卷（deadline + 5 分钟）
+
+**需求**：考试限时，学生提交则交卷结束；中途退出/关闭页面未提交的，应在 deadline + 5 分钟后由服务端结束考试，不留 `in_progress` 僵尸会话（此前只有访问路径懒收卷，660 那条 11-19 过期会话因此永远挂着）。
+
+**改动**：
+- `exam-sessions.repo.ts`：新增 `findExpiredInProgress(limit=100)`（`status='in_progress' AND deadline_at <= DATE_SUB(NOW(3), INTERVAL 5 MINUTE) LIMIT 100`）；`markSubmitted(id)` 改为仅 `WHERE status='in_progress'` 迁移并返回 `affectedRows`。
+- `exams.service.ts`：实现 `OnModuleInit/OnModuleDestroy`，每 60s 调 `sweepExpiredSessions()`（启动立即扫一轮、timer `unref`、上一轮未完跳过、单条失败只 warn 不中断）；每条走既有 `finalizeSession`（判分/错题本/积分/埋点全复用）。并发收卷以 `markSubmitted` 返回的 affectedRows 判重，只有迁移成功的一侧发分和 `exam_submitted` 埋点。
+- 访问路径懒收卷保留（`getSession`/`submitAnswer`/`createSession` 仍即时收卷）。
+
+**测试**：`exam-sessions.repo.test.ts` 覆盖扫描 SQL 与 `markSubmitted` 返回；`exams.service.test.ts` 新增 6 条（完整收卷、单条抛错不中断、扫描失败不抛、并发跳过、affectedRows=0 不重复发分发埋点、生命周期定时器启动/停止）。
+- 文档同步：`docs/constraints/真题考试模式.md`、架构文档、API 设计文档、`docs/api/openapi.yaml`、2026-12-20 spec/plan、写时复制 spec 中的「无后台 sweep / 懒收卷」口径。
+
+## 2026-12-29 · 修复教研写时复制门禁被已超时未懒收卷的考试会话永久卡住
+
+**现象**：编辑 `660`（2026 西城·德胜中学初三期中）第 5 题（共享题，另挂 1952）答案时保存报 409/4202「本卷存在未交卷的考试或未完成的分段练习」，但当前并没有人在考试。`exam_sessions` 里有一条 2026-11-19 创建、75 分钟前就过期的 `in_progress` 会话（student 2，全卷），考试自动收卷是惰性的（只有本人再次打开该卷/会话才触发），所以它永远停在 `in_progress`，被门禁永久当成在途。全库类似过期挂起会话 27 条。
+
+**修复**：`research-questions.repo.ts::hasInFlightSessions` 的考试查询加 `AND deadline_at > NOW(3)`（与 `listInProgressByStudentPaper` / `countActiveSelectedSessions` 的「在途」口径一致；超时后学生已无法再作答 `submitAnswer` 会先自动收卷并 409）。分段练习门禁语义不变（未完成可续做）。
+- 测试：`research-questions.repo.test.ts` 断言考试门禁 SQL 含 `deadline_at > NOW(3)`。
+- 文档同步：spec §2/§3.2/§5、`docs/API接口与数据流设计文档.md`、`docs/api/openapi.yaml`。
+
 ## 2026-12-27 · 物理/化学/道法判题提示词按学科拆分 + 物理动态电路严谨核验
 
 **现象**：物理判定不准确（动态电路步骤错、因果颠倒也容易被判对），物理/化学/道法共用同一份 `judgment/general.md`，规则只写了通用「结论+关键步骤」，物理没有学科专项核验口径。

@@ -8451,7 +8451,7 @@ paths:
         /exams/sessions/{id} 之前**，否则 in-progress 会被 :id 的 ParseIntPipe 捕获。
         paperId 必填正整数（非法 400）。返回该生该卷 status='in_progress' 且
         deadline_at > NOW(3) 的会话，scope_key='full' 在前、其余按 started_at DESC。
-        不触发收卷、已过期会话不返回（懒收卷：同范围再次开考或 GET 会话时自动收卷）。
+        不触发收卷、已过期会话不返回（同范围再次开考或 GET 会话时懒收卷；服务端每 60s 定时扫描 deadline_at <= NOW(3) - 5 分钟的 in_progress 会话兜底收卷）。
       operationId: listInProgressExamSessions
       security: [{ bearerAuth: [] }]
       parameters:
@@ -9664,7 +9664,7 @@ paths:
         （content_hash 按 db_loader.py::content_hash 同算法重算、冲突退 NULL；source/source_year/grade_band 取本卷；
         answer_verified=1；复制知识点含 weight/模型标签/question_section_override/student_hidden_questions；
         paper_questions 只把 question_id 切到副本），再应用本次变更；独占题原地更新。
-        共享分支在途会话门禁：本卷存在 exam_sessions.status='in_progress' 或未完成分段练习
+        共享分支在途会话门禁：本卷存在 exam_sessions.status='in_progress' AND deadline_at > NOW(3)（已超时、尚未被访问路径或定时扫描收卷的不算在途）或未完成分段练习
         （special_practice_sessions.paper_id=本卷 AND completed_at IS NULL）时返回 409/4202。
         审计复用 question.update（target_id=副本id、after_json.clonedFromQuestionId=旧id）。
         图片清理仅 commit 后执行；失败只记日志。

@@ -119,6 +119,34 @@ describe('ExamSessionsRepository — scope 字段', () => {
   });
 });
 
+describe('ExamSessionsRepository.findExpiredInProgress', () => {
+  it('只扫 in_progress 且超过 deadline 5 分钟宽限期的会话', async () => {
+    const pool = mockPool([{ id: 77 }]);
+    const repo = new ExamSessionsRepository(pool as any);
+
+    const rows = await repo.findExpiredInProgress();
+
+    expect(rows).toEqual([{ id: 77 }]);
+    const [sql] = pool.execute.mock.calls[0];
+    expect(sql).toContain("status = 'in_progress'");
+    expect(sql).toContain('deadline_at <= DATE_SUB(NOW(3), INTERVAL 5 MINUTE)');
+    expect(sql).toContain('LIMIT 100');
+  });
+});
+
+describe('ExamSessionsRepository.markSubmitted', () => {
+  it('仅从 in_progress 迁移并返回 affectedRows（并发收卷第二笔为 0）', async () => {
+    const pool = { execute: vi.fn().mockResolvedValue([{ affectedRows: 0 }, []]) };
+    const repo = new ExamSessionsRepository(pool as any);
+
+    await expect(repo.markSubmitted(77)).resolves.toBe(0);
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain("status = 'submitted'");
+    expect(sql).toContain("WHERE id = ? AND status = 'in_progress'");
+    expect(params).toEqual([77]);
+  });
+});
+
 describe('ExamSessionsRepository.updateJudgeConsent', () => {
   it('续考按会话 id 幂等更新 judge_consent', async () => {
     const pool = mockPool();

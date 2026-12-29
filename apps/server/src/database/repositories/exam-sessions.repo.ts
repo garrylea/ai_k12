@@ -182,11 +182,30 @@ export class ExamSessionsRepository {
     return rows as ExamSessionRow[];
   }
 
-  async markSubmitted(id: number): Promise<void> {
-    await this.pool.execute(
-      `UPDATE exam_sessions SET status = 'submitted', submitted_at = NOW(3) WHERE id = ?`,
+  /**
+   * 定时收卷扫描：已超时且超过 5 分钟宽限期的 in_progress 会话。
+   * 宽限期让「学生本人在截止点仍提交/自动收卷」先走完，避免与后台扫描抢同一会话。
+   */
+  async findExpiredInProgress(limit = 100): Promise<ExamSessionRow[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT * FROM exam_sessions
+        WHERE status = 'in_progress'
+          AND deadline_at <= DATE_SUB(NOW(3), INTERVAL 5 MINUTE)
+        ORDER BY id
+        LIMIT ${safeLimit}`,
+    );
+    return rows as ExamSessionRow[];
+  }
+
+  /** 仅将仍处于 in_progress 的会话置为 submitted，返回 affectedRows 供并发收卷判重。 */
+  async markSubmitted(id: number): Promise<number> {
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE exam_sessions SET status = 'submitted', submitted_at = NOW(3)
+        WHERE id = ? AND status = 'in_progress'`,
       [id],
     );
+    return result.affectedRows;
   }
 
   /** 逐题作答幂等 upsert（同 session 同题覆盖作答/判题字段）。 */

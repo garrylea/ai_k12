@@ -761,7 +761,7 @@ export class ResearchQuestionsRepository {
 
   private async hasInFlightSessions(conn: PoolConnection, paperId: number): Promise<boolean> {
     const [examRows] = await conn.execute<RowDataPacket[]>(
-      "SELECT 1 FROM exam_sessions WHERE paper_id = ? AND status = 'in_progress' LIMIT 1",
+      "SELECT 1 FROM exam_sessions WHERE paper_id = ? AND status = 'in_progress' AND deadline_at > NOW(3) LIMIT 1",
       [paperId],
     );
     if (examRows.length > 0) return true;

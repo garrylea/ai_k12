@@ -14,7 +14,8 @@ const mk = (overrides: any = {}) => ({
     findById: vi.fn().mockResolvedValue(null),
     findInProgressByStudentPaper: vi.fn().mockResolvedValue(null),
     countActiveSelectedSessions: vi.fn().mockResolvedValue(0),
-    markSubmitted: vi.fn().mockResolvedValue(undefined),
+    findExpiredInProgress: vi.fn().mockResolvedValue([]),
+    markSubmitted: vi.fn().mockResolvedValue(1),
     upsertAnswer: vi.fn().mockResolvedValue(undefined),
     findAnswersBySession: vi.fn().mockResolvedValue([]),
     findAnswersWithQuestions: vi.fn().mockResolvedValue([]),
@@ -1994,5 +1995,128 @@ describe('ExamsService.getPaperDetail — subjectId 与 hasAnswer', () => {
     expect(r.subjectId).toBe(1);
     expect(r.questions.map((q) => q.hasAnswer)).toEqual([true, false]);
     expect((r.questions[0] as any).answer).toBeUndefined();
+  });
+});
+
+describe('ExamsService 定时收卷（deadline + 5 分钟宽限期后兜底）', () => {
+  const expiredSession = (o: any = {}) => sessionRow({
+    id: 88,
+    status: 'in_progress',
+    deadline_at: new Date(Date.now() - 6 * 60 * 1000),
+    ...o,
+  });
+
+  it('扫描到过期挂起会话 → 走完整收卷：judge/unanswered 落库 + markSubmitted + 发分 + 埋点', async () => {
+    const expired = expiredSession();
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findExpiredInProgress: vi.fn().mockResolvedValue([expired]),
+        findAnswersBySession: vi.fn().mockResolvedValue([
+          { question_id: 10, question_order: 1, answer_text: 'A', is_correct: 1, method: 'exact', analysis: null, error_type: null, judged_at: new Date() },
+          { question_id: 11, question_order: 2, answer_text: null, is_correct: null, method: 'self_assess', analysis: null, error_type: null, judged_at: new Date() },
+          { question_id: 12, question_order: 3, answer_text: null, is_correct: null, method: 'self_assess', analysis: null, error_type: null, judged_at: new Date() },
+        ]),
+      },
+    });
+
+    await expect(mkSvc(deps).sweepExpiredSessions()).resolves.toBe(1);
+
+    expect(deps.examSessionsRepo.findExpiredInProgress).toHaveBeenCalledWith(100);
+    expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(88);
+    expect(deps.pointsService.award).toHaveBeenCalledTimes(1);
+    expect(deps.events.track).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'exam_submitted', refId: 88, props: expect.objectContaining({ paperId: 5, scope: 'full' }),
+    }));
+  });
+
+  it('单条收卷抛错不中断其余会话，返回成功条数', async () => {
+    const bad = expiredSession({ id: 81 });
+    const ok = expiredSession({ id: 82 });
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findExpiredInProgress: vi.fn().mockResolvedValue([bad, ok]),
+        markSubmitted: vi.fn()
+          .mockRejectedValueOnce(new Error('db down'))
+          .mockResolvedValueOnce(1),
+        findAnswersBySession: vi.fn().mockResolvedValue([]),
+      },
+    });
+
+    await expect(mkSvc(deps).sweepExpiredSessions()).resolves.toBe(1);
+    expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledTimes(2);
+  });
+
+  it('扫描查询异常只记日志、不抛出；下一轮仍可执行', async () => {
+    const deps = mk({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findExpiredInProgress: vi.fn()
+          .mockRejectedValueOnce(new Error('db down'))
+          .mockResolvedValueOnce([]),
+      },
+    });
+    const svc = mkSvc(deps);
+    await expect(svc.sweepExpiredSessions()).resolves.toBe(0);
+    await expect(svc.sweepExpiredSessions()).resolves.toBe(0);
+    expect(deps.examSessionsRepo.findExpiredInProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it('上一轮未结束时跳过并发扫描', async () => {
+    const deferredFind = deferred<any[]>();
+    const deps = mk({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findExpiredInProgress: vi.fn().mockReturnValueOnce(deferredFind.promise),
+      },
+    });
+    const svc = mkSvc(deps);
+    const first = svc.sweepExpiredSessions();
+    await expect(svc.sweepExpiredSessions()).resolves.toBe(0);
+    expect(deps.examSessionsRepo.findExpiredInProgress).toHaveBeenCalledTimes(1);
+    deferredFind.resolve([]);
+    await expect(first).resolves.toBe(0);
+  });
+
+  it('并发已由其它路径收卷（markSubmitted affectedRows=0）→ 不重复发分、不重复埋点', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findExpiredInProgress: vi.fn().mockResolvedValue([expiredSession({ id: 90 })]),
+        markSubmitted: vi.fn().mockResolvedValue(0),
+        findAnswersBySession: vi.fn().mockResolvedValue([]),
+      },
+    });
+    const svc = mkSvc(deps);
+    await expect(svc.sweepExpiredSessions()).resolves.toBe(1);
+    expect(deps.pointsService.award).not.toHaveBeenCalled();
+    expect(deps.events.track).not.toHaveBeenCalled();
+  });
+
+  it('onModuleInit 启动定时器并立即扫描；onModuleDestroy 停止定时器', async () => {
+    vi.useFakeTimers();
+    try {
+      const deps = mk({
+        examSessionsRepo: {
+          ...mk().examSessionsRepo,
+          findExpiredInProgress: vi.fn().mockResolvedValue([]),
+        },
+      });
+      const svc = mkSvc(deps);
+      svc.onModuleInit();
+      await Promise.resolve();
+      expect(deps.examSessionsRepo.findExpiredInProgress).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(deps.examSessionsRepo.findExpiredInProgress).toHaveBeenCalledTimes(2);
+      svc.onModuleDestroy();
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(deps.examSessionsRepo.findExpiredInProgress).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -2671,7 +2671,7 @@ git commit -m "feat(web): 考试运行/结果/练习记录按选题范围适配�
 - 仅数学、物理开放三模式（全卷模拟 / 分段练习 / 选题测试）；其他学科保持整卷弹窗。
 - 选题测试复用 `exam_sessions`：`scope_key='selected:<题号>'`、`question_ids=展开后的题目ID JSON`；整卷 `scope_key='full'`、`question_ids=NULL`。
 - 所有会话路径必须经 `loadSessionQuestions` 取题；`question_ids` 解析/校验异常或与可考题交集为空 → 500 + `logger.error`，禁止降级为全卷或空题单。
-- 整卷与选题、不同选题组合之间的续考按 `scope_key` 隔离；同学生同卷未过期选题会话最多 3 场；过期保持懒收卷，不做后台 sweep。
+- 整卷与选题、不同选题组合之间的续考按 `scope_key` 隔离；同学生同卷未过期选题会话最多 3 场；过期保持懒收卷（2026-12-29 修订：另加服务端每 60s 定时 sweep，处理 deadline + 5 分钟后仍 in_progress 的会话）。
 - 选题测试不发任何积分；整卷积分不变。
 - 家长端考试场次、考试史、学科正确率/趋势只统计 `scope_key='full'`；活跃天数包含选题交卷。
 - 学生练习记录保留选题测试，标题 `选题测试：<卷名> · 题号摘要`，`examScope='selected'` 显示「选题测试」标签。

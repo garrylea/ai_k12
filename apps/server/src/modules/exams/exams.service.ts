@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, InternalServerErrorException, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, InternalServerErrorException, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ExamPapersRepository } from '../../database/repositories/exam-papers.repo.js';
 import type { PaperQuestionRow } from '../../database/repositories/exam-papers.repo.js';
 // 注意：repo 类必须是值导入（非 import type）——NestJS DI 依赖
@@ -37,6 +37,10 @@ import type {
 const MIN_DURATION = 10;
 const MAX_DURATION = 300;
 
+/** 定时收卷：每分钟扫一次、过期后留 5 分钟宽限期再收；单轮最多处理 100 条。 */
+const EXPIRED_SWEEP_INTERVAL_MS = 60_000;
+const EXPIRED_SWEEP_BATCH_SIZE = 100;
+
 /** 客观题型：无论判题模式如何都走精确判题，绝不能退化为自评。 */
 const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 
@@ -62,8 +66,10 @@ export function selfAssessByMode(mode: 'local' | 'cloud' | 'self_assess', type: 
  * 「未作答按错计」与「补判失败」两类直接写 mainErrorRepo。
  */
 @Injectable()
-export class ExamsService {
+export class ExamsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ExamsService.name);
+  private expiredSweepTimer?: ReturnType<typeof setInterval>;
+  private expiredSweepRunning = false;
   /** 后台判题任务按考试会话归组；交卷时必须先等这些任务落库，避免把在途题当未答。 */
   private readonly pendingJudges = new Map<number, Set<Promise<void>>>();
   /** 会话内逐题提交版本；只允许最新一次后台判题回填，防旧请求迟到覆盖重交答案。 */
@@ -81,6 +87,55 @@ export class ExamsService {
     /** 判题模式（local/cloud/self_assess）：缺依赖时按自评，既有 7 参构造不炸。 */
     @Optional() private readonly judgeMode?: JudgeModeService,
   ) {}
+
+  onModuleInit(): void {
+    if (this.expiredSweepTimer) return;
+    this.expiredSweepTimer = setInterval(() => {
+      void this.sweepExpiredSessions();
+    }, EXPIRED_SWEEP_INTERVAL_MS);
+    // 别让定时器拖住进程退出
+    this.expiredSweepTimer.unref?.();
+    // 启动立即扫一轮，清掉停服期间已过宽限期的挂起会话
+    void this.sweepExpiredSessions();
+  }
+
+  onModuleDestroy(): void {
+    if (this.expiredSweepTimer) {
+      clearInterval(this.expiredSweepTimer);
+      this.expiredSweepTimer = undefined;
+    }
+  }
+
+  /**
+   * 定时收卷：学生中途退出/关掉页面、未在截止点交卷时，deadline + 5 分钟后由服务端
+   * 自动走与手动交卷相同的 finalizeSession（判分、错题本、积分、埋点）。
+   * 单轮内逐条处理，单条失败只记日志不中断其余会话；上一轮未结束时跳过本轮。
+   */
+  async sweepExpiredSessions(): Promise<number> {
+    if (this.expiredSweepRunning) return 0;
+    this.expiredSweepRunning = true;
+    let finalized = 0;
+    try {
+      const expired = await this.examSessionsRepo.findExpiredInProgress(EXPIRED_SWEEP_BATCH_SIZE);
+      for (const session of expired) {
+        try {
+          await this.finalizeSession(session);
+          finalized += 1;
+        } catch (err) {
+          this.logger.warn(
+            `定时收卷失败（session=${session.id}）：${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        `定时收卷扫描失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      this.expiredSweepRunning = false;
+    }
+    return finalized;
+  }
 
   /** 试卷列表：透传筛选参数给 repo，行 -> ExamPaperDto 映射。 */
   async listPapers(query: PaperQueryDto): Promise<ExamPaperDto[]> {
@@ -720,29 +775,33 @@ export class ExamsService {
       // else：已判题（含单题提交时落库的结果），跳过
     }
 
-    await this.examSessionsRepo.markSubmitted(session.id);
+    // 并发收卷（学生提交 / 到点懒收卷 / 后台定时扫描撞车）只让第一个把状态从
+    // in_progress 迁到 submitted 的执行发分与埋点；后到者只汇总，不重复计分。
+    const claimed = await this.examSessionsRepo.markSubmitted(session.id);
     const scope = this.scopeFields(session);
-    const points = scope.scope === 'full'
-      ? toPointsAwardDto(await this.awardPaperPoints(session.student_id, session.id, session.subject_id))
-      : undefined;
+    const points = claimed === 0 || scope.scope !== 'full'
+      ? undefined
+      : toPointsAwardDto(await this.awardPaperPoints(session.student_id, session.id, session.subject_id));
     const finalAnswers = await this.examSessionsRepo.findAnswersBySession(session.id);
-    // 埋点（Phase 2）：exam_submitted 的唯一收口在 finalizeSession——四条收卷路径
-    // （submit / getSession 超时 / submitAnswer 超时 / createSession 撞过期）都只对
-    // in_progress 会话执行本方法，天然幂等，且超时自动收卷同样发事件。
+    // 埋点（Phase 2）：exam_submitted 的唯一收口在 finalizeSession——五条收卷路径
+    // （submit / getSession 超时 / submitAnswer 超时 / createSession 撞过期 / 定时扫描）
+    // 都只对 in_progress 会话执行本方法，且只有抢到状态迁移的那次发事件。
     // track fire-and-forget，异常自吞，绝不影响交卷主链路。
-    this.events?.track({
-      event: 'exam_submitted',
-      source: 'server',
-      studentId: session.student_id,
-      module: 'exam',
-      refType: 'exam_session',
-      refId: session.id,
-      props: {
-        paperId: session.paper_id,
-        scope: scope.scope,
-        ...(scope.scope === 'selected' ? { selectedQuestionCount: scope.questionNos!.length } : {}),
-      },
-    });
+    if (claimed !== 0) {
+      this.events?.track({
+        event: 'exam_submitted',
+        source: 'server',
+        studentId: session.student_id,
+        module: 'exam',
+        refType: 'exam_session',
+        refId: session.id,
+        props: {
+          paperId: session.paper_id,
+          scope: scope.scope,
+          ...(scope.scope === 'selected' ? { selectedQuestionCount: scope.questionNos!.length } : {}),
+        },
+      });
+    }
     const subjectiveIds = new Set(
       questions.filter((q) => SUBJECTIVE_TYPES.has(q.type)).map((q) => q.questionId),
     );
