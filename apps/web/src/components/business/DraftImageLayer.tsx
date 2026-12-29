@@ -178,6 +178,7 @@ export function DraftImageLayer({ images, onImagesChange, selectedIds, handlesEn
               <img
                 src={img.src}
                 alt="草稿贴图"
+                data-draft-image-id={img.id}
                 draggable={false}
                 className="w-full h-full object-fill rounded-[inherit] pointer-events-none select-none"
               />

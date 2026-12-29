@@ -85,22 +85,36 @@ function eraserCursor(size: number): string {
   )}") ${c} ${c}, crosshair`;
 }
 
-/** 图形工具光标：中心镂空的圆圈（只留圆环，不画十字线）。
- *  圆心透明、热点在圆心 (12,12)，落下的起点/终点不会被光标挡住；白底描边保证深浅画板都看得清。 */
-const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">'
-  + '<circle cx="12" cy="12" r="7" stroke="#ffffff" stroke-width="4"/>'
-  + '<circle cx="12" cy="12" r="7" stroke="#1f2937" stroke-width="1.5"/>'
-  + '</svg>',
-)}") 12 12, crosshair`;
+/** 图形工具光标：空心圆环 + 圆心实心小点（定位落笔起点），不画十字线。
+ *  圆心点默认红色；指针下方已有红色（笔迹/贴图）时换成白点，红线上更显眼。
+ *  热点在圆心 (12,12)，白底描边保证深浅画板都看得清。 */
+function shapeCursor(dotColor: string): string {
+  return `url("data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">'
+    + '<circle cx="12" cy="12" r="7" stroke="#ffffff" stroke-width="4"/>'
+    + '<circle cx="12" cy="12" r="7" stroke="#1f2937" stroke-width="1.5"/>'
+    + `<circle cx="12" cy="12" r="1.2" fill="${dotColor}"/>`
+    + '</svg>',
+  )}") 12 12, crosshair`;
+}
+const CROSSHAIR_CURSOR = shapeCursor('#dc2626'); // 圆心红点（非红底）
+const CROSSHAIR_CURSOR_WHITE_DOT = shapeCursor('#ffffff'); // 圆心白点（红底上）
 
-/** 各工具的画布光标（手写笔用笔形光标，橡皮用圆圈圈出擦除范围，图形工具用中心留空的十字准星对齐落点） */
-function cursorForTool(t: Tool, eraserSize: number): string {
+/** 使用圆环光标（非笔/橡皮/文本/系统光标）的工具，也是唯一需要检测指针下方是否红色的工具组 */
+const SHAPE_CURSOR_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['dot', 'compass', 'line', 'rect', 'ellipse', 'triangle']);
+
+/** 像素是否算「红」：红通道明显高于绿/蓝且绿蓝接近（排除橙色/肤色），带透明度门槛（抗锯齿/PNG 透明） */
+function isRedPixel(r: number, g: number, b: number, a: number): boolean {
+  return a >= 96 && r >= 100 && r - Math.max(g, b) >= 60 && Math.abs(g - b) <= 24;
+}
+
+/** 各工具的画布光标（手写笔用笔形光标，橡皮用圆圈圈出擦除范围，图形工具用圆环+圆心点对齐落点） */
+function cursorForTool(t: Tool, eraserSize: number, shapeDotRed = true): string {
   if (t === 'select') return 'default';
   if (t === 'text') return 'text';
   if (t === 'eraser') return eraserCursor(eraserSize);
   if (t === 'pen') return PEN_CURSOR;
-  return CROSSHAIR_CURSOR;
+  return shapeDotRed ? CROSSHAIR_CURSOR : CROSSHAIR_CURSOR_WHITE_DOT;
 }
 
 /** 这次复制的内容是否来自草稿之外（题干选字 / 输入框里选中文字）。
@@ -977,6 +991,9 @@ export function DraftWhiteboard({
   const [lineDashed, setLineDashed] = useState<boolean>(DEFAULT_INK_STYLE.dashed);
   // 橡皮直径：与笔迹线宽各存一份，滑杆按工具切换绑定（见属性条）；ref 供 dep-free 的擦除手势读取
   const [eraserSize, setEraserSize] = useState<number>(ERASER_SIZE_DEFAULT);
+  // 图形光标圆心点颜色：指针下方是红色时切白点（否则红点），state 供样式渲染、ref 供事件同步时去重
+  const [shapeDotRed, setShapeDotRed] = useState(true);
+  const shapeDotRedRef = useRef(true);
   const eraserSizeRef = useRef(ERASER_SIZE_DEFAULT);
   const styleRef = useRef<InkStyle>(DEFAULT_INK_STYLE);
   const strokesRef = useRef<Stroke[]>([]);
@@ -1600,7 +1617,7 @@ export function DraftWhiteboard({
   const triangleUp = () => {
     triDragRef.current = null;
     const canvas = canvasRef.current;
-    if (canvas) canvas.style.cursor = CROSSHAIR_CURSOR;
+    if (canvas) canvas.style.cursor = shapeDotRedRef.current ? CROSSHAIR_CURSOR : CROSSHAIR_CURSOR_WHITE_DOT;
   };
 
   /** 确认提交：三点采样为闭合笔画（与矩形同款加密防削角），回 idle */
@@ -2736,10 +2753,105 @@ export function DraftWhiteboard({
     }
   };
 
+  /** 采样指针正下方是否红色：先看 canvas 上的笔迹/图形预览，canvas 全透明处再看其下的贴图。
+   *  供图形光标圆心点开关色（红底→白点，其他→红点）。采样取指针周围约 2 CSS px，细线/抗锯齿也命中。 */
+  const isRedUnderPointer = (clientX: number, clientY: number): boolean => {
+    const canvas = canvasRef.current;
+    if (!canvas) return false;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const px = (clientX - rect.left) * scaleX;
+    const py = (clientY - rect.top) * scaleY;
+    const ctx = canvas.getContext('2d');
+    if (ctx && typeof ctx.getImageData === 'function') {
+      const rx = Math.max(1, Math.round(2 * scaleX));
+      const ry = Math.max(1, Math.round(2 * scaleY));
+      const x0 = Math.max(0, Math.floor(px - rx));
+      const y0 = Math.max(0, Math.floor(py - ry));
+      const w = Math.min(canvas.width - x0, rx * 2 + 1);
+      const h = Math.min(canvas.height - y0, ry * 2 + 1);
+      if (w > 0 && h > 0) {
+        try {
+          const data = ctx.getImageData(x0, y0, w, h).data;
+          let coveredByInk = false;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] < 96) continue;
+            if (isRedPixel(data[i], data[i + 1], data[i + 2], data[i + 3])) return true;
+            if (data[i + 3] >= 128) coveredByInk = true;
+          }
+          // 上层有非红笔迹盖住 → 下层贴图被遮住，不再往下看
+          if (coveredByInk) return false;
+        } catch {
+          // 读取失败（异常环境）按未命中继续看贴图
+        }
+      }
+    }
+    // 贴图在 canvas 之下：按草稿世界坐标逆旋转命中贴图，再采样原图像素
+    const originEl = scrollMode === 'scroll-y' ? boardRef.current : wrapRef.current;
+    if (!originEl) return false;
+    const originRect = originEl.getBoundingClientRect();
+    const wx = clientX - originRect.left;
+    const wy = clientY - originRect.top;
+    const imgs = imagesRef.current;
+    for (let i = imgs.length - 1; i >= 0; i--) {
+      const im = imgs[i];
+      const dx = wx - (im.x + im.w / 2);
+      const dy = wy - (im.y + im.h / 2);
+      const cos = Math.cos(-(im.angle ?? 0));
+      const sin = Math.sin(-(im.angle ?? 0));
+      const lx = dx * cos - dy * sin;
+      const ly = dx * sin + dy * cos;
+      if (Math.abs(lx) > im.w / 2 || Math.abs(ly) > im.h / 2) continue;
+      let el: HTMLImageElement | null = null;
+      for (const node of originEl.querySelectorAll<HTMLImageElement>('img[data-draft-image-id]')) {
+        if (node.dataset.draftImageId === im.id) { el = node; break; }
+      }
+      if (!el || !el.complete || el.naturalWidth === 0 || el.naturalHeight === 0) return false;
+      const sx = Math.floor(((lx + im.w / 2) / im.w) * el.naturalWidth);
+      const sy = Math.floor(((ly + im.h / 2) / im.h) * el.naturalHeight);
+      const rx = Math.max(1, Math.round((2 * el.naturalWidth) / im.w));
+      const ry = Math.max(1, Math.round((2 * el.naturalHeight) / im.h));
+      const sx0 = Math.max(0, sx - rx);
+      const sy0 = Math.max(0, sy - ry);
+      const sw = Math.min(el.naturalWidth - sx0, rx * 2 + 1);
+      const sh = Math.min(el.naturalHeight - sy0, ry * 2 + 1);
+      if (sw <= 0 || sh <= 0) return false;
+      try {
+        const tmp = document.createElement('canvas');
+        tmp.width = sw;
+        tmp.height = sh;
+        const tctx = tmp.getContext('2d', { willReadFrequently: true });
+        if (!tctx) return false;
+        tctx.drawImage(el, sx0, sy0, sw, sh, 0, 0, sw, sh);
+        const data = tctx.getImageData(0, 0, sw, sh).data;
+        for (let j = 0; j < data.length; j += 4) {
+          if (isRedPixel(data[j], data[j + 1], data[j + 2], data[j + 3])) return true;
+        }
+      } catch {
+        // 跨域图片污染 canvas 等：读不了像素，按非红处理
+      }
+      return false;
+    }
+    return false;
+  };
+
+  /** 图形工具悬停/落笔时同步光标圆心点颜色（只在状态翻转时 setState，避免每帧重渲染） */
+  const syncShapeCursor = (clientX: number, clientY: number) => {
+    if (!SHAPE_CURSOR_TOOLS.has(tool)) return;
+    const dotRed = !isRedUnderPointer(clientX, clientY);
+    if (dotRed !== shapeDotRedRef.current) {
+      shapeDotRedRef.current = dotRed;
+      setShapeDotRed(dotRed);
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const activePenId = activePenPointerIdRef.current;
     if (activePenId !== null && e.pointerId !== activePenId && e.pointerType === 'touch') return;
+    syncShapeCursor(e.clientX, e.clientY);
     if (e.pointerType === 'pen') activePenPointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -2858,6 +2970,7 @@ export function DraftWhiteboard({
     }
     const p = pointFromEvent(e, selectGestureRef.current?.kind !== 'rotate');
     ensurePaperExtent(p.y);
+    syncShapeCursor(e.clientX, e.clientY);
     lastPointerRef.current = { x: p.x, y: p.y };
     if (tool === 'eraser') {
       if (e.buttons === 0) return; // 未按下不擦
@@ -3119,7 +3232,7 @@ export function DraftWhiteboard({
       className={scrollMode === 'scroll-y' ? 'absolute top-0 left-0 block w-full' : 'absolute inset-0 w-full h-full'}
       // 所有工具 canvas 都接管指针（贴图本体穿透，选中/拖动/缩放控制点由各自层接事件）；
       // scroll-y 两指平移走 canvas 指针逻辑（touch-action:none 拦截原生手势）
-      style={{ touchAction: 'none', pointerEvents: 'auto', cursor: cursorForTool(tool, eraserSize) }}
+      style={{ touchAction: 'none', pointerEvents: 'auto', cursor: cursorForTool(tool, eraserSize, shapeDotRed) }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

@@ -24,6 +24,8 @@ let paths: PathRec[] = [];
 let texts: string[] = [];
 let dash: number[] = [];
 let transforms: number[][] = [];
+/** 图形光标颜色检测读取的像素（[r,g,b,a]），用例里可改它模拟指针下方颜色 */
+let sampledRgba: number[] = [0, 0, 0, 0];
 
 beforeEach(() => {
   rects = [];
@@ -32,6 +34,7 @@ beforeEach(() => {
   texts = [];
   dash = [];
   transforms = [];
+  sampledRgba = [0, 0, 0, 0];
   clearDraft('q1');
 
   // jsdom 无 canvas 2d：用记录型 stub 顶替，只关心「最终重绘画了哪些虚线框/旋钮/读数」
@@ -48,6 +51,11 @@ beforeEach(() => {
     setLineDash(segs: number[]) { dash = segs ?? []; },
     strokeRect(x: number, y: number, w: number, h: number) {
       rects.push({ x, y, w, h, dashed: dash.length > 0 });
+    },
+    getImageData(_x: number, _y: number, w: number, h: number) {
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) out.set(sampledRgba, i * 4);
+      return { data: out } as ImageData;
     },
   }) as unknown as CanvasRenderingContext2D);
 
@@ -1538,7 +1546,7 @@ describe('草稿白板：选中工具的点选命中', () => {
 });
 
 describe('草稿白板：手写笔光标', () => {
-  it('手写笔用笔形光标；图形工具用中心镂空的圆圈光标（不遮挡起点/终点）', () => {
+  it('手写笔用笔形光标；图形工具用圆环+圆心红点光标（标出起点）', () => {
     const { container, canvas } = setup();
     // 默认工具即手写笔
     expect(canvas.style.cursor).toContain('data:image/svg+xml');
@@ -1549,9 +1557,30 @@ describe('草稿白板：手写笔光标', () => {
     expect(canvas.style.cursor).not.toBe('crosshair');
     const cursor = decodeURIComponent(canvas.style.cursor);
     expect(cursor).toContain('12 12'); // 热点对齐圆心
-    expect(cursor).toContain('<circle cx="12" cy="12" r="7"'); // 仅圆环，圆心透明
-    expect(cursor).toContain('fill="none"'); // 圈内不填充，能看见落点
-    expect(cursor).not.toContain('<path'); // 不再画十字线
+    expect(cursor).toContain('<circle cx="12" cy="12" r="7"'); // 圆环
+    expect(cursor).toContain('<circle cx="12" cy="12" r="1.2" fill="#dc2626"/>'); // 圆心红点
+    expect(cursor).not.toContain('<path'); // 不画十字线
+  });
+
+  it('图形光标圆心点随指针下方颜色切换：红色→白点，否则→红点', () => {
+    const { container, canvas } = setup();
+    // jsdom getBoundingClientRect 全 0，给个可采样尺寸（canvas.width/height 默认 300×150 → 比例 1）
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 300, bottom: 150, width: 300, height: 150, x: 0, y: 0, toJSON: () => ({}),
+    });
+    pickTool(container, '直线');
+    const redCursor = decodeURIComponent(canvas.style.cursor);
+    expect(redCursor).toContain('fill="#dc2626"');
+
+    sampledRgba = [220, 38, 38, 255]; // 下方是红色笔迹
+    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 50, clientY: 50 });
+    const whiteCursor = decodeURIComponent(canvas.style.cursor);
+    expect(whiteCursor).toContain('fill="#ffffff"');
+    expect(whiteCursor).not.toContain('fill="#dc2626"');
+
+    sampledRgba = [255, 255, 255, 255]; // 下方是白底
+    fireEvent.pointerMove(canvas, { pointerId: 3, pointerType: 'mouse', clientX: 60, clientY: 60 });
+    expect(decodeURIComponent(canvas.style.cursor)).toContain('fill="#dc2626"');
   });
 
   it('橡皮用圆圈光标（圈出擦除范围），选中仍用系统光标', () => {
