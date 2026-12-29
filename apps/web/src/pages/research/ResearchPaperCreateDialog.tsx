@@ -77,6 +77,9 @@ export default function ResearchPaperCreateDialog({
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  // 背景关闭只认「按下就在遮罩上」：拖选文字松手落在遮罩上时浏览器把 click 派发到
+  // 共同祖先（遮罩），用 onClick 无差别判定会被拖拽误关。
+  const backdropDownRef = useRef(false);
 
   useEffect(() => {
     document.body.style.overflow = 'hidden';
@@ -149,8 +152,10 @@ export default function ResearchPaperCreateDialog({
       role="dialog"
       aria-modal="true"
       aria-label="创建试卷"
+      onMouseDown={(e) => { backdropDownRef.current = e.target === e.currentTarget; }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
+        if (e.target === e.currentTarget && backdropDownRef.current && !submitting) onClose();
+        backdropDownRef.current = false;
       }}
     >
       <div className="w-[min(96vw,36rem)] overflow-hidden rounded-2xl bg-white shadow-xl">

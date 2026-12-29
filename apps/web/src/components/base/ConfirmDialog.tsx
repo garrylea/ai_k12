@@ -1,4 +1,4 @@
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useEffect, useRef } from 'react';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -25,6 +25,9 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  // 背景关闭只认「按下就在遮罩上」：从卡片内拖选文字、松手落在遮罩上时浏览器把
+  // click 派发到共同祖先（遮罩），用 onClick 无差别判定会被拖拽误关。
+  const backdropDownRef = useRef(false);
   useEffect(() => {
     if (!open) return;
     document.body.style.overflow = 'hidden';
@@ -40,8 +43,10 @@ export function ConfirmDialog({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
       role="dialog"
       aria-modal="true"
+      onMouseDown={(e) => { backdropDownRef.current = e.target === e.currentTarget; }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+        if (e.target === e.currentTarget && backdropDownRef.current) onCancel();
+        backdropDownRef.current = false;
       }}
     >
       <div className="w-[92vw] max-w-sm bg-[var(--learn-card-bg)] rounded-2xl shadow-xl p-6">

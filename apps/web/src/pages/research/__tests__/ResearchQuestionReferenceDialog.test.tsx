@@ -176,6 +176,20 @@ describe('ResearchQuestionReferenceDialog', () => {
     renderDialog();
     expect(await screen.findByText('没有找到试卷')).toBeInTheDocument();
   });
+
+  it('在弹窗内按下、松手落在遮罩上（浏览器把 click 派发到遮罩）不会误关弹窗', async () => {
+    const { onClose } = renderDialog();
+    const overlay = await screen.findByRole('dialog');
+    const inner = screen.getByTestId('reference-keyword-input');
+    // 拖选文字跨出弹窗：mousedown 在内部，click 的 target 变成遮罩（共同祖先）
+    fireEvent.mouseDown(inner);
+    fireEvent.click(overlay);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 真正点击遮罩（按下与松开都在遮罩上）才关闭
+    fireEvent.mouseDown(overlay);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('ResearchQuestionReferenceDialog 完整题面悬停div', () => {

@@ -99,6 +99,10 @@ export default function ResearchFeaturedSetsPage() {
   const [rejectTarget, setRejectTarget] = useState<number | null>(null);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
+  // 背景关闭只认「按下就在遮罩上」：从抽屉/卡片内拖选文字、松手落在遮罩上时浏览器把
+  // click 派发到共同祖先（遮罩），用 onClick 无差别判定会被拖拽误关。
+  const detailBackdropDownRef = useRef(false);
+  const publishBackdropDownRef = useRef(false);
 
   const load = useCallback(() => {
     setListError('');
@@ -397,8 +401,10 @@ export default function ResearchFeaturedSetsPage() {
       {detailSetId !== null && (
         <div
           className="fixed inset-0 z-40 flex justify-end bg-black/40"
+          onMouseDown={(e) => { detailBackdropDownRef.current = e.target === e.currentTarget; }}
           onClick={(e) => {
-            if (e.target === e.currentTarget) closeDetail();
+            if (e.target === e.currentTarget && detailBackdropDownRef.current) closeDetail();
+            detailBackdropDownRef.current = false;
           }}
         >
           <div
@@ -517,8 +523,10 @@ export default function ResearchFeaturedSetsPage() {
       {publishTarget !== null && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+          onMouseDown={(e) => { publishBackdropDownRef.current = e.target === e.currentTarget; }}
           onClick={(e) => {
-            if (e.target === e.currentTarget) closePublish();
+            if (e.target === e.currentTarget && publishBackdropDownRef.current) closePublish();
+            publishBackdropDownRef.current = false;
           }}
         >
           <div role="dialog" aria-modal="true" aria-label="发布精选题单" className="w-[92vw] max-w-md bg-[var(--bg-elevated)] rounded-2xl p-6 shadow-xl">

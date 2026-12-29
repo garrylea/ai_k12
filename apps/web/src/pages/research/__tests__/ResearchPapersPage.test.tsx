@@ -214,6 +214,23 @@ describe('ResearchPapersPage 创建试卷', () => {
     expect(createMock).not.toHaveBeenCalled();
   });
 
+  it('弹窗内按下、松手落在遮罩上（click 派发到遮罩）不会误关；点遮罩才关', async () => {
+    renderPage();
+    await screen.findByTestId('papers-table');
+    fireEvent.click(screen.getByTestId('papers-create'));
+    const dialog = await screen.findByRole('dialog', { name: '创建试卷' });
+
+    fireEvent.mouseDown(within(dialog).getByTestId('paper-create-title'));
+    fireEvent.click(dialog);
+    expect(screen.getByRole('dialog', { name: '创建试卷' })).toBeInTheDocument();
+
+    fireEvent.mouseDown(dialog);
+    fireEvent.click(dialog);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: '创建试卷' })).not.toBeInTheDocument(),
+    );
+  });
+
   it('填表提交 → 调 createResearchPaper（省略空可选字段），成功后跳转试卷详情页', async () => {
     renderPage();
     await screen.findByTestId('papers-table');

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 /**
  * 图片大图预览：点击图片后在**原比例**下按视口铺满查看，点关闭按钮 / 点背景 / 按 Esc 关闭。
@@ -32,6 +32,9 @@ export interface ImageLightboxProps {
 }
 
 export function ImageLightbox({ src, onClose, alt = '图片预览' }: ImageLightboxProps) {
+  // 背景关闭只认「按下就在背景上」：从图片上按下、拖到背景松手时浏览器把 click
+  // 派发到共同祖先（遮罩），用 onClick 无差别判定会被拖拽误关。
+  const backdropDownRef = useRef(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -49,9 +52,11 @@ export function ImageLightbox({ src, onClose, alt = '图片预览' }: ImageLight
     <div
       data-testid="image-lightbox"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      onMouseDown={(e) => { backdropDownRef.current = e.target === e.currentTarget; }}
       onClick={(e) => {
         // 只在点背景（而非图片本身）时关闭
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && backdropDownRef.current) onClose();
+        backdropDownRef.current = false;
       }}
     >
       <img

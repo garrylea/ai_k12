@@ -25,8 +25,10 @@ describe('ImageLightbox', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // 点背景（容器自身即 target）
-    fireEvent.click(screen.getByTestId('image-lightbox'));
+    // 点背景（按下与松开都在背景上）
+    const box = screen.getByTestId('image-lightbox');
+    fireEvent.mouseDown(box);
+    fireEvent.click(box);
     expect(onClose).toHaveBeenCalledTimes(2);
 
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -39,6 +41,18 @@ describe('ImageLightbox', () => {
 
     const img = screen.getByTestId('image-lightbox').querySelector('img')!;
     fireEvent.click(img);
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('从图片上按下、松手落在背景上（click 派发到遮罩）不会误关', () => {
+    const onClose = vi.fn();
+    render(<ImageLightbox src="/uploads/auxiliary/a.jpg" onClose={onClose} />);
+
+    const box = screen.getByTestId('image-lightbox');
+    const img = box.querySelector('img')!;
+    fireEvent.mouseDown(img);
+    fireEvent.click(box);
 
     expect(onClose).not.toHaveBeenCalled();
   });

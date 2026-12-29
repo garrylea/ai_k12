@@ -10,8 +10,20 @@ describe('MarkdownImg 点击放大', () => {
     render(<MarkdownImg src="questions/physics/x/1/stem_01.jpg" alt="图" />);
     fireEvent.click(screen.getByRole('img'));
     expect(screen.getByRole('dialog', { name: '放大图片' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('dialog', { name: '放大图片' }));
+    const dialog = screen.getByRole('dialog', { name: '放大图片' });
+    fireEvent.mouseDown(dialog);
+    fireEvent.click(dialog);
     expect(screen.queryByRole('dialog', { name: '放大图片' })).toBeNull();
+  });
+
+  it('从放大图按下、松手落在背景上（click 派发到遮罩）不会误关浮层', () => {
+    render(<MarkdownImg src="questions/physics/x/1/stem_01.jpg" alt="图" />);
+    fireEvent.click(screen.getByRole('img'));
+    const dialog = screen.getByRole('dialog', { name: '放大图片' });
+    const zoomedImg = dialog.querySelector('img')!;
+    fireEvent.mouseDown(zoomedImg);
+    fireEvent.click(dialog);
+    expect(screen.queryByRole('dialog', { name: '放大图片' })).not.toBeNull();
   });
 
   it('Esc 关闭浮层', () => {

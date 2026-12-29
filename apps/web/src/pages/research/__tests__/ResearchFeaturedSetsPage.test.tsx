@@ -277,6 +277,34 @@ describe('ResearchFeaturedSetsPage 发布弹窗', () => {
     return await screen.findByRole('dialog');
   }
 
+  it('拖选跨出抽屉/发布弹窗松手落在遮罩上不会误关；点遮罩才关', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    fireEvent.click(await screen.findByTestId('featured-set-row-7'));
+    const detailDialog = await screen.findByRole('dialog', { name: '题单详情' });
+    const detailOverlay = detailDialog.parentElement!;
+    fireEvent.mouseDown(detailDialog);
+    fireEvent.click(detailOverlay);
+    expect(screen.getByRole('dialog', { name: '题单详情' })).toBeInTheDocument();
+    fireEvent.mouseDown(detailOverlay);
+    fireEvent.click(detailOverlay);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: '题单详情' })).not.toBeInTheDocument(),
+    );
+
+    await user.click(await screen.findByTestId('featured-publish-7'));
+    const publishDialog = await screen.findByRole('dialog', { name: '发布精选题单' });
+    const publishOverlay = publishDialog.parentElement!;
+    fireEvent.mouseDown(within(publishDialog).getByTestId('publish-title-input'));
+    fireEvent.click(publishOverlay);
+    expect(screen.getByRole('dialog', { name: '发布精选题单' })).toBeInTheDocument();
+    fireEvent.mouseDown(publishOverlay);
+    fireEvent.click(publishOverlay);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: '发布精选题单' })).not.toBeInTheDocument(),
+    );
+  });
+
   it('年级下拉来自完整年级列表（含 grade_7 初一）', async () => {
     const dialog = await openPublish();
 

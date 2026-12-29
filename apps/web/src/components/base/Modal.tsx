@@ -35,17 +35,17 @@ export function Modal({ open, onClose, title, children, className, size = 'md' }
   return (
     <AnimatePresence>
       {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
-        >
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
           <motion.div
             className="absolute inset-0 bg-black/40"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            // 背景层是独立元素（盖满全屏）：点击必然直接命中它；从卡片拖出松手时
+            // click 的 target 是共同祖先（外层容器）而非本层，所以不会误关。
+            onClick={(e) => {
+              if (e.target === e.currentTarget) onClose();
+            }}
           />
           <motion.div
             className={clsx(

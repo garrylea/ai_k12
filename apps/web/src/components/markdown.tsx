@@ -754,6 +754,9 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
   // 必须无条件调 useState（hooks 规则）——bucketHeight 在调用点是常量，不会切换。
   const [bucketClass, setBucketClass] = useState<string | null>(bucketHeight ? 'h-[120px]' : null);
   const [zoom, setZoom] = useState(false);
+  // 背景关闭只认「按下就在背景上」：从图片上按下、拖到背景松手时浏览器会把 click
+  // 派发到共同祖先（遮罩），用 onClick 无差别关闭会被拖拽误关。
+  const zoomBackdropDownRef = useRef(false);
   const finalClass = (bucketHeight
     ? `${className ?? ''} ${bucketClass ?? ''}`.trim()
     : (className ?? 'block mx-auto my-2 max-w-full h-[50px] object-contain rounded-lg'))
@@ -779,7 +782,11 @@ export function MarkdownImg({ src, alt, className, bucketHeight, zoomable = true
       aria-modal="true"
       aria-label="放大图片"
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4"
-      onClick={() => setZoom(false)}
+      onMouseDown={(e) => { zoomBackdropDownRef.current = e.target === e.currentTarget; }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && zoomBackdropDownRef.current) setZoom(false);
+        zoomBackdropDownRef.current = false;
+      }}
     >
       <img
         src={resolveAsset(src ?? '')}

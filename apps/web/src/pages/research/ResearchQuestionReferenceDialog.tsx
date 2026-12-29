@@ -345,7 +345,9 @@ export default function ResearchQuestionReferenceDialog({
       role="dialog"
       aria-modal="true"
       aria-label="引用其它试卷题目"
-      onClick={(e) => {
+      onMouseDown={(e) => {
+        // 必须用 mousedown 判定：在弹窗内拖选文字、松手落在遮罩上时，
+        // 浏览器把 click 派发到共同祖先（遮罩），用 onClick 会把弹窗误关。
         if (e.target === e.currentTarget) onClose();
       }}
     >
