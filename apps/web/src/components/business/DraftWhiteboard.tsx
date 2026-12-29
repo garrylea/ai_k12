@@ -85,17 +85,19 @@ function eraserCursor(size: number): string {
   )}") ${c} ${c}, crosshair`;
 }
 
-/** 图形工具光标：中心留空的十字准星。
+/** 图形工具光标：中心带小圆圈的十字准星。
  *  系统 crosshair 的交叉点正好压在落点上，会挡住起点/终点；这里四段短线在中心留出空白，
- *  白底描边保证深浅画板都看得清，热点在正中心 (12,12)，与准星中心对齐。
- *  中心留空 12px（x/y 6→18），比首版 8px 更大，落点处更少遮挡。 */
+ *  空白处再画一个小圆圈标出精确落点（圆心镂空，仍能看见下方内容）；白底描边保证深浅画板都看得清，
+ *  热点在正中心 (12,12)，与圆心对齐。中心留空 10px（x/y 7→17），比上一版 12px 略小。 */
 const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round">'
   + '<g stroke="#ffffff" stroke-width="4">'
-  + '<path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'
+  + '<path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>'
+  + '<circle cx="12" cy="12" r="2.5"/>'
   + '</g>'
   + '<g stroke="#1f2937" stroke-width="1.5">'
-  + '<path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'
+  + '<path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>'
+  + '<circle cx="12" cy="12" r="2.5" fill="none"/>'
   + '</g>'
   + '</svg>',
 )}") 12 12, crosshair`;
