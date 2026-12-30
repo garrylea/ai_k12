@@ -41,8 +41,8 @@ const QUESTIONS = [
 const PAPER = { id: 7, title: '真题卷' };
 
 function renderDialog(questions = QUESTIONS, onClose = vi.fn()) {
-  render(<ResearchPaperExportDialog paper={PAPER} questions={questions} onClose={onClose} />);
-  return { onClose };
+  const view = render(<ResearchPaperExportDialog paper={PAPER} questions={questions} onClose={onClose} />);
+  return { onClose, container: view.container };
 }
 
 beforeEach(() => {
@@ -54,16 +54,23 @@ afterEach(() => {
 });
 
 describe('ResearchPaperExportDialog 选题', () => {
-  it('打开默认全选，下载为图标按钮', () => {
+  it('打开默认全选，取消与下载为圆形图标按钮，顶部不再出现关闭 X', () => {
     renderDialog();
+    expect(screen.queryByRole('button', { name: '关闭' })).not.toBeInTheDocument();
     expect(screen.getByTestId('export-selected-count')).toHaveTextContent('已选 4 / 共 4 题');
     expect((screen.getByTestId('export-select-all') as HTMLInputElement).checked).toBe(true);
     for (const question of QUESTIONS) {
       expect((screen.getByTestId(`export-question-${question.id}`) as HTMLInputElement).checked).toBe(true);
     }
+    const cancel = screen.getByRole('button', { name: '取消' });
+    expect(cancel.querySelector('svg')).not.toBeNull();
+    expect(cancel).toHaveTextContent('');
+    expect(cancel.className).toContain('rounded-full');
     const download = screen.getByRole('button', { name: '下载' });
     expect(download.querySelector('svg')).not.toBeNull();
     expect(download).toHaveTextContent('');
+    expect(download.className).toContain('rounded-full');
+    expect(download.className).not.toContain('rounded-lg');
     expect(screen.getByText('2(1)')).toBeInTheDocument();
   });
 
@@ -107,18 +114,20 @@ describe('ResearchPaperExportDialog 选题', () => {
 });
 
 describe('ResearchPaperExportDialog 导出状态', () => {
-  it('导出中禁用下载与取消，点 X 不关闭；成功后关闭', async () => {
+  it('导出中禁用下载与取消，遮罩点击不关闭；成功后关闭', async () => {
     let resolveExport!: () => void;
     exportMock.mockReturnValueOnce(new Promise<{ filename: string; questionCount: number }>((resolve) => {
       resolveExport = () => resolve({ filename: '真题卷.md', questionCount: 4 });
     }));
-    const { onClose } = renderDialog();
+    const { onClose, container } = renderDialog();
 
     fireEvent.click(screen.getByRole('button', { name: '下载' }));
     await waitFor(() => expect(screen.getByTestId('export-progress')).toBeInTheDocument());
     expect(screen.getByTestId('export-download')).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    const backdrop = container.querySelector('.fixed.inset-0')?.firstElementChild;
+    expect(backdrop).not.toBeNull();
+    fireEvent.click(backdrop!);
     expect(onClose).not.toHaveBeenCalled();
 
     await act(async () => { resolveExport(); });

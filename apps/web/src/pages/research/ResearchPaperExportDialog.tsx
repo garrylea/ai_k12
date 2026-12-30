@@ -78,8 +78,11 @@ export default function ResearchPaperExportDialog({
   };
 
   return (
-    <Modal open onClose={requestClose} title="导出 Markdown" size="lg">
+    <Modal open onClose={requestClose} size="lg">
       <div data-testid="export-dialog" className="space-y-4">
+        <h2 className="text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
+          导出 Markdown
+        </h2>
         <div className="max-h-[50vh] overflow-y-auto rounded-lg border border-gray-200">
           <label
             className="flex items-center gap-2 border-b border-gray-200 px-3 py-2 text-sm font-medium"
@@ -154,9 +157,18 @@ export default function ResearchPaperExportDialog({
                 type="button"
                 onClick={requestClose}
                 disabled={exporting}
-                className="px-4 py-2 rounded-lg border border-gray-200 text-sm hover:bg-gray-50 disabled:opacity-40"
+                title="取消"
+                aria-label="取消"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 hover:bg-gray-50 disabled:opacity-40"
+                style={{ color: 'var(--text-secondary)' }}
               >
-                取消
+                <svg
+                  viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                  strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true"
+                >
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
               </button>
               <button
                 type="button"
@@ -165,7 +177,7 @@ export default function ResearchPaperExportDialog({
                 aria-label="下载"
                 disabled={selectedIds.size === 0 || exporting}
                 onClick={() => void handleDownload()}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--brand-500)] text-white hover:opacity-90 disabled:opacity-40"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--brand-500)] text-white hover:opacity-90 disabled:opacity-40"
               >
                 {exporting ? (
                   <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
