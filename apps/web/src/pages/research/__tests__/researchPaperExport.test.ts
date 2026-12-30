@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildResearchPaperMarkdown,
+  buildResearchPaperPackage,
   exportResearchPaperMarkdown,
   researchExportFilename,
 } from '../researchPaperExport';
@@ -44,6 +45,53 @@ function imgRes(type = 'image/png', bytes = 'x'): Response {
   } as unknown as Response;
 }
 
+async function blobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error ?? new Error('读取失败'));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+function readU16(bytes: Uint8Array, offset: number): number {
+  return bytes[offset] | (bytes[offset + 1] << 8);
+}
+
+function readU32(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;
+}
+
+async function readStoredZip(blob: Blob): Promise<Array<{ path: string; data: Uint8Array }>> {
+  const bytes = await blobBytes(blob);
+  const decoder = new TextDecoder();
+  const eocdOffset = bytes.length - 22;
+  expect(readU32(bytes, eocdOffset)).toBe(0x06054b50);
+  const total = readU16(bytes, eocdOffset + 10);
+  const centralOffset = readU32(bytes, eocdOffset + 16);
+  const entries: Array<{ path: string; data: Uint8Array }> = [];
+  let cursor = centralOffset;
+  for (let i = 0; i < total; i += 1) {
+    expect(readU32(bytes, cursor)).toBe(0x02014b50);
+    const size = readU32(bytes, cursor + 20);
+    const nameLength = readU16(bytes, cursor + 28);
+    const extraLength = readU16(bytes, cursor + 30);
+    const commentLength = readU16(bytes, cursor + 32);
+    const localOffset = readU32(bytes, cursor + 42);
+    const path = decoder.decode(bytes.slice(cursor + 46, cursor + 46 + nameLength));
+    expect(readU32(bytes, localOffset)).toBe(0x04034b50);
+    const localNameLength = readU16(bytes, localOffset + 26);
+    const localExtraLength = readU16(bytes, localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    entries.push({ path, data: bytes.slice(dataStart, dataStart + size) });
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
 
@@ -52,8 +100,8 @@ afterEach(() => {
   URL.revokeObjectURL = originalRevokeObjectURL;
 });
 
-describe('buildResearchPaperMarkdown 输出结构', () => {
-  it('按公共材料→题干→私有材料→选项输出，题号含 subNo，公共材料每题重复', async () => {
+describe('buildResearchPaperMarkdown 输出结构与材料顺序', () => {
+  it('语文/英语：公共材料→题干→私有材料→选项，题号含 subNo，公共材料每题重复', async () => {
     const fetchMock = vi.fn(async () => textRes('共享阅读材料正文'));
     const questions = [
       q({
@@ -71,7 +119,7 @@ describe('buildResearchPaperMarkdown 输出结构', () => {
     ];
 
     const md = await buildResearchPaperMarkdown(
-      { paper: { id: 7, title: '真题卷' }, questions },
+      { paper: { id: 7, title: '真题卷', subjectId: 2, subjectName: '语文' }, questions },
       { fetchImpl: fetchMock as unknown as typeof fetch },
     );
 
@@ -83,6 +131,47 @@ describe('buildResearchPaperMarkdown 输出结构', () => {
     expect(md.indexOf('题干甲')).toBeLessThan(md.indexOf('私有材料甲'));
     expect(md.indexOf('私有材料甲')).toBeLessThan(md.indexOf('**A.** 选项甲'));
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('英语按学科名也保持公共材料在题干上、私有材料在题干下', async () => {
+    const fetchMock = vi.fn(async () => textRes('英语公共材料'));
+    const md = await buildResearchPaperMarkdown(
+      {
+        paper: { id: 8, title: '英语卷', subjectName: '英语' },
+        questions: [q({
+          materialUrl: 'materials/english/demo/content.md',
+          materialText: '英语私有材料',
+          content: '英语题干',
+        })],
+      },
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+    );
+    expect(md).toContain(
+      '## 第 1 题\n\n英语公共材料\n\n英语题干\n\n英语私有材料',
+    );
+  });
+
+  it.each([
+    [4, '物理'],
+    [5, '化学'],
+    [9, '道法'],
+  ])('学科 %s（%s）：公共材料与私有材料都在题干上方', async (subjectId, subjectName) => {
+    const fetchMock = vi.fn(async () => textRes('科学公共材料'));
+    const md = await buildResearchPaperMarkdown(
+      {
+        paper: { id: 9, title: '材料卷', subjectId, subjectName },
+        questions: [q({
+          materialUrl: 'materials/science/demo/content.md',
+          materialText: '科学私有材料',
+          content: '科学题干',
+          options: [{ label: 'A', text: '科学选项' }],
+        })],
+      },
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+    );
+    expect(md).toContain(
+      '## 第 1 题\n\n科学公共材料\n\n科学私有材料\n\n科学题干\n\n**A.** 科学选项',
+    );
   });
 
   it('无材料无选项时只输出标题与题干', async () => {
@@ -115,8 +204,8 @@ describe('buildResearchPaperMarkdown 输出结构', () => {
   });
 });
 
-describe('buildResearchPaperMarkdown 图片内嵌', () => {
-  it('四个来源的本地图片都内嵌为 data URL，data/http 外链保持不变', async () => {
+describe('本地配图作为独立文件导出', () => {
+  it('四个来源的本地图片都改写为同目录相对文件名并登记图片文件，data/http 外链保持不变', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/assets/materials/chinese/demo/content.md') {
@@ -141,21 +230,48 @@ describe('buildResearchPaperMarkdown 图片内嵌', () => {
       options: [{ label: 'A', text: '选项 ![](questions/math/1/opt.png)' }],
     })];
 
-    const md = await buildResearchPaperMarkdown(
+    const pkg = await buildResearchPaperPackage(
       { paper: { id: 1, title: '卷' }, questions },
       { fetchImpl: fetchMock as unknown as typeof fetch },
     );
 
-    expect(md).toContain('![材料图](data:image/jpeg;base64,bQ==)');
-    expect(md).toContain('![题图](data:image/png;base64,cw==)');
-    expect(md).toContain('![](data:image/png;base64,cw==)');
-    expect(md).toContain('![私图](data:image/png;base64,cw==)');
-    expect(md).toContain('<img src="data:image/jpeg;base64,cA==" alt="上传图">');
-    expect(md).toContain('**A.** 选项 ![](data:image/png;base64,bw==)');
-    expect(md).toContain('![内联](data:image/png;base64,AAAA)');
-    expect(md).toContain('![外链](https://example.com/a.png)');
+    expect(pkg.markdown).toContain('![材料图](fig_01.jpg)');
+    expect(pkg.markdown).toContain('![题图](stem.png)');
+    expect(pkg.markdown).toContain('![](stem.png)');
+    expect(pkg.markdown).toContain('![私图](stem.png)');
+    expect(pkg.markdown).toContain('<img src="private.jpg" alt="上传图">');
+    expect(pkg.markdown).toContain('**A.** 选项 ![](opt.png)');
+    expect(pkg.markdown).toContain('![内联](data:image/png;base64,AAAA)');
+    expect(pkg.markdown).toContain('![外链](https://example.com/a.png)');
+    expect(pkg.markdown).not.toContain('base64,cw==');
+    expect(pkg.images.map((img) => img.filename)).toEqual([
+      'fig_01.jpg',
+      'stem.png',
+      'private.jpg',
+      'opt.png',
+    ]);
     const stemCalls = fetchMock.mock.calls.filter(([u]) => String(u) === '/assets/questions/math/1/stem.png');
     expect(stemCalls).toHaveLength(1);
+  });
+
+  it('不同路径的同名图片分配不冲突的文件名', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/assets/questions/a/fig.png') return imgRes('image/png', 'a');
+      if (url === '/assets/questions/b/fig.png') return imgRes('image/png', 'b');
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    const pkg = await buildResearchPaperPackage(
+      {
+        paper: { id: 1, title: '卷' },
+        questions: [q({
+          content: '![甲](questions/a/fig.png) ![乙](questions/b/fig.png)',
+        })],
+      },
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+    );
+    expect(pkg.markdown).toContain('![甲](fig.png) ![乙](fig-2.png)');
+    expect(pkg.images.map((img) => img.filename)).toEqual(['fig.png', 'fig-2.png']);
   });
 
   it('公共材料读取失败 → reject，错误信息带题号与材料地址', async () => {
@@ -188,35 +304,47 @@ describe('文件名与导出下载', () => {
     expect(researchExportFilename({ id: 7, title: 'a'.repeat(100) })).toBe(`${'a'.repeat(80)}.md`);
   });
 
-  it('按 selectedIds 过滤、按卷内顺序输出并调用注入的 download', async () => {
+  it('按 selectedIds 过滤、按卷内顺序输出，并下载包含 md 与配图的 zip 目录包', async () => {
     const download = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/assets/questions/math/2/fig.png') return imgRes('image/png', 'img-bytes');
+      throw new Error(`unexpected fetch: ${url}`);
+    });
     const res = await exportResearchPaperMarkdown(
       {
         paper: { id: 7, title: '期中卷' },
         questions: [
           q({ id: 1, questionNo: 1, content: '第一题' }),
-          q({ id: 2, questionNo: 2, content: '第二题' }),
+          q({
+            id: 2,
+            questionNo: 2,
+            content: '第二题 ![图](questions/math/2/fig.png)',
+          }),
         ],
         selectedIds: [2],
       },
-      { download },
+      {
+        download,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      },
     );
 
-    expect(res).toEqual({ filename: '期中卷.md', questionCount: 1 });
+    expect(res).toEqual({ filename: '期中卷.zip', questionCount: 1 });
     expect(download).toHaveBeenCalledTimes(1);
     const [name, blob] = download.mock.calls[0] as [string, Blob];
-    expect(name).toBe('期中卷.md');
-    expect(blob.type).toBe('text/markdown;charset=utf-8');
-    const md = await buildResearchPaperMarkdown({
-      paper: { id: 7, title: '期中卷' },
-      questions: [q({ id: 2, questionNo: 2, content: '第二题' })],
-    });
-    expect(md).toContain('第二题');
+    expect(name).toBe('期中卷.zip');
+    expect(blob.type).toBe('application/zip');
+    const entries = await readStoredZip(blob);
+    expect(entries.map((e) => e.path)).toEqual(['期中卷/期中卷.md', '期中卷/fig.png']);
+    const md = new TextDecoder().decode(entries[0].data);
+    expect(md).toContain('第二题 ![图](fig.png)');
     expect(md).not.toContain('第一题');
+    expect(new TextDecoder().decode(entries[1].data)).toBe('img-bytes');
   });
 
   it('未注入 download 时用临时 a 标签触发下载并回收 URL', async () => {
-    const create = vi.fn(() => 'blob:md');
+    const create = vi.fn(() => 'blob:zip');
     const revoke = vi.fn();
     URL.createObjectURL = create as unknown as typeof URL.createObjectURL;
     URL.revokeObjectURL = revoke as unknown as typeof URL.revokeObjectURL;
@@ -228,7 +356,7 @@ describe('文件名与导出下载', () => {
       });
       expect(create).toHaveBeenCalledTimes(1);
       expect(click).toHaveBeenCalledTimes(1);
-      expect(revoke).toHaveBeenCalledWith('blob:md');
+      expect(revoke).toHaveBeenCalledWith('blob:zip');
     } finally {
       click.mockRestore();
     }

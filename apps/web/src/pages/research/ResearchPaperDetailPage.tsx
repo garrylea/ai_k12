@@ -638,7 +638,12 @@ export default function ResearchPaperDetailPage() {
 
       {exportOpen && data && (
         <ResearchPaperExportDialog
-          paper={{ id: data.paper.id, title: data.paper.title }}
+          paper={{
+            id: data.paper.id,
+            title: data.paper.title,
+            subjectId: data.paper.subjectId,
+            subjectName: data.paper.subjectName,
+          }}
           questions={data.questions}
           onClose={() => setExportOpen(false)}
         />

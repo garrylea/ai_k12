@@ -116,12 +116,13 @@ vi.mock('@/pages/research/ResearchPaperExportDialog', () => ({
     questions,
     onClose,
   }: {
-    paper: { id: number; title: string };
+    paper: { id: number; title: string; subjectId?: number; subjectName?: string };
     questions: ResearchQuestionDetail[];
     onClose: () => void;
   }) => (
     <div role="dialog" data-testid="export-dialog-stub">
       <span data-testid="export-dialog-paper">{`${paper.id}:${paper.title}`}</span>
+      <span data-testid="export-dialog-subject">{`${paper.subjectId}:${paper.subjectName}`}</span>
       <span data-testid="export-dialog-count">{questions.length}</span>
       <button onClick={onClose}>关闭导出对话框</button>
     </div>
@@ -766,6 +767,7 @@ describe('ResearchPaperDetailPage Markdown 导出入口', () => {
     fireEvent.click(button);
     const dialog = await screen.findByTestId('export-dialog-stub');
     expect(within(dialog).getByTestId('export-dialog-paper')).toHaveTextContent('7:真题卷 A');
+    expect(within(dialog).getByTestId('export-dialog-subject')).toHaveTextContent('1:数学');
     expect(within(dialog).getByTestId('export-dialog-count')).toHaveTextContent('1');
 
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭导出对话框' }));
