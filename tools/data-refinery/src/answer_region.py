@@ -17,6 +17,7 @@ from answer_blocks import (
     parse_numbered_block,
     prepare_answer_lines,
     split_answer_blocks,
+    _line_start_question_no,
 )
 from answer_sections import split_answer_sections
 
@@ -44,10 +45,20 @@ def _block_span(block: AnswerBlock) -> tuple[int, int, str]:
     )
 
 
+def _block_leading_number(
+    block: AnswerBlock,
+    numbers: list[int],
+) -> int | None:
+    if block.kind != "numbered":
+        return None
+    return _line_start_question_no(block.lines[0].text, numbers)
+
+
 def _parse_block(
     block: AnswerBlock,
     questions: list[AnswerQuestion],
     assigned_numbers: set[int],
+    later_numbers: set[int],
 ) -> tuple[list[AnswerFragment], list[AnswerIssue]]:
     expected = [
         number
@@ -71,7 +82,9 @@ def _parse_block(
         if first:
             floor = int(first.group(1))
             expected = [number for number in expected if number >= floor]
-        fragments, issues = parse_numbered_block(block, expected)
+        fragments, issues = parse_numbered_block(
+            block, expected, later_numbers=later_numbers,
+        )
         for number in sorted(assigned_numbers):
             if re.search(rf"(?m)^\s*{number}\s*[.．、]", text):
                 issues.append(AnswerIssue(
@@ -192,9 +205,15 @@ def parse_answer_region(
     fragments: list[AnswerFragment] = []
     issues: list[AnswerIssue] = []
 
-    for block in blocks:
+    number_list = [question.no for question in questions]
+    for block_index, block in enumerate(blocks):
+        later_numbers = {
+            number
+            for later in blocks[block_index + 1:]
+            if (number := _block_leading_number(later, number_list)) is not None
+        }
         block_fragments, block_issues = _parse_block(
-            block, questions, set(assigned)
+            block, questions, set(assigned), later_numbers,
         )
         issues.extend(block_issues)
         for fragment in block_fragments:

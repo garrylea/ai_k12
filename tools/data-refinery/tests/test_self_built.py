@@ -146,6 +146,61 @@ def test_self_built_explanation_keeps_chinese_subheadings():
     ]
 
 
+# 每题的答案/思路/解析都带「(1)(2)」小问号。旧逻辑把第 2 题的解析从
+# 第 1 题块里按重复小问号劈出来、并丢弃真正的第 2 题块（2026-12-30 西城数学错题整理）。
+MULTI_SUBQUESTION_SAMPLE = """## 试卷
+
+1. 已知 $a=1$。（1）求 $a+1$；（2）求 $a+2$。
+
+2. 已知 $b=2$。（1）求 $b+1$；（2）求 $b+2$。
+
+## 参考答案
+
+1.
+### 答案
+（1）$2$；（2）$3$。
+### 思路
+（1）代入 $a=1$ 求和；（2）同理。
+### 解析
+（1）$a+1=2$；
+（2）$a+2=3$。
+
+2.
+### 答案
+（1）$3$；（2）$4$。
+### 思路
+（1）代入 $b=2$ 求和；（2）同理。
+### 解析
+（1）$b+1=3$；
+（2）$b+2=4$。
+"""
+
+
+def test_self_built_repeated_subquestions_do_not_spill_to_next_question():
+    text, _ = normalize_self_built_markdown(MULTI_SUBQUESTION_SAMPLE)
+    result = split_page_result(
+        text, REL, strategy=get_strategy("math"), self_built=True,
+    )
+    assert len(result.questions) == 2
+
+    first, second = result.questions
+    assert first.answer.strip() == "（1）$2$；（2）$3$。"
+    assert "代入 $a=1$" in (first.approach or "")
+    assert "a+2=3" in (first.explanation or "")
+
+    assert second.answer.strip() == "（1）$3$；（2）$4$。"
+    assert "代入 $b=2$" in (second.approach or "")
+    assert "b+2=4" in (second.explanation or "")
+    assert not [
+        issue for issue in result.answer_result.issues
+        if issue.code == "answer_number_gap_repaired"
+    ]
+    assert not [
+        issue for issue in result.answer_result.issues
+        if issue.code == "answer_duplicate_ignored"
+    ]
+
+
 def test_build_meta_on_nonstandard_path():
     meta = build_self_built_meta(
         "数学/初中/自建题/自建专项题1.jsonl", SAMPLE,

@@ -496,8 +496,16 @@ def _find_marker(
 def parse_numbered_block(
     block: AnswerBlock,
     expected_numbers: list[int],
+    *,
+    later_numbers: set[int] | frozenset[int] = frozenset(),
 ) -> tuple[list[AnswerFragment], list[AnswerIssue]]:
-    """按期望题号切分统一编号块，答案正文保留原始换行。"""
+    """按期望题号切分统一编号块，答案正文保留原始换行。
+
+    ``later_numbers``：后续答案块自己的题号。块尾按重复小问号补拆下一题时，
+    若下一题已有独立块（如自建卷每题单列一块），不能再从本块里劈一份——
+    否则答案正文里按「答案/思路/详解」重复出现的 `(1)(2)` 会被误判成下一题，
+    抢走真正下一题的答案（2026-12-30 西城数学错题整理）。
+    """
     text = "\n".join(line.text for line in block.lines)
     starts = _line_start_offsets(text)
     markers: list[tuple[int, re.Match[str]]] = []
@@ -607,7 +615,11 @@ def parse_numbered_block(
                         excerpt=answer[:200],
                     ))
                 continue
-        elif not has_next and next_expected == number + 1:
+        elif (
+            not has_next
+            and next_expected == number + 1
+            and next_expected not in later_numbers
+        ):
             split = _split_missing_number_by_subquestion(
                 answer, next_expected,
             )
