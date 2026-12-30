@@ -18,6 +18,7 @@ import {
 import { ConfirmDialog, Skeleton, toast } from '@/components/base';
 import ResearchQuestionEditDrawer from './ResearchQuestionEditDrawer';
 import ResearchQuestionReferenceDialog from './ResearchQuestionReferenceDialog';
+import ResearchPaperExportDialog from './ResearchPaperExportDialog';
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : '操作失败';
@@ -285,6 +286,7 @@ export default function ResearchPaperDetailPage() {
   const [titleDraft, setTitleDraft] = useState('');
   const [editingTitle, setEditingTitle] = useState(false);
   const [savingTitle, setSavingTitle] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const load = useCallback(() => {
     if (!Number.isInteger(paperId) || paperId <= 0) {
@@ -402,6 +404,31 @@ export default function ResearchPaperDetailPage() {
         )}
         {data && (
           <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="paper-export"
+              aria-label="导出 Markdown"
+              title="导出 Markdown"
+              disabled={data.questions.length === 0}
+              onClick={() => setExportOpen(true)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6" />
+                <path d="M20 4l-9 9" />
+                <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
+              </svg>
+            </button>
             {renderEntryButtons('top')}
           </div>
         )}
@@ -621,6 +648,14 @@ export default function ResearchPaperDetailPage() {
         }}
         onConfirm={() => void confirmDeleteQuestion()}
       />
+
+      {exportOpen && data && (
+        <ResearchPaperExportDialog
+          paper={{ id: data.paper.id, title: data.paper.title }}
+          questions={data.questions}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
     </div>
   );
 }

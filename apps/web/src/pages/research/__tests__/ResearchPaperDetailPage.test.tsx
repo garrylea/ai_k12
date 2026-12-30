@@ -110,6 +110,24 @@ vi.mock('@/pages/research/ResearchQuestionReferenceDialog', () => ({
   ),
 }));
 
+vi.mock('@/pages/research/ResearchPaperExportDialog', () => ({
+  default: ({
+    paper,
+    questions,
+    onClose,
+  }: {
+    paper: { id: number; title: string };
+    questions: ResearchQuestionDetail[];
+    onClose: () => void;
+  }) => (
+    <div role="dialog" data-testid="export-dialog-stub">
+      <span data-testid="export-dialog-paper">{`${paper.id}:${paper.title}`}</span>
+      <span data-testid="export-dialog-count">{questions.length}</span>
+      <button onClick={onClose}>关闭导出对话框</button>
+    </div>
+  ),
+}));
+
 const detailMock = vi.mocked(getResearchPaper);
 const renameMock = vi.mocked(renameResearchPaper);
 const deleteQuestionMock = vi.mocked(deleteResearchPaperQuestion);
@@ -734,5 +752,38 @@ describe('ResearchPaperDetailPage 新增 / 引用 / 删除题目', () => {
     fireEvent.click(within(stub).getByRole('button', { name: '引用完成' }));
     await waitFor(() => expect(detailMock).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('reference-stub')).not.toBeInTheDocument();
+  });
+});
+
+describe('ResearchPaperDetailPage Markdown 导出入口', () => {
+  it('右上角是带 SVG 的导出图标按钮，点击打开导出弹窗并可关闭', async () => {
+    renderDetail();
+    const button = await screen.findByTestId('paper-export');
+    expect(button).toHaveAttribute('aria-label', '导出 Markdown');
+    expect(button).toHaveAttribute('title', '导出 Markdown');
+    expect(button.querySelector('svg')).not.toBeNull();
+    expect(button.textContent).toBe('');
+
+    fireEvent.click(button);
+    const dialog = await screen.findByTestId('export-dialog-stub');
+    expect(within(dialog).getByTestId('export-dialog-paper')).toHaveTextContent('7:真题卷 A');
+    expect(within(dialog).getByTestId('export-dialog-count')).toHaveTextContent('1');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭导出对话框' }));
+    await waitFor(() => expect(screen.queryByTestId('export-dialog-stub')).not.toBeInTheDocument());
+  });
+
+  it('试卷无题目时导出按钮禁用', async () => {
+    detailMock.mockResolvedValueOnce(detail({ questions: [] }));
+    renderDetail();
+    await screen.findByTestId('detail-empty');
+    expect(screen.getByTestId('paper-export')).toBeDisabled();
+  });
+
+  it('表格仍保持 8 列，不因导出增加勾选列', async () => {
+    renderDetail();
+    const table = await screen.findByTestId('detail-table');
+    expect(within(table).getAllByRole('columnheader')).toHaveLength(8);
+    expect(within(table).queryByTestId('export-select-all')).not.toBeInTheDocument();
   });
 });
