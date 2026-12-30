@@ -8590,8 +8590,9 @@ paths:
         入错题本。保存响应不受影响。
         响应白名单 {saved:true}——不回传对错（考试防作弊设计，
         对错只在交卷后的 results 出现）。错误：题目不在题单 400；
-        已交卷再提交 409（code=4101）；超 deadline 先自动收卷再 409
-        （code=4102，未作答按错计一并落库）。
+        已交卷再提交 409（code=4101）；超过 deadline 且超过 30s 补交宽限期
+        先自动收卷再 409（code=4102，未作答按错计一并落库）；deadline 后 30s
+        宽限期内仍照常保存（供前端倒计时归零时自动补交当前答案，随后交卷补判）。
       operationId: submitExamAnswer
       security: [{ bearerAuth: [] }]
       parameters:

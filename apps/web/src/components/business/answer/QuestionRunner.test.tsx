@@ -1822,3 +1822,46 @@ describe('QuestionRunner 自动左右模式（题干 + 材料超 7 行，卡片�
     expect(screen.getByTestId('latex-preview-scroll')).toBeTruthy();
   });
 });
+
+describe('QuestionRunner 倒计时自动补交（flushAnswerRef）', () => {
+  it('空答案不提交；未提交的当前作答按「提交」同路径保存；已提交且未改动不重复提交', async () => {
+    const questions = makeQuestions();
+    const flushRef: { current: (() => Promise<void>) | null } = { current: null };
+    const onSubmit = vi.fn(async (_q: RunnerQuestion, _answer: string): Promise<RunnerJudgeOutcome> => ({
+      isCorrect: true,
+      method: 'exact',
+    }));
+    render(
+      <QuestionRunner
+        questions={questions}
+        subjectId={1}
+        draftKeyPrefix="flush-test"
+        variant="embedded"
+        draftDisabled
+        blockingSubmit
+        onSubmit={onSubmit}
+        onFinish={() => {}}
+        flushAnswerRef={flushRef}
+      />,
+    );
+
+    await act(async () => {
+      await flushRef.current?.();
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.click(optionRadio('选项B')!);
+    await act(async () => {
+      await flushRef.current?.();
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][1]).toBe('B');
+
+    // 提交后切到第 2 题；回看第 1 题（已提交且未改动）再 flush 不应重复提交
+    fireEvent.click(screen.getByRole('button', { name: '上一题' }));
+    await act(async () => {
+      await flushRef.current?.();
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+});

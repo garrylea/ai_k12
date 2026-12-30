@@ -155,6 +155,9 @@ export interface QuestionRunnerProps {
     answers: Record<string, string>;
     results: Record<string, RunnerAnswerRecord>;
   }) => void;
+  /** 考试倒计时到点自动交卷前调用：把作答区当前尚未提交的答案按「提交」同路径保存，
+   *  返回 Promise 等待保存结束（空答案/上传中/已提交未改动时直接返回）。挂载时写入，卸载置空。 */
+  flushAnswerRef?: { current: (() => Promise<void>) | null };
 }
 
 export function QuestionRunner({
@@ -189,6 +192,7 @@ export function QuestionRunner({
   initialAnswers,
   initialResults,
   onProgressChange,
+  flushAnswerRef,
 }: QuestionRunnerProps) {
   const [idx, setIdx] = useState(startIndex ?? 0);
   const [answer, setAnswer] = useState('');
@@ -251,6 +255,15 @@ export function QuestionRunner({
   // 重交竞态防护：每次提交递增该题的序号，慢的旧 promise resolve 时序号不匹配即丢弃，
   // 防止首次提交的慢 AI 判题结果覆盖学生重交后的新结果。
   const seqRef = useRef<Record<string, number>>({});
+  // 考试按钮提交与倒计时自动补交共用：记录在途 promise，超时与点击撞车时不重复提交
+  const submitInFlightRef = useRef<Promise<void> | null>(null);
+  // 自动补交（倒计时 flush）只读 ref：注册的回调不捕获旧渲染的作答/阶段状态
+  const phaseRef = useRef(phase);
+  const savingRef = useRef(saving);
+  const answerUploadingRef = useRef(answerUploading);
+  phaseRef.current = phase;
+  savingRef.current = saving;
+  answerUploadingRef.current = answerUploading;
 
   // 主观题自评视图（self_assess 模式）：提交后判题即时返回待自评 + 参考答案/解析，
   // 学生点「我做对了/我做错了」后才放行下一题（强制自评，不跳过）。
@@ -591,6 +604,42 @@ export function QuestionRunner({
 
     advance(thisIdx);
   }, [answer, phase, saving, q, idx, draftKeyPrefix, showResultFeedback, deferSelfAssess, blockingSubmit, subjectId, onSubmit, advance, notifyProgress]);
+
+  // 考试提交按钮与倒计时自动补交共用：记录在途 promise，撞车时不重复提交
+  const runSubmit = useCallback(() => {
+    if (submitInFlightRef.current) return submitInFlightRef.current;
+    const p = handleSubmit().finally(() => {
+      if (submitInFlightRef.current === p) submitInFlightRef.current = null;
+    });
+    submitInFlightRef.current = p;
+    return p;
+  }, [handleSubmit]);
+  const runSubmitRef = useRef(runSubmit);
+  runSubmitRef.current = runSubmit;
+
+  // 考试倒计时归零自动交卷前，父层经 flushAnswerRef 调这里：等同帮学生点一次「提交」。
+  // 判据与提交按钮 disabled 同口径：空答案 / 上传中或占位未完成 / 已提交且未改动都不交；
+  // 正在提交中则等它说完，不重复发请求。
+  useEffect(() => {
+    if (!flushAnswerRef) return;
+    const flush = async (): Promise<void> => {
+      if (submitInFlightRef.current) {
+        await submitInFlightRef.current;
+        return;
+      }
+      const n = currentNRef.current;
+      const text = answerByNRef.current[n] ?? '';
+      if (!n || phaseRef.current !== 'answering' || savingRef.current) return;
+      if (!text.trim() || answerUploadingRef.current) return;
+      if (/上传中…/.test(text) || /上传失败］/.test(text)) return;
+      if (submittedRef.current.has(n) && submittedAnswersRef.current[n] === text) return;
+      await runSubmitRef.current();
+    };
+    flushAnswerRef.current = flush;
+    return () => {
+      if (flushAnswerRef.current === flush) flushAnswerRef.current = null;
+    };
+  }, [flushAnswerRef]);
 
   // 自评提交：学生点「我做对了/我做错了」——先经父层落库（onSelfAssess 可缺省），
   // 成功后本地记录布尔结果并放行；落库失败留在自评视图可重试。
@@ -1149,7 +1198,7 @@ export function QuestionRunner({
                 setIdx((i) => Math.min(total - 1, i + 1));
                 return;
               }
-              void handleSubmit();
+              void runSubmit();
             }}
             disabled={saving || !answer.trim() || answerUploading || hasPendingUpload || hasUploadFailure}
             className="w-12 h-12 rounded-full bg-[var(--brand-500)] text-white flex items-center justify-center disabled:opacity-40 hover:bg-[var(--brand-600)] transition-all shadow-md"

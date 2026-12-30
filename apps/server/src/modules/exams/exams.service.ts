@@ -41,6 +41,10 @@ const MAX_DURATION = 300;
 const EXPIRED_SWEEP_INTERVAL_MS = 60_000;
 const EXPIRED_SWEEP_BATCH_SIZE = 100;
 
+/** 到点自动交卷的补交宽限期（秒）：前端倒计时归零时会先补交回答区里未提交的答案再收卷，
+ *  该请求必然在 deadline 之后才到达；宽限期内照常保存供紧随的交卷补判，超过则按迟到作答拒绝。 */
+const LATE_ANSWER_GRACE_MS = 30_000;
+
 /** 客观题型：无论判题模式如何都走精确判题，绝不能退化为自评。 */
 const EXACT_ONLY_TYPES = new Set(['choice', 'multi_choice', 'true_false']);
 
@@ -392,9 +396,12 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (this.isExpired(session)) {
-      // 超 deadline -> 先自动收卷再 409（未作答按错计一并落库）
-      await this.finalizeSession(session);
-      throw new HttpException({ code: 4102, message: '考试时间已到，已自动收卷' }, 409);
+      // 到点自动交卷的补交请求在宽限期内照常保存，由紧随其后的交卷收卷并补判；
+      // 超过宽限期才视为迟到作答：先自动收卷再 409（未作答按错计一并落库）。
+      if (Date.now() - session.deadline_at.getTime() > LATE_ANSWER_GRACE_MS) {
+        await this.finalizeSession(session);
+        throw new HttpException({ code: 4102, message: '考试时间已到，已自动收卷' }, 409);
+      }
     }
 
     // 在途行：is_correct NULL。判题在途窗口内自动收卷 -> finalize 走补判分支，不误判未作答

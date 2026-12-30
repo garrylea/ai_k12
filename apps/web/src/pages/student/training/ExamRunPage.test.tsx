@@ -286,6 +286,50 @@ describe('ExamRunPage 交卷发分交接', () => {
     expect(submitMock).toHaveBeenCalledWith(77);
     expect(screen.getByRole('status')).toHaveTextContent('考试时间已到，正在交卷');
   });
+
+  it('倒计时归零：先把回答区未提交的答案自动提交，保存完成后再收卷', async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date('2026-12-05T10:00:00.000Z');
+    vi.setSystemTime(startedAt);
+    const ending: ExamSessionInfo = {
+      ...SESSION,
+      deadlineAt: new Date(startedAt.getTime() + 1000).toISOString(),
+      remainingSeconds: 1,
+    };
+    sessionMock.mockResolvedValue(ending);
+    sessionStorage.setItem('exam:session', JSON.stringify(ending));
+    let resolveAnswer!: (value: { saved: true }) => void;
+    answerMock.mockReturnValueOnce(new Promise((resolve) => { resolveAnswer = resolve; }));
+    submitMock.mockResolvedValue({ correctCount: 1, totalCount: 1, accuracy: 100 });
+
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+
+    await act(async () => {
+      vi.setSystemTime(startedAt.getTime() + 2000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 自动「点提交」：当前作答提交到对应 questionId；保存未返回前不能收卷
+    expect(answerMock).toHaveBeenCalledWith(77, 101, 'B');
+    expect(submitMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveAnswer({ saved: true });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(submitMock).toHaveBeenCalledWith(77);
+  });
 });
 
 describe('ExamRunPage 家长解锁后的返回入口（spec 2026-11-12）', () => {

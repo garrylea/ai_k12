@@ -1948,7 +1948,8 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   │    exact 类型交卷补判仍落 method='failed' 并按错入错题本
   ├─ 同题重交 -> 只有最新提交的后台结果允许回填，旧请求迟到丢弃
   └─ 响应 {saved:true}——白名单不回传对错（考试防作弊：对错只在 results 出现）
-     超时点提交 -> 服务端先自动收卷再 409（code=4102）
+     超时点提交 -> deadline 后 30s 宽限期内仍按正常保存（供到点自动交卷的补交请求使用）；
+     超过宽限期 -> 服务端先自动收卷再 409（code=4102）
      已交卷再提交 -> 409（code=4101）
   │
   ▼
@@ -1960,6 +1961,8 @@ PaperPracticeRunPage -> GET /api/training/paper-practice/sessions/{id}
   │
   ▼
 交卷 -> POST /api/exams/sessions/{id}/submit（幂等：已交卷直接重算汇总返回）
+  ├─ 前端到点自动交卷：倒计时归零先把回答区当前尚未提交的答案按「提交」同路径补交（空答案/图片上传中跳过），
+  │   保存完成后再调本接口收卷（补交失败不阻断收卷；重试交卷同入口再补交一次）
   └─ 先等待本场考试在途后台判题完成
      finalize 分支（手动交卷与超时自动收卷共用，按优先级）：
        ① 无参考答案（questions.answer 为空，任何科目）-> is_correct=NULL + score=NULL

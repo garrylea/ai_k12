@@ -88,6 +88,8 @@ export default function ExamRunPage() {
   const deadlineAnchorRef = useRef<DeadlineAnchor | null>(null);
   /** 交卷去重：倒计时归零与 onFinish 可能并发触发。 */
   const submittingRef = useRef(false);
+  /** 倒计时归零时先经它把回答区未提交的答案自动提交（QuestionRunner 挂载后写入）。 */
+  const flushAnswerRef = useRef<(() => Promise<void>) | null>(null);
   // 交卷成功跳结果页前放行导航（同步置 ref.current=false 再 navigate，绕开 RunExitGuard 拦截——ref 是同步生效的）
   const guardRef = useRef(true);
   /** 家长主动解除锁定后，本页才给返回入口（未解锁时学生没有任何可见出口，这是既有设计）。 */
@@ -230,11 +232,22 @@ export default function ExamRunPage() {
     }
   }, [sid, navigate, subjectId]);
 
-  // 倒计时归零：自动交卷
+  // 到点自动交卷：先把回答区里尚未提交的答案自动提交（等同帮学生点一次「提交」），保存完成后再收卷。
+  // 补交失败不阻断收卷：已提交的答案照常判分；失败重试交卷也走同一入口。
+  const handleSubmitExamWithFlush = useCallback(async () => {
+    try {
+      await flushAnswerRef.current?.();
+    } catch {
+      // 补交失败由 QuestionRunner 自己提示，这里只保证继续收卷
+    }
+    await handleSubmitExam();
+  }, [handleSubmitExam]);
+
+  // 倒计时归零：自动补交当前答案后收卷
   useEffect(() => {
     if (session == null || remainingSeconds == null || remainingSeconds > 0) return;
-    void handleSubmitExam();
-  }, [remainingSeconds, session, handleSubmitExam]);
+    void handleSubmitExamWithFlush();
+  }, [remainingSeconds, session, handleSubmitExamWithFlush]);
 
   const questions = useMemo<RunnerQuestion[]>(
     () =>
@@ -393,6 +406,7 @@ export default function ExamRunPage() {
               onQuestionChange={handleQuestionChange}
               onJudgingChange={setJudging}
               initialAnswers={initialAnswers}
+              flushAnswerRef={flushAnswerRef}
               // 家长解锁后的出口：贴标题行最左侧（左上角），图标右侧带「退出」二字。
               // 只在这里给入口——未解锁时学生没有任何可见出口（既有设计）。
               headerLeading={
@@ -471,7 +485,7 @@ export default function ExamRunPage() {
             <div className="flex flex-col items-center gap-3 text-center">
               {SPINNER_SVG}
               <p className="text-base font-semibold text-[var(--text-primary)]">考试时间已到，正在交卷</p>
-              <p className="text-sm text-[var(--text-secondary)]">正在保存已提交的答案，请稍候</p>
+              <p className="text-sm text-[var(--text-secondary)]">正在保存当前答案并交卷，请稍候</p>
             </div>
           </div>
         )}
@@ -488,7 +502,7 @@ export default function ExamRunPage() {
               <h2 className="text-base font-bold text-[var(--text-primary)]">交卷失败</h2>
               <p className="mt-2 text-sm text-[var(--text-secondary)]">{submitError}</p>
               <button
-                onClick={() => void handleSubmitExam()}
+                onClick={() => void handleSubmitExamWithFlush()}
                 className="mt-4 h-10 w-full rounded-[var(--radius-button)] bg-[var(--brand-500)] text-sm font-semibold text-white transition-colors hover:bg-[var(--brand-600)]"
               >
                 重试交卷

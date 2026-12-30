@@ -588,12 +588,12 @@ describe('ExamsService.submitAnswer', () => {
     );
   });
 
-  it('超 deadline -> 409 + 自动收卷（未答题入 exam_answers + 错题本）', async () => {
+  it('超 deadline 且超过补交宽限期 -> 409 + 自动收卷（未答题入 exam_answers + 错题本）', async () => {
     const deps = mk({
       examPapersRepo: papersRepoWithPaper(),
       examSessionsRepo: {
         ...mk().examSessionsRepo,
-        findById: vi.fn().mockResolvedValue(sessionRow({ deadline_at: new Date(Date.now() - 1000) })),
+        findById: vi.fn().mockResolvedValue(sessionRow({ deadline_at: new Date(Date.now() - 60 * 1000) })),
       },
     });
     await expect(mkSvc(deps).submitAnswer(1, 77, { questionId: 10, answerText: 'A' })).rejects.toMatchObject({ status: 409 });
@@ -604,6 +604,29 @@ describe('ExamsService.submitAnswer', () => {
     expect(deps.mainErrorRepo.create).toHaveBeenCalledWith({
       student_id: 1, subject_id: 1, question_id: 10, source: 'exam', source_ref_id: 77,
       question_n: null, lesson_id: null, wrong_answer_text: null,
+    });
+  });
+
+  it('超 deadline 但在补交宽限期（30s）内 -> 答案照常保存不立即收卷，供紧随的交卷补判', async () => {
+    const deps = mk({
+      examPapersRepo: papersRepoWithPaper(),
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        findById: vi.fn().mockResolvedValue(sessionRow({ deadline_at: new Date(Date.now() - 1000) })),
+      },
+      judgeCore: {
+        judgeQuestion: vi.fn().mockResolvedValue({ questionId: 10, isCorrect: true, method: 'exact', errorType: null }),
+      },
+    });
+    await expect(mkSvc(deps).submitAnswer(1, 77, { questionId: 10, answerText: 'A' })).resolves.toEqual({ saved: true });
+    expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 77, questionId: 10, questionOrder: 1, answerText: 'A',
+    }));
+    await vi.waitFor(() => {
+      expect(deps.examSessionsRepo.upsertAnswer).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sessionId: 77, questionId: 10, answerText: 'A', isCorrect: 1 }),
+      );
     });
   });
 
