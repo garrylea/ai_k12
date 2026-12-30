@@ -5727,3 +5727,18 @@ MDM 描述文件（`com.apple.applicationaccess` 的 `allowAssistant=false`，ma
 - API 文档 §4.31 §2.5、openapi.yaml（新增 `UpdatePaperQuestionBody`）、spec 顶部修订注记同步。
 
 **验证**：见本次提交的 server/web 测试与构建。
+
+---
+
+## 2026-12-30 · 教研试卷导出 Markdown
+
+**需求**：教研员在试卷详情页可把全卷或勾选题目导出为单个 `.md` 文件，离线可读，保留题面里的 Markdown / LaTeX / HTML / SVG。
+
+**改动**：
+
+- 前端新增 `researchPaperExport.ts`：按公共材料（`materialUrl`）→ 题干 → 私有材料（`materialText`）→ 选项拼装 Markdown，公共材料每题重复；本地相对路径与 `/uploads/...` 位图经 `fetch` 转 base64 data URL 内嵌，`data:` / 外链原样保留，内联 SVG 不动；未调用渲染管线，LaTeX/HTML/SVG 原样输出；只导题面，不含答案/解析/思路；任一本地材料或图片读取失败即中止，不生成残缺文件。
+- 前端新增 `ResearchPaperExportDialog.tsx`：打开默认全选、半选态、已选计数、下载图标按钮、导出中禁止关闭；失败在弹窗内显示原因，确认后关闭并停留详情页。
+- 试卷详情页右上角新增导出图标按钮（无题目禁用），题目表格保持 8 列；试卷列表页不改。
+- 同步更新 PRD 教研职责与 UX 文档 §5.17。
+
+**验证**：`apps/web` 下 `npm test`、`npm run lint`、`npm run build` 全部通过。
