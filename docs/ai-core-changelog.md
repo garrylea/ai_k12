@@ -5741,4 +5741,4 @@ MDM 描述文件（`com.apple.applicationaccess` 的 `allowAssistant=false`，ma
 - 试卷详情页右上角新增导出图标按钮（无题目禁用），题目表格保持 8 列；试卷列表页不改。
 - 同步更新 PRD 教研职责与 UX 文档 §5.17。
 
-**验证**：`apps/web` 下 `npm test`、`npm run lint`、`npm run build` 全部通过。
+**验证**：`apps/web` 下 `npm test`（242 文件 / 2699 用例）与 `npm run build` 通过；本次改动文件 ESLint 0 错误，仓库仍有 8 处既有 lint 错误位于未触碰文件（未修复）。
