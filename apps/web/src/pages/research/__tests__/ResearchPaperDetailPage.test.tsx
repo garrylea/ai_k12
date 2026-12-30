@@ -756,13 +756,12 @@ describe('ResearchPaperDetailPage 新增 / 引用 / 删除题目', () => {
 });
 
 describe('ResearchPaperDetailPage Markdown 导出入口', () => {
-  it('右上角是带 SVG 的导出图标按钮，点击打开导出弹窗并可关闭', async () => {
+  it('右上角是「导出」文字按钮，点击打开导出弹窗并可关闭', async () => {
     renderDetail();
     const button = await screen.findByTestId('paper-export');
-    expect(button).toHaveAttribute('aria-label', '导出 Markdown');
     expect(button).toHaveAttribute('title', '导出 Markdown');
-    expect(button.querySelector('svg')).not.toBeNull();
-    expect(button.textContent).toBe('');
+    expect(button).toHaveTextContent('导出');
+    expect(button.querySelector('svg')).toBeNull();
 
     fireEvent.click(button);
     const dialog = await screen.findByTestId('export-dialog-stub');

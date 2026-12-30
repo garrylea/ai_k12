@@ -411,23 +411,10 @@ export default function ResearchPaperDetailPage() {
               title="导出 Markdown"
               disabled={data.questions.length === 0}
               onClick={() => setExportOpen(true)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 rounded-lg border border-gray-200 text-xs hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
               style={{ color: 'var(--text-secondary)' }}
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-4 w-4"
-                aria-hidden="true"
-              >
-                <path d="M14 4h6v6" />
-                <path d="M20 4l-9 9" />
-                <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
-              </svg>
+              导出
             </button>
             {renderEntryButtons('top')}
           </div>
