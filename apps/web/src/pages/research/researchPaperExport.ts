@@ -88,7 +88,7 @@ async function readMaterialDoc(
     return await pending;
   } catch (err) {
     cache.delete(resolved);
-    throw new Error(`第 ${label} 题公共材料读取失败：${errText(err)}（${url}）`);
+    throw new Error(`第 ${label} 题公共材料读取失败：${errText(err)}（${url}）`, { cause: err });
   }
 }
 
@@ -116,7 +116,7 @@ async function imageRefToDataUrl(
     return await pending;
   } catch (err) {
     cache.delete(resolved);
-    throw new Error(`${ctx}图片加载失败：${resolved}（${errText(err)}）`);
+    throw new Error(`${ctx}图片加载失败：${resolved}（${errText(err)}）`, { cause: err });
   }
 }
 
