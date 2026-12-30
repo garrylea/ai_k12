@@ -117,6 +117,46 @@ describe('PrintPaper', () => {
     expect(screen.getByText('错')).toBeTruthy();
   });
 
+  it('题干/材料多图题标记 print-q--multi-image，单图题不标记', () => {
+    render(
+      <PrintPaper
+        questions={[
+          q({ n: '1', text: '多图\n\n![](a.jpg)\n\n![](b.jpg)' }),
+          q({ n: '2', material: '![](c.jpg)\n\n![](d.jpg)' }),
+          q({ n: '3', text: '单图\n\n![](e.jpg)' }),
+        ]}
+      />,
+    );
+    const sections = screen.getAllByTestId('print-question');
+    expect(sections[0].className).toContain('print-q--multi-image');
+    expect(sections[0].querySelectorAll('figure')).toHaveLength(2);
+    expect(sections[1].className).toContain('print-q--multi-image');
+    expect(sections[2].className).not.toContain('print-q--multi-image');
+    expect(sections[2].querySelectorAll('figure')).toHaveLength(1);
+  });
+
+  it('多个选项含图片时选项组标记 print-options--images', () => {
+    render(
+      <PrintPaper
+        questions={[
+          q({
+            n: '1',
+            options: [
+              { label: 'A', text: '![](a.jpg)' },
+              { label: 'B', text: '![](b.jpg)' },
+              { label: 'C', text: '![](c.jpg)' },
+              { label: 'D', text: '![](d.jpg)' },
+            ],
+          }),
+          q({ n: '2', options: [{ label: 'A', text: '甲' }, { label: 'B', text: '乙' }] }),
+        ]}
+      />,
+    );
+    const lists = document.querySelectorAll('.print-options');
+    expect(lists[0].className).toContain('print-options--images');
+    expect(lists[1].className).not.toContain('print-options--images');
+  });
+
   it('每道题后标注来源卷子（小字浅灰）+ 卷内题号，无来源则不渲染', () => {
     render(
       <PrintPaper

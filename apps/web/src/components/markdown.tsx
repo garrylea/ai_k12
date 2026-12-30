@@ -1098,7 +1098,7 @@ export function MarkdownParagraph({ children, className }: { children?: ReactNod
     return <p className={className}>{children}</p>;
   }
   return (
-    <div>
+    <div className="md-figure-group">
       {blocks.map((b, idx) =>
         b.kind === 'figure' ? (
           <figure key={idx} className="my-2 flex flex-col items-center">

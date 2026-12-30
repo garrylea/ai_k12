@@ -93,6 +93,12 @@ function today(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+const IMAGE_TOKEN_RE = /!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>/gi;
+
+function countImages(text?: string | null): number {
+  return text ? (text.match(IMAGE_TOKEN_RE)?.length ?? 0) : 0;
+}
+
 /** 答案页标题：题序 + 来源卷子 + 卷内题号，便于把答案对回题目。 */
 function answerLabel(q: RunnerQuestion, index: number): string {
   const source = formatQuestionSource(q.source);
@@ -157,9 +163,15 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
         const blank = answerSpaceClass(q.type);
         const source = formatQuestionSource(q.source);
         const paperNo = formatPaperQuestionNo(q.questionNo, q.subNo);
+        const multiImage = countImages(q.text) + countImages(q.material) >= 2;
+        const imageOptions = options.filter((o) => countImages(o.text) > 0).length >= 2;
 
         return (
-          <section className="print-q" data-testid="print-question" key={q.n}>
+          <section
+            className={`print-q${multiImage ? ' print-q--multi-image' : ''}`}
+            data-testid="print-question"
+            key={q.n}
+          >
             {/* 材料位置固定规则：文章（material_url）在题干上方 */}
             {showDoc && (
               <div className="print-material md-prose" data-testid="print-material">
@@ -186,7 +198,7 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
                 </ReactMarkdown>
 
                 {options.length > 0 && (
-                  <ul className="print-options">
+                  <ul className={`print-options${imageOptions ? ' print-options--images' : ''}`}>
                     {options.map((o) => (
                       <li className="print-option" key={o.label}>
                         <span className="print-opt-label">{o.label}.</span>

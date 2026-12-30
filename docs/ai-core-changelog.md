@@ -3,6 +3,20 @@
 本文件是从根目录 `CLAUDE.md` 迁出的带日期修正/新增记录（2026-07-24 → 2026-09-16；迁出后的新条目继续追加在顶部），原文保留、未做删改。目的是控制 CLAUDE.md 体积、避免模型上下文失焦。
 
 
+## 2026-12-30 · 真题考试打印多图并排（每排最多 3 张）
+
+**用户反馈**：真题考试打印时，一题有多张图会占很多行，希望并排；让我按纸面宽度算每排几张。
+
+**计算**：A4 版心 186mm，题干扣题号栏 9mm 后 177mm；图片高 30mm 时实测 372 道多图题里 96% 能放下 3 张、只有 8% 能放下 4 张，所以定为每排最多 3 张。
+
+**改动**：
+- `apps/web/src/components/markdown.tsx`：`MarkdownParagraph` 外层图组 div 加 `md-figure-group` class。
+- `apps/web/src/components/business/print/PrintPaper.tsx`：统计题干/材料图片数，≥2 张的题加 `print-q--multi-image`；≥2 个选项含图时 `<ul class="print-options">` 加 `print-options--images`。
+- `apps/web/src/styles/print.css`：多图题的 `.md-figure-group` 设为 `display: contents` 把跨空行的图块拍平，图块按 3 列 inline-flex 居中换行，单图题保持原尺寸；同 figure 内连写的多图按 3 列铺开；图片选项 3 列并排。
+- 测试：`PrintPaper.test.tsx` 新增多图题/单图题标记与选项图片组用例。
+- 文档：UX §5.14 纸面配图、constraints `专项子系统.md`「导出 PDF」同步。
+
+
 ## 2026-12-29 · Markdown 表格后的正文被吞进表格（教研试卷 1959 第 2 题）
 
 **现象**：题干里 GFM 表格最后一行后直接接「北京市这些便民举措」等正文（无空行），渲染时后续文字全部变成表格的新行。
@@ -5755,3 +5769,18 @@ MDM 描述文件（`com.apple.applicationaccess` 的 `allowAssistant=false`，ma
 - 导出下载物改为 `<试卷标题>.zip` 目录包（内置最小 store zip 写入，无新增依赖）：内含 `<试卷标题>/<试卷标题>.md` 与同目录图片文件，解压即得每卷独立目录。
 - 材料位置按学科：公共材料始终在题干前；物理/化学/道法（`subjectId` 4/5/9 或对应学科名）私有材料也在题干前（公共材料→私有材料→题干→选项）；语文/英语保持公共材料→题干→私有材料→选项。详情页把试卷 `subjectId`/`subjectName` 传入导出弹窗/导出逻辑。
 - 同步更新 spec、PRD 教研职责与 UX §5.17。
+
+---
+
+## 2026-12-30 · 真题考试到点自动交卷：先补交回答区当前答案再收卷
+
+**现象**：倒计时归零时学生已在回答区写了内容或贴了图片但没点「提交」，自动交卷只调 `/submit` 收卷，正在作答的答案未落库，主观题不会送 LLM 判题、客观题按未作答计错。
+
+**改动**：
+
+- `QuestionRunner` 新增可选 `flushAnswerRef`（挂载写入 / 卸载置空）：调用即等同点一次「提交」——把当前作答题尚未提交的答案经 `onSubmit` 保存（空答案 / 图片上传中或占位未完成 / 已提交且未改动跳过；与按钮提交共用 `submitInFlightRef`，撞车不重复发）。按钮提交改走同一 `runSubmit`。
+- `ExamRunPage` 倒计时归零与「重试交卷」改为 `handleSubmitExamWithFlush`：先 `await flushAnswerRef.current?.()`，保存完成后再 `submitExamSession`；补交异常吞掉不阻断收卷。等待层副文案改为「正在保存当前答案并交卷，请稍候」。
+- 服务端 `ExamsService.submitAnswer` 新增 `LATE_ANSWER_GRACE_MS = 30_000`：deadline 后 30s 宽限期内到达的补交照常保存在途行并后台判题（随后 `/submit` 等待并补判），超过宽限期才维持原「先自动收卷再 409/4102」。
+- 同步 API 文档 §5.17、openapi `POST /exams/sessions/{id}/answers`、`docs/constraints/真题考试模式.md`。
+
+**验证**：`apps/web` ExamRunPage / QuestionRunner 测试与 `apps/server` exams.service 测试全绿；新增用例分别钉住「保存未完成前不能收卷、保存完成后才收卷」与「30s 宽限期内保存不收卷、超宽限期 409+收卷」。
