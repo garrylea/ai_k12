@@ -78,6 +78,11 @@ _GROUPED_ANSWER_RE = re.compile(
 _TOP_SUBQUESTION_RE = re.compile(
     r"(?m)^\s*[（(]\s*(?P<label>\d{1,2})\s*[）)]"
 )
+# 自建卷每题的第一个小标题必是 `### 答案`（规范化后带冒号）；用它区分
+# 真正的题号行与思路/解析正文里的编号列表（列表末项后面可能紧跟 `### 解析`）。
+_SELF_BUILT_QUESTION_HEADING_RE = re.compile(
+    r"^#{3,6}[ \t]*(?:答案|正确答案|参考答案)(?=[ \t:：（(]|$)"
+)
 
 
 def is_answer_structure_line(line: str) -> bool:
@@ -239,9 +244,27 @@ def split_answer_blocks(
     last_no = 0          # 已切出的最后一个题号：答案按题号递增，小数字不另起块
     index = 0
 
-    def _next_question_no(text: str) -> int | None:
+    def _is_self_built_question_start(line_index: int) -> bool:
+        """自建卷题号行后必须紧跟 `### 答案` 小标题。
+
+        自建卷按题号平铺（`1.` 或 `1. 结论①…`），每题以 `### 答案` 开头；
+        思路/解析正文里的 `1. 2. 3.` 编号列表后面是正文（末项后可能是
+        `### 解析` 而不是 `### 答案`），不能被当下一题题号（2026-12-30
+        物理压轴题：思路的 2./3. 把第 1 题解析切走）。
+        """
+        cursor = line_index + 1
+        while cursor < len(working_lines):
+            candidate = working_lines[cursor].text.strip()
+            if candidate:
+                return bool(_SELF_BUILT_QUESTION_HEADING_RE.match(candidate))
+            cursor += 1
+        return False
+
+    def _next_question_no(text: str, line_index: int) -> int | None:
         num = _line_start_question_no(text, expected)
         if num is None:
+            return None
+        if not allow_group_headers and not _is_self_built_question_start(line_index):
             return None
         # `11.4 - 3 = 8.4` 行首是 `11.` 但紧跟数字，可能是小数/算式；只有
         # 题号比已切出的更大时才另起块。`1. 答案：B`（点后是空格）这类明确
@@ -293,7 +316,7 @@ def split_answer_blocks(
             index += 1
             continue
 
-        number = _next_question_no(text)
+        number = _next_question_no(text, index)
         if number is not None:
             last_no = number
             end = index + 1
@@ -311,7 +334,7 @@ def split_answer_blocks(
                 # 只认题号比当前块更大的行。答案正文里的 `11.4 - 3 = 8.4`
                 # 行首是 `11.`，若也当新题会把第 25 题的答案从中间截断
                 # （2026-11-27 北京各 85434 第 25 题）。
-                if _next_question_no(next_text) is not None:
+                if _next_question_no(next_text, end) is not None:
                     break
                 end += 1
             blocks.append(AnswerBlock(
@@ -332,7 +355,7 @@ def split_answer_blocks(
                 or re.fullmatch(r"[A-Da-d](?:\s*[A-Da-d])+", next_text)
             ):
                 break
-            if _next_question_no(next_text) is not None:
+            if _next_question_no(next_text, end) is not None:
                 break
             end += 1
         blocks.append(AnswerBlock(
@@ -498,6 +521,7 @@ def parse_numbered_block(
     expected_numbers: list[int],
     *,
     later_numbers: set[int] | frozenset[int] = frozenset(),
+    self_built: bool = False,
 ) -> tuple[list[AnswerFragment], list[AnswerIssue]]:
     """按期望题号切分统一编号块，答案正文保留原始换行。
 
@@ -505,7 +529,12 @@ def parse_numbered_block(
     若下一题已有独立块（如自建卷每题单列一块），不能再从本块里劈一份——
     否则答案正文里按「答案/思路/详解」重复出现的 `(1)(2)` 会被误判成下一题，
     抢走真正下一题的答案（2026-12-30 西城数学错题整理）。
+
+    ``self_built``：自建卷每题已单独成块（见 ``split_answer_blocks``），
+    块内只取首行题号；正文「思路/解析」里的 `1. 2. 3.` 编号列表不再当题号。
     """
+    if self_built:
+        expected_numbers = expected_numbers[:1]
     text = "\n".join(line.text for line in block.lines)
     starts = _line_start_offsets(text)
     markers: list[tuple[int, re.Match[str]]] = []

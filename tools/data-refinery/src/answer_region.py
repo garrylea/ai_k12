@@ -59,6 +59,8 @@ def _parse_block(
     questions: list[AnswerQuestion],
     assigned_numbers: set[int],
     later_numbers: set[int],
+    *,
+    self_built: bool = False,
 ) -> tuple[list[AnswerFragment], list[AnswerIssue]]:
     expected = [
         number
@@ -84,6 +86,7 @@ def _parse_block(
             expected = [number for number in expected if number >= floor]
         fragments, issues = parse_numbered_block(
             block, expected, later_numbers=later_numbers,
+            self_built=self_built,
         )
         for number in sorted(assigned_numbers):
             if re.search(rf"(?m)^\s*{number}\s*[.．、]", text):
@@ -214,6 +217,7 @@ def parse_answer_region(
         }
         block_fragments, block_issues = _parse_block(
             block, questions, set(assigned), later_numbers,
+            self_built=not allow_group_headers,
         )
         issues.extend(block_issues)
         for fragment in block_fragments:

@@ -939,6 +939,26 @@ class RawQuestion:
     post_material_pending: list[dict] | None = None  # 归属判不出，交 LLM 兜底
 
 
+_SVG_BLOCK_LINE_RE = re.compile(r"^\s*<svg\b", re.IGNORECASE)
+
+
+def _ensure_blank_line_before_svg(text: str) -> str:
+    """题干里的 `<svg>` 前强制留一个空行。
+
+    切题时逐行拼接题干会丢掉原 md 里的空行；`文字\n<svg>` 没有空行时
+    CommonMark 把 `<svg>` 当段落内联 HTML，前端图形渲染异常。这里补成
+    `文字\n\n<svg>`（已有空行时不动，幂等）。
+    """
+    if not text or "<svg" not in text.lower():
+        return text
+    out: list[str] = []
+    for line in text.split("\n"):
+        if _SVG_BLOCK_LINE_RE.match(line) and out and out[-1].strip():
+            out.append("")
+        out.append(line)
+    return "\n".join(out)
+
+
 def _strip_main_stem_prefix(line: str) -> str:
     """剥离行首主题号 'N.' 前缀，保留剩余内容（不消费 . 后的内容字符）。
 
@@ -1483,6 +1503,8 @@ def _split_questions_only(text: str, md_path: Path,
         print(f"[WARN] {md_path.stem}: 题号跳跃 {len(jump_warnings)} 处"
               f"（{detail}{more}），可能是跨页假题号/OCR 缺题，请核对 PDF", flush=True)
 
+    for question in questions:
+        question.content = _ensure_blank_line_before_svg(question.content)
     return questions
 
 

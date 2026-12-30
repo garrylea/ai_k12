@@ -269,3 +269,65 @@ def test_materialize_keeps_missing_source(tmp_path):
     out, copied = materialize_self_built_images(md, text, tmp_path / "assets")
     assert copied == 0
     assert out == text
+
+
+# 物理压轴题（2026-12-30）：思路正文用 `1. 2. 3.` 分步，末项后紧跟 `### 解析`。
+# 旧逻辑把这些编号列表当成下一题题号，把第 1 题思路/解析切给第 2/3 题，
+# 每题只剩答案；另外题干文字后紧接 `<svg>` 时切题会丢掉原 md 的空行。
+NUMBERED_APPROACH_SAMPLE = """## 试卷
+
+1. 求电流。
+（1）求 $I$；
+<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
+
+2. 求电压。
+<svg viewBox="0 0 10 10"><rect width="5" height="5"/></svg>
+
+## 参考答案
+
+1.
+### 答案
+$I=1\\text{ A}$
+### 思路
+1. **第一步**：识别串联电路。
+2. **第二步**：列欧姆定律。
+3. **第三步**：代入数据。
+### 解析
+由 $I=U/R$ 得 $I=1\\text{ A}$。
+
+2.
+### 答案
+$U=2\\text{ V}$
+### 思路
+1. **第一步**：求总电阻。
+### 解析
+$U=IR=2\\text{ V}$。
+"""
+
+
+def test_self_built_numbered_approach_steps_stay_in_same_question():
+    text, _ = normalize_self_built_markdown(NUMBERED_APPROACH_SAMPLE)
+    result = split_page_result(
+        text, REL, strategy=get_strategy("physics"), self_built=True,
+    )
+    assert len(result.questions) == 2
+
+    first, second = result.questions
+    assert first.answer.strip() == "$I=1\\text{ A}$"
+    for marker in ("第一步", "第二步", "第三步"):
+        assert marker in (first.approach or "")
+    assert "由 $I=U/R$" in (first.explanation or "")
+
+    assert second.answer.strip() == "$U=2\\text{ V}$"
+    assert "求总电阻" in (second.approach or "")
+    assert "$U=IR=2\\text{ V}$" in (second.explanation or "")
+
+
+def test_self_built_stem_forces_blank_line_before_svg():
+    text, _ = normalize_self_built_markdown(NUMBERED_APPROACH_SAMPLE)
+    result = split_page_result(
+        text, REL, strategy=get_strategy("physics"), self_built=True,
+    )
+    first, second = result.questions
+    assert "（1）求 $I$；\n\n<svg" in first.content
+    assert "求电压。\n\n<svg" in second.content
