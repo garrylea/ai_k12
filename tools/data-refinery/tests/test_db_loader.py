@@ -1088,6 +1088,44 @@ class TestLoadQuestionsPaperGrouping:
         linked = [a for sql, a in queries if "INSERT IGNORE INTO paper_questions" in sql]
         assert linked[0][1] == 777
 
+    def test_reused_question_backfills_missing_answer_fields(self):
+        """跨卷复用已有题时，空白答案解析要补上（道法第一单元练习二题6/题12）。"""
+        q = {"subject_id": "politics", "content": "题干一", "type": "true_false",
+             "group_order": 3, "answer": "√", "approach": "新思路",
+             "explanation": "新解析", "needs_review": False}
+        loader, queries = _make_loader_seq({
+            "FROM subjects WHERE code": [[(1,)]],
+            "FROM questions WHERE content_hash": [[(6887, None)]],
+            "SELECT answer, approach, explanation FROM questions": [
+                [("√", None, None)],
+            ],
+        })
+        n = loader.load_questions([q], paper=(_paper_meta(), 9))
+
+        assert n == 0
+        upd = [(sql, a) for sql, a in queries
+               if sql.startswith("UPDATE questions SET approach=")]
+        assert len(upd) == 1
+        assert "answer" not in upd[0][0]
+        assert upd[0][1] == ("新思路", "新解析", 6887)
+
+    def test_reused_question_does_not_overwrite_non_empty_fields(self):
+        """复用题已有非空 answer/思路/解析时原样保留，不用新卷内容覆盖。"""
+        q = {"subject_id": "politics", "content": "题干一", "type": "true_false",
+             "group_order": 3, "answer": "√", "approach": "新思路",
+             "explanation": "新解析", "needs_review": False}
+        loader, queries = _make_loader_seq({
+            "FROM subjects WHERE code": [[(1,)]],
+            "FROM questions WHERE content_hash": [[(13609, None)]],
+            "SELECT answer, approach, explanation FROM questions": [
+                [("对", "旧思路", "旧解析")],
+            ],
+        })
+        n = loader.load_questions([q], paper=(_paper_meta(), 9))
+
+        assert n == 0
+        assert not [sql for sql, _ in queries if sql.startswith("UPDATE questions")]
+
     def test_paper_none_no_paper_sql(self):
         """paper=None（无试卷上下文）：行为与旧版完全一致，零 paper SQL。"""
         loader, queries = _make_loader_seq({

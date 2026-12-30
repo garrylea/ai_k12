@@ -1326,6 +1326,38 @@ class DbLoader:
                 return qid
         return None
 
+    def _fill_reused_question_fields(self, qid: int, q: dict) -> None:
+        """跨卷复用已有题时，只补空白的 answer/approach/explanation。
+
+        同题干可能先被别的卷导入且没有思路/解析（甚至答案只写了别的写法）；
+        新卷自带的答案解析不能因为命中 content_hash 就整段丢掉；但也不能覆盖
+        非空旧值（可能是人工核验过的），所以只填空、不覆盖。
+        """
+        rows = self._query(
+            "SELECT answer, approach, explanation FROM questions WHERE id=%s",
+            (qid,),
+        )
+        if not rows:
+            return
+        old_answer, old_approach, old_explanation = rows[0]
+        sets: list[str] = []
+        params: list = []
+        if not (old_answer or "").strip() and (q.get("answer") or "").strip():
+            sets.append("answer=%s")
+            params.append(q.get("answer"))
+        if not (old_approach or "").strip() and (q.get("approach") or "").strip():
+            sets.append("approach=%s")
+            params.append(q.get("approach"))
+        if not (old_explanation or "").strip() and (q.get("explanation") or "").strip():
+            sets.append("explanation=%s")
+            params.append(q.get("explanation"))
+        if not sets:
+            return
+        self._exec(
+            f"UPDATE questions SET {', '.join(sets)} WHERE id=%s",
+            (*params, qid),
+        )
+
     def _update_question_row(self, qid: int, sid: int, q: dict,
                              content: str, opts, chash: str) -> None:
         """同卷同题号的旧行原址更新（重抽/补题回写时复用，避免卷内出现两份同号题）。
@@ -1545,9 +1577,9 @@ class DbLoader:
                        paper: tuple[PaperMeta, int] | None = None) -> int:
         """入库题目；paper 非 None 时同步按行序归组（写 paper_questions）。
 
-        - 去重：content_hash 命中已有题则复用（不动 questions 行），跨卷重复题
-          两卷共享同一 question 行（INSERT IGNORE paper_questions，主键 (paper_id,
-          question_id) 保证重跑幂等）。
+        - 去重：content_hash 命中已有题则复用（不覆盖已有内容，只在不覆盖的前提下
+          补空白的 answer/approach/explanation）；跨卷重复题两卷共享同一 question
+          行（INSERT IGNORE paper_questions，主键 (paper_id, question_id) 保证重跑幂等）。
         - 同卷重导（paper 非 None）：按 (paper_id, question_no) 定位旧题原址更新——
           重抽会让 content_hash 变化，只按 hash 去重会插出重复题；
           已 answer_verified=1 的题不覆盖（人工核验内容优先）。
@@ -1705,6 +1737,7 @@ class DbLoader:
                                       f"新内容与已有题 #{other} 相同，改为复用该题"
                                       f"（原行 #{qid} 解除关联）", flush=True)
                             qid = other
+                            self._fill_reused_question_fields(qid, q)
                         else:
                             self._update_question_row(qid, sid, q, content, opts, chash)
                             updated += 1
@@ -1753,6 +1786,8 @@ class DbLoader:
                     )
                     qid = int(self._query("SELECT LAST_INSERT_ID()")[0][0])
                     count += 1
+                else:
+                    self._fill_reused_question_fields(qid, q)
             # 知识点：extract 阶段已标（publish 透传 knowledge_points），这里落库。
             # INSERT IGNORE + uniq_qkp_q_kp 保证重跑幂等；未知 code 只告警不阻断。
             for code in q.get("knowledge_points") or []:
