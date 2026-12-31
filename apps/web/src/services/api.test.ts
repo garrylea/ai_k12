@@ -716,5 +716,9 @@ describe('createExamSession finishInProgress', () => {
     await createExamSession(12, 15, undefined, [1]);
     expect(requestBody(fetchMock, 1)).not.toHaveProperty('finishInProgress');
     expect(requestBody(fetchMock, 1)).toMatchObject({ questionNos: [1] });
+
+    await createExamSession(12, 15, undefined, [1], false);
+    expect(requestBody(fetchMock, 2)).not.toHaveProperty('finishInProgress');
+    expect(requestBody(fetchMock, 2)).toMatchObject({ questionNos: [1] });
   });
 });

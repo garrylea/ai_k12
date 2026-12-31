@@ -307,6 +307,36 @@ describe('ExamSetupPage', () => {
     expect(await screen.findByText('考试运行页')).toBeTruthy();
   });
 
+  it('服务端 4104 恢复中：开始按钮禁用且不重复发起创建，resolve 后弹确认且按钮可用', async () => {
+    const user = userEvent.setup();
+    let resolveRefresh: (value: { items: typeof selectedInProgress[] }) => void = () => {};
+    const refreshPromise = new Promise<{ items: typeof selectedInProgress[] }>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    vi.mocked(getInProgressExamSessions)
+      .mockResolvedValueOnce({ items: [] })
+      .mockReturnValueOnce(refreshPromise);
+    vi.mocked(createExamSession)
+      .mockRejectedValueOnce(new ApiError(4104, '本卷存在进行中的选题测试，请确认放弃后再开始新测试', undefined, 409));
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /选题测试/ }));
+    await user.click(screen.getByRole('button', { name: '第12题' }));
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+
+    await waitFor(() => expect(getInProgressExamSessions).toHaveBeenCalledTimes(2));
+    const startBtn = screen.getByRole('button', { name: '开始选题测试' });
+    expect(startBtn).toHaveProperty('disabled', true);
+    expect(createExamSession).toHaveBeenCalledTimes(1);
+    await user.click(startBtn);
+    expect(createExamSession).toHaveBeenCalledTimes(1);
+
+    resolveRefresh({ items: [selectedInProgress] });
+    expect(await screen.findByText('开始新的选题测试？')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '放弃并开始新测试' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: '继续原测试' })).toHaveProperty('disabled', false);
+  });
+
   it('服务端 4104 且重拉为空：不带 flag 重试一次成功', async () => {
     const user = userEvent.setup();
     vi.mocked(createExamSession)

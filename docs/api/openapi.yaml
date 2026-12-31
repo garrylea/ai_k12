@@ -15666,7 +15666,6 @@ components:
             同题号全部小问为 question_ids，scope_key='selected:<升序题号>'。
         finishInProgress:
           type: boolean
-          nullable: true
           description: >-
             可选（2026-12-31 选题测试）：true = 先把该生该卷全部 in_progress 选题会话
             逐条按现有交卷语义提前收卷（finalizeSession）后再以本次参数新建会话；

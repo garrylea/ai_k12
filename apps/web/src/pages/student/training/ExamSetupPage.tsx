@@ -69,6 +69,7 @@ export default function ExamSetupPage() {
   const [segmentPresetDuration, setSegmentPresetDuration] = useState<number>(10);
   const [segmentCustomDuration, setSegmentCustomDuration] = useState('');
   const [starting, setStarting] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [finishConfirm, setFinishConfirm] = useState<{
     pendingNos: number[];
@@ -117,7 +118,7 @@ export default function ExamSetupPage() {
   );
   const selectedDuration = customTrimmed === '' ? presetDuration : customNum;
   const selectedDurationValid = customTrimmed === '' || !customInvalid;
-  const canStartSelected = selectedNos.size > 0 && selectedDurationValid && !starting && finishConfirm === null;
+  const canStartSelected = selectedNos.size > 0 && selectedDurationValid && !starting && !recovering && finishConfirm === null;
 
   const selectedQuestions = useMemo(() => detail?.questions ?? [], [detail]);
 
@@ -158,7 +159,7 @@ export default function ExamSetupPage() {
     action: (consent: 'allowed' | 'denied' | undefined) => Promise<void>,
     onError?: StartErrorHandler,
   ) => {
-    if (starting) return;
+    if (starting || recovering) return;
     setStarting(true); setStartError(null);
     try {
       resetJudgeConsent();
@@ -169,10 +170,13 @@ export default function ExamSetupPage() {
       setStarting(false);
       if (onError) {
         let handled: boolean;
+        setRecovering(true);
         try {
           handled = await onError(err);
         } catch {
           handled = false;
+        } finally {
+          setRecovering(false);
         }
         if (handled) return;
       }
@@ -270,7 +274,7 @@ export default function ExamSetupPage() {
       return;
     }
     const target = finishConfirm.active[0];
-    resumeSelected(target, () => {
+    void resumeSelected(target, () => {
       setFinishConfirm(null);
       return false;
     });
@@ -537,7 +541,7 @@ export default function ExamSetupPage() {
                           <span className="text-[var(--learn-text-primary)]">
                             {questionRangeLabel(item.questionNos ?? [])} · 剩余 {remainingMinutes(item)} 分钟
                           </span>
-                          <Button variant="secondary" size="sm" disabled={starting || finishConfirm !== null} onClick={() => void resumeSelected(item)}>继续</Button>
+                          <Button variant="secondary" size="sm" disabled={starting || recovering || finishConfirm !== null} onClick={() => void resumeSelected(item)}>继续</Button>
                         </div>
                       ))}
                     </div>
