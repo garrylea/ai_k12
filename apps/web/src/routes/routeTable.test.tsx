@@ -1158,3 +1158,19 @@ describe('路由表：数学页', () => {
     expect(document.querySelector('[data-theme="student-day"]')).not.toBeNull();
   });
 });
+
+describe('路由表：物理页', () => {
+  it('/student/physics-textbooks 渲染 PhysicsTextbooksPage（八上/八下/九年级课本，无开始学习）', async () => {
+    setStudentSession();
+
+    renderAt('/student/physics-textbooks');
+
+    expect(await screen.findByRole('heading', { name: '物理' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '开始学习' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开八年级上册' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开八年级下册' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开九年级全一册' })).toBeInTheDocument();
+    // 非学习阶段学生页：写死日间主题
+    expect(document.querySelector('[data-theme="student-day"]')).not.toBeNull();
+  });
+});

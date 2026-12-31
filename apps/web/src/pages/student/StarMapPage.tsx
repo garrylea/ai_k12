@@ -6,6 +6,15 @@ import { getAuthItem } from '@/services/authStorage';
 import { PageHeader } from '@/components/base';
 import { StudentAccountActions } from '@/components/business';
 import { useLearnContextStore } from '@/store/learnContextStore';
+import { SUBJECT_CHINESE, SUBJECT_MATH, SUBJECT_PHYSICS } from '@/constants';
+
+/** 星图返回目标：回到对应学科的课本列表页（从「开始学习」进入的上一级）。 */
+function starMapBackPath(subjectId: number): string {
+  if (subjectId === SUBJECT_MATH) return '/student/math-textbooks';
+  if (subjectId === SUBJECT_CHINESE) return '/student/chinese-textbooks';
+  if (subjectId === SUBJECT_PHYSICS) return '/student/physics-textbooks';
+  return '/student/subjects';
+}
 
 // --- Loading skeleton ---
 function LoadingSkeleton() {
@@ -240,7 +249,7 @@ export default function StarMapPage() {
       <div className="max-w-6xl w-full mx-auto flex-1 flex flex-col justify-between">
         {/* Header */}
         <PageHeader
-          to="/student/subjects"
+          to={starMapBackPath(subjectId)}
           caption={data.subjectName}
           title={`${data.gradeName}${data.publisher ? ` · ${data.publisher}` : ''}`}
           actions={<StudentAccountActions />}

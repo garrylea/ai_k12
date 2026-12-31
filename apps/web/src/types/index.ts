@@ -1,7 +1,7 @@
 export type ThemeMode = 'student-day' | 'student-night' | 'parent';
 export type SchoolLevel = 'primary' | 'junior' | 'senior';
 export type Difficulty = 'easy' | 'medium' | 'hard';
-export type Subject = 'math' | 'chinese' | 'english';
+export type Subject = 'math' | 'chinese' | 'english' | 'physics';
 
 export interface StudentProfile {
   id: string;

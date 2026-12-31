@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchSubjects } from '@/services/api';
 import { PageHeader } from '@/components/base';
-import { StudentAccountActions } from '@/components/business';
+import { StudentAccountActions, SubjectGlyph } from '@/components/business';
 
 /** 人教版初中数学九年级课本，文件落在 tools/crawler/data/数学/初中/人教版/九年级，由后端挂到 /textbooks/math/。 */
 const textbooks = [
@@ -94,9 +94,28 @@ export default function MathTextbooksPage() {
               key={book.file}
               onClick={() => openPdf(book.file)}
               aria-label={`打开${book.name}`}
-              className="w-full flex items-center justify-between rounded-xl bg-white px-5 py-4 text-left group border border-slate-200/80 transition-colors hover:border-[var(--brand-500)]/40 focus:outline-none focus-visible:ring-4 focus-visible:ring-[var(--brand-500)]/20"
+              className="w-full flex items-center gap-5 rounded-2xl bg-white px-6 py-3 text-left transition-all duration-200 hover:-translate-y-0.5 focus:outline-none focus:ring-4 focus:ring-[var(--brand-500)]/20"
+              style={{
+                border: '1px solid rgba(226, 232, 240, 0.8)',
+                boxShadow: 'var(--shadow-card)',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.boxShadow = 'var(--shadow-elevated)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.boxShadow = 'var(--shadow-card)';
+              }}
             >
-              <span className="text-lg font-semibold text-[var(--text-primary)] transition-colors group-hover:text-[var(--brand-500)]">
+              <div
+                className="w-12 h-12 rounded-full flex items-center justify-center text-white shadow-sm shrink-0"
+                style={{
+                  background: 'linear-gradient(to top right, #4A7BA6, #6B9BC4)',
+                }}
+                aria-hidden="true"
+              >
+                <SubjectGlyph name="math" className="w-7 h-7" />
+              </div>
+              <span className="text-xl font-black tracking-tight text-[var(--text-primary)] flex-1">
                 {book.name}
               </span>
               <svg

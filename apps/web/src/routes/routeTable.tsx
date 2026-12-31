@@ -5,6 +5,7 @@ import ForgotPasswordPage from '@/pages/auth/ForgotPasswordPage';
 import SubjectSelectPage from '@/pages/auth/SubjectSelectPage';
 import ChineseTextbooksPage from '@/pages/student/ChineseTextbooksPage';
 import MathTextbooksPage from '@/pages/student/MathTextbooksPage';
+import PhysicsTextbooksPage from '@/pages/student/PhysicsTextbooksPage';
 import EntrySelectPage from '@/pages/auth/EntrySelectPage';
 import StarMapPage from '@/pages/student/StarMapPage';
 import CourseDetailPage from '@/pages/student/CourseDetailPage';
@@ -199,6 +200,15 @@ export const routes: RouteObject[] = [
     element: (
       <RequireRole role="student">
         <MathTextbooksPage />
+      </RequireRole>
+    ),
+  },
+  // 物理页：点「物理」进入，「开始学习」进星图，下方是轻量物理课本列表
+  {
+    path: '/student/physics-textbooks',
+    element: (
+      <RequireRole role="student">
+        <PhysicsTextbooksPage />
       </RequireRole>
     ),
   },

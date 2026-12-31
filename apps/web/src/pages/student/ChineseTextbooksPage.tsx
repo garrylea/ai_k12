@@ -38,7 +38,7 @@ export default function ChineseTextbooksPage() {
               key={book.file}
               onClick={() => openPdf(book.file)}
               aria-label={`打开${book.name}`}
-              className="w-full flex items-center gap-5 rounded-2xl bg-white px-6 py-5 text-left transition-all duration-200 hover:-translate-y-0.5 focus:outline-none focus:ring-4 focus:ring-[var(--brand-500)]/20"
+              className="w-full flex items-center gap-5 rounded-2xl bg-white px-6 py-3 text-left transition-all duration-200 hover:-translate-y-0.5 focus:outline-none focus:ring-4 focus:ring-[var(--brand-500)]/20"
               style={{
                 border: '1px solid rgba(226, 232, 240, 0.8)',
                 boxShadow: 'var(--shadow-card)',
@@ -51,13 +51,13 @@ export default function ChineseTextbooksPage() {
               }}
             >
               <div
-                className="w-14 h-14 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0"
+                className="w-12 h-12 rounded-full flex items-center justify-center text-white shadow-sm shrink-0"
                 style={{
                   background: 'linear-gradient(to top right, #FF6B35, #FF8C61)',
                 }}
                 aria-hidden="true"
               >
-                <SubjectGlyph name="chinese" />
+                <SubjectGlyph name="chinese" className="w-7 h-7" />
               </div>
               <span className="text-xl font-black tracking-tight text-[var(--text-primary)] flex-1">
                 {book.name}

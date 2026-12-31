@@ -47,26 +47,32 @@ function MathPageProbe() {
   return <div data-testid="math-page-probe">{location.pathname}</div>;
 }
 
+function PhysicsPageProbe() {
+  const location = useLocation();
+  return <div data-testid="physics-page-probe">{location.pathname}</div>;
+}
+
 function renderPage() {
   return render(
     <MemoryRouter initialEntries={['/student/subjects']}>
       <Routes>
         <Route path="/student/subjects" element={<SubjectSelectPage />} />
         <Route path="/student/math-textbooks" element={<MathPageProbe />} />
+        <Route path="/student/physics-textbooks" element={<PhysicsPageProbe />} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
 describe('SubjectSelectPage 学科图标', () => {
-  it('语/数/英三张卡用三种不同的学科图标', () => {
+  it('语/数/英/物四张卡用不同的学科图标', () => {
     const { container } = renderPage();
     const icons = Array.from(container.querySelectorAll('[data-subject-icon]')).map((el) =>
       el.getAttribute('data-subject-icon'),
     );
 
-    expect(icons).toHaveLength(3);
-    expect(new Set(icons)).toEqual(new Set(['chinese', 'math', 'english']));
+    expect(icons).toHaveLength(4);
+    expect(new Set(icons)).toEqual(new Set(['chinese', 'math', 'english', 'physics']));
   });
 
   it('点击「数学」进入数学页（开始学习 + 数学课本），不再直达星图', async () => {
@@ -75,6 +81,15 @@ describe('SubjectSelectPage 学科图标', () => {
 
     expect(await screen.findByTestId('math-page-probe')).toHaveTextContent(
       '/student/math-textbooks',
+    );
+  });
+
+  it('点击「物理」进入物理页（开始学习 + 物理课本）', async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '选择物理' }));
+
+    expect(await screen.findByTestId('physics-page-probe')).toHaveTextContent(
+      '/student/physics-textbooks',
     );
   });
 });

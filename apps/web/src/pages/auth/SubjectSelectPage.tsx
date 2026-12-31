@@ -20,6 +20,7 @@ interface SubjectConfig {
 const subjects: SubjectConfig[] = [
   { key: 'chinese', name: '语文', available: true, icon: 'chinese', to: '/student/chinese-textbooks' },
   { key: 'math', name: '数学', available: true, icon: 'math', to: '/student/math-textbooks' },
+  { key: 'physics', name: '物理', available: true, icon: 'physics', to: '/student/physics-textbooks' },
   { key: 'english', name: '英语', available: false, icon: 'english' },
 ];
 
@@ -71,13 +72,13 @@ export default function SubjectSelectPage() {
           actions={<StudentAccountActions />}
         />
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mt-12">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 mt-12">
           {subjects.map((subject) =>
             subject.available ? (
               <button
                 key={subject.key}
                 onClick={() => handleSelect(subject)}
-                className="h-64 rounded-3xl bg-white p-8 flex flex-col items-center justify-center gap-6 transition-all duration-300 hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-[var(--brand-500)]/20"
+                className="h-64 rounded-3xl bg-white p-8 flex flex-col items-center justify-center gap-4 transition-all duration-300 hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-[var(--brand-500)]/20"
                 style={{
                   border: '1px solid rgba(226, 232, 240, 0.8)',
                   boxShadow: 'var(--shadow-card)',
@@ -106,7 +107,7 @@ export default function SubjectSelectPage() {
             ) : (
               <div
                 key={subject.key}
-                className="h-64 rounded-3xl bg-white p-8 flex flex-col items-center justify-center gap-6 cursor-not-allowed"
+                className="h-64 rounded-3xl bg-white p-8 flex flex-col items-center justify-center gap-4 cursor-not-allowed"
                 style={{
                   border: '1px solid rgb(241, 245, 249)',
                   backgroundColor: 'rgba(248, 250, 252, 0.3)',

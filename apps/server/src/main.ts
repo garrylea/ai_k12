@@ -81,6 +81,19 @@ async function bootstrap() {
     console.warn(`[WARN] math textbooks dir not found: ${mathTextbooksDir}`);
   }
 
+  // 物理课本静态服务：/textbooks/physics/* -> tools/crawler/data/物理/初中/人教版
+  // 八上/八下/九年级三本物理课本，点开即读 PDF。
+  const physicsTextbooksDir = path.resolve(
+    import.meta.dirname,
+    '../../../tools/crawler/data/物理/初中/人教版',
+  );
+  if (fs.existsSync(physicsTextbooksDir)) {
+    app.useStaticAssets(physicsTextbooksDir, { prefix: '/textbooks/physics/' });
+    console.log(`Serving physics textbooks from ${physicsTextbooksDir} at /textbooks/physics/`);
+  } else {
+    console.warn(`[WARN] physics textbooks dir not found: ${physicsTextbooksDir}`);
+  }
+
   // 语文课本静态服务：/textbooks/* -> tools/crawler/data/语文/初中/统编版
   // 学科选择页点「语文」后展示的 6 本统编版课本，学生点开即读 PDF。
   // 课本留在爬虫数据目录，不复制进仓库，避免 ~200MB 资产进构建产物。
