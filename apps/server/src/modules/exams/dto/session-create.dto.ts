@@ -17,6 +17,8 @@ export interface SessionCreateDto {
   judgeConsent?: 'allowed' | 'denied';
   /** 选题测试：原卷题号数组；不传或 null = 整卷模拟。 */
   questionNos?: number[] | null;
+  /** 选题测试：true=先把该生该卷全部进行中选题会话按现有交卷语义提前收卷，再新建。 */
+  finishInProgress?: boolean;
 }
 
 /** POST /api/exams/sessions/:id/answers 请求体。 */

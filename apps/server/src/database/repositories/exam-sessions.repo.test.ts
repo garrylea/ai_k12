@@ -108,16 +108,6 @@ describe('ExamSessionsRepository — scope 字段', () => {
     expect(params).toEqual([7, 5, 'selected:12']);
   });
 
-  it('countActiveSelectedSessions 只数未过期选题会话', async () => {
-    const pool = mockPool([{ cnt: 2 }]);
-    const repo = new ExamSessionsRepository(pool as any);
-    await expect(repo.countActiveSelectedSessions(7, 5)).resolves.toBe(2);
-    const [sql, params] = pool.execute.mock.calls[0];
-    expect(sql).toContain("scope_key LIKE 'selected:%'");
-    expect(sql).toContain('deadline_at > NOW(3)');
-    expect(params).toEqual([7, 5]);
-  });
-
   it('listInProgressSelected 返回该生该卷全部 in_progress 选题会话（不限 deadline）', async () => {
     const pool = mockPool([{ id: 1 }, { id: 2 }]);
     const repo = new ExamSessionsRepository(pool as any);

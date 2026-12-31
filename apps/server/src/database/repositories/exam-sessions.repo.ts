@@ -174,16 +174,6 @@ export class ExamSessionsRepository {
     return rows as ExamSessionRow[];
   }
 
-  async countActiveSelectedSessions(studentId: number, paperId: number): Promise<number> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT COUNT(*) AS cnt FROM exam_sessions
-       WHERE student_id = ? AND paper_id = ? AND status = 'in_progress'
-         AND scope_key LIKE 'selected:%' AND deadline_at > NOW(3)`,
-      [studentId, paperId],
-    );
-    return Number((rows[0] as { cnt?: number | string } | undefined)?.cnt ?? 0);
-  }
-
   async listInProgressByStudentPaper(studentId: number, paperId: number): Promise<ExamSessionRow[]> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT * FROM exam_sessions

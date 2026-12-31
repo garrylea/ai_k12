@@ -13,7 +13,7 @@ const mk = (overrides: any = {}) => ({
     updateJudgeConsent: vi.fn().mockResolvedValue(undefined),
     findById: vi.fn().mockResolvedValue(null),
     findInProgressByStudentPaper: vi.fn().mockResolvedValue(null),
-    countActiveSelectedSessions: vi.fn().mockResolvedValue(0),
+    listInProgressSelected: vi.fn().mockResolvedValue([]),
     findExpiredInProgress: vi.fn().mockResolvedValue([]),
     markSubmitted: vi.fn().mockResolvedValue(1),
     upsertAnswer: vi.fn().mockResolvedValue(undefined),
@@ -447,32 +447,148 @@ describe('ExamsService.createSession — 选题测试', () => {
     expect(fullDeps.examSessionsRepo.create).toHaveBeenCalledTimes(1);
   });
 
-  it('并行上限：无既有同范围会话且已有 3 场 → 409 code 4104', async () => {
-    const deps = mkSelected({
-      examSessionsRepo: {
-        ...mk().examSessionsRepo,
-        countActiveSelectedSessions: vi.fn().mockResolvedValue(3),
-      },
-    });
-    await expect(mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] }))
-      .rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 4104 }) });
-  });
-
-  it('同范围续考不占名额、不重置 deadline', async () => {
+  it('同范围续考直接返回既有会话、不重置 deadline', async () => {
     const deadlineAt = new Date(Date.now() + 300000);
     const existing = sessionRow({ scope_key: 'selected:1', question_ids: '[10]', deadline_at: deadlineAt });
     const deps = mkSelected({
       examSessionsRepo: {
         ...mk().examSessionsRepo,
         findInProgressByStudentPaper: vi.fn().mockResolvedValue(existing),
-        countActiveSelectedSessions: vi.fn().mockResolvedValue(3),
       },
     });
     const r = await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] });
     expect(r.sessionId).toBe(77);
     expect(r.deadlineAt).toBe(deadlineAt);
     expect(r.scope).toBe('selected');
-    expect(deps.examSessionsRepo.countActiveSelectedSessions).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.listInProgressSelected).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('存在其他未过期进行中选题且无 finishInProgress → 409 code 4104，不收卷不新建', async () => {
+    const active = sessionRow({
+      id: 70, scope_key: 'selected:2', question_ids: '[11,13]',
+      deadline_at: new Date(Date.now() + 300000),
+    });
+    const deps = mkSelected({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        listInProgressSelected: vi.fn().mockResolvedValue([active]),
+      },
+    });
+    await expect(mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] }))
+      .rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({
+          code: 4104,
+          message: '本卷存在进行中的选题测试，请确认放弃后再开始新测试',
+        }),
+      });
+    expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('同时存在未过期与过期行且无 finishInProgress → 409，且不收卷任何一场', async () => {
+    const expired = sessionRow({
+      id: 70, scope_key: 'selected:2', question_ids: '[11,13]',
+      deadline_at: new Date(Date.now() - 1000),
+    });
+    const active = sessionRow({
+      id: 71, scope_key: 'selected:3', question_ids: '[12]',
+      deadline_at: new Date(Date.now() + 300000),
+    });
+    const deps = mkSelected({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        listInProgressSelected: vi.fn().mockResolvedValue([expired, active]),
+      },
+    });
+    await expect(mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] }))
+      .rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 4104 }) });
+    expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('只有已过期进行中选题且无 finishInProgress → 逐条懒收卷后新建，不报 4104', async () => {
+    const expired = sessionRow({
+      id: 70, scope_key: 'selected:2', question_ids: '[11,13]',
+      deadline_at: new Date(Date.now() - 1000),
+    });
+    const deps = mkSelected({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        listInProgressSelected: vi.fn().mockResolvedValue([expired]),
+      },
+    });
+    const r = await mkSvc(deps).createSession(1, { paperId: 5, durationMinutes: 15, questionNos: [1] });
+    expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(70);
+    expect(deps.examSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      scopeKey: 'selected:1', questionIds: [10], durationMinutes: 15,
+    }));
+    expect(r.scope).toBe('selected');
+    expect(r.status).toBeUndefined();
+  });
+
+  it('finishInProgress=true：同范围/不同范围/历史多场都先逐条提前交卷，再以本次时长新建', async () => {
+    const old1 = sessionRow({
+      id: 71, scope_key: 'selected:1', question_ids: '[10]',
+      deadline_at: new Date(Date.now() + 300000),
+    });
+    const old2 = sessionRow({
+      id: 72, scope_key: 'selected:2', question_ids: '[11,13]',
+      deadline_at: new Date(Date.now() - 1000),
+    });
+    const deps = mkSelected({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        listInProgressSelected: vi.fn().mockResolvedValue([old1, old2]),
+      },
+    });
+    const r = await mkSvc(deps).createSession(1, {
+      paperId: 5, durationMinutes: 45, questionNos: [1], finishInProgress: true,
+    });
+    expect(deps.examSessionsRepo.markSubmitted.mock.calls.map(([id]: [number]) => id)).toEqual([71, 72]);
+    expect(deps.examSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      scopeKey: 'selected:1', questionIds: [10], durationMinutes: 45,
+    }));
+    expect(r.scope).toBe('selected');
+    expect(r.status).toBeUndefined();
+    expect(r.remainingSeconds).toBeGreaterThanOrEqual(2690);
+  });
+
+  it('finishInProgress=true 无进行中选题时等同直接新建，不报错', async () => {
+    const deps = mkSelected();
+    const r = await mkSvc(deps).createSession(1, {
+      paperId: 5, durationMinutes: 20, questionNos: [1], finishInProgress: true,
+    });
+    expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
+    expect(deps.examSessionsRepo.create).toHaveBeenCalledTimes(1);
+    expect(r.scope).toBe('selected');
+  });
+
+  it('finishInProgress=true 参数校验失败 → 400 且不收卷旧会话', async () => {
+    for (const dto of [
+      { durationMinutes: 4, questionNos: [1] },
+      { durationMinutes: 15, questionNos: [99] },
+    ]) {
+      const deps = mkSelected();
+      await expect(mkSvc(deps).createSession(1, {
+        paperId: 5, ...dto, finishInProgress: true,
+      })).rejects.toMatchObject({ status: 400 });
+      expect(deps.examSessionsRepo.listInProgressSelected).not.toHaveBeenCalled();
+      expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
+      expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it('finishInProgress 非布尔 → 400；整卷携带 finishInProgress=true → 400', async () => {
+    await expect(mkSvc(mkSelected()).createSession(1, {
+      paperId: 5, durationMinutes: 15, questionNos: [1], finishInProgress: 'yes' as any,
+    })).rejects.toMatchObject({ status: 400, message: 'finishInProgress 须为布尔值' });
+
+    const deps = mkSelected();
+    await expect(mkSvc(deps).createSession(1, {
+      paperId: 5, durationMinutes: 30, finishInProgress: true,
+    })).rejects.toMatchObject({ status: 400, message: 'finishInProgress 仅适用于选题测试' });
     expect(deps.examSessionsRepo.create).not.toHaveBeenCalled();
   });
 });

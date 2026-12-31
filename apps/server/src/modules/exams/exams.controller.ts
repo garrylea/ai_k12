@@ -35,7 +35,7 @@ export class ExamsController {
     return this.examsService.getPaperDetail(id);
   }
 
-  /** 开考/续考：同卷 in_progress 会话直接续（不重置时长）；durationMinutes 10-300 整数。 */
+  /** 开考/续考：同卷 in_progress 会话直接续（不重置时长）；选题可传 finishInProgress 先提前交卷旧场再新建。 */
   @Post('sessions')
   async createSession(@Body() dto: SessionCreateDto, @CurrentUser() user: JwtUser) {
     return this.examsService.createSession(user.sub, dto);

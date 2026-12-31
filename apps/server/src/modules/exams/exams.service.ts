@@ -206,6 +206,13 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
     const judgeConsent = parseJudgeConsent(dto.judgeConsent);
     const hasSelected = dto.questionNos !== undefined && dto.questionNos !== null;
 
+    if (dto.finishInProgress !== undefined && typeof dto.finishInProgress !== 'boolean') {
+      throw new BadRequestException('finishInProgress 须为布尔值');
+    }
+    if (dto.finishInProgress === true && !hasSelected) {
+      throw new BadRequestException('finishInProgress 仅适用于选题测试');
+    }
+
     if (!hasSelected) {
       const duration = dto.durationMinutes;
       if (!Number.isInteger(duration) || duration < MIN_DURATION || duration > MAX_DURATION) {
@@ -279,6 +286,28 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
     const questionIds = [...new Set(selectedQuestions.map((q) => Number(q.questionId)))].sort((a, b) => a - b);
     if (questionIds.length === 0) throw new BadRequestException('题目不在该试卷题单中');
 
+    const createSelected = async (): Promise<SessionCreatedDto> => {
+      const deadlineAt = new Date(Date.now() + duration * 60000);
+      const sessionId = await this.examSessionsRepo.create({
+        studentId, paperId: dto.paperId, subjectId: paper.subject_id!,
+        durationMinutes: duration, deadlineAt, judgeConsent: judgeConsent ?? null,
+        scopeKey, questionIds,
+      });
+      return {
+        sessionId, paperId: dto.paperId, scope: 'selected', questionNos, paperTitle: paper.title,
+        deadlineAt, remainingSeconds: this.remainingSeconds({ deadline_at: deadlineAt }),
+        questions: selectedQuestions.map((q) => this.toSessionQuestion(q)),
+      };
+    };
+
+    if (dto.finishInProgress === true) {
+      const activeSelected = await this.examSessionsRepo.listInProgressSelected(studentId, dto.paperId);
+      for (const active of activeSelected) {
+        await this.finalizeSession(active);
+      }
+      return createSelected();
+    }
+
     const existing = await this.examSessionsRepo.findInProgressByStudentPaper(
       studentId, dto.paperId, scopeKey,
     );
@@ -304,25 +333,19 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
       };
     }
 
-    const activeSelected = await this.examSessionsRepo.countActiveSelectedSessions(studentId, dto.paperId);
-    if (activeSelected >= 3) {
+    const otherActiveSelected = await this.examSessionsRepo.listInProgressSelected(studentId, dto.paperId);
+    const unexpired = otherActiveSelected.filter((s) => s.deadline_at.getTime() > Date.now());
+    if (unexpired.length > 0) {
       throw new ConflictException({
         code: 4104,
-        message: '本卷进行中的选题测试已达上限，请先完成其中一场',
+        message: '本卷存在进行中的选题测试，请确认放弃后再开始新测试',
       });
     }
+    for (const expired of otherActiveSelected) {
+      await this.finalizeSession(expired);
+    }
 
-    const deadlineAt = new Date(Date.now() + duration * 60000);
-    const sessionId = await this.examSessionsRepo.create({
-      studentId, paperId: dto.paperId, subjectId: paper.subject_id!,
-      durationMinutes: duration, deadlineAt, judgeConsent: judgeConsent ?? null,
-      scopeKey, questionIds,
-    });
-    return {
-      sessionId, paperId: dto.paperId, scope: 'selected', questionNos, paperTitle: paper.title,
-      deadlineAt, remainingSeconds: this.remainingSeconds({ deadline_at: deadlineAt }),
-      questions: selectedQuestions.map((q) => this.toSessionQuestion(q)),
-    };
+    return createSelected();
   }
 
   /** 会话状态（进行中）：题单 + 已答 map（只有 answerText，不泄露对错）+ 剩余秒数。超时自动收卷。 */
