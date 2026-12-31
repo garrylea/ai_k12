@@ -407,6 +407,9 @@ export default function ExamRunPage() {
               onJudgingChange={setJudging}
               initialAnswers={initialAnswers}
               flushAnswerRef={flushAnswerRef}
+              // 超时等待由本页全屏层统一展示：末题自动补交后 QuestionRunner 会进入
+              // judging 态再画一套「正在交卷」，和全屏层叠成两份等待信息，这里置空。
+              judgingSlot={remaining <= 0 ? <></> : undefined}
               // 家长解锁后的出口：贴标题行最左侧（左上角），图标右侧带「退出」二字。
               // 只在这里给入口——未解锁时学生没有任何可见出口（既有设计）。
               headerLeading={
@@ -478,7 +481,7 @@ export default function ExamRunPage() {
 
         {remaining <= 0 && (
           <div
-            className="fixed inset-0 z-[55] flex items-center justify-center bg-[var(--bg-page)]/95"
+            className="fixed inset-0 z-[55] flex items-center justify-center bg-[var(--bg-page)]"
             role="status"
             aria-live="polite"
           >

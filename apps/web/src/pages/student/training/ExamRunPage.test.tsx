@@ -330,6 +330,44 @@ describe('ExamRunPage 交卷发分交接', () => {
     });
     expect(submitMock).toHaveBeenCalledWith(77);
   });
+
+  it('倒计时归零自动补交：等待信息只有全屏层一套，不与 QuestionRunner judging 视图叠加', async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date('2026-12-05T10:00:00.000Z');
+    vi.setSystemTime(startedAt);
+    const ending: ExamSessionInfo = {
+      ...SESSION,
+      deadlineAt: new Date(startedAt.getTime() + 1000).toISOString(),
+      remainingSeconds: 1,
+    };
+    sessionMock.mockResolvedValue(ending);
+    sessionStorage.setItem('exam:session', JSON.stringify(ending));
+    answerMock.mockResolvedValue({ saved: true });
+    submitMock.mockImplementation(() => new Promise(() => {}));
+
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    await act(async () => {
+      vi.setSystemTime(startedAt.getTime() + 2000);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('考试时间已到，正在交卷');
+    // /95 作用在 hex 的 CSS 变量上 Tailwind 不生成任何背景声明（透明），会被下层等待页透出来
+    expect(status.className).toContain('bg-[var(--bg-page)]');
+    expect(status.className).not.toContain('/95');
+    // 末题补交后 QuestionRunner 进入 judging 态，不能同时再出现一套「正在交卷」
+    expect(screen.queryByText('正在交卷，请稍候…')).toBeNull();
+  });
 });
 
 describe('ExamRunPage 家长解锁后的返回入口（spec 2026-11-12）', () => {

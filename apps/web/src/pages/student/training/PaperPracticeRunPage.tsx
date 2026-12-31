@@ -923,7 +923,7 @@ export default function PaperPracticeRunPage() {
 
         {(expiredFinalizing || timeoutError || (remainingSeconds != null && remainingSeconds <= 0)) && (
           <div
-            className="fixed inset-0 z-[55] flex items-center justify-center bg-[var(--bg-page)]/95"
+            className="fixed inset-0 z-[55] flex items-center justify-center bg-[var(--bg-page)]"
             role="status"
             aria-live="polite"
           >
