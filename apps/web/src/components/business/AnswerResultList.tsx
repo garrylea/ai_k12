@@ -532,7 +532,7 @@ export function AnswerResultList({
                         variant="result"
                         testId="result-material"
                       />
-                      <div className="text-sm font-medium text-[var(--text-primary)] leading-[1.6]">
+                      <div className="md-prose text-sm font-medium text-[var(--text-primary)] leading-[1.6]">
                         <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                           {preprocessMarkdown(q.text)}
                         </ReactMarkdown>
@@ -546,7 +546,7 @@ export function AnswerResultList({
                       <div className="mt-2 px-3 py-2 bg-[var(--bg-base)] rounded-lg">
                         <span className="text-xs text-[var(--text-tertiary)]">你的答案：</span>
                         {a?.studentAnswer ? (
-                          <div className="text-[13px] text-[var(--text-primary)] leading-[1.6]">
+                          <div className="md-prose text-[13px] text-[var(--text-primary)] leading-[1.6]">
                             <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={answerComponents}>
                               {preprocessMarkdown(autoWrapMath(a.studentAnswer))}
                             </ReactMarkdown>
@@ -559,7 +559,7 @@ export function AnswerResultList({
                       {correctAnswerText && (
                         <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg" data-testid={`result-correct-answer-${q.n}`}>
                           <span className="text-xs text-[var(--text-tertiary)]">正确答案：</span>
-                          <div className="text-[13px] font-semibold text-[var(--success)] leading-[1.6]">
+                          <div className="md-prose text-[13px] font-semibold text-[var(--success)] leading-[1.6]">
                             <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                               {preprocessMarkdown(normalizeAnswerMath(correctAnswerText))}
                             </ReactMarkdown>
@@ -584,7 +584,7 @@ export function AnswerResultList({
                       {pointGroups.length === 0 && errorAnalysis && (
                         <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg border-l-[3px] border-[var(--error)]" data-testid={`result-analysis-${q.n}`}>
                           <span className="text-xs font-semibold text-[var(--error)]">出错原因：</span>
-                          <div className="mt-1 text-[13px] text-[var(--text-primary)] leading-[1.7]">
+                          <div className="md-prose mt-1 text-[13px] text-[var(--text-primary)] leading-[1.7]">
                             <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                               {preprocessMarkdown(normalizeAnswerMath(errorAnalysis))}
                             </ReactMarkdown>
@@ -595,7 +595,7 @@ export function AnswerResultList({
                       {referenceAnswerText && (
                         <div className="mt-1.5 px-3 py-2 bg-[var(--bg-base)] rounded-lg" data-testid={`result-reference-answer-${q.n}`}>
                           <span className="text-xs text-[var(--text-tertiary)]">参考答案：</span>
-                          <div className="text-[13px] font-semibold text-[var(--text-primary)] leading-[1.6]">
+                          <div className="md-prose text-[13px] font-semibold text-[var(--text-primary)] leading-[1.6]">
                             <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                               {preprocessMarkdown(normalizeAnswerMath(referenceAnswerText))}
                             </ReactMarkdown>
@@ -697,7 +697,7 @@ export function AnswerResultList({
                                 />
                               )}
                               {gen.content && (
-                                <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]" data-testid={`result-gen-content-${q.n}`}>
+                                <div className="md-prose text-[13px] text-[var(--text-primary)] leading-[1.7]" data-testid={`result-gen-content-${q.n}`}>
                                   <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                                     {preprocessMarkdown(gen.content)}
                                   </ReactMarkdown>
@@ -767,7 +767,7 @@ export function AnswerResultList({
                     <div className="px-4 pb-1 pt-3.5 pl-[50px]">
                       <div className="p-3.5 bg-[var(--bg-base)] rounded-[10px]">
                         <div className="text-xs font-semibold text-[var(--text-tertiary)] mb-1.5">参考答案</div>
-                        <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]">
+                        <div className="md-prose text-[13px] text-[var(--text-primary)] leading-[1.7]">
                           {/* 与「你的答案」同口径：保留换行 + 裸 LaTeX 自动补 $（题库答案多为一行一步） */}
                           <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                             {preprocessMarkdown(normalizeAnswerMath(referenceAnswerForN))}
@@ -789,7 +789,7 @@ export function AnswerResultList({
                         {approach && (
                           <div data-testid={`result-approach-${q.n}`} className="mb-3">
                             <div className="text-xs font-semibold text-[var(--warning)] mb-1">思路</div>
-                            <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]">
+                            <div className="md-prose text-[13px] text-[var(--text-primary)] leading-[1.7]">
                               <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                                 {preprocessMarkdown(normalizeAnswerMath(approach))}
                               </ReactMarkdown>
@@ -799,7 +799,7 @@ export function AnswerResultList({
                         {explanation && (
                           <div data-testid={`result-explanation-${q.n}`}>
                             <div className="text-xs font-semibold text-[var(--warning)] mb-1">解析</div>
-                            <div className="text-[13px] text-[var(--text-primary)] leading-[1.7]">
+                            <div className="md-prose text-[13px] text-[var(--text-primary)] leading-[1.7]">
                               <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                                 {preprocessMarkdown(normalizeAnswerMath(explanation))}
                               </ReactMarkdown>

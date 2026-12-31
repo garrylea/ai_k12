@@ -72,7 +72,7 @@ function MarkdownBlock({
   material?: boolean;
 }) {
   return (
-    <div className={className}>
+    <div className={className ? `md-prose ${className}` : 'md-prose'}>
       <ReactMarkdown
         remarkPlugins={breaks ? markdownRemarkPluginsWithBreaks : markdownRemarkPlugins}
         rehypePlugins={markdownRehypePlugins}

@@ -423,7 +423,7 @@ describe('PracticeHistoryDetailPage', () => {
         method: 'exact', analysis: null, judgedAt: null,
         materialText: null,
         materialUrl: null,
-        questionContent: '题面', questionAnswer: 'C', questionAnalysis: '完整解析。',
+        questionContent: '题面', questionAnswer: 'C', questionAnalysis: '## 完整解析。',
         questionApproach: '先找等量关系。',
         refType: 'question', refId: null, sentenceIndex: null,
         passageTitle: null, passageSentence: null,
@@ -433,7 +433,10 @@ describe('PracticeHistoryDetailPage', () => {
     renderAt('exam', '1');
     await waitFor(() => expect(screen.getByText('题面')).toBeInTheDocument());
     expect(screen.getByText('先找等量关系。')).toBeInTheDocument();
-    expect(screen.getByText('完整解析。')).toBeInTheDocument();
+    // 解析标题按标题渲染：MarkdownBlock 必须挂 md-prose
+    const explanationHeading = screen.getByRole('heading', { name: '完整解析。' });
+    expect(explanationHeading.tagName).toBe('H2');
+    expect(explanationHeading.closest('.md-prose')).not.toBeNull();
     const approachLabel = screen.getByText('思路');
     const explanationLabel = screen.getByText('解析');
     expect(approachLabel.compareDocumentPosition(explanationLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

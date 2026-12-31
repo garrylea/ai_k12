@@ -322,6 +322,12 @@ describe('AnswerResultList 解析入口', () => {
 
     expect(within(approach).getByText('等量关系').tagName).toBe('STRONG');
     expect(within(explanation).getByText('检验').tagName).toBe('STRONG');
+    // 解析容器必须挂 md-prose：Tailwind preflight 清掉 h1–h6 字号字重，
+    // 不挂的话 `## 第一问` 会和普通段落长得一样（2026-12-31 用户报告）。
+    const explanationHeading = within(explanation).getByText('详解');
+    expect(explanationHeading.tagName).toBe('H2');
+    expect(explanationHeading.closest('.md-prose')).not.toBeNull();
+    expect(within(approach).getByRole('heading', { name: '思路' }).tagName).toBe('H2');
     expect(approach.compareDocumentPosition(explanation) & 4).toBe(4);
   });
 
