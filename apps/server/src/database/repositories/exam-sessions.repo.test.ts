@@ -117,6 +117,21 @@ describe('ExamSessionsRepository — scope 字段', () => {
     expect(sql).toContain('deadline_at > NOW(3)');
     expect(params).toEqual([7, 5]);
   });
+
+  it('listInProgressSelected 返回该生该卷全部 in_progress 选题会话（不限 deadline）', async () => {
+    const pool = mockPool([{ id: 1 }, { id: 2 }]);
+    const repo = new ExamSessionsRepository(pool as any);
+
+    const rows = await repo.listInProgressSelected(7, 5);
+
+    expect(rows).toEqual([{ id: 1 }, { id: 2 }]);
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain("status = 'in_progress'");
+    expect(sql).toContain("scope_key LIKE 'selected:%'");
+    expect(sql).not.toContain('deadline_at >');
+    expect(sql).toContain('ORDER BY started_at DESC, id DESC');
+    expect(params).toEqual([7, 5]);
+  });
 });
 
 describe('ExamSessionsRepository.findExpiredInProgress', () => {
