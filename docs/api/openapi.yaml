@@ -8447,8 +8447,10 @@ paths:
         同学生同卷同 scope_key 已有 in_progress 会话直接返回既有会话（deadlineAt 不变、
         不重置时长），否则新建（deadline = now + duration）；整卷与选题、
         不同选题组合之间互不续用。命中的续考会话已超时则先自动收卷再返回
-        status='submitted'（不新建）。并行上限：同学生同卷未过期进行中选题会话
-        已达 3 场时新建新组合返回 409 code=4104。选题测试不发积分。
+        status='submitted'（不新建）。单场互斥（2026-12-31）：未命中同范围续考时，该生该卷存在未过期
+        进行中选题会话返回 409 code=4104（message「本卷存在进行中的选题测试，
+        请确认放弃后再开始新测试」）；只有已过期未收卷行时逐条自动收卷后新建。
+        finishInProgress=true 先把全部进行中选题会话提前收卷再新建。选题测试不发积分。
         新建/续考响应同构。
       operationId: createExamSession
       security: [{ bearerAuth: [] }]
@@ -8471,11 +8473,11 @@ paths:
                       data:
                         $ref: '#/components/schemas/ExamSessionCreated'
         '400':
-          description: 参数非法（整卷 durationMinutes 10-300 整数；选题 questionNos 非空正整数数组且题号属于该卷、scope_key ≤512、时长 5-180 整数、仅数学/物理）
+          description: 参数非法（整卷 durationMinutes 10-300 整数；选题 questionNos 非空正整数数组且题号属于该卷、scope_key ≤512、时长 5-180 整数、仅数学/物理）；finishInProgress 须为布尔且仅选题测试
         '404':
           description: 试卷不存在
         '409':
-          description: 本卷进行中的选题测试已达上限（code=4104）
+          description: 本卷存在进行中的选题测试，需确认放弃（code=4104）
           content:
             application/json:
               schema:
@@ -8486,7 +8488,7 @@ paths:
                     example: 4104
                   message:
                     type: string
-                    example: 本卷进行中的选题测试已达上限，请先完成其中一场
+                    example: 本卷存在进行中的选题测试，请确认放弃后再开始新测试
 
   /exams/sessions/in-progress:
     get:
@@ -15662,6 +15664,15 @@ components:
             可选（2026-12-20 选题测试）；不传或 null = 整卷模拟。非空正整数数组，
             重复去重升序；仅数学(1)/物理(4)支持；每个题号须在该卷可考题中；按题号展开
             同题号全部小问为 question_ids，scope_key='selected:<升序题号>'。
+        finishInProgress:
+          type: boolean
+          nullable: true
+          description: >-
+            可选（2026-12-31 选题测试）：true = 先把该生该卷全部 in_progress 选题会话
+            逐条按现有交卷语义提前收卷（finalizeSession）后再以本次参数新建会话；
+            整卷请求携带 true 400「finishInProgress 仅适用于选题测试」，
+            非布尔值 400「finishInProgress 须为布尔值」。缺省/false 保持续考语义；
+            存在其他未过期进行中选题会话时返回 409 code=4104。
 
     ExamSessionCreated:
       type: object
