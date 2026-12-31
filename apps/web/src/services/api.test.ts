@@ -5,6 +5,7 @@ import {
   completeSpecialSession,
   confirmBillingOrderPaid,
   createBillingOrder,
+  createExamSession,
   createResearchPaper,
   createResearchQuestion,
   deleteResearchPaperQuestion,
@@ -699,5 +700,21 @@ describe('1013 全局拦截（单点登录互踢）', () => {
     stubFetch(401, { code: 1003, message: '旧密码错误', data: null });
     await expect(getMyPoints()).rejects.toMatchObject({ code: 1003 });
     expect(assign).not.toHaveBeenCalled();
+  });
+});
+
+describe('createExamSession finishInProgress', () => {
+  it('仅 finishInProgress=true 时请求体带 finishInProgress: true', async () => {
+    const fetchMock = stubFetch(200, {
+      code: 0, message: 'ok',
+      data: { sessionId: 1, deadlineAt: '2026-12-31T00:00:00Z', remainingSeconds: 900, questions: [] },
+    });
+
+    await createExamSession(12, 15, undefined, [1], true);
+    expect(requestBody(fetchMock, 0)).toMatchObject({ questionNos: [1], finishInProgress: true });
+
+    await createExamSession(12, 15, undefined, [1]);
+    expect(requestBody(fetchMock, 1)).not.toHaveProperty('finishInProgress');
+    expect(requestBody(fetchMock, 1)).toMatchObject({ questionNos: [1] });
   });
 });

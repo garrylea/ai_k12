@@ -2970,6 +2970,7 @@ export function createExamSession(
   durationMinutes: number,
   judgeConsent?: JudgeConsentChoice,
   questionNos?: number[],
+  finishInProgress?: boolean,
 ): Promise<ExamSessionInfo> {
   return fetchApi<ExamSessionInfo>('/exams/sessions', {
     method: 'POST',
@@ -2978,6 +2979,7 @@ export function createExamSession(
       durationMinutes,
       judgeConsent,
       ...(questionNos ? { questionNos } : {}),
+      ...(finishInProgress === true ? { finishInProgress: true } : {}),
     }),
   });
 }
