@@ -103,6 +103,42 @@ describe('SolveAnswerView', () => {
     expect(screen.getByRole('button', { name: '提交' })).toBeDisabled();
   });
 
+  it('Cmd/Ctrl+Enter 提交回答；无修饰键的 Enter 不提交', () => {
+    const onSubmit = vi.fn();
+    const { container } = renderView({ answer: '答', onSubmit });
+    const root = container.firstElementChild as HTMLElement;
+
+    fireEvent.keyDown(root, { key: 'Enter' });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(root, { key: 'Enter', metaKey: true });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(root, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it('提交中或已有流在跑时 Cmd/Ctrl+Enter 不重复提交', () => {
+    const onSubmit = vi.fn();
+    const { container, rerender } = renderView({ answer: '答', submitting: true, onSubmit });
+    fireEvent.keyDown(container.firstElementChild as HTMLElement, { key: 'Enter', metaKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    rerender(<SolveAnswerView
+      questionContent="题干 ![图](/uploads/a.jpg)"
+      answer="答"
+      onAnswerChange={() => {}}
+      includeDraft
+      onIncludeDraftChange={() => {}}
+      submitting={false}
+      streaming
+      onAskHelp={() => {}}
+      onSubmit={onSubmit}
+    />);
+    fireEvent.keyDown(container.firstElementChild as HTMLElement, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('草稿面板收起（draftAvailable=false）时不显示「附上草稿」', () => {
     renderView({ draftAvailable: false, includeDraft: false });
     expect(screen.queryByRole('checkbox')).toBeNull();

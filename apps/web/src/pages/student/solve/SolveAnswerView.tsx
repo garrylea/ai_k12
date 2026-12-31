@@ -16,6 +16,7 @@ import {
 import { LatexEditor } from '@/components/business/LatexEditor';
 import { LatexPreview } from '@/components/business/LatexPreview';
 import type { PreviewScrollSync } from '@/components/business/preview-scroll-sync';
+import { isSubmitShortcut } from '@/utils/submitShortcut';
 
 // 题干图：与 QuestionRunner 题面图同口径——bucketHeight 按宽高比分桶定高，
 // dragToDraft 允许拖进页面级草稿面板（学生要照着图标注）。
@@ -53,10 +54,20 @@ export function SolveAnswerView(props: SolveAnswerViewProps) {
   // 左输入区 → 右预览区的滚动跟随通道：ref 而非 state，滚动不触发整树重渲染
   const scrollSync = useRef<PreviewScrollSync>({ ratio: 0 });
 
+  // Cmd/Ctrl+Enter 提交：与「提交」按钮同口径（提交中/已有流在跑时不响应）
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!isSubmitShortcut(e) || props.submitting || props.streaming) return;
+    e.preventDefault();
+    props.onSubmit();
+  };
+
   return (
     // h-full：max-h-[33%] / flex-[2] 与内部 LatexEditor/LatexPreview 的 h-full 都依赖
     // 父层给出的确定高度；本卡片不自带高度时的百分比/弹性分配会静默失效。
-    <div className="h-full rounded-xl border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] flex flex-col min-h-0">
+    <div
+      onKeyDown={handleKeyDown}
+      className="h-full rounded-xl border border-[var(--learn-card-border)] bg-[var(--learn-card-bg)] flex flex-col min-h-0"
+    >
       <div className="shrink-0 max-h-[33%] overflow-auto px-5 py-4 border-b border-[var(--bg-subtle)] md-prose text-[var(--text-primary)]">
         <ReactMarkdown
           remarkPlugins={markdownRemarkPluginsWithBreaks}

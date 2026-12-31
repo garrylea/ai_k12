@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/base';
+import { isSubmitShortcut } from '@/utils/submitShortcut';
 import {
   judgeDictation,
   fetchDictationFeedback,
@@ -123,6 +125,13 @@ export default function DictationRunPage() {
     }
   };
 
+  // Cmd/Ctrl+Enter 提交：与「提交」按钮同口径（判题中/已出结果不响应）
+  const handleSubmitKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!isSubmitShortcut(e) || result != null || submitting) return;
+    e.preventDefault();
+    void handleSubmit();
+  };
+
   const handleNext = () => {
     feedbackToken.current++; // 作废在途错因请求
     setFeedback(null);
@@ -166,7 +175,7 @@ export default function DictationRunPage() {
 
         <h2 className="mt-4 text-2xl font-black text-[var(--text-primary)]">{current.prompt}</h2>
 
-        <div className="mt-6">
+        <div className="mt-6" onKeyDown={handleSubmitKeyDown}>
           <DictationAnswerForm value={answer} onChange={setAnswer} disabled={result != null} />
         </div>
 

@@ -30,6 +30,7 @@ import { ChoiceOptionList } from './ChoiceOptionList';
 import type { RunnerAnswerRecord, RunnerJudgeOutcome, RunnerQuestion, RunnerSelfAssessContext } from './types';
 import { isMathLikeSubject, selfAssessEligible } from '@/constants';
 import { formatPaperQuestionNo, formatQuestionSource } from '@/utils/questionSource';
+import { isSubmitShortcut } from '@/utils/submitShortcut';
 
 /** 数学 subject_id（tools/db/schema.sql subjects seed 首行）——仅数学启用内嵌草稿（PRD §7.12） */
 const MATH_SUBJECT_ID = 1;
@@ -1032,8 +1033,23 @@ export function QuestionRunner({
   );
 
   // ========== ANSWERING 态 ==========
+  // 提交按钮与 Cmd/Ctrl+Enter 快捷键共用同一判定：禁用态下快捷键静默不响应。
+  const submitDisabled = saving || !answer.trim() || answerUploading || hasPendingUpload || hasUploadFailure;
+  const handleSubmitAction = () => {
+    if (unchangedSubmitted) {
+      // 已提交且未改答案：纯翻页，不再重复提交判题
+      setIdx((i) => Math.min(total - 1, i + 1));
+      return;
+    }
+    void runSubmit();
+  };
+  const handleAnswerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (phase !== 'answering' || !isSubmitShortcut(e) || submitDisabled) return;
+    e.preventDefault();
+    handleSubmitAction();
+  };
   const answeringView = (
-    <div className="flex-1 min-h-0 flex flex-col gap-3">
+    <div className="flex-1 min-h-0 flex flex-col gap-3" onKeyDown={handleAnswerKeyDown}>
       {/* 标题行：默认「第 i/n 题」，headerLeading（考试页「退出」）贴左，headerExtra（考试倒计时等）靠右 */}
       <div className="shrink-0 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
@@ -1192,15 +1208,8 @@ export function QuestionRunner({
             )}
           </div>
           <button
-            onClick={() => {
-              if (unchangedSubmitted) {
-                // 已提交且未改答案：纯翻页，不再重复提交判题
-                setIdx((i) => Math.min(total - 1, i + 1));
-                return;
-              }
-              void runSubmit();
-            }}
-            disabled={saving || !answer.trim() || answerUploading || hasPendingUpload || hasUploadFailure}
+            onClick={handleSubmitAction}
+            disabled={submitDisabled}
             className="w-12 h-12 rounded-full bg-[var(--brand-500)] text-white flex items-center justify-center disabled:opacity-40 hover:bg-[var(--brand-600)] transition-all shadow-md"
             title={
               saving

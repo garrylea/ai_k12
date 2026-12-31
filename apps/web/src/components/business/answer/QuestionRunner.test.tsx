@@ -257,6 +257,52 @@ const SA_SHORT_QUESTIONS: RunnerQuestion[] = [
   { n: '1', text: '解答题题干', type: 'short_answer' },
 ];
 
+describe('Cmd/Ctrl+Enter 提交快捷键', () => {
+  function renderShortcut(initial = '') {
+    const onSubmit = vi.fn(async (): Promise<RunnerJudgeOutcome> => ({ isCorrect: true, method: 'exact' }));
+    const questions: RunnerQuestion[] = [
+      { n: '1', text: '第一题题干', type: 'short_answer' },
+      { n: '2', text: '第二题题干', type: 'short_answer' },
+    ];
+    render(
+      <QuestionRunner
+        questions={questions}
+        subjectId={1}
+        draftKeyPrefix="shortcut"
+        variant="embedded"
+        draftDisabled
+        onSubmit={onSubmit}
+        onFinish={vi.fn()}
+      />,
+    );
+    const ta = screen.getByPlaceholderText(/在此用 LaTeX 作答/) as HTMLTextAreaElement;
+    if (initial) fireEvent.change(ta, { target: { value: initial } });
+    return { onSubmit, ta };
+  }
+
+  it('Cmd+Enter / Ctrl+Enter 与点提交等效：提交当前题并切下一题', async () => {
+    const { onSubmit, ta } = renderShortcut('x^2');
+    fireEvent.keyDown(ta, { key: 'Enter', metaKey: true });
+    expect(await screen.findByText('第二题题干')).toBeInTheDocument();
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ n: '1' }), 'x^2');
+
+    const nextTa = screen.getByPlaceholderText(/在此用 LaTeX 作答/) as HTMLTextAreaElement;
+    fireEvent.change(nextTa, { target: { value: 'y' } });
+    fireEvent.keyDown(nextTa, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+  });
+
+  it('空答案或无修饰键的 Enter 不提交', () => {
+    const { onSubmit, ta } = renderShortcut();
+    fireEvent.keyDown(ta, { key: 'Enter', metaKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(ta, { target: { value: 'x' } });
+    fireEvent.keyDown(ta, { key: 'Enter' });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
+
 describe('主观题自评（self_assess 模式）', () => {
   it('提交后进入自评视图，点「我做对了」才放行下一题', async () => {
     const user = userEvent.setup();

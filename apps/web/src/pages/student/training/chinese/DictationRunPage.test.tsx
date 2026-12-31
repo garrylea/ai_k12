@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import DictationRunPage from './DictationRunPage';
 import {
@@ -124,5 +124,18 @@ describe('DictationRunPage 发分反馈', () => {
 
     expect(usePointsStore.getState().queue).toHaveLength(0);
     expect(screen.queryByText('今日该任务积分已达上限')).toBeNull();
+  });
+
+  it('Cmd/Ctrl+Enter 提交', async () => {
+    judgeMock.mockResolvedValue(judged());
+    renderPage();
+    fireEvent.change(screen.getByPlaceholderText('例如：范仲淹'), { target: { value: '范仲淹' } });
+    fireEvent.keyDown(screen.getByPlaceholderText('例如：范仲淹'), { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(judgeMock).toHaveBeenCalledTimes(1));
+
+    judgeMock.mockClear();
+    // 已出结果后快捷键不再重复提交
+    fireEvent.keyDown(screen.getByPlaceholderText('例如：范仲淹'), { key: 'Enter', ctrlKey: true });
+    expect(judgeMock).not.toHaveBeenCalled();
   });
 });

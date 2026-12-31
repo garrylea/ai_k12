@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { MeaningSentenceItem } from '@/services/api';
 import type { MeaningAnswerPayload } from './types';
+import { isSubmitShortcut } from '@/utils/submitShortcut';
 
 interface Props {
   sentence: MeaningSentenceItem;
@@ -20,8 +22,24 @@ export function AnswerBlock({ sentence, onSubmit }: Props) {
   const empty = meaning.trim() === '' && emotion.trim() === ''
     && sentence.terms.every((t) => (terms[t.term] ?? '').trim() === '');
 
+  const submit = () => {
+    if (empty) return;
+    onSubmit({
+      terms: sentence.terms.map((t) => ({ term: t.term, answer: terms[t.term] ?? '' })),
+      meaning,
+      emotion,
+    });
+  };
+  // Cmd/Ctrl+Enter 提交：空答案与「提交」按钮同口径不响应
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!isSubmitShortcut(e) || empty) return;
+    e.preventDefault();
+    submit();
+  };
+
   return (
     <div
+      onKeyDown={handleKeyDown}
       className="rounded-2xl bg-white p-5"
       style={{ border: '1px solid rgba(226, 232, 240, 0.8)' }}
     >
@@ -72,11 +90,7 @@ export function AnswerBlock({ sentence, onSubmit }: Props) {
       </div>
 
       <button
-        onClick={() => onSubmit({
-          terms: sentence.terms.map((t) => ({ term: t.term, answer: terms[t.term] ?? '' })),
-          meaning,
-          emotion,
-        })}
+        onClick={submit}
         disabled={empty}
         className="mt-5 w-full h-12 rounded-2xl text-white font-bold transition-opacity disabled:opacity-50"
         style={{ backgroundColor: 'var(--brand-500)' }}
