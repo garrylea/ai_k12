@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Button, Card, PageHeader, Skeleton } from '@/components/base';
+import { Button, Card, Modal, PageHeader, Skeleton } from '@/components/base';
 import { StudentAccountActions } from '@/components/business';
 import {
+  ApiError,
   createExamSession,
   getExamPaperDetail,
   getInProgressExamSessions,
@@ -69,6 +70,11 @@ export default function ExamSetupPage() {
   const [segmentCustomDuration, setSegmentCustomDuration] = useState('');
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [finishConfirm, setFinishConfirm] = useState<{
+    pendingNos: number[];
+    pendingDuration: number;
+    active: InProgressExamSession[];
+  } | null>(null);
 
   const load = useCallback(async () => {
     if (!Number.isInteger(paperId) || paperId < 1) {
@@ -111,7 +117,7 @@ export default function ExamSetupPage() {
   );
   const selectedDuration = customTrimmed === '' ? presetDuration : customNum;
   const selectedDurationValid = customTrimmed === '' || !customInvalid;
-  const canStartSelected = selectedNos.size > 0 && selectedDurationValid && !starting;
+  const canStartSelected = selectedNos.size > 0 && selectedDurationValid && !starting && finishConfirm === null;
 
   const selectedQuestions = useMemo(() => detail?.questions ?? [], [detail]);
 
@@ -146,7 +152,12 @@ export default function ExamSetupPage() {
     navigate(`/student/training/exam/run/${session.sessionId}?subjectId=${subjectId}`);
   }, [navigate, subjectId]);
 
-  const runStart = async (action: (consent: 'allowed' | 'denied' | undefined) => Promise<void>) => {
+  type StartErrorHandler = (err: unknown) => Promise<boolean> | boolean;
+
+  const runStart = async (
+    action: (consent: 'allowed' | 'denied' | undefined) => Promise<void>,
+    onError?: StartErrorHandler,
+  ) => {
     if (starting) return;
     setStarting(true); setStartError(null);
     try {
@@ -155,8 +166,17 @@ export default function ExamSetupPage() {
       const consent = useJudgeConsentStore.getState().consent ?? undefined;
       await action(consent);
     } catch (err) {
-      setStartError(err instanceof Error ? err.message : '开始失败，请重试');
       setStarting(false);
+      if (onError) {
+        let handled: boolean;
+        try {
+          handled = await onError(err);
+        } catch {
+          handled = false;
+        }
+        if (handled) return;
+      }
+      setStartError(err instanceof Error ? err.message : '开始失败，请重试');
     }
   };
 
@@ -177,18 +197,84 @@ export default function ExamSetupPage() {
     });
   };
 
-  const startSelected = () => runStart(async (consent) => {
-    const nos = [...selectedNos].sort((a, b) => a - b);
-    const session = await createExamSession(paperId, selectedDuration, consent, nos);
-    handOffExam(session);
-  });
+  const startSelected = () => {
+    if (selectedNos.size === 0 || !selectedDurationValid) return;
+    const pendingNos = [...selectedNos].sort((a, b) => a - b);
+    const pendingDuration = selectedDuration;
 
-  const resumeSelected = (item: InProgressExamSession) => runStart(async (consent) => {
+    if (activeSelected.length > 0) {
+      setStartError(null);
+      setFinishConfirm({ pendingNos, pendingDuration, active: activeSelected });
+      return;
+    }
+
+    void runStart(
+      async (consent) => {
+        const session = await createExamSession(paperId, pendingDuration, consent, pendingNos);
+        handOffExam(session);
+      },
+      async (err) => {
+        if (!(err instanceof ApiError) || err.code !== 4104) return false;
+        const res = await getInProgressExamSessions(paperId).catch(() => null);
+        if (res) setInProgress(res.items);
+        const refreshedSelected = (res?.items ?? []).filter((x) => x.scope === 'selected');
+        if (refreshedSelected.length > 0) {
+          setFinishConfirm({ pendingNos, pendingDuration, active: refreshedSelected });
+          return true;
+        }
+        try {
+          const consent = useJudgeConsentStore.getState().consent ?? undefined;
+          const session = await createExamSession(paperId, pendingDuration, consent, pendingNos);
+          handOffExam(session);
+        } catch (retryErr) {
+          setStartError(retryErr instanceof Error ? retryErr.message : '开始失败，请重试');
+        }
+        return true;
+      },
+    );
+  };
+
+  const resumeSelected = (
+    item: InProgressExamSession,
+    onError?: StartErrorHandler,
+  ) => runStart(async (consent) => {
     const session = await createExamSession(
       paperId, item.durationMinutes, consent, item.questionNos ?? [],
     );
     handOffExam(session);
-  });
+  }, onError);
+
+  const closeFinishConfirm = () => {
+    if (!starting) setFinishConfirm(null);
+  };
+
+  const confirmFinishAndStart = () => {
+    if (!finishConfirm) return;
+    const { pendingNos, pendingDuration } = finishConfirm;
+    void runStart(
+      async (consent) => {
+        const session = await createExamSession(paperId, pendingDuration, consent, pendingNos, true);
+        handOffExam(session);
+      },
+      () => {
+        setFinishConfirm(null);
+        return false;
+      },
+    );
+  };
+
+  const handleFinishSecondary = () => {
+    if (!finishConfirm) return;
+    if (finishConfirm.active.length !== 1) {
+      setFinishConfirm(null);
+      return;
+    }
+    const target = finishConfirm.active[0];
+    resumeSelected(target, () => {
+      setFinishConfirm(null);
+      return false;
+    });
+  };
 
   const toggleNo = (no: number) => setSelectedNos((prev) => {
     const next = new Set(prev);
@@ -451,7 +537,7 @@ export default function ExamSetupPage() {
                           <span className="text-[var(--learn-text-primary)]">
                             {questionRangeLabel(item.questionNos ?? [])} · 剩余 {remainingMinutes(item)} 分钟
                           </span>
-                          <Button variant="secondary" size="sm" disabled={starting} onClick={() => void resumeSelected(item)}>继续</Button>
+                          <Button variant="secondary" size="sm" disabled={starting || finishConfirm !== null} onClick={() => void resumeSelected(item)}>继续</Button>
                         </div>
                       ))}
                     </div>
@@ -534,6 +620,45 @@ export default function ExamSetupPage() {
           </Card>
         </div>
       </div>
+      <Modal
+        open={finishConfirm !== null}
+        onClose={closeFinishConfirm}
+        title="开始新的选题测试？"
+      >
+        {finishConfirm && (
+          <div className="space-y-4 text-sm text-[var(--learn-text-primary)]">
+            <div className="space-y-1.5">
+              {finishConfirm.active.map((item) => (
+                <div key={item.sessionId}>
+                  {questionRangeLabel(item.questionNos ?? [])} · 剩余 {remainingMinutes(item)} 分钟
+                </div>
+              ))}
+            </div>
+            <p className="text-[var(--learn-text-secondary)]">
+              开始新测试后，以上测试将提前结束，当前作答按交卷处理。
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                size="md"
+                disabled={starting}
+                onClick={handleFinishSecondary}
+              >
+                {finishConfirm.active.length === 1 ? '继续原测试' : '取消'}
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                loading={starting}
+                disabled={starting}
+                onClick={confirmFinishAndStart}
+              >
+                放弃并开始新测试
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

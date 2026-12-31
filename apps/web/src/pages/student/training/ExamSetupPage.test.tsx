@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ExamSetupPage from './ExamSetupPage';
 import {
-  createExamSession, getExamPaperDetail, getInProgressExamSessions, getJudgeMode,
+  ApiError, createExamSession, getExamPaperDetail, getInProgressExamSessions, getJudgeMode,
   getPaperPracticeStatuses, startPaperPractice, startPaperPracticeGroup,
   type ExamPaperDetail, type ExamSessionInfo, type PaperPracticeSession,
 } from '@/services/api';
@@ -209,5 +209,133 @@ describe('ExamSetupPage', () => {
     renderPage('subjectId=4');
     await screen.findByText('2025 海淀一模');
     await waitFor(() => expect(getPaperPracticeStatuses).toHaveBeenCalledWith(4));
+  });
+
+  const selectedInProgress = {
+    sessionId: 77, paperId: 12, scope: 'selected' as const, questionNos: [12, 26],
+    durationMinutes: 20, deadlineAt: new Date(Date.now() + 600000).toISOString(),
+    remainingSeconds: 600, questionCount: 3,
+  };
+
+  async function openSelectedWithActive(user: ReturnType<typeof userEvent.setup>, items = [selectedInProgress]) {
+    vi.mocked(getInProgressExamSessions).mockResolvedValue({ items });
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /选题测试/ }));
+    await user.click(screen.getByRole('button', { name: '第12题' }));
+    return items;
+  }
+
+  it('有进行中选题点开始：不请求创建，弹确认弹层且文案不承诺不计成绩', async () => {
+    const user = userEvent.setup();
+    await openSelectedWithActive(user);
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+
+    expect(await screen.findByText('开始新的选题测试？')).toBeTruthy();
+    expect(screen.getByText('开始新测试后，以上测试将提前结束，当前作答按交卷处理。')).toBeTruthy();
+    // 同一行在右侧进行中列表与弹层各出现一次
+    expect(screen.getAllByText('第 12、26 题 · 剩余 10 分钟')).toHaveLength(2);
+    expect(screen.queryByText(/不计成绩/)).toBeNull();
+    expect(screen.queryByText(/不进练习记录/)).toBeNull();
+    expect(createExamSession).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '放弃并开始新测试' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: '继续原测试' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: '开始选题测试' })).toHaveProperty('disabled', true);
+  });
+
+  it('同题号但改时长点开始同样弹确认；确认后以新时长和 finishInProgress=true 新建', async () => {
+    const user = userEvent.setup();
+    await openSelectedWithActive(user);
+    await user.click(screen.getByRole('button', { name: '第26题' }));
+    await user.click(screen.getByRole('button', { name: '30 分钟' }));
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+    expect(await screen.findByText('开始新的选题测试？')).toBeTruthy();
+    expect(createExamSession).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '放弃并开始新测试' }));
+    await waitFor(() => expect(createExamSession).toHaveBeenCalledWith(12, 30, undefined, [12, 26], true));
+    expect(await screen.findByText('考试运行页')).toBeTruthy();
+  });
+
+  it('弹层次按钮「继续原测试」走续考且不传 finishInProgress', async () => {
+    const user = userEvent.setup();
+    await openSelectedWithActive(user);
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+    expect(await screen.findByText('开始新的选题测试？')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '继续原测试' }));
+    await waitFor(() => expect(createExamSession).toHaveBeenCalledWith(12, 20, undefined, [12, 26]));
+    expect(await screen.findByText('考试运行页')).toBeTruthy();
+  });
+
+  it('弹层关闭按钮不产生请求', async () => {
+    const user = userEvent.setup();
+    await openSelectedWithActive(user);
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+    expect(await screen.findByText('开始新的选题测试？')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByText('开始新的选题测试？')).toBeNull());
+    expect(createExamSession).not.toHaveBeenCalled();
+  });
+
+  it('确认后创建失败：关闭弹层并在页面显示错误', async () => {
+    const user = userEvent.setup();
+    await openSelectedWithActive(user);
+    vi.mocked(createExamSession).mockRejectedValueOnce(new Error('创建失败'));
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+    await user.click(await screen.findByRole('button', { name: '放弃并开始新测试' }));
+    await waitFor(() => expect(screen.queryByText('开始新的选题测试？')).toBeNull());
+    expect(await screen.findByText('创建失败')).toBeTruthy();
+  });
+
+  it('服务端 4104：重拉列表后弹确认，确认后带 finishInProgress=true 新建', async () => {
+    const user = userEvent.setup();
+    vi.mocked(getInProgressExamSessions)
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValue({ items: [selectedInProgress] });
+    vi.mocked(createExamSession)
+      .mockRejectedValueOnce(new ApiError(4104, '本卷存在进行中的选题测试，请确认放弃后再开始新测试', undefined, 409));
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /选题测试/ }));
+    await user.click(screen.getByRole('button', { name: '第12题' }));
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+
+    expect(await screen.findByText('开始新的选题测试？')).toBeTruthy();
+    expect(getInProgressExamSessions).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: '放弃并开始新测试' }));
+    await waitFor(() => expect(createExamSession).toHaveBeenLastCalledWith(12, 15, undefined, [12], true));
+    expect(await screen.findByText('考试运行页')).toBeTruthy();
+  });
+
+  it('服务端 4104 且重拉为空：不带 flag 重试一次成功', async () => {
+    const user = userEvent.setup();
+    vi.mocked(createExamSession)
+      .mockRejectedValueOnce(new ApiError(4104, '本卷存在进行中的选题测试，请确认放弃后再开始新测试', undefined, 409));
+    renderPage();
+    await screen.findByText('2025 海淀一模');
+    await user.click(screen.getByRole('radio', { name: /选题测试/ }));
+    await user.click(screen.getByRole('button', { name: '第12题' }));
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+
+    await waitFor(() => expect(createExamSession).toHaveBeenCalledTimes(2));
+    expect(createExamSession).toHaveBeenNthCalledWith(1, 12, 15, undefined, [12]);
+    expect(createExamSession).toHaveBeenNthCalledWith(2, 12, 15, undefined, [12]);
+    expect(await screen.findByText('考试运行页')).toBeTruthy();
+  });
+
+  it('多条遗留进行中选题全部列出，次按钮为「取消」且只关闭弹层', async () => {
+    const user = userEvent.setup();
+    await openSelectedWithActive(user, [
+      selectedInProgress,
+      { ...selectedInProgress, sessionId: 78, questionNos: [12], remainingSeconds: 300 },
+    ]);
+    await user.click(screen.getByRole('button', { name: '开始选题测试' }));
+    expect(await screen.findByText('开始新的选题测试？')).toBeTruthy();
+    expect(screen.getAllByText('第 12、26 题 · 剩余 10 分钟')).toHaveLength(2);
+    expect(screen.getAllByText('第 12 题 · 剩余 5 分钟')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: '继续原测试' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByText('开始新的选题测试？')).toBeNull());
+    expect(createExamSession).not.toHaveBeenCalled();
   });
 });
