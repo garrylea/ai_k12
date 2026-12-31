@@ -11086,20 +11086,20 @@ components:
         type:
           type: string
           enum: [choice, multi_choice, fill_blank, true_false, short_answer, proof, calculation, geometry_synthesis, algebra_synthesis, new_definition, circle_synthesis]
-        content: { type: string, minLength: 1, maxLength: 20000 }
+        content: { type: string, minLength: 1, maxLength: 50000 }
         options:
           type: array
           nullable: true
           minItems: 1
           maxItems: 10
           items: { $ref: '#/components/schemas/ResearchQuestionOption' }
-        answer: { type: string, minLength: 1, maxLength: 20000 }
-        explanation: { type: string, maxLength: 20000 }
+        answer: { type: string, minLength: 1, maxLength: 50000 }
+        explanation: { type: string, maxLength: 50000 }
         approach:
           type: string
-          maxLength: 20000
+          maxLength: 50000
           description: "禁止相对路径图片（须 /uploads/、http(s)://、data: 开头）"
-        materialText: { type: string, nullable: true, maxLength: 20000 }
+        materialText: { type: string, nullable: true, maxLength: 50000 }
         knowledgePointIds:
           type: array
           minItems: 1
@@ -11170,23 +11170,23 @@ components:
           type: string
           enum: [choice, multi_choice, fill_blank, true_false, short_answer, proof, calculation, geometry_synthesis, algebra_synthesis, new_definition, circle_synthesis]
           description: 题型；用于补正管线识别错误（如 short_answer 被识别成 true_false）
-        answer: { type: string, minLength: 1, maxLength: 20000 }
-        content: { type: string, minLength: 1, maxLength: 20000 }
+        answer: { type: string, minLength: 1, maxLength: 50000 }
+        content: { type: string, minLength: 1, maxLength: 50000 }
         options:
           type: array
           nullable: true
           maxItems: 10
           items: { $ref: '#/components/schemas/ResearchQuestionOption' }
           description: 不传 = 保持原值；显式 null = 清空选项（无选项题不被重写）
-        explanation: { type: string, maxLength: 20000, description: 允许空串表示清空 }
+        explanation: { type: string, maxLength: 50000, description: 允许空串表示清空 }
         approach:
           type: string
-          maxLength: 20000
+          maxLength: 50000
           description: "禁止相对路径图片（须 /uploads/、http(s)://、data: 开头）"
         materialText:
           type: string
           nullable: true
-          maxLength: 20000
+          maxLength: 50000
           description: >-
             私有资料（questions.material_text，只属本题的补充语段）。
             不传 = 保持原值；null 或全空白 = 清空。与共享资料（material_url）独立，可同时存在。

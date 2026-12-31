@@ -226,12 +226,12 @@ CREATE TABLE IF NOT EXISTS questions (
   type VARCHAR(20) NOT NULL,
   difficulty SMALLINT NOT NULL,
   full_score SMALLINT DEFAULT NULL,
-  content TEXT NOT NULL,
+  content MEDIUMTEXT NOT NULL,
   options TEXT DEFAULT NULL,
-  answer TEXT NOT NULL,
-  explanation TEXT DEFAULT NULL,
-  approach TEXT DEFAULT NULL,                       -- 解题思路（方法/切入点概述；折回自 migrations/2026-09-10_add_questions_approach_verified.sql）
-  material_text TEXT DEFAULT NULL,
+  answer MEDIUMTEXT NOT NULL,
+  explanation MEDIUMTEXT DEFAULT NULL,
+  approach MEDIUMTEXT DEFAULT NULL,                       -- 解题思路（方法/切入点概述；折回自 migrations/2026-09-10_add_questions_approach_verified.sql）
+  material_text MEDIUMTEXT DEFAULT NULL,
   material_url TEXT DEFAULT NULL,
   grade_band VARCHAR(20) DEFAULT NULL,
   source VARCHAR(200) DEFAULT NULL,

@@ -27,15 +27,15 @@ const OptionsSchema = z.array(
 export const CreateQuestionSchema = z.object({
   questionNo: z.number().int().min(1).max(9999),
   type: z.enum(QUESTION_TYPES),
-  content: z.string().min(1).max(20000),
+  content: z.string().min(1).max(50000),
   options: z.union([OptionsSchema, z.null()]).optional()
     .transform((arr) => arr === null ? null : arr?.map(({ label, text }) => ({ label, text }))),
-  answer: z.string().min(1).max(20000),
-  explanation: z.string().max(20000).optional(),
-  approach: z.string().max(20000).optional()
+  answer: z.string().min(1).max(50000),
+  explanation: z.string().max(50000).optional(),
+  approach: z.string().max(50000).optional()
     .refine((s) => !/!\[[^\]]*\]\((?!\/uploads\/|https?:\/\/|data:)[^)]+\)/i.test(s ?? ''),
       { message: 'approach 不允许相对路径图片' }),
-  materialText: z.union([z.string().max(20000), z.null()]).optional(),
+  materialText: z.union([z.string().max(50000), z.null()]).optional(),
   knowledgePointIds: z.array(z.number().int().positive()).min(1).max(3).optional(),
   modelTags: z.array(z.object({
     category: z.string().min(1).max(32),

@@ -40,12 +40,12 @@
 |---|---|---|
 | `questionNo` | number | 必填，整数 1–9999 |
 | `type` | string | 必填，`QUESTION_TYPES` 白名单 |
-| `content` | string | 必填，1–20000 字 |
+| `content` | string | 必填，1–50000 字 |
 | `options` | array \| null | 可选；`[{label:string, text:string}]`，长度 1–10（空串/null 视为无选项） |
-| `answer` | string | 必填，1–20000 字 |
-| `explanation` | string | 可选，≤20000；空串落 NULL |
-| `approach` | string | 可选，≤20000；空串落 NULL；禁止相对路径图片（同编辑校验） |
-| `materialText` | string \| null | 可选，≤20000；空白落 NULL |
+| `answer` | string | 必填，1–50000 字 |
+| `explanation` | string | 可选，≤50000；空串落 NULL |
+| `approach` | string | 可选，≤50000；空串落 NULL；禁止相对路径图片（同编辑校验） |
+| `materialText` | string \| null | 可选，≤50000；空白落 NULL |
 | `knowledgePointIds` | number[] | 可选；去重后 1–3 个，须属于本卷学科（`findValidKnowledgePointIds` 校验） |
 | `modelTags` | array | 可选；仅数学；复用 `normalizeManualModelTags`（最多 2 大类 3 标签、模型驱动类必须选模型） |
 | `confirmedSource` | literal true | 必填（前端新增表单自动置 true） |

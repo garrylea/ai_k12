@@ -17,20 +17,20 @@ import { ResearchImagesService } from './research-images.service.js';
 export const UpdateQuestionSchema = z.object({
   // 补正管线误判的题型（如 short_answer 被识别成 true_false），只认题库白名单。
   type: z.enum(QUESTION_TYPES).optional(),
-  answer: z.string().min(1).max(20000).optional(),
-  content: z.string().min(1).max(20000).optional(),
+  answer: z.string().min(1).max(50000).optional(),
+  content: z.string().min(1).max(50000).optional(),
   // 未传 = 保持原值；显式 null = 清空选项（无选项题）。两端都收，避免把 null 选项重写成假数组。
   options: z.union([
     z.array(z.object({ label: z.string(), text: z.string() })).max(10),
     z.null(),
   ]).optional().transform((arr) => arr === null ? null : arr?.map(({ label, text }) => ({ label, text }))),
-  explanation: z.string().max(20000).optional(),
-  approach: z.string().max(20000).optional()
+  explanation: z.string().max(50000).optional(),
+  approach: z.string().max(50000).optional()
     .refine((s) => !/!\[[^\]]*\]\((?!\/uploads\/|https?:\/\/|data:)[^)]+\)/i.test(s ?? ''),
       { message: 'approach 不允许相对路径图片' }),
   // 私有资料（material_text）：只属本题，不做同卷同步；null / 空白 = 清空。
-  // 上限 20000 对齐其它正文字段，避免超出 questions.material_text TEXT 列容量。
-  materialText: z.union([z.string().max(20000), z.null()]).optional(),
+  // 上限 50000 对齐其它正文字段，questions 五列为 MEDIUMTEXT（16MB）容量足够。
+  materialText: z.union([z.string().max(50000), z.null()]).optional(),
   // 知识点：1–3 个本学科知识点 id（整体替换 primary 关联）。
   knowledgePointIds: z.array(z.number().int().positive()).min(1).max(3).optional(),
   // 中考模型（仅数学）：大类 + 模型（非模型驱动类 model 可为 ''）；[] = 清空全部并锁定人工决定。

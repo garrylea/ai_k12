@@ -519,6 +519,16 @@ describe('UpdateQuestionSchema (parseBody)', () => {
     })).not.toThrow();
   });
 
+  it('五字段上限 50000：50000 字符通过，50001 字符被拒', () => {
+    const ok = 'a'.repeat(50000);
+    const tooLong = 'a'.repeat(50001);
+    for (const field of ['answer', 'content', 'explanation', 'approach', 'materialText']) {
+      expect(() => parseBody(UpdateQuestionSchema, { [field]: ok, confirmedSource: true })).not.toThrow();
+      expect(() => parseBody(UpdateQuestionSchema, { [field]: tooLong, confirmedSource: true }))
+        .toThrow(BadRequestException);
+    }
+  });
+
   it('options 显式 null 合法；未传仍为 undefined', () => {
     expect(parseBody(UpdateQuestionSchema, { options: null, confirmedSource: true }).options).toBeNull();
     expect(parseBody(UpdateQuestionSchema, { confirmedSource: true }).options).toBeUndefined();

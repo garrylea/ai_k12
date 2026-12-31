@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { ResearchPaperQuestionsService } from './research-paper-questions.service.js';
+import { ResearchPaperQuestionsService, CreateQuestionSchema } from './research-paper-questions.service.js';
+import { parseBody } from './research-questions.service.js';
 
 const USER = { sub: 7, role: 'researcher', name: '教研员' } as any;
 
@@ -485,5 +486,19 @@ describe('ResearchPaperQuestionsService.fork', () => {
     });
     await expect(svc.fork(0, 9, USER)).rejects.toBeInstanceOf(BadRequestException);
     await expect(svc.fork(42, 0, USER)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('CreateQuestionSchema 五字段上限 50000', () => {
+  const base = { questionNo: 1, type: 'short_answer', content: '题干', answer: '答案', confirmedSource: true };
+
+  it('50000 字符通过，50001 字符被拒', () => {
+    const ok = 'a'.repeat(50000);
+    const tooLong = 'a'.repeat(50001);
+    for (const field of ['answer', 'content', 'explanation', 'approach', 'materialText']) {
+      expect(() => parseBody(CreateQuestionSchema, { ...base, [field]: ok })).not.toThrow();
+      expect(() => parseBody(CreateQuestionSchema, { ...base, [field]: tooLong }))
+        .toThrow(BadRequestException);
+    }
   });
 });
