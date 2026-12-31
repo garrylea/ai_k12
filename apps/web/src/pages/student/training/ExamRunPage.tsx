@@ -473,7 +473,7 @@ export default function ExamRunPage() {
           blockBeforeUnload
           title="离开考试"
           message={isSelectedExam
-            ? '离开后计时不会暂停，可回到准备页重选相同题号继续。确认离开吗？'
+            ? '离开后计时不会暂停，可回到准备页继续本次测试。确认离开吗？'
             : '离开后计时不会暂停，可从考试列表续考返回。确认离开吗？'}
           confirmLabel="确认离开"
           cancelLabel="继续考试"

@@ -533,7 +533,7 @@ describe('ExamRunPage 选题测试展示', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '退出考试' }));
     expect(await screen.findByText('离开考试')).toBeInTheDocument();
-    expect(screen.getByText(/回到准备页重选相同题号继续/)).toBeInTheDocument();
+    expect(screen.getByText('离开后计时不会暂停，可回到准备页继续本次测试。确认离开吗？')).toBeInTheDocument();
   });
 });
 
