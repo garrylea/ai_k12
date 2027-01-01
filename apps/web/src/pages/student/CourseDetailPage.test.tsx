@@ -348,6 +348,39 @@ describe('CourseDetailPage 完成态庆祝', () => {
   });
 });
 
+describe('CourseDetailPage 题干换行', () => {
+  it('练习卡题干里的单个换行保留为换行（与教研试卷详情同口径）', async () => {
+    fetchLessonCardsMock.mockResolvedValue({
+      lessonId: 7,
+      lessonName: '有理数',
+      totalCards: 1,
+      cards: [{
+        ...CARD,
+        id: 12,
+        cardType: 'practice',
+        metadata: {
+          groups: [{
+            intro: '看题',
+            questions: [{ n: 1, text: '阅读下面材料，完成题目。\n（1）请概括主要内容。' }],
+          }],
+        },
+      }],
+    });
+
+    renderCourseDetail();
+
+    const stem = await waitFor(() => {
+      const p = [...document.querySelectorAll('p')].find((el) =>
+        el.textContent?.includes('阅读下面材料'),
+      );
+      if (!p) throw new Error('题干未渲染');
+      return p;
+    });
+    expect(stem.querySelector('br')).not.toBeNull();
+    expect(stem.textContent).toBe('阅读下面材料，完成题目。\n（1）请概括主要内容。');
+  });
+});
+
 describe('CourseDetailPage Markdown 图注', () => {
   it('卡片图片下一行的 20 字内短文本渲染为图注，alt 不参与', async () => {
     fetchLessonCardsMock.mockResolvedValue({

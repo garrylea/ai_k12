@@ -893,7 +893,7 @@ export function QuestionRunner({
           <div
             className={`${variant === 'embedded' ? 'text-lg' : 'text-xl'} text-[var(--text-primary)] [&>*]:font-bold leading-[1.7]`}
           >
-            <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={draggableQuestionMarkdownComponents}>
+            <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={draggableQuestionMarkdownComponents}>
               {preprocessMarkdown(q.text)}
             </ReactMarkdown>
           </div>

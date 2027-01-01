@@ -118,6 +118,23 @@ describe('AnswerResultList 材料排版', () => {
   });
 });
 
+describe('AnswerResultList 题干换行', () => {
+  it('题干里的单个换行保留为换行（与教研试卷详情同口径，不把题干和问题挤成一行）', () => {
+    const { container } = render(
+      <AnswerResultList
+        questions={[{ n: '1', text: '阅读下面材料，完成题目。\n（1）请概括主要内容。' }]}
+        answers={{ '1': { isCorrect: true, method: 'exact', studentAnswer: 'A' } }}
+        onClose={() => {}}
+      />,
+    );
+    const stem = [...container.querySelectorAll('p')].find((p) =>
+      p.textContent?.includes('阅读下面材料'),
+    );
+    expect(stem?.querySelector('br')).not.toBeNull();
+    expect(stem?.textContent).toBe('阅读下面材料，完成题目。\n（1）请概括主要内容。');
+  });
+});
+
 describe('AnswerResultList 题号', () => {
   it('传 noLabel 时在状态图标左侧显示题号', () => {
     render(

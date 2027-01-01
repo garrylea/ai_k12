@@ -688,6 +688,22 @@ describe('QuestionRunner 材料渲染（语文阅读/文段题）', () => {
     ]);
   });
 
+  it('题干里的单个换行保留为换行（与教研试卷详情同口径，不把题干和问题挤成一行）', () => {
+    render(
+      <QuestionRunner
+        questions={[{ n: '1', text: '阅读下面材料，完成题目。\n（1）请概括主要内容。', type: 'short_answer' }]}
+        subjectId={2}
+        draftKeyPrefix="stem-breaks"
+        variant="embedded"
+        onSubmit={async (): Promise<RunnerJudgeOutcome> => ({ isCorrect: true, method: 'exact' })}
+        onFinish={async () => {}}
+      />,
+    );
+    const stem = screen.getByTestId('question-stem-content');
+    expect(stem.querySelector('br')).not.toBeNull();
+    expect(stem.textContent).toBe('阅读下面材料，完成题目。\n（1）请概括主要内容。');
+  });
+
   it('文章在题干上方、题中素材在题干下方（用户 2026-11-21 固定规则）', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => '## 醉翁亭记' }));
     render(

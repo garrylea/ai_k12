@@ -176,6 +176,13 @@ describe('PrintPaper', () => {
     expect(sources[0].className).toContain('print-q-source');
   });
 
+  it('题干里的单个换行保留为换行（与教研试卷详情同口径）', () => {
+    render(<PrintPaper questions={[q({ n: '1', text: '阅读下面材料，完成题目。\n（1）请概括主要内容。' })]} />);
+    const stem = document.querySelector('.print-q-main p');
+    expect(stem?.querySelector('br')).not.toBeNull();
+    expect(stem?.textContent).toBe('阅读下面材料，完成题目。\n（1）请概括主要内容。');
+  });
+
   it('不渲染答案与解析', () => {
     render(<PrintPaper questions={[q({ n: '1', text: '题面文字' })]} />);
     expect(screen.queryByText(/参考答案/)).toBeNull();

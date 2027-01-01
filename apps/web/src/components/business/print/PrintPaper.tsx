@@ -4,6 +4,7 @@ import {
   markdownComponents,
   markdownRehypePlugins,
   markdownRemarkPlugins,
+  markdownRemarkPluginsWithBreaks,
   preprocessMarkdown,
 } from '@/components/markdown';
 import { MaterialBlock } from '@/components/business/answer/MaterialBlock';
@@ -190,7 +191,7 @@ export const PrintPaper = forwardRef<HTMLDivElement, PrintPaperProps>(function P
               <span className="print-q-no">{i + 1}.</span>
               <div className="print-q-main md-prose">
                 <ReactMarkdown
-                  remarkPlugins={markdownRemarkPlugins}
+                  remarkPlugins={markdownRemarkPluginsWithBreaks}
                   rehypePlugins={markdownRehypePlugins}
                   components={markdownComponents}
                 >

@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 import {
   markdownRemarkPlugins,
+  markdownRemarkPluginsWithBreaks,
   markdownRehypePlugins,
   markdownComponents,
   preprocessMarkdown,
@@ -797,7 +798,7 @@ export default function CourseDetailPage() {
                                         >
                                           <div className="flex items-start gap-2">
                                             <div className="flex-1">
-                                              <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                                              <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                                                 {preprocessMarkdown(q.text)}
                                               </ReactMarkdown>
                                             </div>
@@ -840,7 +841,7 @@ export default function CourseDetailPage() {
                                   >
                                     <div className="flex items-start gap-2">
                                       <div className="flex-1">
-                                        <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                                        <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                                           {preprocessMarkdown(q.text)}
                                         </ReactMarkdown>
                                       </div>

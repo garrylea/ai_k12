@@ -7,7 +7,6 @@ import {
 } from '@/services/api';
 import { autoWrapMath, normalizeAnswerMath } from './LatexPreview';
 import {
-  markdownRemarkPlugins,
   markdownRemarkPluginsWithBreaks,
   markdownRehypePlugins,
   markdownComponents,
@@ -533,7 +532,7 @@ export function AnswerResultList({
                         testId="result-material"
                       />
                       <div className="md-prose text-sm font-medium text-[var(--text-primary)] leading-[1.6]">
-                        <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
+                        <ReactMarkdown remarkPlugins={markdownRemarkPluginsWithBreaks} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
                           {preprocessMarkdown(q.text)}
                         </ReactMarkdown>
                       </div>
