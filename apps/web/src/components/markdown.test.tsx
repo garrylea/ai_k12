@@ -701,3 +701,23 @@ describe('Markdown 表格后面的正文不被吞进表格', () => {
     expect(kept).toBe('| 甲 | 乙 |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |');
   });
 });
+
+// 拼音声调（用户 2027-01-01 报告）：`$m{\'}$` 的 `\'` 没有参数 → KaTeX parse error。
+// 正确写法是让 `\'` 后跟要加声调的字母（`$m\'{o}$` / `$m\'o$` / `$m\acute{o}$`）。
+describe('LaTeX 锐音符 \\\' 写拼音声调', () => {
+  it.each(["$m\\'{o}$", "$m\\'o$", '$m\\acute{o}$'])('%s 正常渲染出带声调的 o，不报错', (formula) => {
+    const html = render(`“模”在“模块”中是“版块、部分”的意思, 应读 ${formula} 。`);
+    expect(html).not.toContain('katex-error');
+    expect(html).toContain('class="katex"');
+    // 确实套了重音（accent 容器 + 声调符号 ˊ），而不只是把字母原样排出来
+    expect(html).toContain('class="mord accent"');
+    expect(html).toContain('class="accent-body"');
+    expect(html).toContain('ˊ');
+  });
+
+  it("$m{\\\\'}$（缺被重音的字母）按 KaTeX 规则是解析错误 → 降级成 katex-error", () => {
+    const html = render("应读 $m{\\'}$ 。");
+    expect(html).toContain('katex-error');
+  });
+});
+
