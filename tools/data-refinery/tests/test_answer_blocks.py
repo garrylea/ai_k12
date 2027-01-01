@@ -623,3 +623,147 @@ def test_group_header_keeps_inline_answers_after_its_parenthetical():
     )
     got = {f.question_no: f.text for f in result.fragments}
     assert got == {1: "B", 2: "D", 3: "A"}
+
+
+def test_politics_answer_missing_heading_numbers_and_rubric_tables():
+    """道法答案：标题里题号被 MinerU 吞掉 + 题内夹评分量表。
+
+    回归（第一单元大题）：
+    - `## 4．` 这类 Markdown 标题题号要能起块；
+    - 题内评分量表不是答案表，要留在本题答案里（不能把「示例」段落丢掉）；
+    - 第 3 题只剩 `## （1）（6 分）`（缺主号 3）→ 依 2/4 之间的唯一缺号补回；
+    - 第 5 题没有题号，答案以题干空位标签 `画外音1：` 开头 → 依题干锚点
+      在 4/6 之间切出来，不能粘给第 4 题。
+    """
+    lines = [
+        AnswerLine(1, "## 《道德与法治》期末复习 第一单元 大题答案"),
+        AnswerLine(2, "1．（10 分）角度提示"),
+        AnswerLine(3, "<table><tr><td>等级水平</td><td>等级描述</td></tr>"
+                      "<tr><td>水平4(8~10分)</td><td>观点明确</td></tr></table>"),
+        AnswerLine(4, "示例："),
+        AnswerLine(5, "第一题示例正文"),
+        AnswerLine(6, "2．（9 分）第二题作答角度"),
+        AnswerLine(7, "示例："),
+        AnswerLine(8, "第二题示例正文"),
+        AnswerLine(9, "## （1）（6 分）"),
+        AnswerLine(10, "第三题第一小问答案"),
+        AnswerLine(11, "（2）（4 分）"),
+        AnswerLine(12, "第三题第二小问答案"),
+        AnswerLine(13, "（3）"),
+        AnswerLine(14, "第三题第三小问答案"),
+        AnswerLine(15, "## 4．（6 分）"),
+        AnswerLine(16, "（1）第四题作答角度"),
+        AnswerLine(17, "示例："),
+        AnswerLine(18, "第四题示例正文"),
+        AnswerLine(19, "画外音1：第五题答案第一段"),
+        AnswerLine(20, "画外音 2：第五题答案第二段"),
+        AnswerLine(21, "学生齐声：第五题齐读"),
+        AnswerLine(22, "6．示例：第六题答案"),
+    ]
+    questions = [
+        AnswerQuestion(no=1, group_id=None, content="1题题干"),
+        AnswerQuestion(no=2, group_id=None, content="2题题干"),
+        AnswerQuestion(
+            no=3, group_id=None,
+            content="3题题干\n（1）第一问\n（2）第二问\n（3）第三问",
+        ),
+        AnswerQuestion(no=4, group_id=None, content="4题题干"),
+        AnswerQuestion(
+            no=5, group_id=None,
+            content="5题题干\n画外音1：\n画外音2：\n学生齐声（铿锵有力地）：",
+        ),
+        AnswerQuestion(no=6, group_id=None, content="6题题干"),
+    ]
+    result = parse_answer_region(lines, questions, first_line_no=1)
+    got = {f.question_no: f.text for f in result.fragments}
+
+    assert got[1].endswith("第一题示例正文")
+    assert "<table>" in got[1]
+    assert got[2].endswith("第二题示例正文")
+    assert got[3].startswith("（1）（6 分）")
+    assert "第三题第二小问答案" in got[3]
+    assert got[4].endswith("第四题示例正文")
+    assert "画外音1：第五题答案第一段" in got[5]
+    assert "画外音 2：第五题答案第二段" in got[5]
+    assert "画外音" not in got[4]
+    assert got[6] == "示例：第六题答案"
+
+
+def test_answer_trailing_glued_number_and_star_label_anchor():
+    """题号粘在上一行末尾 + 题号整行丢失：仍能把答案按题分开。
+
+    回归（第三单元大题）：
+    - `……发展格局3.`：第 3 题号被 OCR 粘到第 2 题答案末尾，要拆成独立题号行；
+    - 第 2 题号整行丢失，答案以题干里的「☆市民甲：」场景开头（正文是
+      「市民甲：我国社会保障……」），靠题干标签锚点补回第 2 题；
+    - `## / #` 都没有，标签在题干行中间（☆ 后）。
+    """
+    lines = [
+        AnswerLine(1, "1.第一题答案"),
+        AnswerLine(2, "市民甲：第二题答案甲"),
+        AnswerLine(3, "市民乙：第二题答案乙，发展格局3."),
+        AnswerLine(4, "（1）第三题第一小问"),
+        AnswerLine(5, "（2）第三题第二小问"),
+        AnswerLine(6, "4.第四题答案"),
+    ]
+    questions = [
+        AnswerQuestion(no=1, group_id=None, content="第一题题干"),
+        AnswerQuestion(
+            no=2, group_id=None,
+            content="第二题题干 ☆市民甲：我经常吃的药列入了医保目录。"
+                    "☆市民乙：现在去政府部门办事越来越便捷。",
+        ),
+        AnswerQuestion(
+            no=3, group_id=None,
+            content="第三题题干\n（1）第一小问\n（2）第二小问",
+        ),
+        AnswerQuestion(no=4, group_id=None, content="第四题题干"),
+    ]
+    result = parse_answer_region(lines, questions, first_line_no=1)
+    got = {f.question_no: f.text for f in result.fragments}
+
+    assert got[1] == "第一题答案"
+    assert got[2].startswith("市民甲：第二题答案甲")
+    assert got[2].endswith("发展格局")
+    assert "（1）第三题第一小问" in got[3]
+    assert "（2）第三题第二小问" in got[3]
+    assert got[4] == "第四题答案"
+    assert not [i for i in result.issues if i.question_no in (1, 2, 3)]
+
+
+def test_answer_tail_missing_numbers_repaired_by_subquestion_groups():
+    """答案尾部连续丢题号（第三单元大题第 10、11 题），按顶层 `(1)` 分组补回。
+
+    回归：MinerU 把 `10.` 当页码丢掉、`11.` 整行丢失，旧逻辑把第 10 题
+    并进第 9 题、把第 11 题错挂到第 10 题，政治小问拆分又因 (1)(2)(3)
+    数量对不上把答案清空。上一显式题（9）无小问时，按 `(1)` 起点依次补。
+    """
+    lines = [
+        AnswerLine(1, "9.第九题答案"),
+        AnswerLine(2, "（1）C"),
+        AnswerLine(3, "（2）第十题答案"),
+        AnswerLine(4, "（1）第十一题第一小问"),
+        AnswerLine(5, "（2）第十一题第二小问"),
+        AnswerLine(6, "（3）第十一题第三小问"),
+    ]
+    questions = [
+        AnswerQuestion(no=9, group_id=None, content="第九题题干"),
+        AnswerQuestion(
+            no=10, group_id=None,
+            content="第十题题干\n（1）选择\n（2）说明",
+        ),
+        AnswerQuestion(
+            no=11, group_id=None,
+            content="第十一题题干\n（1）任务一\n（2）任务二\n（3）任务三",
+        ),
+    ]
+    result = parse_answer_region(lines, questions, first_line_no=1)
+    got = {f.question_no: f.text for f in result.fragments}
+
+    assert got[9] == "第九题答案"
+    assert got[10].startswith("（1）C")
+    assert "（2）第十题答案" in got[10]
+    assert "第十一题" not in got[10]
+    assert got[11].startswith("（1）第十一题第一小问")
+    assert "（3）第十一题第三小问" in got[11]
+    assert not result.issues

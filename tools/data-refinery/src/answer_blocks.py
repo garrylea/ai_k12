@@ -16,6 +16,8 @@ from page_markers import is_page_marker_line
 class AnswerQuestion:
     no: int
     group_id: str | None
+    # 题目正文（含材料）：仅在答案区丢题号时用于找锚点，不参与常规解析。
+    content: str = ""
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,17 @@ _GROUPED_ANSWER_RE = re.compile(
 _TOP_SUBQUESTION_RE = re.compile(
     r"(?m)^\s*[（(]\s*(?P<label>\d{1,2})\s*[）)]"
 )
+_HEADING_QUESTION_RE = re.compile(r"^[ \t]*#{1,6}[ \t]*")
+_SUBQ1_HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t]*[（(]\s*1\s*[）)]")
+_TOP_SUBQ1_LINE_RE = re.compile(r"^[（(]\s*1\s*[）)]")
+# 题号被 OCR 粘到上一行末尾：`……发展格局3.`（前一字符是中文/右括号等，排除公式 = 3.）
+_TRAILING_QNO_RE = re.compile(
+    r"(?<=[\u4e00-\u9fff）)】。，、；：])\s*(\d{1,2})\s*[.．]\s*$"
+)
+_ANCHOR_LABEL_RE = re.compile(r"^([^：:\n]{2,16}?)[ \t]*[：:]")
+_ANCHOR_INLINE_RE = re.compile(r"[☆★●○•·]\s*([^：:\n]{2,16}?)[ \t]*[：:]")
+_ANCHOR_SKIP = frozenset({"示例", "答案", "解析", "思路", "注意", "提示"})
+_ANCHOR_LEAD_DECOR_RE = re.compile(r"^[ \t☆★●○•·\-*\d.、)）(（]+")
 # 自建卷每题的第一个小标题必是 `### 答案`（规范化后带冒号）；用它区分
 # 真正的题号行与思路/解析正文里的编号列表（列表末项后面可能紧跟 `### 解析`）。
 _SELF_BUILT_QUESTION_HEADING_RE = re.compile(
@@ -179,7 +192,7 @@ def _line_start_question_no(text: str, numbers) -> int | None:
     顺义 2025 期末）也认，但后面紧跟数字或「分」的不算——那是空格拆开的
     公式数字（`2 2 x`）或分值说明（`1 分`）。
     """
-    stripped = text.lstrip()
+    stripped = _HEADING_QUESTION_RE.sub("", text.lstrip(), count=1)
     for number in numbers:
         digits = r"\s*".join(str(number))
         if re.match(rf"{digits}\s*[.．、]", stripped):
@@ -200,27 +213,185 @@ _HEADING_SEPARATOR_ONLY_RE = re.compile(r"^[ \t]*[.．、][ \t]*(?=【)")
 _LEADING_NUMBER_ONLY_RE = re.compile(r"^[ \t]*(\d{1,2})[ \t]*[.．、]")
 
 
-def _repair_missing_leading_number(
+def _headingless(text: str) -> str:
+    return _HEADING_QUESTION_RE.sub("", text, count=1)
+
+
+def _leading_question_no(text: str) -> int | None:
+    match = _LEADING_NUMBER_ONLY_RE.match(_headingless(text))
+    return int(match.group(1)) if match else None
+
+
+def _norm_anchor(text: str) -> str:
+    return re.sub(r"[\s　]+", "", text or "")
+
+
+def _question_anchors(
+    questions: list[AnswerQuestion],
+) -> dict[int, list[str]]:
+    """从题干/材料里抽出「画外音1：」「市民甲：」这类带冒号的标签。
+
+    答案页题号被 MinerU 丢掉时，用它确认下一题的起点，避免把两题答案
+    粘给上一题。标签要 ≥3 字且排除通用词，宁缺勿猜。
+    """
+    anchors: dict[int, list[str]] = {}
+    for question in questions:
+        labels: list[str] = []
+        for raw_line in (question.content or "").splitlines():
+            line = _ANCHOR_LEAD_DECOR_RE.sub("", raw_line, count=1)
+            raw_labels = []
+            match = _ANCHOR_LABEL_RE.match(line)
+            if match:
+                raw_labels.append(match.group(1))
+            raw_labels.extend(
+                inline.group(1) for inline in _ANCHOR_INLINE_RE.finditer(raw_line)
+            )
+            for raw_label in raw_labels:
+                label = re.split(r"[（(]", _norm_anchor(raw_label))[0]
+                if len(label) < 3 or label in _ANCHOR_SKIP:
+                    continue
+                if label not in labels:
+                    labels.append(label)
+        if labels:
+            anchors[question.no] = labels
+    return anchors
+
+
+def _question_subq_labels(questions: list[AnswerQuestion]) -> dict[int, list[int]]:
+    result: dict[int, list[int]] = {}
+    for question in questions:
+        result[question.no] = [
+            int(match.group("label"))
+            for match in _TOP_SUBQUESTION_RE.finditer(question.content or "")
+        ]
+    return result
+
+
+def _split_trailing_question_markers(
     lines: list[AnswerLine], expected: set[int]
 ) -> list[AnswerLine]:
-    """补回 OCR 丢掉的题号：`．【分析】…` 夹在 8 与 10 之间就是第 9 题。
-
-    只在「行首只剩分隔符、紧跟【标签】、且上一题号 +1 确实是待解析题目」时补；
-    其余情况原样保留，不猜。
-    """
-    repaired: list[AnswerLine] = []
+    """把粘在答案行尾的题号拆成独立行（`……发展格局3.` → 两行）。"""
+    out: list[AnswerLine] = []
     last_no = 0
     for line in lines:
-        leading = _LEADING_NUMBER_ONLY_RE.match(line.text)
+        headingless = _headingless(line.text)
+        leading = _LEADING_NUMBER_ONLY_RE.match(headingless)
         if leading:
             last_no = int(leading.group(1))
-            repaired.append(line)
+        match = _TRAILING_QNO_RE.search(headingless)
+        if match:
+            number = int(match.group(1))
+            prefix = headingless[:match.start()].rstrip()
+            if (
+                prefix
+                and number in expected
+                and number > last_no
+                and prefix != headingless.strip()
+            ):
+                out.append(AnswerLine(line_no=line.line_no, text=prefix))
+                out.append(AnswerLine(
+                    line_no=line.line_no,
+                    text=f"{number}．",
+                ))
+                last_no = number
+                continue
+        out.append(line)
+    return out
+
+
+def _repair_missing_leading_number(
+    lines: list[AnswerLine],
+    expected: set[int],
+    questions: list[AnswerQuestion] | None = None,
+) -> list[AnswerLine]:
+    """补回 OCR/转换丢掉的题号。
+
+    三类确定性证据：
+    - `．【分析】…` 夹在 8 与 10 之间就是第 9 题；
+    - `## （1）…` 位于 2 与 4 之间（且中间只缺 3）→ 第 3 题答案开头；
+    - 正文行以题干里的空位标签开头（如 `画外音1：`），且前一题与后一题
+      之间只缺这一题 → 该行就是缺号题的起点。
+    其余情况原样保留，不猜。
+    """
+    question_list = list(questions or [])
+    anchors = _question_anchors(question_list)
+    subq_labels = _question_subq_labels(question_list)
+    lines = _split_trailing_question_markers(lines, expected)
+    next_explicit: list[int | None] = [None] * len(lines)
+    upcoming: int | None = None
+    for idx in range(len(lines) - 1, -1, -1):
+        next_explicit[idx] = upcoming
+        number = _leading_question_no(lines[idx].text)
+        if number is not None:
+            upcoming = number
+
+    # 答案尾部整段丢题号（如第 10/11 题）：每题都以顶层 `(1)` 开头，
+    # 且上一个显式题没有小问时，按 `(1)` 出现次数与缺失题号顺序一一补回。
+    tail_repairs: dict[int, int] = {}
+    explicit_indices = [
+        idx for idx, line in enumerate(lines)
+        if _leading_question_no(line.text) is not None
+    ]
+    if explicit_indices:
+        last_idx = explicit_indices[-1]
+        last_explicit = _leading_question_no(lines[last_idx].text) or 0
+        tail_missing = sorted(n for n in expected if n > last_explicit)
+        if (
+            tail_missing
+            and not subq_labels.get(last_explicit)
+            and all(1 in subq_labels.get(n, []) for n in tail_missing)
+        ):
+            candidates = [
+                idx for idx in range(last_idx + 1, len(lines))
+                if _TOP_SUBQ1_LINE_RE.match(_headingless(lines[idx].text).strip())
+            ]
+            if len(candidates) == len(tail_missing):
+                tail_repairs = dict(zip(candidates, tail_missing))
+
+    repaired: list[AnswerLine] = []
+    last_no = 0
+    for idx, line in enumerate(lines):
+        headingless = _headingless(line.text)
+        leading = _LEADING_NUMBER_ONLY_RE.match(headingless)
+        if leading:
+            last_no = int(leading.group(1))
+            repaired.append(AnswerLine(
+                line_no=line.line_no,
+                text=headingless if headingless != line.text else line.text,
+            ))
             continue
         if _HEADING_SEPARATOR_ONLY_RE.match(line.text) and last_no + 1 in expected:
             last_no += 1
             rest = re.sub(r"^[ \t]*[.．、][ \t]*", "", line.text)
             repaired.append(AnswerLine(line_no=line.line_no, text=f"{last_no}．{rest}"))
             continue
+
+        tail_no = tail_repairs.get(idx)
+        if tail_no is not None:
+            rest = headingless.strip()
+            last_no = tail_no
+            repaired.append(AnswerLine(line_no=line.line_no, text=f"{tail_no}．{rest}"))
+            continue
+
+        following = next_explicit[idx]
+        if last_no and following is not None and following > last_no + 1:
+            missing = [n for n in range(last_no + 1, following) if n in expected]
+            if len(missing) == 1:
+                missing_no = missing[0]
+                rest = headingless.strip()
+                is_subq1 = bool(_SUBQ1_HEADING_RE.match(line.text))
+                norm = _norm_anchor(line.text)
+                label_hit = any(
+                    norm.startswith(label + "：") or norm.startswith(label + ":")
+                    for label in anchors.get(missing_no, [])
+                )
+                if (is_subq1 or label_hit) and rest:
+                    last_no = missing_no
+                    repaired.append(AnswerLine(
+                        line_no=line.line_no,
+                        text=f"{missing_no}．{rest}",
+                    ))
+                    continue
         repaired.append(line)
     return repaired
 
@@ -238,11 +409,24 @@ def split_answer_blocks(
     分步若被当标题，会把该题解析从中间截断、后半段落进 unknown 而丢弃。
     """
     expected = {question.no for question in questions}
-    working_lines = _repair_missing_leading_number(list(lines), expected)
+    working_lines = _repair_missing_leading_number(
+        list(lines), expected, questions
+    )
     blocks: list[AnswerBlock] = []
     group_id: str | None = None
     last_no = 0          # 已切出的最后一个题号：答案按题号递增，小数字不另起块
     index = 0
+
+    def _table_span(start_index: int) -> tuple[str, int]:
+        end_index = start_index
+        while end_index < len(working_lines) and "</table>" not in working_lines[end_index].text:
+            end_index += 1
+        if end_index < len(working_lines):
+            end_index += 1
+        table_text = "\n".join(
+            item.text for item in working_lines[start_index:end_index]
+        )
+        return table_text, end_index
 
     def _is_self_built_question_start(line_index: int) -> bool:
         """自建卷题号行后必须紧跟 `### 答案` 小标题。
@@ -295,11 +479,7 @@ def split_answer_blocks(
             text = tail
 
         if text.startswith("<table"):
-            end = index
-            while end < len(working_lines) and "</table>" not in working_lines[end].text:
-                end += 1
-            if end < len(working_lines):
-                end += 1
+            _table_text, end = _table_span(index)
             blocks.append(AnswerBlock(
                 "table", tuple(working_lines[index:end]), group_id
             ))
@@ -325,9 +505,16 @@ def split_answer_blocks(
                 if allow_group_headers and \
                         _split_group_header_with_tail(next_text)[0] is not None:
                     break
+                if next_text.startswith("<table"):
+                    # 评分量表/数据表属于当前题的答案正文；只有能解析出
+                    # 逐题答案的答案表才另起一块（题号与当前题无关）。
+                    table_text, table_end = _table_span(end)
+                    if parse_answer_table(table_text):
+                        break
+                    end = table_end
+                    continue
                 if (
-                    next_text.startswith("<table")
-                    or _GROUPED_ANSWER_RE.match(next_text)
+                    _GROUPED_ANSWER_RE.match(next_text)
                     or re.fullmatch(r"[A-Da-d](?:\s*[A-Da-d])+", next_text)
                 ):
                     break

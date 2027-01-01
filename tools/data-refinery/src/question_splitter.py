@@ -1921,7 +1921,14 @@ def split_page_result(
         answer_result = _apply_inline_solutions(questions, inline_blocks)
     elif answer_lines:
         answer_questions = [
-            AnswerQuestion(no=question.group_order, group_id=question.group_id)
+            AnswerQuestion(
+                no=question.group_order,
+                group_id=question.group_id,
+                content="\n".join(
+                    part for part in (question.content, question.material_text)
+                    if part
+                ),
+            )
             for question in questions
         ]
         answer_result = strategy.parse_answers(

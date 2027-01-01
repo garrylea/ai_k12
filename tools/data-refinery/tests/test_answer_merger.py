@@ -398,3 +398,39 @@ def test_case4b_copies_answer_images(tmp_path, capsys):
     assert result == answer_text
     assert (paper_dir / "images" / "a1.jpg").read_bytes() == b"answer-img"
     assert "复制答案图片 1 张" in capsys.readouterr().out
+
+
+def test_has_answer_section_answer_title_without_reference_keyword(tmp_path):
+    """道法答案文件标题是 `……大题答案`（不是「参考答案」），仍须判为含答案。
+
+    回归：`## 《道德与法治》期末复习 第一单元 大题答案` 无「参考答案」、
+    无「解：」、无选项，旧逻辑判成无答案 → 抽取阶段不合并，整卷答案全空。
+    """
+    text = (
+        "## 《道德与法治》期末复习 第一单元 大题答案\n\n"
+        "1．（10 分）从党的初心和使命、伟大建党精神等角度作答。\n\n"
+        "示例：\n\n"
+        "半条被子展现了党牢记初心使命。\n"
+    )
+    assert _has_answer_section(text)
+    assert _is_pure_answer(text)
+
+
+def test_case4a_answer_title_only_merges_and_aligns(tmp_path):
+    """标题只有「大题答案」的答案 md 也要合并进试卷，后续切题能拿到答案。"""
+    paper = tmp_path / "第一单元大题.md"
+    answer = tmp_path / "第一单元大题答案.md"
+    paper_text = "1、第一题题干\n\n2、第二题题干"
+    answer_text = (
+        "## 《道德与法治》期末复习 第一单元 大题答案\n\n"
+        "1．第一题答案\n\n"
+        "2．第二题答案\n"
+    )
+    paper.write_text(paper_text, encoding="utf-8")
+    answer.write_text(answer_text, encoding="utf-8")
+
+    merged = maybe_merge_answer_md(paper, paper_text)
+    assert "第一题答案" in merged
+    by_no = {q.group_order: q for q in split_page(merged, paper)}
+    assert by_no[1].answer == "第一题答案"
+    assert by_no[2].answer == "第二题答案"

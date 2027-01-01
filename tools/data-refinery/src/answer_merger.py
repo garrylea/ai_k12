@@ -16,6 +16,9 @@ _IMAGE_REF_RE = re.compile(r'images/[^\s\)\]"\'<>]+')
 _ANSWER_SECTION_HEADER = "# 参考答案\n\n"
 # 独立答案文件的强标题词：只在首屏出现、且整篇没有选择题选项序列时才算答案
 _STRONG_ANSWER_MARKERS = ("参考答案", "答案及评分", "评分参考")
+# 标题式答案文件（如 `## 《道德与法治》第一单元 大题答案`）：行尾就是「答案」。
+# 比任意位置出现「答案」严格，避免把题目要求/正文里的「得到答案」误判。
+_ANSWER_TITLE_END_RE = re.compile(r"答案\s*$")
 _HEAD_SCAN_LINES = 15
 
 
@@ -37,10 +40,13 @@ def _has_answer_section(text: str) -> bool:
         return True
     if len(_SOLUTION_RE.findall(text)) >= 5:
         return True
-    head = "\n".join(text.splitlines()[:_HEAD_SCAN_LINES])
+    head_lines = text.splitlines()[:_HEAD_SCAN_LINES]
+    head = "\n".join(head_lines)
+    if _find_option_marks(text) is not None:
+        return False
     return (
         any(marker in head for marker in _STRONG_ANSWER_MARKERS)
-        and _find_option_marks(text) is None
+        or any(_ANSWER_TITLE_END_RE.search(line.strip()) for line in head_lines)
     )
 
 
