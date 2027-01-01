@@ -546,13 +546,53 @@ describe('ExamsService.createSession — 选题测试', () => {
     const r = await mkSvc(deps).createSession(1, {
       paperId: 5, durationMinutes: 45, questionNos: [1], finishInProgress: true,
     });
-    expect(deps.examSessionsRepo.markSubmitted.mock.calls.map(([id]: [number]) => id)).toEqual([71, 72]);
+    // 新场立即创建返回；旧场收卷在后台进行
     expect(deps.examSessionsRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       scopeKey: 'selected:1', questionIds: [10], durationMinutes: 45,
     }));
     expect(r.scope).toBe('selected');
     expect(r.status).toBeUndefined();
     expect(r.remainingSeconds).toBeGreaterThanOrEqual(2690);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(deps.examSessionsRepo.markSubmitted.mock.calls.map(([id]: [number]) => id).sort()).toEqual([71, 72]);
+  });
+
+  it('finishInProgress=true：旧场收卷在后台进行，不阻塞新场创建返回；旧场隐藏且旧标签页提交按 4101 拒绝', async () => {
+    const old = sessionRow({
+      id: 71, scope_key: 'selected:2', question_ids: '[11,13]',
+      deadline_at: new Date(Date.now() + 300000),
+    });
+    const answersGate = deferred<any[]>();
+    const deps = mkSelected({
+      examSessionsRepo: {
+        ...mk().examSessionsRepo,
+        listInProgressSelected: vi.fn().mockResolvedValue([old]),
+        findById: vi.fn().mockResolvedValue(old),
+        listInProgressByStudentPaper: vi.fn().mockResolvedValue([old]),
+        findAnswersBySession: vi.fn().mockImplementation((sessionId: number) => (
+          sessionId === 71 ? answersGate.promise : Promise.resolve([])
+        )),
+      },
+    });
+    const svc = mkSvc(deps);
+    const r = await svc.createSession(1, {
+      paperId: 5, durationMinutes: 45, questionNos: [1], finishInProgress: true,
+    });
+    expect(r.scope).toBe('selected');
+    expect(deps.examSessionsRepo.create).toHaveBeenCalledTimes(1);
+    expect(deps.examSessionsRepo.markSubmitted).not.toHaveBeenCalled();
+
+    // 旧场后台收卷期间：进行中列表隐藏旧场；旧标签页提交作答按已交卷拒绝
+    await expect(svc.listInProgress(1, 5)).resolves.toEqual({ items: [] });
+    await expect(svc.submitAnswer(1, 71, { questionId: 11, answerText: 'x' })).rejects.toMatchObject({
+      status: 409, response: expect.objectContaining({ code: 4101 }),
+    });
+    expect(deps.examSessionsRepo.upsertAnswer).not.toHaveBeenCalled();
+
+    answersGate.resolve([]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(deps.examSessionsRepo.markSubmitted).toHaveBeenCalledWith(71);
   });
 
   it('finishInProgress=true 无进行中选题时等同直接新建，不报错', async () => {

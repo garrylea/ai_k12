@@ -78,6 +78,8 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
   private readonly pendingJudges = new Map<number, Set<Promise<void>>>();
   /** 会话内逐题提交版本；只允许最新一次后台判题回填，防旧请求迟到覆盖重交答案。 */
   private readonly judgeVersions = new Map<number, Map<number, number>>();
+  /** 后台提前交卷中的选题会话：重开新场时旧场异步收卷，新场立即创建返回。 */
+  private readonly finalizingSessions = new Map<number, Promise<void>>();
 
   constructor(
     private readonly examPapersRepo: ExamPapersRepository,
@@ -122,6 +124,7 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
     try {
       const expired = await this.examSessionsRepo.findExpiredInProgress(EXPIRED_SWEEP_BATCH_SIZE);
       for (const session of expired) {
+        if (this.finalizingSessions.has(session.id)) continue;
         try {
           await this.finalizeSession(session);
           finalized += 1;
@@ -179,7 +182,8 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isInteger(paperId) || paperId < 1) {
       throw new BadRequestException('paperId 须为正整数');
     }
-    const sessions = await this.examSessionsRepo.listInProgressByStudentPaper(studentId, paperId);
+    const sessions = (await this.examSessionsRepo.listInProgressByStudentPaper(studentId, paperId))
+      .filter((s) => !this.finalizingSessions.has(s.id));
     const items: InProgressExamSessionDto[] = [];
     for (const session of sessions) {
       const questions = await this.loadSessionQuestions(session);
@@ -303,14 +307,25 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
     if (dto.finishInProgress === true) {
       const activeSelected = await this.examSessionsRepo.listInProgressSelected(studentId, dto.paperId);
       for (const active of activeSelected) {
-        await this.finalizeSession(active);
+        this.scheduleBackgroundFinalize(active);
       }
       return createSelected();
     }
 
-    const existing = await this.examSessionsRepo.findInProgressByStudentPaper(
+    let existing = await this.examSessionsRepo.findInProgressByStudentPaper(
       studentId, dto.paperId, scopeKey,
     );
+    if (existing && this.finalizingSessions.has(existing.id)) {
+      existing = await this.waitBackgroundFinalizeAndReload(existing);
+    }
+    if (existing && existing.status === 'submitted') {
+      return {
+        sessionId: existing.id, paperId: existing.paper_id, scope: 'selected', questionNos,
+        paperTitle: paper.title, status: 'submitted',
+        deadlineAt: existing.deadline_at, remainingSeconds: 0,
+        questions: (await this.loadSessionQuestions(existing)).map((q) => this.toSessionQuestion(q)),
+      };
+    }
     if (existing) {
       if (judgeConsent) {
         await this.examSessionsRepo.updateJudgeConsent(existing.id, judgeConsent);
@@ -333,7 +348,8 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
       };
     }
 
-    const otherActiveSelected = await this.examSessionsRepo.listInProgressSelected(studentId, dto.paperId);
+    const otherActiveSelected = (await this.examSessionsRepo.listInProgressSelected(studentId, dto.paperId))
+      .filter((s) => !this.finalizingSessions.has(s.id));
     const unexpired = otherActiveSelected.filter((s) => s.deadline_at.getTime() > Date.now());
     if (unexpired.length > 0) {
       throw new ConflictException({
@@ -350,7 +366,10 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
 
   /** 会话状态（进行中）：题单 + 已答 map（只有 answerText，不泄露对错）+ 剩余秒数。超时自动收卷。 */
   async getSession(studentId: number, sessionId: number): Promise<SessionStateDto> {
-    const session = await this.loadOwnedSession(studentId, sessionId);
+    let session = await this.loadOwnedSession(studentId, sessionId);
+    if (session.status === 'in_progress') {
+      session = await this.waitBackgroundFinalizeAndReload(session);
+    }
     const paper = await this.examPapersRepo.findById(session.paper_id);
     const paperTitle = paper?.title ?? '';
     const questions = (await this.loadSessionQuestions(session)).map((q) => this.toSessionQuestion(q));
@@ -408,7 +427,7 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
   async submitAnswer(studentId: number, sessionId: number, dto: SubmitAnswerDto): Promise<{ saved: true }> {
     const session = await this.loadOwnedSession(studentId, sessionId);
 
-    if (session.status === 'submitted') {
+    if (session.status === 'submitted' || this.finalizingSessions.has(sessionId)) {
       throw new HttpException({ code: 4101, message: '考试已交卷，不能再作答' }, 409);
     }
 
@@ -544,7 +563,10 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
 
   /** 交卷（幂等：已 submitted 直接重算汇总返回）。 */
   async submit(studentId: number, sessionId: number): Promise<ExamSummaryDto> {
-    const session = await this.loadOwnedSession(studentId, sessionId);
+    let session = await this.loadOwnedSession(studentId, sessionId);
+    if (session.status === 'in_progress') {
+      session = await this.waitBackgroundFinalizeAndReload(session);
+    }
     if (session.status === 'submitted') {
       const questions = await this.loadSessionQuestions(session);
       const answers = await this.examSessionsRepo.findAnswersBySession(sessionId);
@@ -568,7 +590,10 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
 
   /** 结果页：仅 submitted 可查（in_progress 409）；items JOIN questions 带 explanation。 */
   async getResults(studentId: number, sessionId: number): Promise<ExamResultsDto> {
-    const session = await this.loadOwnedSession(studentId, sessionId);
+    let session = await this.loadOwnedSession(studentId, sessionId);
+    if (session.status === 'in_progress') {
+      session = await this.waitBackgroundFinalizeAndReload(session);
+    }
     if (session.status !== 'submitted') {
       throw new HttpException({ code: 4103, message: '考试尚未交卷，暂无成绩' }, 409);
     }
@@ -663,6 +688,34 @@ export class ExamsService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`judge mode resolve failed (session=${session.id}): ${err}`);
       return 'self_assess';
     }
+  }
+
+  /**
+   * 把旧选题会话的收卷挪到后台：重开新场不等待 AI 在途判题/逐题补判，立即建新场并返回。
+   * 收卷完成前该会话从进行中列表隐藏、旧标签页作答按 4101 拒绝，状态/结果/交卷读取会等待它落定。
+   */
+  private scheduleBackgroundFinalize(session: ExamSessionRow): void {
+    if (this.finalizingSessions.has(session.id)) return;
+    const task = this.finalizeSession(session)
+      .then(() => undefined)
+      .catch((err) => {
+        this.logger.error(
+          `background exam finalize failed (session=${session.id}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      })
+      .finally(() => {
+        this.finalizingSessions.delete(session.id);
+      });
+    this.finalizingSessions.set(session.id, task);
+  }
+
+  /** 若会话正在后台提前交卷，等其落定并重读最新行；无后台任务时原样返回。 */
+  private async waitBackgroundFinalizeAndReload(session: ExamSessionRow): Promise<ExamSessionRow> {
+    const task = this.finalizingSessions.get(session.id);
+    if (!task) return session;
+    await task;
+    const fresh = await this.examSessionsRepo.findById(session.id);
+    return fresh ?? session;
   }
 
   /** 收卷核心（手动交卷与超时自动收卷共用）：

@@ -1,3 +1,6 @@
+/** 本地健康探测超时：地址不可达时每次探测最多占用这么久（避免开考前被 1.5s 超时拖慢）。 */
+const PROBE_TIMEOUT_MS = 600;
+
 /**
  * 本地 llama.cpp / LM Studio 可用性探测（OpenAI 兼容 GET /v1/models）。
  * 在线缓存 30s，离线缓存 60s；判题调用失败时由调用方 invalidate() 立即失效。
@@ -15,7 +18,7 @@ export class LocalModelProbe {
     const modelsUrl = root.endsWith('/v1') ? `${root}/models` : `${root}/v1/models`;
     let ok = false;
     try {
-      const res = await fetch(modelsUrl, { signal: AbortSignal.timeout(1500) });
+      const res = await fetch(modelsUrl, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
       ok = res.ok;
     } catch {
       ok = false;
