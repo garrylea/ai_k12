@@ -28,6 +28,7 @@ import {
   copyPlainTextToClipboard, DEFAULT_TEXT_HEIGHT, DEFAULT_TEXT_WIDTH, newDraftTextId,
   sourceToPlainText,
 } from './draft-text';
+import { fitFunctionCurve, fitInversePair } from './draft-curve-fit';
 
 type Tool = 'pen' | 'dot' | 'eraser' | 'select' | 'compass' | 'line' | 'rect' | 'ellipse' | 'triangle' | 'text';
 
@@ -1100,16 +1101,6 @@ export function DraftWhiteboard({
     pushHistory();
   }, [pushHistory]);
 
-  /** 手写笔收尾：pointerdown 时笔画已经追加进 strokesRef，必须让 pointerup / pointercancel /
-   *  lostpointercapture 三条路径都把它落盘并记一步。任何一条漏记，笔画就留在数组和画面上却不在历史里，
-   *  下一笔 push 时会把它和下一笔合成一个状态，撤销一次连带退掉多笔（手写板/触控笔的 cancel 更常见）。 */
-  const finishPenStroke = useCallback(() => {
-    if (!drawingRef.current) return;
-    drawingRef.current = false;
-    if (persist) setDraft(questionId, strokesRef.current);
-    pushHistory();
-  }, [persist, questionId, pushHistory]);
-
   /** 文本层挂载的 DOM 元素：用于读取实际宽高（选中框/框选/快照） */
   const registerTextEl = useCallback((id: string, el: HTMLDivElement | null) => {
     if (el) textElsRef.current.set(id, el);
@@ -1300,6 +1291,66 @@ export function DraftWhiteboard({
       drawTriangleOverlay(ctx, canvas, triangleRef.current, ink, style);
     }
   }, [scrollMode]);
+
+  /** 手写笔收尾：pointerdown 时笔画已经追加进 strokesRef，必须让 pointerup / pointercancel /
+   *  lostpointercapture 三条路径都把它落盘并记一步。任何一条漏记，笔画就留在数组和画面上却不在历史里，
+   *  下一笔 push 时会把它和下一笔合成一个状态，撤销一次连带退掉多笔（手写板/触控笔的 cancel 更常见）。
+   *  落定前先尝试曲线纠正：手写笔迹被识别为二次函数 / 反比例函数曲线时，按原轨迹最小二乘拟合并替换为
+   *  平滑采样点；反比例函数若与附近一笔能构成同一双曲线的另一支，两支联动重拟合保持中心对称。 */
+  const finishPenStroke = useCallback(() => {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    const strokes = strokesRef.current;
+    const idx = strokes.length - 1;
+    const last = idx >= 0 ? strokes[idx] : undefined;
+    if (last && last.points.length > 2) {
+      const fit = fitFunctionCurve(last.points);
+      if (fit) {
+        const next = strokes.slice();
+        const replaced = new Map<Stroke, Stroke>();
+        const correctedLast = { ...last, points: fit.points };
+        next[idx] = correctedLast;
+        replaced.set(last, correctedLast);
+        if (fit.kind === 'inverse') {
+          for (let j = idx - 1; j >= Math.max(0, idx - 4); j--) {
+            const other = next[j];
+            if (!other || other.points.length <= 2) continue;
+            const pair = fitInversePair(other.points, fit.points);
+            if (pair) {
+              const newOther = { ...other, points: pair.first };
+              const newLast = { ...last, points: pair.second };
+              next[j] = newOther;
+              next[idx] = newLast;
+              replaced.set(other, newOther);
+              replaced.set(last, newLast);
+              break;
+            }
+          }
+        }
+        strokesRef.current = next;
+        // 选区与旋转中心按引用持有笔迹：被替换的笔迹必须 old→new 重映射，否则切回选中工具后
+        // 选中框画在旧对象上（幽灵框），Delete/微移/拖动/旋转全按引用 miss（与 applyNudge 同口径）。
+        const sel = selectedStrokesRef.current;
+        if (sel.size) {
+          let changed = false;
+          const remapped = new Set<Stroke>();
+          for (const s of sel) {
+            const n = replaced.get(s);
+            if (n) { remapped.add(n); changed = true; } else { remapped.add(s); }
+          }
+          if (changed) selectedStrokesRef.current = remapped;
+        }
+        const pivot = rotatePivotRef.current;
+        if (pivot?.kind === 'stroke') {
+          const n = replaced.get(pivot.stroke);
+          if (n) rotatePivotRef.current = { kind: 'stroke', stroke: n, x: pivot.x, y: pivot.y };
+        }
+        redraw();
+      }
+    }
+    if (persist) setDraft(questionId, strokesRef.current);
+    pushHistory();
+  }, [persist, questionId, pushHistory, redraw]);
 
   // 贴图：React state 渲染 + ref 镜像（异步插入/连续更新不拿旧闭包）；persist 时同步落 draft-store；
   // 图片被删除（删除钮/Delete 键）后同步从选区清掉 + 重绘（否则 canvas 上残留已删图片的选中框）

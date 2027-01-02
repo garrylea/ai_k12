@@ -354,6 +354,27 @@ describe('草稿白板：撤销 / 重做', () => {
     expect(getDraft('q1')).toHaveLength(1); // 回到擦除后的 1 条，不是擦除前的 2 条
   });
 
+  it('scroll-y 两指平移打断手写笔：已拖出的笔迹单独记一步，再写一笔后撤销只退后一笔', () => {
+    // 复核 code-review 报的「平移取消路径保留多点笔迹却不入历史」：落笔入口的 settleInterruptedStroke
+    // 会先收尾上一笔（多点→finishPenStroke 记一步），平移分支拿到的 drawingRef 已是 false。
+    const { container } = render(<DraftWhiteboard questionId="q1" scrollMode="scroll-y" />);
+    const canvas = container.querySelector('canvas')!;
+    // 第一根手指画一条多点笔迹（不抬手）
+    fireEvent.pointerDown(canvas, { pointerId: 11, pointerType: 'touch', button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(canvas, { pointerId: 11, pointerType: 'touch', buttons: 1, clientX: 160, clientY: 90 });
+    fireEvent.pointerMove(canvas, { pointerId: 11, pointerType: 'touch', buttons: 1, clientX: 220, clientY: 60 });
+    // 第二根手指落下触发两指平移，打断第一笔（落笔入口的 settleInterruptedStroke 先收尾第一笔）
+    fireEvent.pointerDown(canvas, { pointerId: 12, pointerType: 'touch', button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerUp(canvas, { pointerId: 11, pointerType: 'touch', clientX: 220, clientY: 60 });
+    fireEvent.pointerUp(canvas, { pointerId: 12, pointerType: 'touch', clientX: 300, clientY: 300 });
+    expect(getDraft('q1')).toHaveLength(1); // 第一笔保留且已入历史
+
+    penLine(canvas, 200); // 再写一笔
+    expect(getDraft('q1')).toHaveLength(2);
+    undoKey();
+    expect(getDraft('q1')).toHaveLength(1); // 只退后一笔，第一笔还在（若未入历史会两笔一起退掉）
+  });
+
   it('橡皮抬手事件丢失后写下一笔：擦除单独记一步，撤销不会复活已擦内容', () => {
     // 与「手写笔抬手丢失」同源：橡皮 pointerup 没到，擦除状态只在内存未入栈；
     // 下一次落笔必须先把脏橡皮手势冲成一步，否则和下一笔合成同一快照，撤销越级回到擦除前。
@@ -2031,5 +2052,171 @@ describe('草稿白板：旋转旋钮不出画板', () => {
     expect(h.x).toBeCloseTo(150, 5);
     expect(h.y).toBeCloseTo(40, 5);
     expect(Math.hypot(h.x - 150, h.y - 100)).toBeGreaterThanOrEqual(60 - 1e-9);
+  });
+});
+
+describe('草稿白板：手写二次函数 / 反比例函数曲线自动纠正', () => {
+  /** 用鼠标手写笔依次经过 pts（每点发一次 pointerMove） */
+  function penPath(canvas: Element, pts: Array<[number, number]>, pointerId = 51) {
+    fireEvent.pointerDown(canvas, { pointerId, pointerType: 'mouse', button: 0, clientX: pts[0][0], clientY: pts[0][1] });
+    for (let i = 1; i < pts.length; i++) {
+      fireEvent.pointerMove(canvas, { pointerId, pointerType: 'mouse', buttons: 1, clientX: pts[i][0], clientY: pts[i][1] });
+    }
+    const last = pts[pts.length - 1];
+    fireEvent.pointerUp(canvas, { pointerId, pointerType: 'mouse', clientX: last[0], clientY: last[1] });
+  }
+
+  function roughParabola(): Array<[number, number]> {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= 80; i++) {
+      const x = 40 + 160 * (i / 80);
+      let y = 0.006 * (x - 120) ** 2 + 40;
+      if (x < 120) y += 0.06 * (120 - x) * (1 - Math.sin(i * 0.15)); // 左臂歪一点
+      y += 3 * Math.sin(i * 1.7);
+      pts.push([x, y]);
+    }
+    return pts;
+  }
+
+  it('粗糙不对称的二次曲线抬笔后自动替换为平滑对称抛物线，且可一步撤销 / 重做', () => {
+    const { canvas } = setup();
+    const raw = roughParabola();
+    penPath(canvas, raw);
+    const strokes = getDraft('q1');
+    expect(strokes).toHaveLength(1);
+    const corrected = strokes[0].points;
+    // 已替换：不再是原始抖动点列（输出按弧长均匀采样，点数与原始事件数不同）
+    expect(corrected.length).toBeGreaterThan(20);
+    expect(corrected.map((p) => [p.x, p.y])).not.toEqual(raw);
+    // 输出点精确落在一条抛物线上（三个远端等距取点求系数，再验所有点）
+    const pick = (frac: number) => corrected[Math.floor(frac * (corrected.length - 1))];
+    const p0 = pick(0.15), p1 = pick(0.5), p2 = pick(0.85);
+    const denom = (p0.x - p1.x) * (p0.x - p2.x) * (p1.x - p2.x);
+    const a = (p2.x * (p1.y - p0.y) + p1.x * (p0.y - p2.y) + p0.x * (p2.y - p1.y)) / denom;
+    const b = (p2.x * p2.x * (p0.y - p1.y) + p1.x * p1.x * (p2.y - p0.y) + p0.x * p0.x * (p1.y - p2.y)) / denom;
+    const c = (p1.x * p2.x * (p1.x - p2.x) * p0.y + p2.x * p0.x * (p2.x - p0.x) * p1.y + p0.x * p1.x * (p0.x - p1.x) * p2.y) / denom;
+    for (const p of corrected) {
+      expect(Math.abs(a * p.x * p.x + b * p.x + c - p.y)).toBeLessThan(0.5);
+    }
+
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraft('q1')).toHaveLength(0);
+    fireEvent.keyDown(document, { key: 'r', ctrlKey: true });
+    expect(getDraft('q1')).toHaveLength(1);
+    expect(getDraft('q1')[0].points).toEqual(corrected);
+  });
+
+  it('纠正保留落笔时的墨色与线型', () => {
+    const { container, canvas } = setup();
+    fireEvent.click(container.querySelector('button[title="红色"]')!);
+    fireEvent.click(container.querySelector('button[title="虚线"]')!);
+    penPath(canvas, roughParabola());
+    const strokes = getDraft('q1');
+    expect(strokes).toHaveLength(1);
+    expect(strokes[0].color).toBe('#dc2626');
+    expect(strokes[0].dash).toBe(true);
+  });
+
+  it('反比例函数两支先后画完自动联动纠正为中心对称', () => {
+    const { canvas } = setup();
+    const h = 160;
+    const v = 180;
+    const k = 4000;
+    const left: Array<[number, number]> = [];
+    for (let i = 0; i <= 60; i++) {
+      const x = 60 + 70 * (i / 60);
+      left.push([x, v + k / (x - h) + 2 * Math.sin(i * 1.1)]);
+    }
+    const right: Array<[number, number]> = [];
+    for (let i = 0; i <= 70; i++) {
+      const x = 190 + 70 * (i / 70);
+      // 右支故意画歪（整体偏移 + 弯曲），单支拟合不会与左支共用中心
+      right.push([x, v + k / (x - h) + 5 * Math.sin(i * 1.3) + 9]);
+    }
+    penPath(canvas, left, 61);
+    expect(getDraft('q1')).toHaveLength(1);
+    penPath(canvas, right, 62);
+    const strokes = getDraft('q1');
+    expect(strokes).toHaveLength(2);
+    const lp = strokes[0].points;
+    const rp = strokes[1].points;
+    expect(Math.max(...lp.map((p) => p.x))).toBeLessThan(h);
+    expect(Math.min(...rp.map((p) => p.x))).toBeGreaterThan(h);
+
+    // 两支输出点应落在同一条双曲线 (x-cx)(y-cy)=K 上（共享中心 → 中心对称）
+    // 展开为 xy = cy·x + cx·y + c，对全部点做线性最小二乘解出 cx、cy、K
+    const all = [...lp, ...rp];
+    const n = all.length;
+    let Sx = 0, Sy = 0, Sz = 0, Sxx = 0, Sxy = 0, Syy = 0, Sxz = 0, Syz = 0;
+    for (const p of all) {
+      const z = p.x * p.y;
+      Sx += p.x; Sy += p.y; Sz += z;
+      Sxx += p.x * p.x; Sxy += p.x * p.y; Syy += p.y * p.y;
+      Sxz += p.x * z; Syz += p.y * z;
+    }
+    const M = [
+      [Sxx, Sxy, Sx, Sxz],
+      [Sxy, Syy, Sy, Syz],
+      [Sx, Sy, n, Sz],
+    ];
+    for (let col = 0; col < 3; col++) {
+      let piv = col;
+      for (let r = col + 1; r < 3; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+      [M[col], M[piv]] = [M[piv], M[col]];
+      const d = M[col][col];
+      for (let j = col; j < 4; j++) M[col][j] /= d;
+      for (let r = 0; r < 3; r++) if (r !== col) {
+        const f = M[r][col];
+        for (let j = col; j < 4; j++) M[r][j] -= f * M[col][j];
+      }
+    }
+    const cy = M[0][3];
+    const cx = M[1][3];
+    const K = M[2][3] + cx * cy;
+    let maxRel = 0;
+    for (const p of all) {
+      maxRel = Math.max(maxRel, Math.abs((p.x - cx) * (p.y - cy) - K) / Math.abs(K));
+    }
+    expect(maxRel).toBeLessThan(1e-4);
+
+    // 撤销一步：退回只画左支（单支已纠正的平滑态）
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(getDraft('q1')).toHaveLength(1);
+  });
+
+  it('普通手写直线不会被误纠正', () => {
+    const { canvas } = setup();
+    penLine(canvas, 100);
+    expect(getDraft('q1')).toHaveLength(1);
+    expect(getDraft('q1')[0].points).toHaveLength(2);
+  });
+
+  it('联动纠正替换已选中的旧笔后，选区跟随新对象（Delete 仍能删掉它）', () => {
+    const { container, canvas } = setup();
+    const h = 160;
+    const v = 180;
+    const k = 4000;
+    const left: Array<[number, number]> = [];
+    for (let i = 0; i <= 60; i++) {
+      const x = 60 + 70 * (i / 60);
+      left.push([x, v + k / (x - h) + 2 * Math.sin(i * 1.1)]);
+    }
+    const right: Array<[number, number]> = [];
+    for (let i = 0; i <= 70; i++) {
+      const x = 190 + 70 * (i / 70);
+      right.push([x, v + k / (x - h) + 5 * Math.sin(i * 1.3) + 9]);
+    }
+    // 画左支（单支纠正）→ 用选中工具框住它
+    penPath(canvas, left, 61);
+    pickTool(container, '选中');
+    dragSelect(canvas, [40, 30], [150, 160]);
+    // 切回手写笔画右支：联动纠正把左支克隆替换成新对象（选区在切工具时不清空）
+    pickTool(container, '手写笔');
+    penPath(canvas, right, 62);
+    expect(getDraft('q1')).toHaveLength(2);
+    // 切回选中工具按 Delete：选区须已重映射到新左支，能把它删掉（旧引用会删不掉任何东西）
+    pickTool(container, '选中');
+    fireEvent.keyDown(document, { key: 'Delete' });
+    expect(getDraft('q1')).toHaveLength(1);
   });
 });
