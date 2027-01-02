@@ -284,7 +284,7 @@ export class ResearchPapersRepository {
     );
     if (paperRows.length === 0) return null;
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT q.id, pq.question_no, q.sub_no AS subNo, q.type, q.difficulty, q.full_score, q.content, q.options,
+      `SELECT q.id, pq.question_no, q.sub_no, q.type, q.difficulty, q.full_score, q.content, q.options,
               q.answer, q.explanation, q.approach, q.source, q.source_year,
               q.material_url, q.material_text,
               q.answer_verified, q.is_active,

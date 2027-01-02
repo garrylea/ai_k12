@@ -238,6 +238,24 @@ describe('ResearchPapersService.detail', () => {
     expect(res.questions[0].approach).toBe('思路');
   });
 
+  it('detail 下发 subNo：小问题（sub_no>0）不能被抹成 0', async () => {
+    const repo = mkRepo({
+      findPaperDetail: vi.fn().mockResolvedValue({
+        paper: { id: 1, title: '卷A' },
+        questions: [
+          detailQuestion({ id: 14858, sub_no: 1 }),
+          detailQuestion({ id: 14859, sub_no: 2 }),
+        ],
+      }),
+    });
+    const { svc } = mkSvc(repo);
+
+    const res = await svc.detail(1);
+
+    expect(res.questions[0].subNo).toBe(1);
+    expect(res.questions[1].subNo).toBe(2);
+  });
+
   it('detail 下发共享材料字段：material_url/material_text → materialUrl/materialText', async () => {
     const repo = mkRepo({
       findPaperDetail: vi.fn().mockResolvedValue({

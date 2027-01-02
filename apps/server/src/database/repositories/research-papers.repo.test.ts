@@ -82,6 +82,8 @@ describe('ResearchPapersRepository.findPaperDetail', () => {
     const questionSql = pool.execute.mock.calls[1][0] as string;
     expect(questionSql).toContain('q.material_url');
     expect(questionSql).toContain('q.material_text');
+    // sub_no 保持列名给 toQuestionDetail 读 row.sub_no，别 AS 成 subNo（否则小问号恒为 0）
+    expect(questionSql).toMatch(/q\.sub_no(?:\s*,|\s+FROM)/);
   });
 
   it('题目查询下发 shared（被其它试卷关联的标记，供写时复制编辑判定）', async () => {

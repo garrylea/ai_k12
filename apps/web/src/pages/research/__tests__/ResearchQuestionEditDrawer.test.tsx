@@ -1288,7 +1288,7 @@ describe('ResearchQuestionEditDrawer 题干粘贴自动拆选项', () => {
     })));
   });
 
-  it('手打进题干后失焦也会拆；A–C 等不完整序列保持原文不动', () => {
+  it('手打进题干后失焦也会拆；A–B 等不完整序列保持原文不动', () => {
     renderCreate();
     const content = field('题干');
     fireEvent.change(content, { target: { value: FULL } });
@@ -1300,10 +1300,25 @@ describe('ResearchQuestionEditDrawer 题干粘贴自动拆选项', () => {
 
     cleanup();
     renderCreate();
-    fireEvent.change(field('题干'), { target: { value: '题干 A. 甲 B. 乙 C. 丙' } });
+    fireEvent.change(field('题干'), { target: { value: '题干 A. 甲 B. 乙' } });
     fireEvent.blur(field('题干'));
-    expect(field('题干').value).toBe('题干 A. 甲 B. 乙 C. 丙');
+    expect(field('题干').value).toBe('题干 A. 甲 B. 乙');
     expect(field('选项').value).toBe('');
+  });
+
+  it('小问记录（subNo=1）三项单选：失焦把题干里的 A–C 选项拆到选项字段', () => {
+    const text = '(1)“聚众心”材料体现了中国式现代化。(2分)\n'
+      + 'A.人与自然和谐共生\n'
+      + 'B.物质文明和精神文明相协调\n'
+      + 'C.走和平发展道路';
+    renderDrawer(q({ type: 'choice', subNo: 1, options: null, content: text }));
+    fireEvent.blur(field('题干'));
+    expect(field('题干').value).toBe('(1)“聚众心”材料体现了中国式现代化。(2分)');
+    expect(JSON.parse(field('选项').value)).toEqual([
+      { label: 'A', text: '人与自然和谐共生' },
+      { label: 'B', text: '物质文明和精神文明相协调' },
+      { label: 'C', text: '走和平发展道路' },
+    ]);
   });
 
   it('已有选项不覆盖；非选择题不拆', () => {

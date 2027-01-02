@@ -593,11 +593,12 @@ export default function ResearchQuestionEditDrawer({
     setDrafts(draftsRef.current);
   }, []);
 
-  /** 题型为单选/多选且尚未填选项时，从题干里拆出连续 A–D 选项并写回两个字段。 */
+  /** 题型为单选/多选且尚未填选项时，从题干里拆出连续 A–C/A–D 选项并写回两个字段。 */
+  const subNo = question?.subNo ?? 0;
   const extractOptionsFromStem = useCallback((content: string): boolean => {
     if (typeDraft !== 'choice' && typeDraft !== 'multi_choice') return false;
     if (draftsRef.current.options.trim() !== '') return false;
-    const split = splitOptionsFromContent(content);
+    const split = splitOptionsFromContent(content, subNo);
     if (!split) return false;
     draftsRef.current = {
       ...draftsRef.current,
@@ -606,7 +607,7 @@ export default function ResearchQuestionEditDrawer({
     };
     setDrafts(draftsRef.current);
     return true;
-  }, [typeDraft]);
+  }, [typeDraft, subNo]);
 
   const handleContentPaste = useCallback((el: HTMLTextAreaElement, text: string): boolean => {
     const current = draftsRef.current.content;
